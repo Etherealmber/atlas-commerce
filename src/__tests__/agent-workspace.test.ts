@@ -518,3 +518,38 @@ it('updates preview thread metadata without overwriting the legacy history index
   expect(localStorage.getItem('atlas_agent_threads_v1:admin')).toBe(legacy);
   expect(localStorage.getItem('atlas_agent_threads_v1:admin:supabase-preview')).toContain('preview-thread');
 });
+
+it('keeps an interrupted streamed answer visible but out of persisted conversation and blocks another send', async () => {
+  let fail!: (error: Error) => void; let emit!: (event: string, data: any) => void;
+  const chat = vi.spyOn(api, 'assistChat').mockImplementation((_prompt: any, options: any) => {
+    emit = options.onAgentEvent;
+    return new Promise((_resolve, reject) => { fail = reject; });
+  });
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+  await act(async () => emit('token', { t: 'Réponse incomplète à conserver' }));
+  await act(async () => fail(new Error('stream interrupted')));
+  expect(host.textContent).toContain('Réponse incomplète à conserver');
+  expect(host.textContent).toContain('Réponse partielle non confirmée');
+  expect(Object.keys(localStorage).filter(k => k.startsWith('atlas_agent_msgs_v1:')).every(k => !localStorage.getItem(k)?.includes('Réponse incomplète à conserver'))).toBe(true);
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Ne pas envoyer'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
+  expect(chat).toHaveBeenCalledOnce(); expect(input.value).toBe('Ne pas envoyer');
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Abandonner la réponse partielle')!.click());
+  expect(host.textContent).not.toContain('Réponse incomplète à conserver');
+});
+
+it('does not call the model or clear input when Supabase has a conflicting local snapshot', async () => {
+  const id = 'blocked-thread';
+  localStorage.setItem('atlas_agent_active_thread:admin', id);
+  localStorage.setItem(`atlas_agent_msgs_v1:admin:supabase-preview:${id}`, JSON.stringify([{ role: 'user', text: 'Local' }]));
+  localStorage.setItem(`atlas_agent_pending_v1:admin:supabase-preview:${id}`, JSON.stringify({ known: true, version: '1' }));
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Remote' }] }, meta: { storage: 'supabase-preview', version: '2' } } as any);
+  const chat = vi.spyOn(api, 'assistChat');
+  await render();
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Ne pas envoyer'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
+  expect(chat).not.toHaveBeenCalled(); expect(input.value).toBe('Ne pas envoyer'); expect(host.textContent).toContain('modifiée ailleurs');
+});

@@ -1,4 +1,4 @@
-import { finishAgentReply } from '../lib/agentMessages';
+import { failAgentReply, finishAgentReply } from '../lib/agentMessages';
 import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2 } from 'lucide-react';
 /**
  * Atlas Agent — dock + P0/P1/P2: citations, tools, drafts, stream UX, history, voice, role chips.
@@ -78,6 +78,8 @@ type Msg = {
   /** Session-only opaque object URLs for on-screen rendering (never persisted). */
   imageUrls?: string[];
   streaming?: boolean;
+  /** Incomplete stream kept in memory only, never persisted as a confirmed reply. */
+  partial?: boolean;
   /** Alternate assistant replies (retry / regenerate) */
   variants?: string[];
   variantIndex?: number;
@@ -202,7 +204,7 @@ function loadThreads(storage = 'r2'): ThreadMeta[] {
 
 
 function threadSnapshot(messages: Msg[]): Msg[] {
-  return messages.filter(m => !m.streaming).map(m => {
+  return messages.filter(m => !m.streaming && !m.partial).map(m => {
     const { imageUrls, ...rest } = m;
     const images = Array.isArray(rest.images) ? rest.images.map(sanitizeImageDataUrl).filter(Boolean).slice(0, 4) : undefined;
     return { ...rest, ...(images?.length ? { images } : { images: undefined }) };
@@ -1170,7 +1172,11 @@ export default function AtlasAgent() {
       if ((!q && !files.length) || busy || loadingThread || deletingThread) return;
       const currentStorage = syncRef.current;
       if (!currentStorage?.ready || !currentStorage.storage || currentStorage.id !== threadId || currentStorage.user !== scopeUser()) { setSyncStatus('offline'); return; }
-      if (currentStorage.blocked && currentStorage.failure === 'recovery') { setSyncStatus('recovery'); return; }
+      if (msgs.some(m => m.partial)) return;
+      if (currentStorage.blocked) { setSyncStatus(currentStorage.failure); return; }
+      if (currentStorage.inFlight) { setSyncStatus('saving'); return; }
+      if (currentStorage.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving')) return;
+      if (currentStorage.storage !== 'r2' && files.length) { uiToast('Les pièces jointes ne sont pas encore disponibles pour cette conversation Supabase.', 'error'); return; }
       conversationRevision.current += 1;
       /* v225 security: blocked users and exhausted quotas cannot talk to the agent */
       if (agentPolicy?.blocked) {
@@ -1332,14 +1338,11 @@ export default function AtlasAgent() {
           prompt: q,
         });
       } catch (e: any) {
-        if (ac.signal.aborted) {
-          finishReply({ role: 'assistant', text: 'Réception arrêtée. Une action déjà lancée peut se poursuivre.', ms: Math.round(performance.now() - t0) });
-          return;
-        }
-        finishReply({
-          role: 'assistant', text: friendlyError(e) || 'Je ne peux pas répondre pour le moment.',
+        const failure: Msg = {
+          role: 'assistant', text: ac.signal.aborted ? 'Réception arrêtée. Une action déjà lancée peut se poursuivre.' : friendlyError(e) || 'Je ne peux pas répondre pour le moment.',
           ms: Math.round(performance.now() - t0), failed: true, prompt: q,
-        });
+        };
+        setMsgs(messages => failAgentReply(messages, failure));
       } finally {
         setBusy(false);
         setLiveTools([]);
@@ -1348,7 +1351,7 @@ export default function AtlasAgent() {
         abortRef.current = null;
       }
     },
-    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy],
+    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus],
   );
 
   const stop = () => {
@@ -1378,7 +1381,7 @@ export default function AtlasAgent() {
 
 
   const switchThread = (id: string) => {
-    if (busy || loadingThread || deletingThread || syncStatus === 'pending' || syncStatus === 'saving' || id === threadId) { setHistoryOpen(false); return; }
+    if (busy || loadingThread || deletingThread || msgs.some(m => m.partial) || syncStatus === 'pending' || syncStatus === 'saving' || id === threadId) { setHistoryOpen(false); return; }
     conversationRevision.current += 1;
     const local = loadMsgs(id, syncRef.current?.storage);
     setThreadId(id);
@@ -1556,6 +1559,8 @@ export default function AtlasAgent() {
           {syncStatus === 'conflict' && <button type="button" className="secondary" disabled={busy} onClick={saveConflictAsNew}>Enregistrer une copie</button>}
         </div>}
 
+        {msgs.some(m => m.partial) && <div className="atlas-agent-sync-status" role="alert">Réponse partielle non confirmée, conservée seulement dans cette fenêtre. Copiez-la avant de fermer ou d’abandonner ; une action peut déjà avoir été lancée. <button type="button" className="secondary" onClick={() => setMsgs(current => current.filter(m => !m.partial))}>Abandonner la réponse partielle</button></div>}
+
         {pendingAction && (
           <div className="atlas-agent-confirm-card" role="status">
             <p>{pendingAction.label}</p>
@@ -1637,7 +1642,7 @@ export default function AtlasAgent() {
                 ) : null}
                 {m.streaming ? <span className="atlas-agent-caret">▍</span> : null}
               </div>
-              {m.role === 'assistant' && !m.streaming && parseClarification(String(m.text || '')).question && <AgentClarification key={`${threadId}-${i}`} question={parseClarification(String(m.text || '')).question!} disabled={busy || loadingThread || !!deletingThread || i !== msgs.length - 1} onSubmit={answer => void send(answer)} />}
+              {m.role === 'assistant' && !m.streaming && !m.partial && parseClarification(String(m.text || '')).question && <AgentClarification key={`${threadId}-${i}`} question={parseClarification(String(m.text || '')).question!} disabled={busy || loadingThread || !!deletingThread || i !== msgs.length - 1} onSubmit={answer => void send(answer)} />}
               {m.role === 'assistant' && !m.streaming && m.tools?.length ? <AgentToolResults tools={m.tools} /> : null}
               {m.role === 'user' && !m.streaming && m.text.trim() ? (
                 <div className="atlas-agent-msg-actions atlas-agent-msg-actions--user">
@@ -1783,7 +1788,7 @@ export default function AtlasAgent() {
                       {m.ms >= 1000 ? `Répondu en ${(m.ms / 1000).toFixed(1)} s` : `Répondu en ${m.ms} ms`}
                     </span>
                   )}
-                  {m.failed && m.prompt && (
+                  {m.failed && m.prompt && !m.partial && (
                     <button
                       type="button"
                       className="atlas-agent-retry"
@@ -2028,9 +2033,14 @@ export default function AtlasAgent() {
             models={[]}
             efforts={[]}
             busy={busy || loadingThread || !!agentPolicy?.blocked}
+            sendDisabled={msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}
             onSend={(text) => {
+              const current = syncRef.current;
+              if (!current?.ready || current.blocked || current.inFlight || msgs.some(m => m.partial) || (current.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))) return false;
+              if (current.storage !== 'r2' && attachments.length) { uiToast('Les pièces jointes ne sont pas encore disponibles pour cette conversation Supabase.', 'error'); return false; }
               setInput(text);
               void send(text);
+              return true;
             }}
             onStop={stop}
             attachments={attachments.map((a) => ({
