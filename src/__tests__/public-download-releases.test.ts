@@ -136,6 +136,7 @@ it.each([['Android', Download], ['bureau', Desktop]] as const)('places the %s re
   const stage = host.querySelector('.dl-ed-hero-grid')!;
   expect(stage.querySelector('.atlas-download-receipt')).not.toBeNull();
   expect(stage.querySelector('figure.dl-ed-visual')).not.toBeNull();
-  expect(stage.querySelector('figcaption')?.textContent).toContain('web');
-  expect(stage.querySelector('figcaption')?.textContent).toContain('fictives');
+  expect(stage.querySelector('.dl-ed-visual-caption')?.textContent).toContain('web');
+  expect(stage.querySelector('.dl-ed-visual-caption')?.textContent).toContain('fictives');
+  expect(stage.querySelector('figure')?.getAttribute('aria-describedby')).toBe(stage.querySelector('.dl-ed-visual-caption')?.id);
 });

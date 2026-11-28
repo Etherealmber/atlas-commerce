@@ -1,3 +1,4 @@
+import ExcelComparison from '../components/ExcelComparison';
 import ZoomScreenshot from '../components/ZoomScreenshot';
 import DownloadReceipt from '../components/DownloadReceipt';
 import { useRef } from 'react';
@@ -180,6 +181,8 @@ export default function Home() {
             <li><span className="hm-step-number">03</span><div><h3>Gardez une vue d’ensemble</h3><p>Consultez vos rapports et posez vos questions à l’agent IA selon vos accès.</p></div></li>
           </ol>
         </section>
+
+        <div className="hm-sec"><ExcelComparison /></div>
 
         {/* ---------------- Confiance ---------------- */}
         <section className="hm-sec">

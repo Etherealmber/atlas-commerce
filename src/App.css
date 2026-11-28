@@ -21653,3 +21653,10 @@ html body .ac-onboard-card button.ac-onboard-close:not(#ac-ob):hover { backgroun
 .lp-skel-ticket { position: absolute; z-index: 1; top: 100px; left: 0; width: min(38%, 410px); padding: 26px; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--lp-line); background: var(--lp-bg); border-radius: 14px; }
 .lp-skel-ticket .lp-skel-title { height: 30px; }.lp-skel-ticket .lp-skel-ctas { flex-wrap: wrap; }.lp-skel-ticket-facts { height: 70px; width: 100%; margin-top: 12px; }
 @media (max-width: 850px) { .lp-skel-composition { display: flex; flex-direction: column-reverse; gap: 24px; min-height: 0; margin-top: 30px; } .lp-skel-composition .lp-skel-window { width: 100%; min-height: 230px; margin: 0; } .lp-skel-ticket { position: static; width: 100%; } .lp-skel-ticket .lp-skel-ctas { align-items: start; } }
+/* Support shares the public shimmer, shaped like its own hero instead of a receipt. */
+.lp-skel-support { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, .48fr); gap: clamp(30px, 5vw, 70px); align-items: center; width: min(100%, 1200px); margin: clamp(50px, 7vw, 90px) auto 0; }
+.lp-skel-support-copy { display: flex; flex-direction: column; gap: 14px; }
+.lp-skel-support-mark { width: min(22vw, 250px); aspect-ratio: 1; justify-self: center; }
+.lp-skel-support-facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; }
+.lp-skel-support-facts .lp-sk { height: 36px; }
+@media (max-width: 700px) { .lp-skel-support { grid-template-columns: 1fr; } .lp-skel-support-mark { display: none; } .lp-skel-support-facts { grid-template-columns: repeat(2, 1fr); } .lp-skel-support .lp-skel-ctas { align-items: start; } }

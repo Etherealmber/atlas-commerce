@@ -243,7 +243,7 @@ function DesktopRoute() {
 function SupportRoute() {
   return (
     <div className="download-standalone">
-      <Suspense fallback={<PageSkeleton variant="landing" />}>
+      <Suspense fallback={<PageSkeleton variant="landing-support" />}>
         <SupportPage />
       </Suspense>
     </div>

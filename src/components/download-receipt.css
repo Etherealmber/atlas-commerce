@@ -47,19 +47,20 @@ html body .atlas-download-receipt-footer span { display: block; margin-top: 8px;
 
 /* Shared grid layers the ticket over a large preview, without fixed heights. */
 html body .home-landing .hm-hero-split,
-html body .download-landing .dl-ed-hero-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; gap: 0; margin-top: 28px; }
+html body .download-landing .dl-ed-hero-grid:has(> .atlas-download-receipt) { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: start; gap: 0; margin-top: 28px; }
 html body :is(.home-landing .hm-hero-split, .download-landing .dl-ed-hero-grid) > .atlas-download-receipt { grid-column: 1 / 6; grid-row: 1; z-index: 2; margin-top: clamp(100px, 14vw, 190px); transform: rotate(-1deg); transform-origin: center; }
 html body .home-landing .hm-hero-split .hm-showcase,
 html body .download-landing .dl-ed-hero-grid .dl-ed-visual { grid-column: 3 / 13; grid-row: 1; min-width: 0; margin: 0; }
-html body .download-landing .dl-ed-hero-grid .dl-ed-visual figcaption { text-align: end; }
+html body .download-landing .dl-ed-hero-grid .dl-ed-visual-caption { grid-column: 1 / -1; grid-row: 2; margin: 16px 0 0; color: var(--ed-muted); font-size: 12px; text-align: end; }
 html body .home-landing .hm-shot-caption { text-align: end; }
 @media (max-width: 850px) {
   html body .home-landing .hm-hero-split,
-  html body .download-landing .dl-ed-hero-grid { display: flex; flex-direction: column; gap: 28px; }
+  html body .download-landing .dl-ed-hero-grid:has(> .atlas-download-receipt) { display: flex; flex-direction: column; gap: 28px; }
   html body :is(.home-landing .hm-hero-split, .download-landing .dl-ed-hero-grid) > .atlas-download-receipt { max-width: none; margin-top: 0; transform: none; }
   html body .home-landing .hm-hero-split .hm-showcase,
   html body .download-landing .dl-ed-hero-grid .dl-ed-visual { width: 100%; }
-  html body .home-landing .hm-shot-caption, html body .download-landing .dl-ed-hero-grid .dl-ed-visual figcaption { text-align: start; }
+  html body .home-landing .hm-shot-caption, html body .download-landing .dl-ed-hero-grid .dl-ed-visual-caption { text-align: start; }
+  html body .download-landing .dl-ed-hero-grid .dl-ed-visual-caption { margin: -12px 0 0; }
 }
 @media (max-width: 480px) {
   html body .atlas-download-receipt-content { padding: 20px 18px; }
@@ -94,3 +95,11 @@ html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone { inset-
   html body .home-landing .hm-showcase { padding-inline-end: clamp(55px, 8vw, 115px); }
   html body .home-landing .hm-showcase .hm-phone-shot { inset-inline-end: auto; inset-inline-start: calc(100% - clamp(55px, 8vw, 115px) - clamp(35px, 7%, 75px)); top: 13%; }
 }
+
+/* The receipt settles in once; content is never hidden while loading. */
+@media (prefers-reduced-motion: no-preference) {
+  html body :is(.home-landing .hm-hero-split, .download-landing .dl-ed-hero-grid) > .atlas-download-receipt { animation: atlas-receipt-arrive 650ms cubic-bezier(.22, 1, .36, 1) both; }
+  @keyframes atlas-receipt-arrive { from { opacity: .65; transform: translateY(22px) rotate(-2deg); } to { opacity: 1; transform: translateY(0) rotate(-1deg); } }
+  @media (max-width: 850px) { @keyframes atlas-receipt-arrive { from { opacity: .65; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } } }
+}
+@media (prefers-reduced-motion: reduce) { html body :is(.home-landing .hm-hero-split, .download-landing .dl-ed-hero-grid) > .atlas-download-receipt { animation: none; } }

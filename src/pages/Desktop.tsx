@@ -1,3 +1,4 @@
+import ExcelComparison from '../components/ExcelComparison';
 import WorkflowTimer from '../components/WorkflowTimer';
 import DownloadReceipt from '../components/DownloadReceipt';
 import ReleaseTimeline from '../components/ReleaseTimeline';
@@ -353,6 +354,7 @@ export default function Desktop() {
           </div>
         </section>
         <DownloadPreview platform="desktop" />
+        <div className="dl-container"><ExcelComparison /></div>
         <WorkflowTimer />
         <section className="dl-ed-section dl-container"><div className="dl-ed-rail"><div className="dl-ed-heading"><p className="dl-ed-kicker">04 / FONCTIONNALITÉS</p><h2>Pensée pour le comptoir.</h2><p>Retrouvez vos outils Atlas sur votre poste de travail.</p><GitHubStarButton repo="Etherealmber/atlas-commerce-desktop" /></div><div className="dl-feats">{FEATURES.map(f => <div key={f.title} className="dl-feat"><strong>{f.title}</strong><p>{f.text}</p></div>)}</div></div></section>
       </main>
