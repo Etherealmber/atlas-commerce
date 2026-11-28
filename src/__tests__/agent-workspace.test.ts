@@ -458,3 +458,15 @@ it('does not send or replace a legacy cache when storage discovery fails', async
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
   expect(chat).not.toHaveBeenCalled(); expect(api.putAgentThread).not.toHaveBeenCalled(); expect(localStorage.getItem(key)).toBe(cached);
 });
+
+it('does not treat identical Supabase snapshots as proof of an interrupted local write', async () => {
+  const id = 'uncertain'; const messages = [{ role: 'user', text: 'Question identique' }];
+  localStorage.setItem('atlas_agent_active_thread:admin', id);
+  localStorage.setItem(`atlas_agent_msgs_v1:admin:supabase-preview:${id}`, JSON.stringify(messages));
+  const key = `atlas_agent_pending_v1:admin:supabase-preview:${id}`;
+  localStorage.setItem(key, JSON.stringify({ known: true, version: '1' }));
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Question', messages }, meta: { storage: 'supabase-preview', version: '2' } } as any);
+  await render();
+  expect(host.textContent).toContain('modifiée ailleurs');
+  expect(localStorage.getItem(key)).not.toBeNull(); expect(api.putAgentThread).not.toHaveBeenCalled();
+});

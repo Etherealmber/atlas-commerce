@@ -16,7 +16,7 @@ import PhoneDock, { canOpenPhoneBalance, canOpenPhoneClients, canOpenPhoneEmploy
 import { usePhoneTheme } from './usePhoneTheme';
 import { usePhoneTopBar } from './usePhoneTopBar';
 import { api, getBase } from '../api';
-import { preparePhonePreviewTurn, finishPhonePreviewTurn, reconcilePhoneReply, guardPhoneAgentClient } from './agentPreviewSync';
+import { preparePhonePreviewTurn, finishPhonePreviewTurn, reconcilePhoneReply, guardPhoneAgentClient, strictMessages } from './agentPreviewSync';
 import { readPendingPhoneReply, savePendingPhoneReply, clearPendingPhoneReply, type PendingRead } from './agentPhonePending';
 import { t as translate } from '../i18n/core';
 import { AgentMarkdown } from '../components/agent/AgentMarkdown';
@@ -1359,6 +1359,7 @@ type PhoneAgentStorage = 'r2' | 'supabase' | 'supabase-preview';
 /** Never load local conversations until the server identifies its storage mode. */
 export function PhoneAgentMobile(props: PhoneAgentProps = {}) {
   const [mode, setMode] = useState<PhoneAgentStorage | null>(null);
+  const [receiptsPreview, setReceiptsPreview] = useState(false);
   const [failure, setFailure] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -1368,6 +1369,7 @@ export function PhoneAgentMobile(props: PhoneAgentProps = {}) {
       if (cancelled) return;
       if (!result?.data || typeof result.data.configured !== 'boolean') { setFailure(true); return; }
       const capability = result.data.agent_history;
+      setReceiptsPreview(capability?.storage === 'supabase-preview' && capability.operation_receipts === 'preview-v1');
       // Older Workers omit the field and use the legacy protocol.
       if (!capability) { setMode('r2'); return; }
       if (capability.storage === 'r2' && capability.require_expected_version === false) setMode('r2');
@@ -1377,10 +1379,10 @@ export function PhoneAgentMobile(props: PhoneAgentProps = {}) {
     return () => { cancelled = true; };
   }, [attempt]);
   if (!mode) return <div className="ph-agent-shell" role="status">{failure ? <><p>Stockage de l’Agent indisponible. Les conversations locales restent sur cet appareil.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Réessayer</button></> : <p>Chargement de l’Agent…</p>}</div>;
-  return <PhoneAgentMobileReady {...props} storageMode={mode} />;
+  return <PhoneAgentMobileReady {...props} storageMode={mode} receiptsPreview={receiptsPreview} />;
 }
 
-function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, storageMode }: PhoneAgentProps & { storageMode: PhoneAgentStorage }) {
+function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, storageMode, receiptsPreview }: PhoneAgentProps & { storageMode: PhoneAgentStorage; receiptsPreview: boolean }) {
   type Msg = { role: 'user' | 'assistant'; text: string };
   // Never display the old unscoped local conversation for a different account.
   const storageKey = useMemo(() => {
@@ -1629,13 +1631,14 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
         }
         if (!prepareKey || localStorage.getItem(prepareKey) !== null) { setPreparePending(true); throw new Error('Une préparation précédente doit être vérifiée.'); }
         let intentSerialized = '';
+        const operationId = receiptsPreview ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') : undefined;
         prepared = await preparePhonePreviewTurn(safeClient, threadId, msgs, text, intent => {
           if (!sameSession() || !identityMatches() || localStorage.getItem(prepareKey) !== null) throw new Error('Une préparation précédente doit être vérifiée.');
           intentSerialized = JSON.stringify(intent);
           localStorage.setItem(prepareKey, intentSerialized);
           if (localStorage.getItem(prepareKey) !== intentSerialized) throw new Error('Copie locale non confirmée.');
           setPreparePending(true);
-        });
+        }, operationId);
         if (intentSerialized) {
           if (!prepared || prepared.storage !== storageMode) throw new Error('Mode de stockage non confirmé.');
           if (!sameSession() || !identityMatches() || localStorage.getItem(prepareKey) !== intentSerialized) throw new Error('La préparation locale a changé.');
@@ -1670,7 +1673,8 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       partialReplyRef.current = ''; setPartialReply('');
       setMsgs((m) => [...m, { role: 'assistant', text: reply }]);
       if (prepared) {
-        const record = { threadId, prepared, reply };
+        const operationId = receiptsPreview ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') : undefined;
+        const record = { threadId, prepared, reply, ...(operationId ? { operationId } : {}) };
         let serialized = '';
         try {
           if (!pendingKey || !sameSession() || !identityMatches()) throw new Error('Local storage or session unavailable');
@@ -1685,7 +1689,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
         }
         try {
           if (!sameSession()) throw new Error('session changed');
-          await finishPhonePreviewTurn(safeClient, threadId, prepared, reply);
+          await finishPhonePreviewTurn(safeClient, threadId, prepared, reply, operationId);
           if (!sameSession()) throw new Error('session changed');
           if (!clearPendingPhoneReply(localStorage, pendingKey!, serialized)) throw new Error('record changed');
           setPendingReply({ kind: 'none' });
@@ -1720,10 +1724,27 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       const raw = localStorage.getItem(prepareKey); if (!raw) throw new Error('Préparation locale introuvable.');
       const intent = JSON.parse(raw);
       if (!intent || intent.storage !== storageMode || typeof intent.threadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(intent.threadId) || !(intent.version === null || (typeof intent.version === 'string' && intent.version.length > 0))) throw new Error('Préparation locale invalide.');
+      if (intent.operation_id !== undefined && (!receiptsPreview || typeof intent.operation_id !== 'string' || !/^[a-f0-9]{32}$/.test(intent.operation_id))) throw new Error('Reçu non disponible pour cette préparation.');
+      let receipt: Awaited<ReturnType<typeof api.getAgentWriteReceipt>>['data'] | null = null;
+      if (intent.operation_id) {
+        try { if (!same()) throw new Error('La session a changé.'); receipt = (await api.getAgentWriteReceipt(intent.threadId, intent.operation_id)).data; }
+        catch (error: any) { if (error?.code !== 'AGENT_RECEIPT_NOT_FOUND') throw error; }
+      }
       const remote = await guardPhoneAgentClient(api, same).getAgentThread(intent.threadId);
-      if (!same() || remote.meta?.storage !== storageMode || remote.meta.version !== intent.version || !Array.isArray(remote.data?.messages) || (intent.version === null && remote.data.messages.length !== 0) || (Array.isArray(intent.messages) && JSON.stringify(remote.data.messages) !== JSON.stringify(intent.messages))) throw new Error('Le serveur a changé ou la préparation a pu être sauvegardée. Aucune écriture automatique ; conservez cette copie et contactez le support.');
-      if (localStorage.getItem(prepareKey) !== raw) throw new Error('La copie locale a changé.');
-      localStorage.removeItem(prepareKey); setPreparePending(false); setQuickNotice('Le serveur est inchangé : vous pouvez réessayer.');
+      if (receipt) {
+        if (!same() || receipt.storage !== storageMode || receipt.operation_id !== intent.operation_id || !receipt.version || receipt.current_version !== receipt.version || remote.meta?.storage !== storageMode || remote.meta.version !== receipt.version) throw new Error('Conversation modifiée après la préparation ; copie locale conservée.');
+        const messages = strictMessages(remote.data?.messages);
+        if (!storageKey || localStorage.getItem(prepareKey) !== raw) throw new Error('La copie locale a changé.');
+        const cached = JSON.stringify({ threadId: intent.threadId, messages });
+        localStorage.setItem(storageKey, cached);
+        if (localStorage.getItem(storageKey) !== cached || !same() || localStorage.getItem(prepareKey) !== raw) throw new Error('Copie locale non confirmée.');
+        localStorage.removeItem(prepareKey); setThreadId(intent.threadId); setMsgs(messages); setInput(''); setPreparePending(false);
+        setQuickNotice('Question sauvegardée confirmée par reçu. La réponse de l’Agent n’a pas été demandée.');
+        return;
+      }
+      // A read that still shows the old version does not fence an earlier
+      // request that might commit later. Keep the marker until a receipt exists.
+      throw new Error('Aucun reçu confirmé : la requête peut encore être en cours. Aucune écriture automatique ; conservez cette copie et réessayez.');
     } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Vérification indisponible.'); }
     finally { setBusy(false); }
   };
@@ -1750,9 +1771,22 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     const pending = pendingReply; const user = getUsername(), token = getToken(), base = getBase();
     setBusy(true); setQuickNotice('');
     try {
-      const same = () => user === getUsername() && token === getToken() && base === getBase();
+      const same = () => user === getUsername() && token === getToken() && base === getBase() && identityMatches();
       const safeClient = guardPhoneAgentClient(api, same);
-      await reconcilePhoneReply(safeClient, threadId, pending.record.prepared, pending.record.reply);
+      const operationId = pending.record.operationId;
+      if (operationId && !receiptsPreview) throw new Error('Le service de reçus est indisponible. Conservez la copie locale.');
+      let receipt: Awaited<ReturnType<typeof api.getAgentWriteReceipt>>['data'] | null = null;
+      if (operationId) {
+        try { if (!same()) throw new Error('La session a changé.'); receipt = (await api.getAgentWriteReceipt(threadId, operationId)).data; }
+        catch (error: any) { if (error?.code !== 'AGENT_RECEIPT_NOT_FOUND') throw error; }
+      }
+      if (receipt) {
+        const remote = await safeClient.getAgentThread(threadId);
+        const expected = [...pending.record.prepared.messages, { role: 'assistant', text: pending.record.reply }];
+        if (!same() || receipt.operation_id !== operationId || receipt.storage !== storageMode || !receipt.version || receipt.current_version !== receipt.version || remote.meta?.storage !== storageMode || remote.meta.version !== receipt.version || JSON.stringify(strictMessages(remote.data?.messages)) !== JSON.stringify(expected)) throw new Error('Conversation modifiée ailleurs : copie locale conservée.');
+      } else {
+        await reconcilePhoneReply(safeClient, threadId, pending.record.prepared, pending.record.reply, operationId);
+      }
       if (user !== getUsername() || token !== getToken() || base !== getBase()) throw new Error('La session a changé.');
       if (!clearPendingPhoneReply(localStorage, pendingKey, pending.serialized)) throw new Error('La copie locale a changé.');
       setMsgs([...pending.record.prepared.messages, { role: 'assistant', text: pending.record.reply }]);

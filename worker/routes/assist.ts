@@ -1,5 +1,5 @@
 import { probeAgentStorage } from '../lib/agentStorageProbe';
-import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
+import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentReceiptsPreview } from '../lib/agentSupabaseDraft';
 import type { Hono } from 'hono';
 import type { Env } from '../env';
 import { canMutateBusiness, normalizeRole } from '../lib/rbac';
@@ -1371,7 +1371,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         model,
         groqConfigured: configured,
         agent_history: useAgentSupabaseStorage(c.env)
-          ? { storage: agentSupabaseStorageLabel(c.env), version_type: 'string', require_expected_version: true, retention_days: 30, image_api: 'experimental', physical_cleanup: 'asynchronous' }
+          ? { storage: agentSupabaseStorageLabel(c.env), version_type: 'string', require_expected_version: true, retention_days: 30, image_api: 'experimental', physical_cleanup: 'asynchronous', ...(useAgentReceiptsPreview(c.env) ? { operation_receipts: 'preview-v1' } : {}) }
           : { storage: 'r2', version_type: 'string', require_expected_version: false, retention_days: null, image_api: 'unavailable', physical_cleanup: 'legacy' },
         hint: configured
           ? 'Assistant IA actif (Groq)'

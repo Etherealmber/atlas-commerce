@@ -10,7 +10,7 @@ export class AgentStorageConflict extends Error {
   constructor() { super('Agent history conflict'); }
 }
 
-type AgentRpc = 'atlas_agent_get' | 'atlas_agent_put' | 'atlas_agent_list' | 'atlas_agent_tombstone' | 'atlas_agent_transcript_get' | 'atlas_agent_transcript_put' | 'atlas_agent_expire' | 'atlas_agent_cleanup_claim' | 'atlas_agent_cleanup_finish' | 'atlas_agent_upload_begin' | 'atlas_agent_upload_finish';
+type AgentRpc = 'atlas_agent_get' | 'atlas_agent_put' | 'atlas_agent_list' | 'atlas_agent_tombstone' | 'atlas_agent_transcript_get' | 'atlas_agent_transcript_put' | 'atlas_agent_expire' | 'atlas_agent_cleanup_claim' | 'atlas_agent_cleanup_finish' | 'atlas_agent_upload_begin' | 'atlas_agent_upload_finish' | 'atlas_agent_put_with_receipt' | 'atlas_agent_get_write_receipt';
 type DraftEnv = Env;
 
 /** Hash exact authenticated username; never use a lossy R2-safe encoding. */
@@ -178,4 +178,57 @@ export function agentUploadFenceDraft(env: DraftEnv, fetcher: typeof fetch = fet
     begin: (account: string, thread: string, imageId: string) => invoke('atlas_agent_upload_begin', account, thread, imageId),
     finish: (account: string, thread: string, imageId: string, removed: boolean) => invoke('atlas_agent_upload_finish', account, thread, imageId, removed),
   };
+}
+
+
+/** Receipt protocol is strictly isolated until migrations and retention are verified. */
+export function useAgentReceiptsPreview(env: any): boolean {
+  return useAgentStoragePreview(env) && env?.AGENT_OPERATION_RECEIPTS_PREVIEW === '1';
+}
+
+function canonicalJson(value: unknown, depth = 0): string {
+  if (depth > 64) throw new AgentStorageUnavailable();
+  if (value === null || typeof value === 'boolean' || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(v => canonicalJson(v, depth + 1)).join(',')}]`;
+  if (typeof value === 'object') return `{${Object.keys(value as object).sort().map(k => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k], depth + 1)}`).join(',')}}`;
+  throw new AgentStorageUnavailable();
+}
+
+/** Domain-separated HMAC avoids exposing an offline-testable digest of chat text. */
+async function receiptFingerprint(key: string, account: string, thread: string, version: string | null, title: string, messages: unknown[]): Promise<string> {
+  try {
+    const bytes = Uint8Array.from(atob(key), ch => ch.charCodeAt(0));
+    if (bytes.length !== 32 || btoa(String.fromCharCode(...bytes)) !== key) throw new Error('invalid key');
+    const base = await crypto.subtle.importKey('raw', bytes, 'HKDF', false, ['deriveKey']);
+    const hmac = await crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new TextEncoder().encode('atlas-agent-receipts-v1'), info: new TextEncoder().encode('snapshot fingerprint') }, base, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
+    const input = canonicalJson(['atlas-agent-write-v1', account, thread, version, title, messages]);
+    const digest = await crypto.subtle.sign('HMAC', hmac, new TextEncoder().encode(input));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch { throw new AgentStorageUnavailable(); }
+}
+export type AgentWriteReceipt = { operation_id: string; version: string; current_version: string; replayed?: boolean };
+function validReceipt(row: any, operationId: string): row is AgentWriteReceipt {
+  return row && row.operation_id === operationId && typeof row.version === 'string' && /^[1-9][0-9]{0,18}$/.test(row.version) && typeof row.current_version === 'string' && /^[1-9][0-9]{0,18}$/.test(row.current_version);
+}
+
+/** Atomic snapshot + receipt; only available behind the isolated preview flag. */
+export async function putAgentDraftWithReceipt(env: DraftEnv, username: string, thread: string, payload: string, version: string | null, summary: { title: string; message_count: number }, operationId: string, messages: unknown[], fetcher: typeof fetch = fetch): Promise<AgentWriteReceipt> {
+  if (!useAgentReceiptsPreview(env) || !validThread(thread) || !/^[a-f0-9]{32}$/.test(operationId) || (version !== null && !/^[1-9][0-9]{0,18}$/.test(version)) || !Array.isArray(messages) || messages.length > 500 || typeof summary?.title !== 'string' || summary.title.length > 200 || !Number.isSafeInteger(summary.message_count) || summary.message_count !== messages.length) throw new AgentStorageUnavailable();
+  const key = secret(env), account = await agentAccountId(username);
+  const requestHash = await receiptFingerprint(key, account, thread, version, summary.title, messages);
+  let ciphertext: string, encryptedSummary: string;
+  try { ciphertext = await encryptAgentPayload(key, account, thread, payload); encryptedSummary = await encryptAgentPayload(key, `${account}:summary`, thread, JSON.stringify(summary)); }
+  catch { throw new AgentStorageUnavailable(); }
+  const row = await rpc(env, 'atlas_agent_put_with_receipt', { p_account: account, p_thread: thread, p_operation_id: operationId, p_request_hash: requestHash, p_payload: ciphertext, p_expected_version: version, p_summary: encryptedSummary }, fetcher);
+  if (row?.ok === false && row.conflict === true) throw new AgentStorageConflict();
+  if (row?.ok !== true || !validReceipt(row, operationId) || typeof row.replayed !== 'boolean') throw new AgentStorageUnavailable();
+  return { operation_id: row.operation_id, version: row.version, current_version: row.current_version, replayed: row.replayed };
+}
+
+export async function getAgentWriteReceipt(env: DraftEnv, username: string, thread: string, operationId: string, fetcher: typeof fetch = fetch): Promise<AgentWriteReceipt | null> {
+  if (!useAgentReceiptsPreview(env) || !validThread(thread) || !/^[a-f0-9]{32}$/.test(operationId)) throw new AgentStorageUnavailable();
+  const row = await rpc(env, 'atlas_agent_get_write_receipt', { p_account: await agentAccountId(username), p_thread: thread, p_operation_id: operationId }, fetcher);
+  if (row === null) return null;
+  if (!validReceipt(row, operationId)) throw new AgentStorageUnavailable();
+  return { operation_id: row.operation_id, version: row.version, current_version: row.current_version };
 }

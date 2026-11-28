@@ -758,7 +758,7 @@ export default function AtlasAgent() {
         let pending: { known: boolean; version: string | null } | null = null;
         try { const raw = localStorage.getItem(key); if (raw) pending = JSON.parse(raw); } catch { /* handled as conflict below */ }
         state.version = version; state.storage = storage; state.ready = true;
-        if (pending && local.some(m => m.role === 'user') && remote.length && JSON.stringify(threadSnapshot(local)) === JSON.stringify(remote)) {
+        if (storage === 'r2' && pending && local.some(m => m.role === 'user') && remote.length && JSON.stringify(threadSnapshot(local)) === JSON.stringify(remote)) {
           // A write may have succeeded even if its acknowledgement was lost.
           try { localStorage.removeItem(key); } catch { /* local persistence unavailable */ }
           state.baseline = JSON.stringify(remote);

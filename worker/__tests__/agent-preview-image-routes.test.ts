@@ -58,3 +58,42 @@ it('encrypts preview images, restricts access to the account, and queues cleanup
     expect((await db.query<any>('select count(*)::int as n from public.atlas_agent_cleanup_queue where account_id=$1', [await agentAccountId('alice')])).rows[0].n).toBe(0);
   } finally { await db.close(); }
 });
+
+it('never acknowledges cleanup when an uncertain R2 upload can appear after deletion', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec('create role anon; create role authenticated; create role service_role;');
+    await db.exec(readFileSync('supabase/agent-preparation.sql', 'utf8')); await db.exec(readFileSync('supabase/agent-rpc-draft.sql', 'utf8'));
+    const calls: Record<string, string[]> = {
+      atlas_agent_put: ['p_account', 'p_thread', 'p_payload', 'p_expected_version', 'p_summary'],
+      atlas_agent_get: ['p_account', 'p_thread'], atlas_agent_upload_begin: ['p_account', 'p_thread', 'p_image'],
+      atlas_agent_upload_finish: ['p_account', 'p_thread', 'p_image', 'p_removed'], atlas_agent_tombstone: ['p_account', 'p_thread'],
+      atlas_agent_expire: ['p_limit'], atlas_agent_cleanup_claim: ['p_token', 'p_limit'], atlas_agent_cleanup_finish: ['p_account', 'p_thread', 'p_token', 'p_complete'],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: any, options: any) => {
+      const op = String(url).split('/').pop()!, args = calls[op]; if (!args) throw new Error('unexpected RPC');
+      const body = JSON.parse(options.body);
+      return Response.json((await db.query<any>(`select public.${op}(${args.map((_, i) => `$${i + 1}`).join(',')}) as v`, args.map(k => body[k]))).rows[0].v);
+    }));
+    const objects = new Map<string, string>(); let late: { key: string; value: string } | undefined;
+    const bucket: any = {
+      put: vi.fn(async (key: string, value: string) => { late = { key, value }; throw new Error('ack lost; write may finish later'); }),
+      get: vi.fn(), list: vi.fn(async ({ prefix }: any) => ({ objects: [...objects.keys()].filter(k => k.startsWith(prefix)).map(key => ({ key })), truncated: false })),
+      delete: vi.fn(async (keys: string | string[]) => { for (const key of Array.isArray(keys) ? keys : [keys]) objects.delete(key); }),
+    };
+    const env: any = { ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1', SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))), IMAGES: bucket };
+    await putAgentDraft(env, 'alice', 'thread', JSON.stringify({ title: 'test', messages: [] }), null, { title: 'test', message_count: 0 });
+    const app = new Hono<any>(); registerMailboxRoutes(app, { sessionUserFromHeader: () => ({ username: 'alice', role: 'user' }) } as any);
+    const root = '/api/admin/agent/threads/thread';
+    const upload = await app.request(`${root}/images`, { method: 'POST', headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' }, body: JSON.stringify({ data_url: 'data:image/png;base64,aGVsbG8=' }) }, env);
+    expect(upload.status).toBe(503); expect(late).toBeDefined();
+    await app.request(root, { method: 'DELETE', headers: { Authorization: 'Bearer alice' } }, env);
+    expect((await runAgentCleanupDraft(agentCleanupQueueDraft(env), bucket)).pending).toBe(1);
+    objects.set(late!.key, late!.value); // PUT completes after the first empty listing
+    await db.exec("update public.atlas_agent_cleanup_queue set next_attempt_at = now() - interval '1 second'");
+    expect((await runAgentCleanupDraft(agentCleanupQueueDraft(env), bucket)).pending).toBe(1);
+    expect(objects.size).toBe(0);
+    expect((await db.query<any>('select count(*)::int n from public.atlas_agent_upload_intents')).rows[0].n).toBe(1);
+    expect((await db.query<any>('select count(*)::int n from public.atlas_agent_cleanup_queue')).rows[0].n).toBe(1);
+  } finally { await db.close(); }
+});

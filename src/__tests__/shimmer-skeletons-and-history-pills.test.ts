@@ -124,9 +124,10 @@ describe('page skeletons match their final layout', () => {
     expect(loadingBlock).not.toContain('Espace de travail');
   });
 
-  it('About: skeleton pills never mix with listed contributors and the avatar fallback is neutral', () => {
+  it('About: contributor listing stays hidden and the avatar fallback is neutral', () => {
     const about = read('src/pages/About.tsx');
-    expect(about).toContain('{contribLoading && contributors.length === 0 && (');
+    expect(about).not.toContain('fetchRepoContributors');
+    expect(about).not.toContain('wn-contributors');
     expect(about).toContain('about-owner-avatar-ph" aria-hidden="true">{APP_CREATOR_NAME.slice(0, 1).toUpperCase()}');
     const app = stripComments(read('src/App.css'));
     expect(app).not.toContain('.about-owner-avatar-ph { background: #ebe6dc; }');

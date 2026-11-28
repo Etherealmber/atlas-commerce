@@ -467,7 +467,7 @@ export const api = {
   mobileWorkStatus: (cursor?: { source: 'in_app' | 'github'; value: string }) =>
     request<{ success: boolean; in_app: WorkStatusSource; trackers: { github: WorkStatusSource } }>(`/api/mobile/work-status${cursor ? `?${cursor.source === 'in_app' ? 'in_app_cursor' : 'github_cursor'}=${encodeURIComponent(cursor.value)}` : ''}`),
   probeAgentStorage: () => request<{ data: { key_self_test: 'pass' | 'fail'; read_rpc: 'pass' | 'fail' | 'not_checked'; storage_mode_changed: false; write_test_performed: false } }>('/api/admin/agent-storage-probe', { method: 'POST', silent: true } as any),
-  assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; hint?: string; agent_history?: { storage: 'r2' | 'supabase' | 'supabase-preview'; version_type: 'string'; require_expected_version: boolean; retention_days: number | null; image_api: 'experimental' | 'unavailable'; physical_cleanup: 'asynchronous' | 'legacy' } } }>('/api/assist/status'),
+  assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; hint?: string; agent_history?: { storage: 'r2' | 'supabase' | 'supabase-preview'; version_type: 'string'; require_expected_version: boolean; retention_days: number | null; image_api: 'experimental' | 'unavailable'; physical_cleanup: 'asynchronous' | 'legacy'; operation_receipts?: 'preview-v1' } } }>('/api/assist/status'),
   getAssistProvider: () =>
     request<{ data: { provider: string; groqConfigured?: boolean; groqModel?: string } }>(
       '/api/settings/assist-provider',
@@ -480,9 +480,11 @@ export const api = {
   listAgentThreads: () =>
     request<{ data: { id: string; title: string; updated_at?: string; message_count?: number; summary_pending?: boolean }[]; meta?: { unreadable_count?: number; pending_count?: number; storage?: string } }>('/api/admin/agent/threads', { silent: true }),
   getAgentThread: (id: string) =>
-    request<{ data: { title?: string; messages?: any[]; updated_at?: string }; meta?: { version: string | null; empty?: boolean; storage?: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { silent: true }),
-  putAgentThread: (id: string, body: { title?: string; messages?: any[]; expected_version?: string | null }) =>
-    request<{ data: { id: string; storage: string; version: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body), silent: true } as any),
+    request<{ data: { title?: string; messages?: any[]; updated_at?: string }; meta?: { version: string | null; empty?: boolean; storage?: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { silent: true, cache: 'no-store' }),
+  putAgentThread: (id: string, body: { title?: string; messages?: any[]; expected_version?: string | null; operation_id?: string }) =>
+    request<{ data: { id: string; storage: string; version: string; operation_id?: string; current_version?: string; replayed?: boolean } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body), silent: true } as any),
+  getAgentWriteReceipt: (id: string, operationId: string) =>
+    request<{ data: { operation_id: string; version: string; current_version: string; storage: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}/operations/${encodeURIComponent(operationId)}`, { silent: true, cache: 'no-store' }),
   deleteAgentThread: (id: string) =>
     request<{ success: boolean }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /* v225 — agent governance, privacy deletes, 2FA, devices */

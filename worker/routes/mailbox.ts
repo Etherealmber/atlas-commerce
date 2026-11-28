@@ -6,7 +6,7 @@
 import type { Hono } from 'hono';
 import { getAgentImageDraft, putAgentImageDraft } from '../../experiments/agent-storage/images';
 import { schemaOnceForDb } from '../lib/schema';
-import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
+import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
 
 type MailboxRouteDeps = {
   verifyBackupAccess: (
@@ -233,6 +233,19 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Impossible de lire la conversation R2.' }, 503); }
   });
 
+  app.get('/api/admin/agent/threads/:id/operations/:operationId', async (c) => {
+    const gate = agentUserKeyFromRequest(c);
+    if (!gate.ok) return gate.response;
+    const id = String(c.req.param('id') || ''), operationId = String(c.req.param('operationId') || '');
+    if (!useAgentReceiptsPreview(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
+    if (!validAgentThreadId(id) || !/^[a-f0-9]{32}$/.test(operationId)) return c.json({ success: false, error: 'Identifiant invalide.' }, 400);
+    try {
+      const receipt = await getAgentWriteReceipt(c.env, gate.username, id, operationId);
+      if (!receipt) return c.json({ success: false, code: 'AGENT_RECEIPT_NOT_FOUND', error: 'Reçu introuvable.' }, 404, { 'Cache-Control': 'private, no-store' });
+      return c.json({ success: true, data: { ...receipt, storage: agentSupabaseStorageLabel(c.env) } }, 200, { 'Cache-Control': 'private, no-store' });
+    } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Lecture indisponible.' }, 503); }
+  });
+
   app.put('/api/admin/agent/threads/:id', async (c) => {
     const gate = agentUserKeyFromRequest(c);
     if (!gate.ok) return gate.response;
@@ -242,6 +255,8 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     if (!parsed.ok) return parsed.tooLarge ? c.json({ success: false, code: 'AGENT_THREAD_TOO_LARGE', error: 'Conversation trop volumineuse.' }, 413) : c.json({ success: false, error: 'Requête invalide.' }, 400);
     const body = parsed.value;
     if ('expected_version' in body && body.expected_version !== null && (typeof body.expected_version !== 'string' || body.expected_version.length > 128)) return c.json({ success: false, error: 'Version invalide.' }, 400);
+    if ('operation_id' in body && (typeof body.operation_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.operation_id))) return c.json({ success: false, error: 'Opération invalide.' }, 400);
+    if ('operation_id' in body && !useAgentReceiptsPreview(c.env)) return c.json({ success: false, code: 'AGENT_RECEIPTS_UNAVAILABLE', error: 'Reçus indisponibles.' }, 422);
     if (!Array.isArray(body.messages)) return c.json({ success: false, error: 'Messages invalides.' }, 400);
     if (body.messages.length > 500) return c.json({ success: false, code: 'AGENT_THREAD_TOO_LARGE', error: 'Conversation trop volumineuse.' }, 413);
     const payload = { title: String(body.title || 'Sans titre').slice(0, 200), messages: body.messages, updated_at: new Date().toISOString() };
@@ -253,7 +268,12 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
       if (!Object.prototype.hasOwnProperty.call(body, 'expected_version')) return c.json({ success: false, code: 'AGENT_VERSION_REQUIRED', error: 'Version requise.' }, 409);
       if (/data:image\//i.test(JSON.stringify(body.messages))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Images indisponibles dans cette conversation.' }, 422);
       try {
-        const version = await putAgentDraft(c.env, gate.username, id, serializedPayload, body.expected_version, { title: payload.title, message_count: payload.messages.length });
+        const summary = { title: payload.title, message_count: payload.messages.length };
+        if (body.operation_id) {
+          const receipt = await putAgentDraftWithReceipt(c.env, gate.username, id, serializedPayload, body.expected_version, summary, body.operation_id, payload.messages);
+          return c.json({ success: true, data: { id, title: payload.title, storage: agentSupabaseStorageLabel(c.env), ...receipt } }, 200, { 'Cache-Control': 'private, no-store' });
+        }
+        const version = await putAgentDraft(c.env, gate.username, id, serializedPayload, body.expected_version, summary);
         return c.json({ success: true, data: { id, title: payload.title, storage: agentSupabaseStorageLabel(c.env), version } });
       } catch (error) {
         if (error instanceof AgentStorageConflict) return c.json({ success: false, code: 'AGENT_THREAD_CONFLICT', error: 'Cette conversation a été modifiée ailleurs.' }, 409);

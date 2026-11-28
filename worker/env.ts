@@ -23,6 +23,8 @@ export interface Env {
   JOURNAL_ARCHIVE_MODE?: string;
   AGENT_HISTORY_STORAGE?: string;
   AGENT_STORAGE_PREVIEW?: string;
+  /** Isolated local/preview testing only; never enables production receipts. */
+  AGENT_OPERATION_RECEIPTS_PREVIEW?: string;
   AGENT_HISTORY_ENCRYPTION_KEY?: string;
   SUPABASE_JOURNAL_URL?: string;
   /** Server-only Supabase secret; never expose to clients. */

@@ -777,7 +777,7 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(settingsSrc).toContain('<DesktopTableSkeleton rows={3} cols={5} />');
     expect(settingsSrc).not.toContain('Chargement du journal…');
     expect(aboutSrc).toContain('ghLoading');
-    expect(aboutSrc).toContain('contribLoading');
+    expect(aboutSrc).not.toContain('fetchRepoContributors');
     expect(whatsNewSrc).toContain('contribLoading');
     expect(appSrc).toContain('<PageSkeleton variant="about" />');
     expect(appSrc).toContain('<PageSkeleton variant="changelog" />');

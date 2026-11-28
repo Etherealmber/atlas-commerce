@@ -460,7 +460,7 @@ it('preserves a pending reply separately before opening a fresh conversation', a
 });
 
 
-it('persists an interrupted prepare and only releases it if the server stayed unchanged', async () => {
+it('keeps an interrupted prepare blocked even if the server currently looks unchanged', async () => {
   localStorage.setItem('stock_auth_user', 'agent-user');
   vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
   const get = vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages: [] }, meta: { storage: 'supabase', version: null } } as any);
@@ -479,7 +479,7 @@ it('persists an interrupted prepare and only releases it if the server stayed un
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Vérifier le serveur')!.click());
   expect(localStorage.getItem(key)).not.toBeNull(); expect(host.textContent).toContain('Aucune écriture automatique');
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Vérifier le serveur')!.click());
-  expect(localStorage.getItem(key)).toBeNull(); expect(host.textContent).toContain('serveur est inchangé');
+  expect(localStorage.getItem(key)).not.toBeNull(); expect(host.textContent).toContain('requête peut encore être en cours');
   expect(chat).not.toHaveBeenCalled(); expect(put).toHaveBeenCalledOnce();
 });
 
@@ -524,4 +524,45 @@ it('clears streamed output if the active account changes during a failed request
   await act(async () => reject(new Error('network')));
   expect(host.textContent).not.toContain('Secret Alice');
   expect(host.textContent).toContain('compte ou le serveur a changé');
+});
+
+it('recovers an interrupted preview prepare only with a matching server receipt and current version', async () => {
+  localStorage.setItem('stock_auth_user', 'agent-user');
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase-preview', version_type: 'string', require_expected_version: true, operation_receipts: 'preview-v1' } } } as any);
+  const get = vi.spyOn(api, 'getAgentThread').mockResolvedValueOnce({ data: { messages: [] }, meta: { storage: 'supabase-preview', version: null } } as any);
+  const put = vi.spyOn(api, 'putAgentThread').mockRejectedValueOnce(new Error('lost acknowledgment'));
+  const chat = vi.spyOn(api, 'assistChat');
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Question privée'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  const key = Object.keys(localStorage).find(k => k.endsWith(':supabase-preview:pending-prepare'))!;
+  const marker = JSON.parse(localStorage.getItem(key)!); expect(marker.operation_id).toMatch(/^[a-f0-9]{32}$/); expect(localStorage.getItem(key)).not.toContain('Question privée');
+  expect(put.mock.calls[0][1].operation_id).toBe(marker.operation_id); expect(chat).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  const receipt = vi.spyOn(api, 'getAgentWriteReceipt').mockResolvedValue({ data: { storage: 'supabase-preview', operation_id: marker.operation_id, version: '1', current_version: '1' } } as any);
+  get.mockResolvedValueOnce({ data: { messages: [{ role: 'user', text: 'Question privée' }] }, meta: { storage: 'supabase-preview', version: '2' } } as any);
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Vérifier le serveur')!.click());
+  expect(localStorage.getItem(key)).not.toBeNull(); expect(host.textContent).toContain('Conversation modifiée');
+  get.mockResolvedValueOnce({ data: { messages: [{ role: 'user', text: 'Question privée' }] }, meta: { storage: 'supabase-preview', version: '1' } } as any);
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Vérifier le serveur')!.click());
+  expect(receipt).toHaveBeenCalledTimes(2); expect(localStorage.getItem(key)).toBeNull();
+  expect(host.textContent).toContain('Question sauvegardée confirmée par reçu'); expect(chat).not.toHaveBeenCalled();
+});
+
+it('uses a matching preview receipt to recover an acknowledged reply without resending chat', async () => {
+  localStorage.setItem('stock_auth_user', 'agent-user');
+  const prefix = `atlas-agent-mobile-msgs-v2:${encodeURIComponent(window.location.origin)}:agent-user:supabase-preview`;
+  const operationId = 'a'.repeat(32);
+  const record = { threadId: 'mobile-123', prepared: { storage: 'supabase-preview', version: '1', title: 'Question', messages: [{ role: 'user', text: 'Question' }] }, reply: 'Réponse', operationId };
+  localStorage.setItem(`${prefix}:pending-reply`, JSON.stringify(record));
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase-preview', version_type: 'string', require_expected_version: true, operation_receipts: 'preview-v1' } } } as any);
+  const chat = vi.spyOn(api, 'assistChat'); const put = vi.spyOn(api, 'putAgentThread');
+  const receipt = vi.spyOn(api, 'getAgentWriteReceipt').mockResolvedValue({ data: { storage: 'supabase-preview', operation_id: operationId, version: '2', current_version: '2' } } as any);
+  vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages: [...record.prepared.messages, { role: 'assistant', text: record.reply }] }, meta: { storage: 'supabase-preview', version: '2' } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Réessayer la sauvegarde')!.click());
+  expect(receipt).toHaveBeenCalledWith(record.threadId, operationId); expect(chat).not.toHaveBeenCalled(); expect(put).not.toHaveBeenCalled();
+  expect(localStorage.getItem(`${prefix}:pending-reply`)).toBeNull(); expect(host.textContent).toContain('Réponse sauvegardée.');
 });
