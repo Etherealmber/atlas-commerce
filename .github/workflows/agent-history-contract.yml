@@ -66,6 +66,12 @@ jobs:
           worker/__tests__/agent-transaction-probe.test.ts
           worker/__tests__/agent-cron-routing.test.ts
           worker/__tests__/agent-cleanup-end-to-end-draft.test.ts
+          worker/__tests__/agent-cleanup-queue-draft.test.ts
+          worker/__tests__/agent-cleanup-runner-draft.test.ts
+          worker/__tests__/agent-image-draft.test.ts
+          worker/__tests__/agent-preview-image-routes.test.ts
+          worker/__tests__/agent-thread-storage-security.test.ts
+          worker/__tests__/agent-transcript-supabase-draft.test.ts
           worker/__tests__/agent-supabase-adapter.test.ts
           worker/__tests__/agent-supabase-preview-routes.test.ts
           worker/__tests__/agent-supabase-turn-integration.test.ts
@@ -79,4 +85,5 @@ jobs:
           src/__tests__/agent-phone-preview-sync.test.ts
           src/__tests__/agent-phone-pending.test.ts
           src/__tests__/agent-settings-export.test.ts
+          src/__tests__/agent-conversation-export.test.ts
           src/__tests__/agent-storage-probe-ui.test.ts

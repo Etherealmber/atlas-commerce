@@ -74,3 +74,31 @@ it('expires only inactive Agent conversations, deletes their transcripts and sco
     expect(await runScheduledAgentCleanup(env)).toEqual({ skipped: false, expired: 0, claimed: 0, failed: 0, pending: 0 });
   } finally { vi.unstubAllGlobals(); await db.close(); }
 });
+
+it('enforces the 30-day boundary, counts writes as activity, and expires in bounded batches', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec('create role anon; create role authenticated; create role service_role;');
+    await db.exec(readFileSync('supabase/agent-preparation.sql', 'utf8'));
+    await db.exec(readFileSync('supabase/agent-rpc-draft.sql', 'utf8'));
+    // A single transaction freezes now(), so the exact boundary is deterministic.
+    await db.exec('begin');
+    for (const thread of ['exact', 'old', 'read-only', 'updated', 'transcript']) {
+      await db.query('select public.atlas_agent_put($1,$2,$3,$4,$5)', ['synthetic', thread, 'cipher', null, 'summary']);
+    }
+    await db.exec("update public.atlas_agent_conversations set last_activity_at = now() - interval '30 days' where thread_id = 'exact'; update public.atlas_agent_conversations set last_activity_at = now() - interval '31 days' where thread_id = 'old'; update public.atlas_agent_conversations set last_activity_at = now() - interval '29 days' where thread_id in ('read-only','updated','transcript')");
+    const get = async (id: string) => (await db.query<any>('select public.atlas_agent_get($1,$2) v', ['synthetic', id])).rows[0].v;
+    expect(await get('exact')).toBeNull();
+    expect(await get('read-only')).not.toBeNull();
+    expect((await db.query<any>("select last_activity_at = now() - interval '29 days' as unchanged from public.atlas_agent_conversations where thread_id='read-only'")).rows[0].unchanged).toBe(true);
+    expect((await db.query<any>('select public.atlas_agent_put($1,$2,$3,$4,$5) v', ['synthetic', 'updated', 'updated-cipher', '1', 'summary'])).rows[0].v.ok).toBe(true);
+    expect((await db.query<any>('select public.atlas_agent_transcript_put($1,$2,$3,$4) v', ['synthetic', 'transcript', 'context-cipher', null])).rows[0].v.ok).toBe(true);
+    expect((await db.query<any>("select count(*)::int n from public.atlas_agent_conversations where thread_id in ('updated','transcript') and last_activity_at = now()")).rows[0].n).toBe(2);
+    expect((await db.query<any>('select public.atlas_agent_expire(1) v')).rows[0].v).toBe(1);
+    expect((await db.query<any>("select thread_id from public.atlas_agent_conversations where deleted_at is not null")).rows).toEqual([{ thread_id: 'old' }]);
+    expect((await db.query<any>('select public.atlas_agent_expire(1) v')).rows[0].v).toBe(1);
+    expect((await db.query<any>('select public.atlas_agent_expire(1) v')).rows[0].v).toBe(0);
+    expect((await db.query<any>("select thread_id from public.atlas_agent_conversations where deleted_at is null order by thread_id")).rows.map(r => r.thread_id)).toEqual(['read-only', 'transcript', 'updated']);
+    await db.exec('rollback');
+  } finally { await db.close(); }
+});
