@@ -1,6 +1,6 @@
 name: Visual review screenshots
+# Temporarily manual-only; pull request screenshot runs can be restored later.
 on:
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,6 @@ concurrency:
 jobs:
   screenshots:
     name: Local demo screenshots (Arabic, English, French)
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # The same-repository workflow can publish demo-only PNGs. Fork PRs have
