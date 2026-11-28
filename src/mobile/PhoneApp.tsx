@@ -1397,6 +1397,22 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
   const [identityInvalid, setIdentityInvalid] = useState(false);
   const identityMatches = () => identityAtMount.current.user === getUsername() && identityAtMount.current.base === getBase();
   const invalidateIdentity = () => { setPartialReply(''); partialReplyRef.current = ''; setMsgs([]); setPendingReply({ kind: 'none' }); setInput(''); setIdentityInvalid(true); setQuickNotice('Le compte ou le serveur a changé. Fermez puis rouvrez l’Agent.'); };
+  // Hide all mounted account data on an observed identity change, including
+  // history dialogs and unsaved replies. Keep local recovery records intact.
+  useEffect(() => {
+    const verify = () => { if (!identityMatches()) setIdentityInvalid(true); };
+    window.addEventListener('storage', verify);
+    window.addEventListener('atlas-profile-changed', verify);
+    window.addEventListener('focus', verify);
+    document.addEventListener('visibilitychange', verify);
+    verify();
+    return () => {
+      window.removeEventListener('storage', verify);
+      window.removeEventListener('atlas-profile-changed', verify);
+      window.removeEventListener('focus', verify);
+      document.removeEventListener('visibilitychange', verify);
+    };
+  }, []);
   const pendingKey = storageMode !== 'r2' && storageKey ? `${storageKey}:pending-reply` : null;
   const prepareKey = storageMode !== 'r2' && storageKey ? `${storageKey}:pending-prepare` : null;
   const [preparePending, setPreparePending] = useState(() => { try { return !!(prepareKey && localStorage.getItem(prepareKey)); } catch { return true; } });
@@ -1820,6 +1836,8 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Sauvegarde toujours indisponible.'); }
     finally { setBusy(false); }
   };
+
+  if (identityInvalid) return <div className="ph-agent-shell" role="alert">Le compte ou le serveur a changé. L’ancienne conversation est masquée. Fermez puis rouvrez l’Agent ; les modifications non sauvegardées peuvent être perdues.</div>;
 
   return (
     <div className="ph-agent-shell" data-agent-mobile="1" ref={shellRef}>

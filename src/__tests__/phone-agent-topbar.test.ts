@@ -442,7 +442,7 @@ it('refuses a turn after the mounted account changes and leaves the old cache un
   const before = localStorage.getItem(key); localStorage.setItem('stock_auth_user', 'bob');
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   expect(get).not.toHaveBeenCalled(); expect(chat).not.toHaveBeenCalled(); expect(localStorage.getItem(key)).toBe(before);
-  expect(host.textContent).toContain('compte ou le serveur a changé'); expect(input.disabled).toBe(true);
+  expect(host.textContent).toContain('compte ou le serveur a changé'); expect(host.querySelector('textarea')).toBeNull();
 });
 
 it('preserves a pending reply separately before opening a fresh conversation', async () => {
@@ -712,4 +712,21 @@ it('does not archive or change threads while a server deletion is pending', asyn
   expect(dialog.querySelector<HTMLButtonElement>('.ph-agent-history-row button')!.disabled).toBe(true);
   await act(async () => finish({ success: true }));
   expect(dialog.textContent).not.toContain('Quels articles');
+});
+
+it('immediately hides conversation and open history on an observed account change without deleting the old cache', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  const key = `atlas-agent-mobile-msgs-v2:${encodeURIComponent(window.location.origin)}:alice:supabase`;
+  localStorage.setItem(key, JSON.stringify({ threadId: 'mobile-a', messages: [{ role: 'user', text: 'Alice private question' }] }));
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 'other', title: 'Alice private title' }], meta: { storage: 'supabase' } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Historique des discussions"]')!.click());
+  expect(document.body.textContent).toContain('Alice private title');
+  const saved = localStorage.getItem(key);
+  await act(async () => { localStorage.setItem('stock_auth_user', 'bob'); window.dispatchEvent(new Event('storage')); });
+  expect(document.body.textContent).not.toContain('Alice private title');
+  expect(host.textContent).not.toContain('Alice private question');
+  expect(host.textContent).toContain('ancienne conversation est masquée');
+  expect(localStorage.getItem(key)).toBe(saved);
 });

@@ -20,10 +20,26 @@ try {
   await page.waitForFunction(() => document.body.textContent?.includes('Synthetic streamed answer'));
   await page.waitForFunction(() => window.syntheticAgentLog?.length === 3);
   const log = await page.evaluate(() => window.syntheticAgentLog);
-  assert.deepEqual(log, [{ kind: 'put', version: null }, { kind: 'chat' }, { kind: 'put', version: 'opaque:one' }]);
+  assert.deepEqual(log, [{ kind: 'put', version: null }, { kind: 'chat' }, { kind: 'put', version: 'opaque:1' }]);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await page.waitForFunction(() => document.body.textContent?.includes('Synthetic streamed answer'));
+  await page.type('textarea', 'After restart');
+  await page.$eval('form', el => el.requestSubmit());
+  await page.waitForFunction(() => window.syntheticAgentLog?.length === 3);
+  assert.deepEqual(await page.evaluate(() => window.syntheticAgentLog), [{ kind: 'put', version: 'opaque:2' }, { kind: 'chat' }, { kind: 'put', version: 'opaque:3' }]);
+  await page.goto(base + '?conflict=1', { waitUntil: 'networkidle0' });
+  await page.waitForSelector('textarea');
+  await page.type('textarea', 'Conflict question');
+  await page.$eval('form', el => el.requestSubmit());
+  await page.waitForFunction(() => document.body.textContent?.includes('CAS conflict'));
+  assert.deepEqual(await page.evaluate(() => window.syntheticAgentLog), [{ kind: 'put', version: 'opaque:4' }]);
+  await page.evaluate(() => { localStorage.setItem('stock_auth_user', 'another-user'); window.dispatchEvent(new Event('storage')); });
+  await page.waitForFunction(() => document.body.textContent?.includes('ancienne conversation est masquée'));
+  assert.equal(await page.$('textarea'), null);
+  assert.equal(await page.evaluate(() => document.body.textContent?.includes('Synthetic streamed answer')), false);
   await page.goto(base + '?unavailable=1', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.body.textContent?.includes('Stockage de l’Agent indisponible'));
   assert.equal(await page.$('textarea'), null);
   assert.deepEqual(await page.evaluate(() => window.syntheticAgentLog), []);
-  console.log('Chromium mobile-web synthetic parent/CAS/chat and unavailable-capability checks passed.');
+  console.log('Chromium mobile-web synthetic parent/CAS/chat, restart, conflict, account switch and unavailable-capability checks passed.');
 } finally { await browser.close(); }
