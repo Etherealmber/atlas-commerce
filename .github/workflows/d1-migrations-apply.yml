@@ -391,10 +391,11 @@ jobs:
           CONFIRM_PROBE: ${{ inputs.confirm }}
         run: |
           if [ "$CONFIRM_PROBE" != 'TEST-AGENT' ]; then echo '::error::Type TEST-AGENT to run the synthetic Agent probe.'; exit 1; fi
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$AGENT_TEST_SUPABASE_URL" ] || [ -z "$AGENT_TEST_SUPABASE_SECRET_KEY" ]; then
-            echo '::error::Cloudflare token and the AGENT_TEST_SUPABASE_URL and AGENT_TEST_SUPABASE_SECRET_KEY secrets are required.'
-            exit 1
-          fi
+          missing=0
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo '::error::Cloudflare Worker deployment access is not configured.'; missing=1; fi
+          if [ -z "$AGENT_TEST_SUPABASE_URL" ]; then echo '::error::GitHub Actions secret AGENT_TEST_SUPABASE_URL is not configured.'; missing=1; fi
+          if [ -z "$AGENT_TEST_SUPABASE_SECRET_KEY" ]; then echo '::error::GitHub Actions secret AGENT_TEST_SUPABASE_SECRET_KEY is not configured.'; missing=1; fi
+          if [ "$missing" = 1 ]; then exit 1; fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
