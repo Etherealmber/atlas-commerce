@@ -58,3 +58,17 @@ it('selects Supabase only with explicit production configuration and never falls
   expect(await purgeAgentConversationsOlderThan(env)).toEqual({ deleted: 0 });
   expect(bucket.put).not.toHaveBeenCalled(); expect(bucket.get).not.toHaveBeenCalled(); expect(bucket.list).not.toHaveBeenCalled(); expect(bucket.delete).not.toHaveBeenCalled();
 });
+
+it.each(['supabase', 'r2'])('bounds and validates %s snapshot request bodies before storage', async (mode) => {
+  const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
+  const bucket = { put: vi.fn(), get: vi.fn() };
+  const app = new Hono<any>(); registerMailboxRoutes(app, { sessionUserFromHeader: () => ({ username: 'alice', role: 'owner' }) } as any);
+  const env: any = { ENVIRONMENT: 'production', ...(mode === 'supabase' ? { AGENT_HISTORY_STORAGE: 'supabase' } : {}), IMAGES: bucket };
+  const request = (body: string, length = '1') => app.request('/api/admin/agent/threads/t1', { method: 'PUT', headers: { Authorization: 'Bearer token', 'Content-Type': 'application/json', 'Content-Length': length }, body }, env);
+  for (const raw of ['null', '[]', '{', '"text"']) expect((await request(raw)).status).toBe(400);
+  const oversized = await request(JSON.stringify({ messages: [{ role: 'user', text: 'x'.repeat(1_600_000) }], expected_version: null }));
+  expect(oversized.status).toBe(413); expect((await oversized.json() as any).code).toBe('AGENT_THREAD_TOO_LARGE');
+  const multibyte = await request(JSON.stringify({ messages: [{ role: 'user', text: 'é'.repeat(750_000) }], expected_version: null }));
+  expect(multibyte.status).toBe(413); expect((await multibyte.json() as any).code).toBe('AGENT_THREAD_TOO_LARGE');
+  expect(fetcher).not.toHaveBeenCalled(); expect(bucket.put).not.toHaveBeenCalled();
+});

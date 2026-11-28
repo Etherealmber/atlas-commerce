@@ -402,3 +402,47 @@ it('releases the dock space on routes where Agent is hidden and restores it on r
   expect(host.querySelector('.atlas-agent-panel.open')).not.toBeNull();
   expect(document.documentElement.classList.contains('atlas-agent-docked')).toBe(true);
 });
+
+it('does not call the model when a first-turn acknowledgement changes storage mode', async () => {
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { version: null, empty: true, storage: 'supabase-preview' } } as any);
+  vi.mocked(api.putAgentThread).mockResolvedValue({ data: { storage: 'supabase', version: '1' } } as any);
+  const chat = vi.spyOn(api, 'assistChat');
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+  expect(chat).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Supabase indisponible');
+  expect(host.textContent).not.toContain('R2 indisponible');
+});
+
+it('retains pending edits when a save acknowledges a different storage mode', async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.setItem('atlas_agent_active_thread:admin', 'same-thread');
+    vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Bonjour' }] }, meta: { version: '1', storage: 'supabase-preview' } } as any);
+    vi.mocked(api.putAgentThread).mockResolvedValue({ data: { storage: 'supabase', version: '2' } } as any);
+    vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Réponse', tool_trace: [] } } as any);
+    await render();
+    const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Encore'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(550); });
+    expect(api.putAgentThread).toHaveBeenCalled();
+    expect(localStorage.getItem('atlas_agent_pending_v1:admin:supabase-preview:same-thread')).not.toBeNull();
+    expect(host.textContent).toContain('Supabase indisponible');
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([
+  { data: { messages: [] }, meta: { storage: 'unknown', version: null } },
+  { data: { messages: [] }, meta: { storage: 'supabase' } },
+  { data: { messages: [] }, meta: { storage: 'supabase', version: 12 } },
+  { data: {}, meta: { storage: 'supabase', version: null } },
+])('does not hydrate from an invalid storage capability or version: %#', async (result) => {
+  localStorage.setItem('atlas_agent_active_thread:admin', 'stale');
+  localStorage.setItem('atlas_agent_msgs_v1:admin:stale', JSON.stringify([{ role: 'user', text: 'Legacy private' }]));
+  vi.mocked(api.getAgentThread).mockResolvedValue(result as any);
+  await render();
+  expect(host.textContent).not.toContain('Legacy private');
+  expect(host.textContent).toContain('Serveur indisponible');
+  expect(api.putAgentThread).not.toHaveBeenCalled();
+});

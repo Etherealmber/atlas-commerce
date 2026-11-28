@@ -65,6 +65,26 @@ new TextEncoder().encode('ATLASMAIL1'); // 10 bytes
 
 
 
+// Bound request bytes while streaming, even if Content-Length is absent or false.
+async function readAgentJson(request: Request, limit: number): Promise<{ ok: true; value: any } | { ok: false; tooLarge: boolean }> {
+  if (!request.body) return { ok: false, tooLarge: false };
+  const reader = request.body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > limit) { void reader.cancel().catch(() => {}); return { ok: false, tooLarge: true }; }
+      chunks.push(part.value);
+    }
+    const bytes = new Uint8Array(size); let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return { ok: false, tooLarge: false };
+    return { ok: true, value };
+  } catch { return { ok: false, tooLarge: false }; }
+}
+
 export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): void {
   const sessionUserFromHeader = deps.sessionUserFromHeader;
 
@@ -218,18 +238,22 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     if (!gate.ok) return gate.response;
     const id = String(c.req.param('id') || '');
     if (!validAgentThreadId(id)) return c.json({ success: false, error: 'Identifiant invalide.' }, 400);
-    const body = await c.req.json().catch(() => ({}));
+    const parsed = await readAgentJson(c.req.raw, 1_600_000);
+    if (!parsed.ok) return parsed.tooLarge ? c.json({ success: false, code: 'AGENT_THREAD_TOO_LARGE', error: 'Conversation trop volumineuse.' }, 413) : c.json({ success: false, error: 'Requête invalide.' }, 400);
+    const body = parsed.value;
     if ('expected_version' in body && body.expected_version !== null && (typeof body.expected_version !== 'string' || body.expected_version.length > 128)) return c.json({ success: false, error: 'Version invalide.' }, 400);
     if (!Array.isArray(body.messages)) return c.json({ success: false, error: 'Messages invalides.' }, 400);
     if (body.messages.length > 500) return c.json({ success: false, code: 'AGENT_THREAD_TOO_LARGE', error: 'Conversation trop volumineuse.' }, 413);
     const payload = { title: String(body.title || 'Sans titre').slice(0, 200), messages: body.messages, updated_at: new Date().toISOString() };
+    const serializedPayload = JSON.stringify(payload);
+    if (new TextEncoder().encode(serializedPayload).byteLength > 1_500_000) return c.json({ success: false, code: 'AGENT_THREAD_TOO_LARGE', error: 'Conversation trop volumineuse.' }, 413);
     if (useAgentSupabaseStorage(c.env)) {
       // Image persistence and Android version support are not implemented in
       // this isolated preview. Reject rather than put image data in Supabase.
       if (!Object.prototype.hasOwnProperty.call(body, 'expected_version')) return c.json({ success: false, code: 'AGENT_VERSION_REQUIRED', error: 'Version requise.' }, 409);
       if (/data:image\//i.test(JSON.stringify(body.messages))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Images indisponibles dans cette conversation.' }, 422);
       try {
-        const version = await putAgentDraft(c.env, gate.username, id, JSON.stringify(payload), body.expected_version, { title: payload.title, message_count: payload.messages.length });
+        const version = await putAgentDraft(c.env, gate.username, id, serializedPayload, body.expected_version, { title: payload.title, message_count: payload.messages.length });
         return c.json({ success: true, data: { id, title: payload.title, storage: agentSupabaseStorageLabel(c.env), version } });
       } catch (error) {
         if (error instanceof AgentStorageConflict) return c.json({ success: false, code: 'AGENT_THREAD_CONFLICT', error: 'Cette conversation a été modifiée ailleurs.' }, 409);
@@ -254,24 +278,9 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     const id = String(c.req.param('id') || '');
     if (!validAgentThreadId(id)) return c.json({ success: false, error: 'Identifiant invalide.' }, 400);
     if (!c.env.IMAGES || !c.env.AGENT_HISTORY_ENCRYPTION_KEY) return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Stockage indisponible.' }, 503);
-    // Enforce a byte limit even when Content-Length is missing or misleading.
-    const stream = c.req.raw.body;
-    if (!stream) return c.json({ success: false, error: 'Image invalide.' }, 400);
-    const reader = stream.getReader(); const chunks: Uint8Array[] = []; let size = 0;
-    try {
-      while (true) {
-        const part = await reader.read(); if (part.done) break;
-        size += part.value.byteLength;
-        if (size > 1_340_000) { await reader.cancel(); return c.json({ success: false, error: 'Image trop volumineuse.' }, 413); }
-        chunks.push(part.value);
-      }
-    } catch { return c.json({ success: false, error: 'Image invalide.' }, 400); }
-    let dataUrl: unknown;
-    try {
-      const bytes = new Uint8Array(size); let offset = 0;
-      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
-      dataUrl = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).data_url;
-    } catch { return c.json({ success: false, error: 'Image invalide.' }, 400); }
+    const parsed = await readAgentJson(c.req.raw, 1_340_000);
+    if (!parsed.ok) return parsed.tooLarge ? c.json({ success: false, error: 'Image trop volumineuse.' }, 413) : c.json({ success: false, error: 'Image invalide.' }, 400);
+    const dataUrl: unknown = parsed.value.data_url;
     if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(dataUrl)) return c.json({ success: false, error: 'Image invalide.' }, 400);
     try {
       const account = await agentAccountId(gate.username);

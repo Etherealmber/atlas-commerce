@@ -107,8 +107,6 @@ function pageMeta(pathname: string): { title: string; hint: string; path: string
     return { title: 'Entrepôts', hint: 'Stock terrain.', path: pathname };
   if (pathname.startsWith('/m'))
     return { title: 'Accueil terrain', hint: 'Tableau de bord mobile.', path: pathname };
-  if (pathname.startsWith('/settings'))
-    return { title: 'Paramètres mobile', hint: 'Thème et compte.', path: pathname };
   if (pathname.startsWith('/products'))
     return { title: 'Produits & stock', hint: 'Catalogue, stock, étiquettes.', path: pathname };
   if (pathname.startsWith('/actions'))
@@ -751,6 +749,8 @@ export default function AtlasAgent() {
         const res = await api.getAgentThread(threadId);
         if (cancelled || syncRef.current !== state || scopeUser() !== user) return;
         const storage = String(res?.meta?.storage || 'r2');
+        if (!['r2', 'supabase-preview', 'supabase'].includes(storage)) throw new Error('Mode de stockage inconnu.');
+        if (storage !== 'r2' && (!Array.isArray(res?.data?.messages) || !(res?.meta?.version === null || (typeof res?.meta?.version === 'string' && /^[1-9][0-9]{0,18}$/.test(res.meta.version))))) throw new Error('Conversation serveur invalide.');
         const local = loadMsgs(threadId, storage);
         const remote = Array.isArray(res?.data?.messages) ? threadSnapshot(res.data.messages) : [];
         const version = res?.meta?.version ?? null;
@@ -834,7 +834,7 @@ export default function AtlasAgent() {
       const title = loadThreads(state.storage).find(t => t.id === threadId)?.title || String(snapshot.find(m => m.role === 'user')?.text || 'Sans titre').trim().slice(0, 48);
       void api.putAgentThread(threadId, { title, messages: snapshot, expected_version: state.version }).then(res => {
         if (scopeUser() !== state.user) return;
-        if (!['r2', 'supabase-preview', 'supabase'].includes(res?.data?.storage) || !res.data.version) throw new Error('No storage acknowledgement');
+        if (res?.data?.storage !== state.storage || typeof res.data.version !== 'string' || !res.data.version || (state.storage !== 'r2' && !/^[1-9][0-9]{0,18}$/.test(res.data.version))) throw new Error('No matching storage acknowledgement');
         state.version = res.data.version; state.baseline = serialized;
         const latest = loadMsgs(threadId, state.storage);
         if (JSON.stringify(threadSnapshot(latest)) === serialized) { localStorage.removeItem(pendingStorageKey); if (syncRef.current === state) setSyncStatus('saved'); }
@@ -1284,7 +1284,7 @@ export default function AtlasAgent() {
           state.inFlight = true;
           try {
             const created = await api.putAgentThread(threadId, { title: 'Sans titre', messages: [], expected_version: null });
-            if (!['supabase', 'supabase-preview'].includes(created?.data?.storage) || !created.data.version) throw new Error('Confirmation de sauvegarde manquante.');
+            if (created?.data?.storage !== state.storage || typeof created.data.version !== 'string' || !/^[1-9][0-9]{0,18}$/.test(created.data.version)) throw new Error('Confirmation de sauvegarde manquante.');
             if (syncRef.current !== state || state.user !== scopeUser() || ac.signal.aborted) throw new Error('Conversation modifiée.');
             state.version = created.data.version;
             // The current message will be saved using this new version after the reply.
@@ -1429,6 +1429,7 @@ export default function AtlasAgent() {
   const activeTitle = threads.find((thread) => thread.id === threadId)?.title || 'Nouvelle conversation';
   const showWelcome = !loadingThread && !busy && !msgs.some((message) => message.role === 'user');
   const hasStreamingText = msgs.some((message) => message.streaming && message.text.trim());
+  const syncStorage = syncRef.current?.storage === 'r2' ? 'R2' : syncRef.current?.storage === 'supabase' || syncRef.current?.storage === 'supabase-preview' ? 'Supabase' : 'serveur';
   const visibleThreads = threads.filter((thread) => thread.title.toLocaleLowerCase().includes(historySearch.trim().toLocaleLowerCase()));
 
   useEffect(() => {
@@ -1560,7 +1561,7 @@ export default function AtlasAgent() {
         {deletingThread && <div className="atlas-agent-sync-status" role="status">Suppression de la conversation…</div>}
         {deleteError && !historyOpen && <div className="atlas-agent-sync-status" role="alert">{deleteError}</div>}
         {syncStatus !== 'saved' && <div className="atlas-agent-sync-status" role="status">
-          {syncStatus === 'loading' ? 'Chargement de la conversation R2…' : syncStatus === 'saving' || syncStatus === 'pending' ? 'Sauvegarde de la conversation sur R2…' : syncStatus === 'conflict' ? 'Conversation modifiée ailleurs : votre copie locale est conservée, sans écraser R2.' : syncStatus === 'too-large' ? 'Conversation trop volumineuse pour R2. Démarrez une nouvelle conversation ; la copie locale est conservée si possible.' : 'R2 indisponible : sauvegarde locale seulement, si le navigateur le permet.'}
+          {syncStatus === 'loading' ? 'Chargement de la conversation…' : syncStatus === 'saving' || syncStatus === 'pending' ? `Sauvegarde de la conversation sur ${syncStorage}…` : syncStatus === 'conflict' ? `Conversation modifiée ailleurs : votre copie locale est conservée, sans écraser ${syncStorage}.` : syncStatus === 'too-large' ? `Conversation trop volumineuse pour ${syncStorage}. Démarrez une nouvelle conversation ; la copie locale est conservée si possible.` : `${syncStorage === 'serveur' ? 'Serveur' : syncStorage} indisponible : sauvegarde locale seulement, si le navigateur le permet.`}
           {syncStatus === 'offline' && <button type="button" className="secondary" onClick={() => setReloadThread(v => v + 1)}>Réessayer</button>}
           {syncStatus === 'conflict' && <button type="button" className="secondary" disabled={busy} onClick={saveConflictAsNew}>Enregistrer une copie</button>}
         </div>}
