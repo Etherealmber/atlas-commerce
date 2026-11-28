@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Select from '../ui/Select';
 import { api, getBase } from '../../api';
 import { getToken, getUsername } from '../../auth';
-import { downloadAgentConversation, downloadRecentAgentConversations, type ExportMessage } from '../../lib/agentConversationExport';
+import { downloadAgentConversation, downloadLegacyAgentImageExport, downloadRecentAgentConversations, type ExportMessage } from '../../lib/agentConversationExport';
 
 type Thread = { id: string; title: string };
 
@@ -14,13 +14,23 @@ export default function AgentDataExport() {
   const [busy, setBusy] = useState(false);
   const storageMode = useRef('');
   const account = useRef<{ username: string; token: string | null; base: string } | null>(null);
+  const invalid = useRef(false);
   const identity = () => ({ username: getUsername(), token: getToken(), base: getBase() });
   const sameAccount = () => {
     const current = identity(); const initial = account.current;
-    return !!initial && current.username === initial.username && current.token === initial.token && current.base === initial.base;
+    return !invalid.current && !!initial && current.username === initial.username && current.token === initial.token && current.base === initial.base;
   };
+  useEffect(() => {
+    const verify = () => {
+      if (account.current && !sameAccount()) {
+        invalid.current = true; setThreads(null); setSelected(''); setNotice('La session a changé. Rechargez la liste.');
+      }
+    };
+    window.addEventListener('storage', verify); window.addEventListener('atlas-profile-changed', verify); window.addEventListener('focus', verify); document.addEventListener('visibilitychange', verify);
+    return () => { window.removeEventListener('storage', verify); window.removeEventListener('atlas-profile-changed', verify); window.removeEventListener('focus', verify); document.removeEventListener('visibilitychange', verify); };
+  }, []);
   const load = async () => {
-    setBusy(true); setNotice(''); setThreads(null); setSelected(''); storageMode.current = ''; account.current = identity();
+    setBusy(true); setNotice(''); setThreads(null); setSelected(''); storageMode.current = ''; account.current = identity(); invalid.current = false;
     try {
       const result = await api.listAgentThreads();
       if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
@@ -48,6 +58,18 @@ export default function AgentDataExport() {
     } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
     finally { setBusy(false); }
   };
+  const downloadLegacyWithImages = async () => {
+    if (storageMode.current !== 'r2' || !selected || !threads?.some(t => t.id === selected) || !sameAccount()) { setNotice('Session ou stockage indisponible. Rechargez la liste.'); return; }
+    setBusy(true); setNotice('');
+    try {
+      const result = await api.getAgentThread(selected);
+      if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
+      if ((result?.meta?.storage || 'r2') !== 'r2' || result?.meta?.empty || !Array.isArray(result?.data?.messages)) throw new Error('Conversation indisponible ou mode changé. Aucun fichier téléchargé.');
+      downloadLegacyAgentImageExport(result.data.messages);
+      setNotice('Copie JSON non chiffrée téléchargée : gardez-la privée. Les autres données du compte ne sont pas incluses.');
+    } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
+    finally { setBusy(false); }
+  };
   const downloadRecent = async () => {
     if (!threads?.length || !sameAccount()) { setNotice('La session a changé. Rechargez la liste.'); return; }
     setBusy(true); setNotice('');
@@ -72,9 +94,9 @@ export default function AgentDataExport() {
   return <div className="agent-data-export">
     <h2>Mes données Agent</h2>
     <p>Choisissez une conversation récente enregistrée sur le serveur pour télécharger son texte. Les pièces jointes, le contexte interne, les modifications locales non synchronisées et les autres données du compte ne sont pas inclus.</p>
-    <p>La liste est limitée à 20 conversations récentes : ce n’est pas une exportation complète du compte.</p>
+    <p>La liste est limitée à 20 conversations récentes : ce n’est pas une exportation complète du compte. Le fichier texte exclut les images. Pour une conversation R2 historique, une copie JSON distincte peut inclure les images enregistrées dans ses messages ; elle est non chiffrée et doit rester privée.</p>
     <button type="button" disabled={busy} onClick={() => void load()}>{busy ? 'Chargement…' : 'Charger les conversations récentes'}</button>
-    {threads && (threads.length ? <div><label htmlFor="agent-export-thread">Conversation</label> <Select id="agent-export-thread" value={selected} disabled={busy} onChange={e => setSelected(e.target.value)}>{threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</Select> <button type="button" disabled={busy || !selected} onClick={() => void download()}>Télécharger le texte</button> <button type="button" disabled={busy} onClick={() => void downloadRecent()}>Télécharger les textes récents (20 max)</button></div> : <p>Aucune conversation récente enregistrée.</p>)}
+    {threads && (threads.length ? <div><label htmlFor="agent-export-thread">Conversation</label> <Select id="agent-export-thread" value={selected} disabled={busy} onChange={e => setSelected(e.target.value)}>{threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</Select> <button type="button" disabled={busy || !selected} onClick={() => void download()}>Télécharger le texte</button> {storageMode.current === 'r2' && <button type="button" disabled={busy || !selected} onClick={() => void downloadLegacyWithImages()}>Télécharger texte et images enregistrées (JSON non chiffré)</button>} <button type="button" disabled={busy} onClick={() => void downloadRecent()}>Télécharger les textes récents (20 max)</button></div> : <p>Aucune conversation récente enregistrée.</p>)}
     {notice && <p role="status">{notice}</p>}
   </div>;
 }

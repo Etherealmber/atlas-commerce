@@ -92,3 +92,49 @@ it('aborts a multi-conversation export if storage mode changes', async () => {
     expect(download).not.toHaveBeenCalled(); expect(host.textContent).toContain('mode de stockage a changé');
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
+
+it('offers only legacy saved-inline image export and labels its plaintext limits', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 't1', title: 'Legacy' }] });
+  const messages = [{ role: 'user', text: 'Photo', images: ['data:image/png;base64,aGVsbG8='] }];
+  vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages }, meta: { version: '1' } } as any);
+  const download = vi.spyOn(exporter, 'downloadLegacyAgentImageExport').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(createElement(AgentDataExport)));
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('JSON non chiffré'))!.click());
+    expect(download).toHaveBeenCalledWith(messages); expect(host.textContent).toContain('gardez-la privée');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
+
+it('hides export selection and blocks late responses when the account switches away and back', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const user = vi.spyOn(auth, 'getUsername').mockReturnValue('alice');
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 't1', title: 'Alice private' }] });
+  let finish!: (value: any) => void;
+  vi.spyOn(api, 'getAgentThread').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  const download = vi.spyOn(exporter, 'downloadAgentConversation').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(createElement(AgentDataExport)));
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Télécharger le texte')!.click());
+    await act(async () => { user.mockReturnValue('bob'); window.dispatchEvent(new Event('storage')); });
+    user.mockReturnValue('alice');
+    await act(async () => finish({ data: { messages: [{ role: 'user', text: 'Private' }] }, meta: { version: '1' } }));
+    expect(host.textContent).not.toContain('Alice private'); expect(download).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('session a changé');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
+
+it('does not offer legacy image download for Supabase conversations', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 't', title: 'Supabase' }], meta: { storage: 'supabase' } } as any);
+  try {
+    await act(async () => root.render(createElement(AgentDataExport)));
+    await act(async () => host.querySelector('button')!.click());
+    expect([...host.querySelectorAll('button')].some(b => b.textContent?.includes('JSON non chiffré'))).toBe(false);
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});

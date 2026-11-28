@@ -44,3 +44,40 @@ export function formatRecentAgentConversations(threads: Array<{ title: string; m
 export function downloadRecentAgentConversations(threads: Array<{ title: string; messages: ExportMessage[] }>): void {
   downloadText(formatRecentAgentConversations(threads), 'atlas-agent-conversations-recentes.txt');
 }
+
+/** Legacy R2 snapshots can contain inline images. The resulting JSON is plaintext. */
+export function formatLegacyAgentImageExport(messages: unknown[]): string {
+  if (!Array.isArray(messages) || messages.length > 500) throw new Error('Conversation invalide. Aucun fichier téléchargé.');
+  let count = 0; let total = 0;
+  const clean = messages.filter((m: any) => m && !m.streaming && !m.partial && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: any) => {
+    if (m.text.length > 1_500_000) throw new Error('Conversation trop volumineuse. Aucun fichier téléchargé.');
+    const images: string[] = [];
+    if (m.images != null) {
+      if (!Array.isArray(m.images) || m.images.length > 4) throw new Error('Images invalides. Aucun fichier téléchargé.');
+      for (const image of m.images) {
+        if (typeof image !== 'string') throw new Error('Image invalide. Aucun fichier téléchargé.');
+        const match = /^data:image\/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image);
+        if (!match || match[1].length > Math.ceil(1_000_000 / 3) * 4) throw new Error('Image invalide ou trop volumineuse. Aucun fichier téléchargé.');
+        let bytes: string;
+        try { bytes = atob(match[1]); } catch { throw new Error('Image invalide. Aucun fichier téléchargé.'); }
+        if (bytes.length > 1_000_000 || btoa(bytes) !== match[1]) throw new Error('Image invalide. Aucun fichier téléchargé.');
+        count++; total += bytes.length;
+        if (count > 20 || total > 10_000_000) throw new Error('Trop d’images. Aucun fichier téléchargé.');
+        images.push(image);
+      }
+    }
+    return { role: m.role, text: m.text, ...(images.length ? { images } : {}) };
+  });
+  if (!clean.some(m => m.role === 'user')) throw new Error('Aucune conversation à télécharger.');
+  return JSON.stringify({ format: 'atlas-agent-legacy-inline-images-v1', notice: 'Fichier non chiffré : texte et images incluses en clair. Ne contient pas les autres données du compte, les pièces jointes non enregistrées, les images externes ou les modifications locales non synchronisées.', messages: clean }, null, 2);
+}
+
+export function downloadLegacyAgentImageExport(messages: unknown[]): void {
+  const content = formatLegacyAgentImageExport(messages);
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/json;charset=utf-8' }));
+  try {
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'atlas-agent-conversation-images.json';
+    anchor.style.display = 'none'; document.body.appendChild(anchor);
+    try { anchor.click(); } finally { anchor.remove(); }
+  } finally { window.setTimeout(() => URL.revokeObjectURL(url), 60_000); }
+}
