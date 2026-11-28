@@ -1,3 +1,4 @@
+import DownloadReceipt from '../components/DownloadReceipt';
 import { useRef } from 'react';
 import { useLandingMotion } from '../hooks/useLandingMotion';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
@@ -67,6 +68,8 @@ export default function Home() {
         {/* ---------------- Hero ---------------- */}
         <section className="hm-hero">
           <Link className="hm-eyebrow hm-release-link" to="/whats-new"><AtlasLockup markOnly height={15} label="" className="hm-eyebrow-mark" /><span>Atlas Commerce</span> · {DISPLAY_VERSION} <span aria-hidden="true">↗</span></Link>
+          <div className="hm-hero-split">
+          <DownloadReceipt edition="Web & applications" facts={[{ label: 'Accès', value: 'Gratuit' }, { label: 'Plateformes', value: 'Web · Android · Bureau' }, { label: 'Version web', value: DISPLAY_VERSION }, { label: 'Code', value: 'Open source · MIT' }]}>
           <div className="hm-hero-copy">
           <h1>
             <span className="hm-headline-first">Votre commerce,</span>{' '}
@@ -87,11 +90,13 @@ export default function Home() {
           </p>
 
           </div>
+          </DownloadReceipt>
           <div className="hm-showcase">
           <div className="hm-window hm-window--shot rise">
             <ThemeShot name="site-dashboard" alt="Tableau de bord web Atlas Commerce avec des données fictives" width={1280} height={800} eager />
           </div>
           <img className="hm-phone-shot" src={phoneProductsShot} alt="Catalogue web mobile avec des produits fictifs" width="390" height="844" loading="lazy" />
+          </div>
           </div>
           <p className="hm-shot-caption">Interfaces web sur ordinateur et mobile · données fictives de démonstration</p>
           <ul className="hm-facts" aria-label="Les essentiels d’Atlas">

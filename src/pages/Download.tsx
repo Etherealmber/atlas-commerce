@@ -1,3 +1,4 @@
+import DownloadReceipt from '../components/DownloadReceipt';
 import ReleaseTimeline from '../components/ReleaseTimeline';
 import DownloadPreview from '../components/DownloadPreview';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
@@ -203,6 +204,7 @@ export default function Download() {
           <div className="dl-container">
             <a className="dl-ed-release-badge" href="#versions"><span aria-hidden="true" />{m?.versionName ? `Version Android · ${m.versionName}` : 'Versions Android'} <b aria-hidden="true">↗</b></a>
             <div className="dl-ed-hero-grid">
+              <DownloadReceipt edition="Android" facts={[{ label: 'Plateforme', value: 'Android' }, { label: 'Format', value: 'APK' }, { label: 'Version', value: m?.versionName || (state === 'loading' ? 'Chargement…' : 'Indisponible') }, { label: 'Taille', value: m?.sizeBytes ? fmtSize(m.sizeBytes) : 'Non indiquée' }]}>
               <div className="dl-hero-content">
                 <h1 className="dl-h1 dl-ed-title"><span className="dl-ed-title-first">Atlas Commerce</span>{' '}<span className="dl-ed-title-second">pour Android.</span></h1>
                 <p className="dl-desc">Stock, ventes, factures et trésorerie : les outils Atlas vous accompagnent sur le terrain.</p>
@@ -212,6 +214,7 @@ export default function Download() {
                 </div>
                 <p className="dl-note">{state === 'ok' ? 'APK officielle · téléchargement sans connexion au compte' : state === 'loading' ? 'Vérification de la version officielle' : 'Consultez le dépôt pour les versions disponibles'}</p>
               </div>
+              </DownloadReceipt>
               <div className="dl-ed-mark" aria-hidden="true"><div><AtlasLockup markOnly play="view" idle label="" className="dl-ed-mark-svg" /></div><span>ATLAS · SUR LE TERRAIN</span></div>
             </div>
             <DownloadHeroVisual platform="android" />

@@ -76,3 +76,14 @@ it('builds the feature cards from live app UI — no screenshots, no photos', as
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(host.querySelectorAll('.hm-steps li')).toHaveLength(3);
 });
+
+it('places working primary actions in an Atlas receipt and labels the web version', async () => {
+  await act(async () => root.render(createElement(MemoryRouter, { children: createElement(Home) })));
+  const receipt = host.querySelector('.atlas-download-receipt')!;
+  expect(receipt.querySelector('h1')?.textContent).toContain('Votre commerce');
+  expect(receipt.querySelector('.hm-start')?.getAttribute('href')).toBe('/login');
+  expect(receipt.querySelector('.public-download-main')).not.toBeNull();
+  expect(receipt.textContent).toContain('Version web');
+  await act(async () => receipt.querySelector<HTMLButtonElement>('.public-download-toggle')!.click());
+  expect(receipt.querySelector('[role=menu]')).not.toBeNull();
+});

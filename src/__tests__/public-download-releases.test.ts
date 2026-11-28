@@ -107,3 +107,25 @@ it('searches the full release history and preserves published notes and links', 
   expect(host.querySelector('.dl-timeline-item .dl-md')?.textContent).toContain('Notes uniques 7');
   expect(host.querySelector<HTMLAnchorElement>('.dl-timeline-item a')?.href).toBe('https://example.com/v7');
 });
+
+it('shows truthful Android receipt details and keeps the manifest download action', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes('android-update') ? { manifest: { apkUrl: 'https://example.com/atlas.apk', versionName: '1.8.0', sizeBytes: 1048576 } } : [] })));
+  await render(Download);
+  const receipt = host.querySelector('.atlas-download-receipt')!;
+  expect(receipt.textContent).toContain('1.8.0'); expect(receipt.textContent).toContain('1.0 Mo');
+  expect(receipt.querySelector<HTMLAnchorElement>('.dl-cta-main')?.href).toBe('https://example.com/atlas.apk');
+  expect(receipt.querySelector('.atlas-download-receipt-footer')?.getAttribute('aria-hidden')).toBe('true');
+});
+
+it('updates receipt metadata and the actual link for the selected desktop system', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => ({ ok: true, json: async () => url.includes('desktop-update')
+    ? { hasRelease: true, version: '5.1', downloadUrl: 'https://example.com/setup.exe', assets: [
+      { platform: 'windows', kind: 'installer', downloadUrl: 'https://example.com/setup.exe', sizeBytes: 1048576 },
+      { platform: 'macos', kind: 'installer', downloadUrl: 'https://example.com/atlas.dmg', sizeBytes: 2097152 },
+    ] } : [] })));
+  await render(Desktop);
+  const receipt = host.querySelector('.atlas-download-receipt')!;
+  await act(async () => [...receipt.querySelectorAll('button')].find(button => button.textContent === 'macOS')!.click());
+  expect(receipt.textContent).toContain('5.1'); expect(receipt.textContent).toContain('2.0 Mo');
+  expect(receipt.querySelector<HTMLAnchorElement>('.dl-cta-main')?.href).toBe('https://example.com/atlas.dmg');
+});

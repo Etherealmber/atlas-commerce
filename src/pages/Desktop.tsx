@@ -1,3 +1,4 @@
+import DownloadReceipt from '../components/DownloadReceipt';
 import ReleaseTimeline from '../components/ReleaseTimeline';
 import DownloadPreview from '../components/DownloadPreview';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
@@ -283,6 +284,7 @@ export default function Desktop() {
           <div className="dl-container">
             <a className="dl-ed-release-badge" href="#versions"><span aria-hidden="true" />{cdnDesktop?.version ? `Version bureau · v${cdnDesktop.version}` : latest?.tag_name ? `Version bureau · ${latest.tag_name}` : 'Versions bureau'} <b aria-hidden="true">↗</b></a>
             <div className="dl-ed-hero-grid">
+              <DownloadReceipt edition="Bureau" facts={[{ label: 'Système', value: OS_LABEL[os] }, { label: 'Distribution', value: cdnOsAsset ? 'CDN1' : primaryHref ? 'GitHub Releases' : 'Indisponible' }, { label: 'Version', value: (cdnOsAsset ? cdnDesktop?.version : latest?.tag_name) || (state === 'load' ? 'Chargement…' : 'Indisponible') }, { label: 'Taille', value: cdnOsAsset?.sizeBytes ? fmtSize(cdnOsAsset.sizeBytes) : 'Non indiquée' }]}>
               <div className="dl-hero-content">
                 <h1 className="dl-h1 dl-ed-title"><span className="dl-ed-title-first">Atlas Commerce</span>{' '}<span className="dl-ed-title-second">pour bureau.</span></h1>
                 <p className="dl-desc">Votre espace de gestion natif pour Windows, macOS et Linux — caisse, stock et facturation au comptoir.</p>
@@ -315,6 +317,7 @@ export default function Desktop() {
                 )}
                 <p className="dl-note">Choisissez un fichier adapté à votre système depuis les releases officielles.</p>
               </div>
+              </DownloadReceipt>
               <div className="dl-ed-mark" aria-hidden="true"><div><AtlasLockup markOnly play="view" idle label="" className="dl-ed-mark-svg" /></div><span>ATLAS · AU COMPTOIR</span></div>
             </div>
             <DownloadHeroVisual platform="desktop" />

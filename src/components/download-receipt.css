@@ -1,0 +1,56 @@
+/* A printed receipt, adapted to the Atlas palette; the bars are decorative. */
+html body .atlas-download-receipt {
+  min-width: 0; width: 100%; max-width: 520px; overflow: visible;
+  color: #f8fafc; background: #171b22; border: 1px solid #3b424d;
+  border-radius: 16px; box-shadow: 0 24px 60px #080e1e38, 0 4px 12px #080e1e24;
+  text-align: start;
+}
+html body .atlas-download-receipt-head { display: flex; align-items: center; gap: 12px; padding: 17px 20px; background: #f1f3f5; color: #111827; border-radius: 15px 15px 0 0; }
+html body .atlas-download-receipt-logo { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: 13px; background: #e4e7ec; color: #c45c26; }
+html body .atlas-download-receipt-head > div { display: grid; gap: 3px; min-width: 0; }
+html body .atlas-download-receipt-head strong { font-size: 14px; line-height: 1.2; }
+html body .atlas-download-receipt-head div span { color: #5b6472; font-size: 11px; }
+html body .atlas-download-receipt-number { margin-inline-start: auto; color: #6b7280; font: 700 10px ui-monospace, monospace; white-space: nowrap; }
+html body .atlas-download-receipt-content { padding: clamp(20px, 3vw, 30px); }
+html body :is(.home-landing, .download-landing) .atlas-download-receipt-content h1 {
+  max-width: none; margin: 0 0 15px; color: #fff !important; -webkit-text-fill-color: #fff !important;
+  font-size: clamp(2rem, 3vw, 3rem); line-height: 1.05; letter-spacing: -.045em;
+}
+html body :is(.home-landing, .download-landing) .atlas-download-receipt-content h1 span { color: inherit !important; -webkit-text-fill-color: inherit !important; background: none !important; }
+html body :is(.home-landing, .download-landing) .atlas-download-receipt-content :is(.hm-sub, .dl-desc) { max-width: none; color: #c5ccd5 !important; -webkit-text-fill-color: #c5ccd5 !important; font-size: 14px; line-height: 1.6; }
+html body .atlas-download-receipt-content :is(.hm-hero-note, .dl-note) { color: #aeb8c6 !important; -webkit-text-fill-color: #aeb8c6 !important; }
+html body .atlas-download-receipt-content :is(.hm-hero-note a, .hm-hero-explore, .dl-cta-ghost) { color: #d5e1f1 !important; -webkit-text-fill-color: #d5e1f1 !important; }
+html body .atlas-download-receipt-content .hm-cta { justify-content: flex-start; }
+html body .atlas-download-receipt-content .dl-ctas { align-items: stretch; }
+html body .atlas-download-receipt-content .dl-cta-main { background: #d16b35 !important; color: #fff !important; -webkit-text-fill-color: #fff !important; }
+html body .atlas-download-receipt-content .dl-cta-ghost { border-color: #687483 !important; }
+html body .atlas-download-receipt-content .dl-ed-platforms button { color: #e6ebf2 !important; -webkit-text-fill-color: #e6ebf2 !important; border-color: #596473 !important; background: transparent !important; }
+html body .atlas-download-receipt-content .dl-ed-platforms button[aria-pressed="true"] { background: #f1f3f5 !important; color: #171b22 !important; -webkit-text-fill-color: #171b22 !important; }
+html body .atlas-download-receipt-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; border-top: 1px solid #59616d; }
+html body .atlas-download-receipt-facts > div { min-width: 0; padding: 13px 20px; border-bottom: 1px solid #59616d; }
+html body .atlas-download-receipt-facts > div:nth-child(odd) { border-inline-end: 1px solid #59616d; }
+html body .atlas-download-receipt-facts dt { color: #aeb8c6; font: 700 10px ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; }
+html body .atlas-download-receipt-facts dd { margin: 6px 0 0; color: #fff; font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+html body .atlas-download-receipt-footer { padding: 16px 24px 18px; text-align: center; border-top: 1px dashed #818b98; }
+html body .atlas-download-receipt-bars { width: 100%; height: 34px; background: repeating-linear-gradient(90deg, #f2f5f8 0 2px, transparent 2px 4px, #f2f5f8 4px 7px, transparent 7px 11px, #f2f5f8 11px 12px, transparent 12px 16px, #f2f5f8 16px 20px, transparent 20px 23px); }
+html body .atlas-download-receipt-footer span { display: block; margin-top: 8px; color: #ced5df; font: 700 9px ui-monospace, monospace; letter-spacing: .2em; }
+html body .home-landing .hm-hero-split { display: grid; grid-template-columns: minmax(0, .78fr) minmax(0, 1fr); gap: clamp(24px, 4vw, 64px); align-items: center; }
+html body .home-landing .hm-hero-split .hm-showcase { margin-top: 0; }
+html body .download-landing .dl-ed-hero-grid { grid-template-columns: minmax(0, 520px) minmax(0, 1fr); }
+@media (max-width: 850px) {
+  html body .home-landing .hm-hero-split { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  html body .home-landing .atlas-download-receipt { max-width: none; }
+}
+@media (max-width: 720px) {
+  html body .download-landing .dl-ed-hero-grid { grid-template-columns: minmax(0, 1fr); }
+  html body .download-landing .atlas-download-receipt { max-width: none; }
+  html body .atlas-download-receipt-content { padding: 22px 20px; }
+  html body .atlas-download-receipt-facts > div { padding: 12px 15px; }
+}
+html body .download-landing .atlas-download-receipt-content .dl-ed-platforms { background: #242b35; border-color: #596473; }
+html body .download-landing .atlas-download-receipt-content p[style] { color: #b8c4d1 !important; -webkit-text-fill-color: #b8c4d1 !important; }
+/* The receipt itself is dark in either site theme; keep its controls legible. */
+html[data-theme] body .home-landing .atlas-download-receipt .hm-start { background: #f1f3f5 !important; color: #171b22 !important; -webkit-text-fill-color: #171b22 !important; }
+html[data-theme] body .download-landing .atlas-download-receipt .dl-cta-main:not(.dl-cta-wait) { background: #d16b35 !important; color: #fff !important; -webkit-text-fill-color: #fff !important; }
+html[data-theme] body .download-landing .atlas-download-receipt .dl-cta-wait { background: #414b59 !important; color: #e0e7ef !important; -webkit-text-fill-color: #e0e7ef !important; }
+html[data-theme] body .download-landing .atlas-download-receipt .dl-ed-platforms button[aria-pressed="true"] { background: #f1f3f5 !important; color: #171b22 !important; -webkit-text-fill-color: #171b22 !important; }
