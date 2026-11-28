@@ -1395,12 +1395,13 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
   }, [storageMode]);
   const identityAtMount = useRef({ user: getUsername(), base: getBase() });
   const [identityInvalid, setIdentityInvalid] = useState(false);
-  const identityMatches = () => identityAtMount.current.user === getUsername() && identityAtMount.current.base === getBase();
-  const invalidateIdentity = () => { setPartialReply(''); partialReplyRef.current = ''; setMsgs([]); setPendingReply({ kind: 'none' }); setInput(''); setIdentityInvalid(true); setQuickNotice('Le compte ou le serveur a changé. Fermez puis rouvrez l’Agent.'); };
+  const identityInvalidRef = useRef(false);
+  const identityMatches = () => !identityInvalidRef.current && identityAtMount.current.user === getUsername() && identityAtMount.current.base === getBase();
+  const invalidateIdentity = () => { identityInvalidRef.current = true; setPartialReply(''); partialReplyRef.current = ''; setMsgs([]); setPendingReply({ kind: 'none' }); setInput(''); setIdentityInvalid(true); setQuickNotice('Le compte ou le serveur a changé. Fermez puis rouvrez l’Agent.'); };
   // Hide all mounted account data on an observed identity change, including
   // history dialogs and unsaved replies. Keep local recovery records intact.
   useEffect(() => {
-    const verify = () => { if (!identityMatches()) setIdentityInvalid(true); };
+    const verify = () => { if (!identityMatches()) { identityInvalidRef.current = true; setIdentityInvalid(true); } };
     window.addEventListener('storage', verify);
     window.addEventListener('atlas-profile-changed', verify);
     window.addEventListener('focus', verify);
@@ -1652,7 +1653,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     if (!text || sending.current || partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || (demoAiReset && Date.now() < demoAiReset)) return;
     sending.current = true;
     const sendUser = getUsername(), sendToken = getToken(), sendBase = getBase();
-    const sameSession = () => sendUser === getUsername() && sendToken === getToken() && sendBase === getBase();
+    const sameSession = () => identityMatches() && sendUser === getUsername() && sendToken === getToken() && sendBase === getBase();
     const safeClient = guardPhoneAgentClient(api, sameSession);
     setBusy(true); setQuickNotice('');
     let prepared: Awaited<ReturnType<typeof preparePhonePreviewTurn>> = null;

@@ -730,3 +730,22 @@ it('immediately hides conversation and open history on an observed account chang
   expect(host.textContent).toContain('ancienne conversation est masquée');
   expect(localStorage.getItem(key)).toBe(saved);
 });
+
+it('does not accept an in-flight answer if the account changes away and back before it completes', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages: [] }, meta: { storage: 'supabase', version: null } } as any);
+  const put = vi.spyOn(api, 'putAgentThread').mockResolvedValue({ data: { storage: 'supabase', version: '1' } } as any);
+  let finish!: (value: any) => void;
+  vi.spyOn(api, 'assistChat').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => host.querySelector<HTMLButtonElement>('.ph-agent-prompts button')!.click());
+  expect(put).toHaveBeenCalledTimes(1);
+  await act(async () => { localStorage.setItem('stock_auth_user', 'bob'); window.dispatchEvent(new Event('storage')); });
+  localStorage.setItem('stock_auth_user', 'alice');
+  await act(async () => finish({ data: { reply: 'Late private answer' } }));
+  expect(put).toHaveBeenCalledTimes(1);
+  expect(host.textContent).not.toContain('Late private answer');
+  expect(host.textContent).toContain('ancienne conversation est masquée');
+  expect(Object.values(localStorage).join(' ')).not.toContain('Late private answer');
+});
