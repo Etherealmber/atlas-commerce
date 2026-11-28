@@ -22,6 +22,8 @@ export interface Env {
   JOURNAL_ARCHIVE?: R2Bucket;
   JOURNAL_ARCHIVE_MODE?: string;
   AGENT_HISTORY_STORAGE?: string;
+  /** Operator attestation after isolated contract/grant verification; never enables storage. */
+  AGENT_HISTORY_CONTRACT_VERIFIED?: string;
   AGENT_STORAGE_PREVIEW?: string;
   /** Isolated local/preview testing only; never enables production receipts. */
   AGENT_OPERATION_RECEIPTS_PREVIEW?: string;

@@ -36,7 +36,14 @@ it('uses Supabase transcripts for buffered and streaming turns in isolated previ
     registerAssistRoutes(app, { sessionUserFromHeader: () => ({ username: 'alice', role: 'admin' }), clientIp: () => 'test', writeAudit: async () => {} } as any);
     const request = (path: string, body: object) => app.request(path, { method: 'POST', headers: { Authorization: 'Bearer token', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, env);
     const first = await request('/api/assist/chat', { message: 'Bonjour', thread_id: 't1' });
-    expect(first.status).toBe(502); expect(prompts).toHaveLength(0); // no snapshot, no provider call
+    expect(first.status).toBe(409); expect(prompts).toHaveLength(0); // no snapshot, no provider call
+    for (const path of ['/api/assist/chat', '/api/assist/chat/stream']) {
+      expect((await request(path, { message: 'Bonjour' })).status).toBe(400);
+      expect((await request(path, { message: 'Bonjour', thread_id: 'missing' })).status).toBe(409);
+      expect((await request(path, { message: 'Bonjour', thread_id: 't1', documents: { name: 'x' } })).status).toBe(422);
+      expect((await request(path, { message: 'Bonjour', thread_id: 't1', attachments: [{ name: 'x' }] })).status).toBe(422);
+    }
+    expect(prompts).toHaveLength(0);
     await putAgentDraft(env, 'alice', 't1', JSON.stringify({ title: 'First', messages: [] }), null, { title: 'First', message_count: 0 });
     expect((await request('/api/assist/chat', { message: 'Bonjour', thread_id: 't1' })).status).toBe(200);
     const stream = await request('/api/assist/chat/stream', { message: 'Deuxième', thread_id: 't1' });

@@ -38,6 +38,7 @@ async function rpc(env: DraftEnv, name: AgentRpc, body: object, fetcher: typeof 
   try { return await response.json(); }
   catch { throw new AgentStorageUnavailable('invalid_response'); }
 }
+function validVersion(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 128; }
 function validThread(id: string): boolean { return /^[a-zA-Z0-9._-]{1,80}$/.test(id) && id !== '.' && id !== '..'; }
 function secret(env: DraftEnv): string {
   const value = String(env.AGENT_HISTORY_ENCRYPTION_KEY || '');
@@ -66,14 +67,14 @@ export async function getAgentDraft(env: DraftEnv, username: string, thread: str
   const key = secret(env); const account = await agentAccountId(username);
   const row = await rpc(env, 'atlas_agent_get', { p_account: account, p_thread: thread }, fetcher);
   if (row === null) return null;
-  if (!row || typeof row.payload !== 'string' || typeof row.version !== 'string' || !/^[1-9][0-9]{0,18}$/.test(row.version)) throw new AgentStorageUnavailable();
+  if (!row || typeof row.payload !== 'string' || !validVersion(row.version)) throw new AgentStorageUnavailable();
   try { return { payload: await decryptAgentPayload(key, account, thread, row.payload), version: row.version }; }
   catch { throw new AgentStorageUnavailable(); }
 }
 
 /** Explicit create-only null or previously observed version; never blind write. */
 export async function putAgentDraft(env: DraftEnv, username: string, thread: string, payload: string, version: string | null, summary: { title: string; message_count: number }, fetcher: typeof fetch = fetch): Promise<string> {
-  if (!validThread(thread) || (version !== null && !/^[1-9][0-9]{0,18}$/.test(version))) throw new AgentStorageUnavailable();
+  if (!validThread(thread) || (version !== null && !validVersion(version))) throw new AgentStorageUnavailable();
   const key = secret(env); const account = await agentAccountId(username);
   if (!summary || typeof summary.title !== 'string' || summary.title.length > 200 || !Number.isSafeInteger(summary.message_count) || summary.message_count < 0 || summary.message_count > 500) throw new AgentStorageUnavailable();
   let ciphertext: string; let encryptedSummary: string;
@@ -84,7 +85,7 @@ export async function putAgentDraft(env: DraftEnv, username: string, thread: str
   catch { throw new AgentStorageUnavailable(); }
   const result = await rpc(env, 'atlas_agent_put', { p_account: account, p_thread: thread, p_payload: ciphertext, p_expected_version: version, p_summary: encryptedSummary }, fetcher);
   if (result?.ok === false && result.conflict === true) throw new AgentStorageConflict();
-  if (result?.ok !== true || typeof result.version !== 'string' || !/^[1-9][0-9]{0,18}$/.test(result.version)) throw new AgentStorageUnavailable();
+  if (result?.ok !== true || !validVersion(result.version)) throw new AgentStorageUnavailable();
   return result.version;
 }
 
@@ -115,20 +116,20 @@ export async function getAgentTranscriptDraft(env: DraftEnv, username: string, t
   const key = secret(env); const account = await agentAccountId(username);
   const row = await rpc(env, 'atlas_agent_transcript_get', { p_account: account, p_thread: thread }, fetcher);
   if (row === null) return null;
-  if (!row || typeof row.payload !== 'string' || typeof row.version !== 'string' || !/^[1-9][0-9]{0,18}$/.test(row.version)) throw new AgentStorageUnavailable();
+  if (!row || typeof row.payload !== 'string' || !validVersion(row.version)) throw new AgentStorageUnavailable();
   try { return { payload: await decryptAgentPayload(key, `${account}:transcript`, thread, row.payload), version: row.version }; }
   catch { throw new AgentStorageUnavailable(); }
 }
 
 export async function putAgentTranscriptDraft(env: DraftEnv, username: string, thread: string, payload: string, version: string | null, fetcher: typeof fetch = fetch): Promise<string> {
-  if (!validThread(thread) || (version !== null && !/^[1-9][0-9]{0,18}$/.test(version))) throw new AgentStorageUnavailable();
+  if (!validThread(thread) || (version !== null && !validVersion(version))) throw new AgentStorageUnavailable();
   const key = secret(env); const account = await agentAccountId(username);
   let ciphertext: string;
   try { ciphertext = await encryptAgentPayload(key, `${account}:transcript`, thread, payload); }
   catch { throw new AgentStorageUnavailable(); }
   const result = await rpc(env, 'atlas_agent_transcript_put', { p_account: account, p_thread: thread, p_payload: ciphertext, p_expected_version: version }, fetcher);
   if (result?.ok === false && result.conflict === true) throw new AgentStorageConflict();
-  if (result?.ok !== true || typeof result.version !== 'string' || !/^[1-9][0-9]{0,18}$/.test(result.version)) throw new AgentStorageUnavailable();
+  if (result?.ok !== true || !validVersion(result.version)) throw new AgentStorageUnavailable();
   return result.version;
 }
 
@@ -216,12 +217,12 @@ async function receiptFingerprint(key: string, account: string, thread: string, 
 }
 export type AgentWriteReceipt = { operation_id: string; version: string; current_version: string; replayed?: boolean };
 function validReceipt(row: any, operationId: string): row is AgentWriteReceipt {
-  return row && row.operation_id === operationId && typeof row.version === 'string' && /^[1-9][0-9]{0,18}$/.test(row.version) && typeof row.current_version === 'string' && /^[1-9][0-9]{0,18}$/.test(row.current_version);
+  return row && row.operation_id === operationId && validVersion(row.version) && validVersion(row.current_version);
 }
 
 /** Atomic snapshot + receipt; only available behind the isolated preview flag. */
 export async function putAgentDraftWithReceipt(env: DraftEnv, username: string, thread: string, payload: string, version: string | null, summary: { title: string; message_count: number }, operationId: string, messages: unknown[], fetcher: typeof fetch = fetch): Promise<AgentWriteReceipt> {
-  if (!useAgentReceiptsPreview(env) || !validThread(thread) || !/^[a-f0-9]{32}$/.test(operationId) || (version !== null && !/^[1-9][0-9]{0,18}$/.test(version)) || !Array.isArray(messages) || messages.length > 500 || typeof summary?.title !== 'string' || summary.title.length > 200 || !Number.isSafeInteger(summary.message_count) || summary.message_count !== messages.length) throw new AgentStorageUnavailable();
+  if (!useAgentReceiptsPreview(env) || !validThread(thread) || !/^[a-f0-9]{32}$/.test(operationId) || (version !== null && !validVersion(version)) || !Array.isArray(messages) || messages.length > 500 || typeof summary?.title !== 'string' || summary.title.length > 200 || !Number.isSafeInteger(summary.message_count) || summary.message_count !== messages.length) throw new AgentStorageUnavailable();
   const key = secret(env), account = await agentAccountId(username);
   const requestHash = await receiptFingerprint(key, account, thread, version, summary.title, messages);
   let ciphertext: string, encryptedSummary: string;

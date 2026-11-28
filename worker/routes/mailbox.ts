@@ -254,7 +254,7 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     const parsed = await readAgentJson(c.req.raw, 1_600_000);
     if (!parsed.ok) return parsed.tooLarge ? c.json({ success: false, code: 'AGENT_THREAD_TOO_LARGE', error: 'Conversation trop volumineuse.' }, 413) : c.json({ success: false, error: 'Requête invalide.' }, 400);
     const body = parsed.value;
-    if ('expected_version' in body && body.expected_version !== null && (typeof body.expected_version !== 'string' || body.expected_version.length > 128)) return c.json({ success: false, error: 'Version invalide.' }, 400);
+    if ('expected_version' in body && body.expected_version !== null && (typeof body.expected_version !== 'string' || (body.expected_version.length === 0 || body.expected_version.length > 128))) return c.json({ success: false, error: 'Version invalide.' }, 400);
     if ('operation_id' in body && (typeof body.operation_id !== 'string' || !/^[a-f0-9]{32}$/.test(body.operation_id))) return c.json({ success: false, error: 'Opération invalide.' }, 400);
     if ('operation_id' in body && !useAgentReceiptsPreview(c.env)) return c.json({ success: false, code: 'AGENT_RECEIPTS_UNAVAILABLE', error: 'Reçus indisponibles.' }, 422);
     if (!Array.isArray(body.messages)) return c.json({ success: false, error: 'Messages invalides.' }, 400);
@@ -263,10 +263,9 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     const serializedPayload = JSON.stringify(payload);
     if (new TextEncoder().encode(serializedPayload).byteLength > 1_500_000) return c.json({ success: false, code: 'AGENT_THREAD_TOO_LARGE', error: 'Conversation trop volumineuse.' }, 413);
     if (useAgentSupabaseStorage(c.env)) {
-      // Image persistence and Android version support are not implemented in
-      // this isolated preview. Reject rather than put image data in Supabase.
+      // Attachments are not supported in snapshots; never silently persist or discard them.
       if (!Object.prototype.hasOwnProperty.call(body, 'expected_version')) return c.json({ success: false, code: 'AGENT_VERSION_REQUIRED', error: 'Version requise.' }, 409);
-      if (/data:image\//i.test(JSON.stringify(body.messages))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Images indisponibles dans cette conversation.' }, 422);
+      if (/data:(?:image\/|application\/pdf|text\/)/i.test(JSON.stringify(body.messages)) || body.messages.some((m: any) => m && typeof m === 'object' && ['images', 'documents', 'attachments'].some(key => m[key] != null && (!Array.isArray(m[key]) || m[key].length > 0))) || ['images', 'documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Images indisponibles dans cette conversation.' }, 422);
       try {
         const summary = { title: payload.title, message_count: payload.messages.length };
         if (body.operation_id) {

@@ -68,3 +68,16 @@ it('initializes a first-turn parent without overwriting concurrent or deleted hi
   deleted = true; row = null;
   await expect(ensureAgentParentDraft(env, 'alice', 't1', fetcher)).rejects.toBeInstanceOf(AgentStorageConflict);
 });
+
+it('treats returned snapshot versions as bounded opaque strings and passes them through exactly', async () => {
+  let saved: any;
+  const fetcher = vi.fn(async (url: any, init: any) => {
+    const body = JSON.parse(init.body);
+    if (String(url).endsWith('atlas_agent_put')) { saved = body; return Response.json({ ok: true, version: 'revision:Ω/2' }); }
+    return Response.json({ payload: saved.p_payload, version: 'revision:Ω/2' });
+  }) as any;
+  const summary = { title: 'Thread', message_count: 0 };
+  expect(await putAgentDraft(env, 'alice', 't', '{"title":"Thread","messages":[]}', 'opaque:Ω/1', summary, fetcher)).toBe('revision:Ω/2');
+  expect(saved.p_expected_version).toBe('opaque:Ω/1');
+  expect((await getAgentDraft(env, 'alice', 't', fetcher))?.version).toBe('revision:Ω/2');
+});

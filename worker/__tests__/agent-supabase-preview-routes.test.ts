@@ -28,10 +28,16 @@ it.each([{ ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1', label:
   const list = await request('GET', undefined, 'https://example.test/api/admin/agent/threads'); expect((await list.json() as any).data).toMatchObject([{ id: 't1', title: 'Private title' }]);
   const get = await request('GET'); expect((await get.json() as any).data.messages[0].text).toBe('private message');
   expect((await request('PUT', payload)).status).toBe(409);
+  expect((await request('PUT', { ...payload, expected_version: 'stale-opaque' })).status).toBe(409);
+  expect((await request('PUT', { ...payload, expected_version: '1' })).status).toBe(200);
+  expect((await request('PUT', { ...payload, expected_version: '1' })).status).toBe(409);
+  expect((await request('PUT', { ...payload, documents: [{ name: 'x.pdf' }] })).status).toBe(422);
+  expect((await request('PUT', { ...payload, messages: [{ role: 'user', text: 'x', attachments: [{ name: 'x' }] }] })).status).toBe(422);
   expect((await request('PUT', { ...payload, messages: [{ images: ['data:image/png;base64,AAAA'] }] })).status).toBe(422);
   expect((await request('PUT', { title: 'legacy android', messages: [] })).status).toBe(409);
   expect((await request('DELETE')).status).toBe(200);
   expect((await request('PUT', payload)).status).toBe(409);
+  expect((await request('PUT', { ...payload, expected_version: '2' })).status).toBe(409);
   expect((await (await request('GET')).json() as any).meta.empty).toBe(true);
 });
 

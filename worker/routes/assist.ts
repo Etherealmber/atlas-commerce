@@ -1,5 +1,5 @@
 import { probeAgentStorage } from '../lib/agentStorageProbe';
-import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentReceiptsPreview, useAgentStoragePreview } from '../lib/agentSupabaseDraft';
+import { agentSupabaseStorageLabel, getAgentDraft, listAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentReceiptsPreview, useAgentStoragePreview } from '../lib/agentSupabaseDraft';
 import type { Hono } from 'hono';
 import type { Env } from '../env';
 import { canMutateBusiness, normalizeRole } from '../lib/rbac';
@@ -859,7 +859,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     }
     const session = sessionUserFromHeader(authHeader);
     const role = normalizeRole(session.role || 'user');
-    const username = String(session.username || 'user');
+    const username = String(session.username || '').trim();
+    if (!username) return c.json({ success: false, error: 'Session invalide.' }, 401);
     // v0.7 — stable error messages localized from Accept-Language (fr/en/ar).
     const uiLang = pickUiLang(c.req.header('Accept-Language'));
   
@@ -874,7 +875,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   
     let body: any = {};
     try { body = await c.req.json(); } catch { body = {}; }
-    if (useAgentSupabaseStorage(c.env) && ((Array.isArray(body.images) && body.images.length) || (Array.isArray(body.documents) && body.documents.length))) {
+    if (useAgentSupabaseStorage(c.env) && ['images', 'documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) {
       return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Pièces jointes indisponibles pour ce mode de stockage.' }, 422);
     }
     if (c.env.ATLAS_DEMO === '1' && ((Array.isArray(body.images) && body.images.length) || (Array.isArray(body.documents) && body.documents.length))) {
@@ -902,7 +903,14 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const userMessage = String(body.user_message || body.userMessage || '').trim().slice(0, 2500) || message;
   
     const task = String(body.task || 'general').toLowerCase();
-    const threadId = String(body?.thread_id || body?.threadId || 'live').slice(0, 80);
+    const rawThreadId = body?.thread_id ?? body?.threadId;
+    if (useAgentSupabaseStorage(c.env) && (typeof rawThreadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(rawThreadId) || rawThreadId === '.' || rawThreadId === '..')) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Conversation valide requise.' }, 400);
+    const threadId = String(rawThreadId || 'live').slice(0, 80);
+    if (useAgentSupabaseStorage(c.env)) {
+      try {
+        if (!await getAgentDraft(c.env, username, threadId)) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Créez la conversation avant de discuter.' }, 409);
+      } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique indisponible.' }, 503); }
+    }
     // v0.7 — client-selected response language (Android app language): allowlisted
     // here, enforced in the shared system prompt below. Unknown/absent → legacy rule.
     const responseLanguage = normalizeResponseLanguage((body as any).response_language ?? (body as any).responseLanguage);
@@ -1088,7 +1096,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     }
     const session = sessionUserFromHeader(authHeader);
     const role = normalizeRole(session.role || 'user');
-    const username = String(session.username || 'user');
+    const username = String(session.username || '').trim();
+    if (!username) return c.json({ success: false, error: 'Session invalide.' }, 401);
     // v0.7 — same localized stable messages as the buffered twin.
     const uiLang = pickUiLang(c.req.header('Accept-Language'));
     const groqKey = String((c.env as any).GROQ_API_KEY || '').trim();
@@ -1097,7 +1106,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     }
     let body: any = {};
     try { body = await c.req.json(); } catch { body = {}; }
-    if (useAgentSupabaseStorage(c.env) && ((Array.isArray(body.images) && body.images.length) || (Array.isArray(body.documents) && body.documents.length))) {
+    if (useAgentSupabaseStorage(c.env) && ['images', 'documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) {
       return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Pièces jointes indisponibles pour ce mode de stockage.' }, 422);
     }
     if (c.env.ATLAS_DEMO === '1' && ((Array.isArray(body.images) && body.images.length) || (Array.isArray(body.documents) && body.documents.length))) {
@@ -1121,7 +1130,14 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const tz = String(body.timezone || body.tz || 'Africa/Casablanca').slice(0, 64);
     const source = String(body.source || body.client || c.req.header('x-atlas-client') || 'web').slice(0, 32);
     const model = String(body.model || (c.env as any).GROQ_MODEL || 'openai/gpt-oss-20b').slice(0, 80);
-    const threadId = String(body?.thread_id || body?.threadId || 'live').slice(0, 80);
+    const rawThreadId = body?.thread_id ?? body?.threadId;
+    if (useAgentSupabaseStorage(c.env) && (typeof rawThreadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(rawThreadId) || rawThreadId === '.' || rawThreadId === '..')) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Conversation valide requise.' }, 400);
+    const threadId = String(rawThreadId || 'live').slice(0, 80);
+    if (useAgentSupabaseStorage(c.env)) {
+      try {
+        if (!await getAgentDraft(c.env, username, threadId)) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Créez la conversation avant de discuter.' }, 409);
+      } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique indisponible.' }, 503); }
+    }
     // v0.7 — same allowlisted response_language as the buffered twin (stream +
     // vision fallback share this `system` prompt).
     const responseLanguage = normalizeResponseLanguage(body.response_language ?? body.responseLanguage);
@@ -1363,6 +1379,15 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const groqKey = String((c.env as any).GROQ_API_KEY || '').trim();
     const model = String((c.env as any).GROQ_MODEL || 'openai/gpt-oss-20b');
     const configured = !!groqKey;
+    let historyReady = false;
+    if (useAgentSupabaseStorage(c.env) && c.env.AGENT_HISTORY_CONTRACT_VERIFIED === '1') {
+      // A read-only check cannot establish write grants, retention or receipt
+      // correctness; explicit operator verification of the full contract is also required.
+      const probe = await probeAgentStorage(c.env);
+      if (probe.key_self_test === 'pass' && probe.read_rpc === 'pass') {
+        try { await listAgentDraft(c.env, `atlas-probe-${crypto.randomUUID()}`); historyReady = true; } catch { /* fail closed */ }
+      }
+    }
     return c.json({
       success: true,
       data: {
@@ -1371,7 +1396,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         model,
         groqConfigured: configured,
         agent_history: useAgentSupabaseStorage(c.env)
-          ? { storage: agentSupabaseStorageLabel(c.env), version_type: 'string', require_expected_version: true, retention_days: 30, image_api: useAgentStoragePreview(c.env) ? 'experimental' : 'unavailable', physical_cleanup: 'asynchronous', ...(useAgentReceiptsPreview(c.env) ? { operation_receipts: 'preview-v1' } : {}) }
+          ? historyReady ? { storage: agentSupabaseStorageLabel(c.env), version_type: 'string', require_expected_version: true, retention_days: 30, image_api: useAgentStoragePreview(c.env) && c.env.IMAGES ? 'experimental' : 'unavailable', physical_cleanup: 'asynchronous', ...(useAgentReceiptsPreview(c.env) ? { operation_receipts: 'preview-v1' } : {}) } : null
           : { storage: 'r2', version_type: 'string', require_expected_version: false, retention_days: null, image_api: 'unavailable', physical_cleanup: 'legacy' },
         hint: configured
           ? 'Assistant IA actif (Groq)'

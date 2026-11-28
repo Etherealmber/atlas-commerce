@@ -36,12 +36,16 @@ it.each([{ ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1' }, { EN
     const request = (path: string, method = 'GET', body?: any, user = 'alice') => app.request(path, { method, headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }, env);
     const thread = '/api/admin/agent/threads/mobile-one';
     const messages = [{ role: 'user', text: 'Question privée' }];
-    expect((await request('/api/assist/chat', 'POST', { message: messages[0].text, thread_id: 'mobile-one' })).status).toBe(502);
+    expect((await request('/api/assist/chat', 'POST', { message: messages[0].text, thread_id: 'mobile-one' })).status).toBe(409);
     expect(provider).not.toHaveBeenCalled();
     const created = await request(thread, 'PUT', { title: 'Question privée', messages, expected_version: null });
     expect((await created.json() as any).data.version).toBe('1');
     expect((await request('/api/assist/chat', 'POST', { message: messages[0].text, thread_id: 'mobile-one' })).status).toBe(200);
     expect(provider).toHaveBeenCalledOnce();
+    expect((await request('/api/assist/chat', 'POST', { message: 'other account', thread_id: 'mobile-one' }, 'bob')).status).toBe(409);
+    expect(provider).toHaveBeenCalledOnce();
+    expect((await app.request(thread, {}, env)).status).toBe(401);
+    expect((await app.request('/api/assist/chat', { method: 'POST' }, env)).status).toBe(401);
     const reply = [...messages, { role: 'assistant', text: 'Réponse privée' }];
     expect((await request(thread, 'PUT', { title: 'Question privée', messages: reply, expected_version: '1' })).status).toBe(200);
     expect((await request(thread, 'PUT', { title: 'stale', messages: [], expected_version: '1' })).status).toBe(409);
@@ -51,6 +55,7 @@ it.each([{ ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1' }, { EN
     expect(stored.rows).toHaveLength(1); expect(JSON.stringify(stored.rows)).not.toContain('Question privée'); expect(JSON.stringify(stored.rows)).not.toContain('Réponse privée');
     const deleted = await request(thread, 'DELETE'); expect((await deleted.json() as any).meta.image_cleanup_pending).toBe(true);
     expect((await request(thread, 'PUT', { title: 'revive', messages: [], expected_version: null })).status).toBe(409);
+    expect((await request('/api/assist/chat/stream', 'POST', { message: 'deleted', thread_id: 'mobile-one' })).status).toBe(409);
     expect((await db.query<any>('select count(*)::int n from public.atlas_agent_transcripts')).rows[0].n).toBe(0);
     expect(r2.get).not.toHaveBeenCalled(); expect(r2.put).not.toHaveBeenCalled(); expect(r2.delete).not.toHaveBeenCalled();
   } finally { await db.close(); }
