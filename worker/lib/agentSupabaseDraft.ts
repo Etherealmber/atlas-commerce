@@ -106,6 +106,9 @@ export function useAgentStoragePreview(env: any): boolean {
 export function useAgentSupabaseStorage(env: any): boolean {
   return useAgentStoragePreview(env) || (env?.ENVIRONMENT === 'production' && env?.AGENT_HISTORY_STORAGE === 'supabase' && env?.ATLAS_DEMO !== '1');
 }
+export function useAgentScheduledCleanup(env: any): boolean {
+  return useAgentSupabaseStorage(env) && env?.AGENT_CLEANUP_ENABLED === '1';
+}
 export function agentSupabaseStorageLabel(env: any): 'supabase' | 'supabase-preview' {
   return useAgentStoragePreview(env) ? 'supabase-preview' : 'supabase';
 }

@@ -22,6 +22,8 @@ export interface Env {
   JOURNAL_ARCHIVE?: R2Bucket;
   JOURNAL_ARCHIVE_MODE?: string;
   AGENT_HISTORY_STORAGE?: string;
+  /** Separate opt-in for retention and physical Agent cleanup; storage selection alone is not consent. */
+  AGENT_CLEANUP_ENABLED?: string;
   /** Operator attestation after isolated contract/grant verification; never enables storage. */
   AGENT_HISTORY_CONTRACT_VERIFIED?: string;
   AGENT_STORAGE_PREVIEW?: string;

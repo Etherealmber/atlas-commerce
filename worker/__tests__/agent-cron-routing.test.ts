@@ -18,3 +18,18 @@ it('the frequent pass performs no storage calls before the opt-in', async () => 
   expect(await runScheduledAgentCleanup({ ENVIRONMENT: 'production', IMAGES: { list } } as any)).toEqual({ skipped: true });
   expect(list).not.toHaveBeenCalled();
 });
+
+it('does not expire history or touch R2 when storage is selected without separate cleanup opt-in', async () => {
+  const bucket = { list: vi.fn(), delete: vi.fn() };
+  const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
+  try {
+    for (const env of [
+      { ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase' },
+      { ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase', AGENT_CLEANUP_ENABLED: '0' },
+      { ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1' },
+      { ENVIRONMENT: 'production', AGENT_CLEANUP_ENABLED: '1' },
+      { ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase', AGENT_CLEANUP_ENABLED: '1', ATLAS_DEMO: '1' },
+    ]) expect(await runScheduledAgentCleanup({ ...env, IMAGES: bucket } as any)).toEqual({ skipped: true });
+    expect(fetcher).not.toHaveBeenCalled(); expect(bucket.list).not.toHaveBeenCalled(); expect(bucket.delete).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});

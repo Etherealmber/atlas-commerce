@@ -15,7 +15,9 @@ it('reports truthful storage capabilities with no stale cache or secrets', async
   const env = { ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase', AGENT_HISTORY_CONTRACT_VERIFIED: '1', SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))) };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('atlas_agent_get') ? null : [])));
   const ready = await get(env);
-  expect(ready.body.data.agent_history).toEqual({ storage: 'supabase', version_type: 'string', require_expected_version: true, retention_days: 30, image_api: 'unavailable', physical_cleanup: 'asynchronous' });
+  expect(ready.body.data.agent_history).toEqual({ storage: 'supabase', version_type: 'string', require_expected_version: true, retention_days: 30, image_api: 'unavailable', physical_cleanup: 'disabled' });
+  const cleanupReady = await get({ ...env, AGENT_CLEANUP_ENABLED: '1' });
+  expect(cleanupReady.body.data.agent_history.physical_cleanup).toBe('asynchronous');
   const demo = await get({ ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase', ATLAS_DEMO: '1' });
   expect(demo.body.data.agent_history.storage).toBe('r2');
   const preview = await get({ ...env, ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1', IMAGES: {} });

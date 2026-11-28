@@ -2,6 +2,10 @@
 
 Decision: use **separate Agent tables in the existing journal Supabase project**, do not copy legacy R2 conversations, retain new conversations for 30 days of inactivity, and store Agent images separately as encrypted R2 objects with the same retention. Do not mix chat data with `atlas_journal`; the Agent lifecycle is independent of the audit/API journal. Existing journal outbox, secrets, encryption key and retention must remain untouched. The branch now selects Supabase for production Agent snapshots and transcripts, without R2 conversation fallback. This configuration is not deployed or verified live.
 
+## Current cleanup guard (supersedes earlier prototype notes)
+
+Selecting Supabase history does **not** enable the scheduled cleanup job. `AGENT_CLEANUP_ENABLED=1` is an independent opt-in and is not set in the checked-in configuration; with it absent the scheduled handler makes no database or R2 calls. Capability metadata reports `physical_cleanup: disabled`. The SQL still filters conversations after 30 days of inactivity, so expired conversations become unavailable even though physical deletion is not scheduled. Explicit user-requested deletion remains a tombstone operation with cleanup pending. Enabling the job later requires a separate review of expiry, queued work, private R2 access and late-upload recovery; its asynchronous nature is not a deletion deadline or guarantee. No cleanup, flag or deployment has been executed by this change.
+
 ## Compatibility and safety gates
 
 - Preserve the existing authenticated `/api/admin/agent/threads` list/detail/PUT/DELETE shapes, version acknowledgements and conflict semantics. The current desktop accepts only `storage: r2`; it must be updated together with the Worker. Chat and stream endpoints also use a separate R2 transcript and must move at the same time, including the native Android contract. The mobile web currently stores history on-device; changing its server storage alone does not synchronize or expire its local cache. Audit Android's actual released client and test its supported versions before deployment; repository web tests cannot prove APK compatibility.
