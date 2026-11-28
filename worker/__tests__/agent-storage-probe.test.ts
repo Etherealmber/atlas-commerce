@@ -16,7 +16,7 @@ it('self-tests the key and performs only an isolated read-only RPC', async () =>
   expect(fetcher).toHaveBeenCalledOnce();
   expect(await probeAgentStorage({ ...env, AGENT_HISTORY_ENCRYPTION_KEY: 'invalid' }, fetcher)).toEqual({ key_self_test: 'fail', read_rpc: 'not_checked' });
   expect(fetcher).toHaveBeenCalledOnce();
-  expect(await probeAgentStorage(env, (async () => new Response('secret upstream error', { status: 500 })) as any)).toEqual({ key_self_test: 'pass', read_rpc: 'fail' });
+  expect(await probeAgentStorage(env, (async () => new Response('secret upstream error', { status: 500 })) as any)).toEqual({ key_self_test: 'pass', read_rpc: 'fail', read_error: 'upstream' });
 });
 
 it('requires a valid session and owner gate, and excludes demo without exposing secrets', async () => {
@@ -31,4 +31,29 @@ it('requires a valid session and owner gate, and excludes demo without exposing 
   expect(res.status).toBe(200); expect(res.headers.get('cache-control')).toContain('no-store');
   expect(body.data).toEqual({ key_self_test: 'pass', read_rpc: 'pass', storage_mode_changed: false, write_test_performed: false });
   expect(JSON.stringify(body)).not.toContain(key); expect(JSON.stringify(body)).not.toContain('sb_secret_test');
+});
+
+
+it.each([
+  ['configuration', { ...env, SUPABASE_JOURNAL_URL: 'https://invalid.example' }, async () => Response.json(null)],
+  ['access_denied', env, async () => new Response('secret details', { status: 403 })],
+  ['endpoint_unavailable', env, async () => new Response('secret details', { status: 404 })],
+  ['upstream', env, async () => new Response('secret details', { status: 503 })],
+  ['network', env, async () => { throw new Error('secret network details'); }],
+  ['invalid_response', env, async () => new Response('not json')],
+])('returns a safe %s diagnostic without upstream details', async (reason, bindings, fetcher) => {
+  const result = await probeAgentStorage(bindings, fetcher as typeof fetch);
+  expect(result).toEqual({ key_self_test: 'pass', read_rpc: 'fail', read_error: reason });
+  expect(JSON.stringify(result)).not.toContain('secret');
+});
+
+it('exposes only a bounded failure category to the owner, not upstream details', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('private upstream response', { status: 403 })));
+  const app = new Hono<any>();
+  registerAssistRoutes(app, { authFailReason: async () => 'ok', clientIp: () => 'test', requireOwner: () => ({ ok: true, username: 'alice' }) } as any);
+  const response = await app.request('/api/admin/agent-storage-probe', { method: 'POST' }, env);
+  const body = await response.json() as any;
+  expect(body.data).toMatchObject({ read_rpc: 'fail', read_error: 'access_denied', write_test_performed: false });
+  expect(JSON.stringify(body)).not.toContain('private upstream response');
+  expect(JSON.stringify(body)).not.toContain('sb_secret_test');
 });

@@ -30,3 +30,16 @@ it.each([undefined, {}, { key_self_test: 'unknown', read_rpc: 'fail' }])('does n
     expect(host.textContent).not.toContain('autotest réussi');
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
+
+
+it('explains an access failure without suggesting the key or write test succeeded', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  vi.spyOn(api, 'probeAgentStorage').mockResolvedValue({ data: { key_self_test: 'pass', read_rpc: 'fail', read_error: 'access_denied', storage_mode_changed: false, write_test_performed: false } });
+  try {
+    await act(async () => root.render(createElement(AgentStorageProbe)));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('Accès Supabase refusé');
+    expect(host.textContent).not.toContain('Lecture RPC : réussie');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});

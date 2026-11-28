@@ -1,9 +1,9 @@
 import type { Env } from '../env';
 import { decryptAgentPayload, encryptAgentPayload } from '../../experiments/agent-storage/crypto';
-import { getAgentDraft } from './agentSupabaseDraft';
+import { AgentStorageUnavailable, getAgentDraft, type AgentStorageFailure } from './agentSupabaseDraft';
 
 /** No persistent writes, no actual account identifiers, no returned secrets. */
-export async function probeAgentStorage(env: Env, fetcher: typeof fetch = fetch): Promise<{ key_self_test: 'pass' | 'fail'; read_rpc: 'pass' | 'fail' | 'not_checked' }> {
+export async function probeAgentStorage(env: Env, fetcher: typeof fetch = fetch): Promise<{ key_self_test: 'pass' | 'fail'; read_rpc: 'pass' | 'fail' | 'not_checked'; read_error?: AgentStorageFailure }> {
   const key = String(env.AGENT_HISTORY_ENCRYPTION_KEY || '');
   try {
     const cipher = await encryptAgentPayload(key, 'atlas-probe', 'probe', 'atlas-test');
@@ -15,5 +15,5 @@ export async function probeAgentStorage(env: Env, fetcher: typeof fetch = fetch)
     const row = await getAgentDraft(env, `atlas-probe-${crypto.randomUUID()}`, 'probe', fetcher);
     if (row !== null) throw new Error('unexpected row');
     return { key_self_test: 'pass', read_rpc: 'pass' };
-  } catch { return { key_self_test: 'pass', read_rpc: 'fail' }; }
+  } catch (error) { return { key_self_test: 'pass', read_rpc: 'fail', read_error: error instanceof AgentStorageUnavailable ? error.reason : 'invalid_response' }; }
 }

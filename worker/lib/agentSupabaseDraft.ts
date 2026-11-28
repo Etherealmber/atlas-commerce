@@ -3,8 +3,9 @@ import type { Env } from '../env';
 import { supabaseJournalConfig } from './journalSupabase';
 import { decryptAgentPayload, encryptAgentPayload } from '../../experiments/agent-storage/crypto';
 
+export type AgentStorageFailure = 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response';
 export class AgentStorageUnavailable extends Error {
-  constructor() { super('Agent history unavailable'); }
+  constructor(readonly reason: AgentStorageFailure = 'invalid_response') { super('Agent history unavailable'); }
 }
 export class AgentStorageConflict extends Error {
   constructor() { super('Agent history conflict'); }
@@ -21,14 +22,21 @@ export async function agentAccountId(username: string): Promise<string> {
 }
 
 async function rpc(env: DraftEnv, name: AgentRpc, body: object, fetcher: typeof fetch): Promise<any> {
+  let config: ReturnType<typeof supabaseJournalConfig>;
+  try { config = supabaseJournalConfig(env); }
+  catch { throw new AgentStorageUnavailable('configuration'); }
+  const headers: Record<string, string> = { apikey: config.key, 'content-type': 'application/json' };
+  if (!config.key.startsWith('sb_secret_')) headers.Authorization = `Bearer ${config.key}`;
+  let response: Response;
   try {
-    const { base, key } = supabaseJournalConfig(env);
-    const headers: Record<string, string> = { apikey: key, 'content-type': 'application/json' };
-    if (!key.startsWith('sb_secret_')) headers.Authorization = `Bearer ${key}`;
-    const response = await fetcher(`${base}/rest/v1/rpc/${name}`, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(8000) });
-    if (!response.ok) throw new Error('upstream');
-    return await response.json();
-  } catch { throw new AgentStorageUnavailable(); }
+    response = await fetcher(`${config.base}/rest/v1/rpc/${name}`, { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(8000) });
+  } catch { throw new AgentStorageUnavailable('network'); }
+  if (!response.ok) {
+    const reason = response.status === 401 || response.status === 403 ? 'access_denied' : response.status === 404 ? 'endpoint_unavailable' : 'upstream';
+    throw new AgentStorageUnavailable(reason);
+  }
+  try { return await response.json(); }
+  catch { throw new AgentStorageUnavailable('invalid_response'); }
 }
 function validThread(id: string): boolean { return /^[a-zA-Z0-9._-]{1,80}$/.test(id) && id !== '.' && id !== '..'; }
 function secret(env: DraftEnv): string {
