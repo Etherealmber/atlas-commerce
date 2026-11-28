@@ -35,6 +35,8 @@ it('selects Supabase in the checked-in production configuration without affectin
   const preview = source.slice(source.indexOf('  "previews": {'));
   expect(production).toMatch(/"ENVIRONMENT": "production"/);
   expect(production).toMatch(/"AGENT_HISTORY_STORAGE": "supabase"/);
+  expect(production).toMatch(/"AGENT_CLEANUP_ENABLED": "1"/);
   expect(preview).toMatch(/"ENVIRONMENT": "preview"/);
   expect(preview).not.toMatch(/"AGENT_HISTORY_STORAGE"\s*:/);
+  expect(preview).not.toMatch(/"AGENT_CLEANUP_ENABLED"\s*:/);
 });

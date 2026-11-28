@@ -37,3 +37,40 @@ it('connects the queue RPCs to bounded R2 deletion without completing during an 
     expect((await db.query<any>('select count(*)::int n from public.atlas_agent_cleanup_queue')).rows[0].n).toBe(0);
   } finally { vi.unstubAllGlobals(); await db.close(); }
 });
+
+it('expires only inactive Agent conversations, deletes their transcripts and scoped images, and preserves active and unrelated objects', async () => {
+  const db = new PGlite();
+  try {
+    await db.exec('create role anon; create role authenticated; create role service_role;');
+    await db.exec(readFileSync('supabase/agent-preparation.sql', 'utf8'));
+    await db.exec(readFileSync('supabase/agent-rpc-draft.sql', 'utf8'));
+    const account = await agentAccountId('alice');
+    for (const thread of ['expired', 'active']) {
+      await db.query('select public.atlas_agent_put($1,$2,$3,$4,$5)', [account, thread, 'encrypted-content', null, 'encrypted-summary']);
+      await db.query('select public.atlas_agent_transcript_put($1,$2,$3,$4)', [account, thread, 'encrypted-context', null]);
+    }
+    await db.exec("update public.atlas_agent_conversations set last_activity_at = now() - interval '31 days' where thread_id = 'expired'");
+    const fetcher = vi.fn(async (url: any, init: any) => {
+      const name = String(url).split('/').pop(); const b = JSON.parse(init.body);
+      if (name === 'atlas_agent_expire') return Response.json((await db.query<any>('select public.atlas_agent_expire($1) as result', [b.p_limit])).rows[0].result);
+      if (name === 'atlas_agent_cleanup_claim') return Response.json((await db.query<any>('select public.atlas_agent_cleanup_claim($1,$2) as result', [b.p_token, b.p_limit])).rows[0].result);
+      if (name === 'atlas_agent_cleanup_finish') return Response.json((await db.query<any>('select public.atlas_agent_cleanup_finish($1,$2,$3,$4) as result', [b.p_account, b.p_thread, b.p_token, b.p_complete])).rows[0].result);
+      throw new Error('unexpected RPC');
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const expiredImage = `agent-images/v1/${account}/expired/${'a'.repeat(32)}`;
+    const activeImage = `agent-images/v1/${account}/active/${'b'.repeat(32)}`;
+    const unrelated = 'products/private.jpg';
+    const objects = new Map([[expiredImage, 'encrypted'], [activeImage, 'encrypted'], [unrelated, 'image']]);
+    const bucket: any = { list: vi.fn(async ({ prefix }: any) => ({ objects: [...objects.keys()].filter(k => k.startsWith(prefix)).map(key => ({ key })), truncated: false })), delete: vi.fn(async (keys: string[]) => keys.forEach(k => objects.delete(k))) };
+    const env: any = { ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase', AGENT_CLEANUP_ENABLED: '1', SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', IMAGES: bucket };
+    expect(await runScheduledAgentCleanup(env)).toEqual({ skipped: false, expired: 1, claimed: 1, failed: 0, pending: 0 });
+    const rows = (await db.query<any>('select thread_id, encrypted_payload, encrypted_summary, deleted_at from public.atlas_agent_conversations order by thread_id')).rows;
+    expect(rows.find(r => r.thread_id === 'expired')).toMatchObject({ encrypted_payload: '', encrypted_summary: null });
+    expect(rows.find(r => r.thread_id === 'expired').deleted_at).not.toBeNull();
+    expect(rows.find(r => r.thread_id === 'active')).toMatchObject({ encrypted_payload: 'encrypted-content', deleted_at: null });
+    expect((await db.query<any>('select thread_id from public.atlas_agent_transcripts')).rows).toEqual([{ thread_id: 'active' }]);
+    expect(objects.has(expiredImage)).toBe(false); expect(objects.has(activeImage)).toBe(true); expect(objects.has(unrelated)).toBe(true);
+    expect(await runScheduledAgentCleanup(env)).toEqual({ skipped: false, expired: 0, claimed: 0, failed: 0, pending: 0 });
+  } finally { vi.unstubAllGlobals(); await db.close(); }
+});
