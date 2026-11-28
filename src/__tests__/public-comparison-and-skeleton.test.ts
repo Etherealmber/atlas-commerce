@@ -11,7 +11,8 @@ it('presents an accessible, sourced comparison without fabricated benchmark resu
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(ExcelComparison)));
-    expect(host.querySelectorAll('thead th')).toHaveLength(3);
+    expect(host.querySelectorAll('thead th')).toHaveLength(4);
+    expect(host.textContent).toContain('Microsoft Office');
     expect(host.querySelectorAll('tbody th[scope="row"]')).toHaveLength(5);
     expect(host.textContent).toContain('Excel pour le web gratuit');
     expect(host.textContent).toContain('Aucune mesure de vitesse');

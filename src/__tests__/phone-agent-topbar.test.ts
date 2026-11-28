@@ -566,3 +566,22 @@ it('uses a matching preview receipt to recover an acknowledged reply without res
   expect(receipt).toHaveBeenCalledWith(record.threadId, operationId); expect(chat).not.toHaveBeenCalled(); expect(put).not.toHaveBeenCalled();
   expect(localStorage.getItem(`${prefix}:pending-reply`)).toBeNull(); expect(host.textContent).toContain('Réponse sauvegardée.');
 });
+
+it('blocks archiving a new conversation while a history deletion is in flight', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Réponse' } } as any);
+  let finish!: (value: any) => void;
+  vi.spyOn(api, 'deleteAgentThread').mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => host.querySelector<HTMLButtonElement>('.ph-agent-prompts button')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Nouvelle discussion"]')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('.ph-agent-prompts button')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Historique des discussions"]')!.click());
+  const dialog = document.body.querySelector('[role="dialog"]')!;
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label^="Supprimer "]')!.click());
+  await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Confirmer la suppression')!.click());
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Nouvelle discussion"]')!.disabled).toBe(true);
+  await act(async () => finish({ success: true }));
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="Nouvelle discussion"]')!.disabled).toBe(false);
+  expect(host.textContent).toContain('Réponse');
+});

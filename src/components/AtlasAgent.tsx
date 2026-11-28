@@ -901,7 +901,7 @@ export default function AtlasAgent() {
     setThreads((prev) => {
       const existing = prev.find((t) => t.id === threadId);
       const next = [{ id: threadId, title: existing?.title || title.slice(0, 48), updated: Date.now() }, ...prev.filter((t) => t.id !== threadId)].slice(0, 20);
-      saveThreads(next);
+      saveThreads(next, syncRef.current?.storage);
       return next;
     });
   };

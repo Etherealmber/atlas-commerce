@@ -1465,6 +1465,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
   };
   const [deleteHistoryId, setDeleteHistoryId] = useState<string | null>(null);
   const [deletingHistory, setDeletingHistory] = useState(false);
+  const deletingHistoryRef = useRef(false);
   const [showCreate, setShowCreate] = useState(false);
   const [policy, setPolicy] = useState<Awaited<ReturnType<typeof api.getAgentPolicy>>['data'] | null>(null);
   const [policyStatus, setPolicyStatus] = useState('');
@@ -1556,6 +1557,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
 
   // Archive only on explicit navigation; preserve the current cache format for existing users.
   const archiveCurrent = () => {
+    if (deletingHistoryRef.current) return false;
     if (!identityMatches() || identityInvalid) { invalidateIdentity(); return false; }
     if (!msgs.length) return true;
     const next = [{ threadId, messages: storageMode === 'r2' ? msgs.slice(-40) : msgs }, ...history.filter(t => t.threadId !== threadId)];
@@ -1571,11 +1573,14 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     followMessages.current = true; setThreadId(newPhoneAgentThreadId()); setMsgs([]); setInput(''); setShowLatest(false); setQuickNotice('');
   };
   const deleteSavedConversation = async (id: string) => {
-    if (deletingHistory || busy || id === threadId) return;
+    if (deletingHistoryRef.current || busy || id === threadId || !identityMatches() || identityInvalid) return;
+    deletingHistoryRef.current = true;
+    const deleteToken = getToken();
     setDeletingHistory(true); setQuickNotice('');
     try {
       const result = await api.deleteAgentThread(id);
       if (result?.success !== true) throw new Error('not acknowledged');
+      if (!identityMatches() || getToken() !== deleteToken) { invalidateIdentity(); return; }
       const next = history.filter(t => t.threadId !== id);
       if (historyKey) {
         try { localStorage.setItem(historyKey, JSON.stringify(next)); }
@@ -1583,7 +1588,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       }
       setHistory(next); setDeleteHistoryId(null); setQuickNotice('Conversation supprimée.');
     } catch { setQuickNotice('Suppression impossible. La conversation reste enregistrée ; réessayez.'); }
-    finally { setDeletingHistory(false); }
+    finally { deletingHistoryRef.current = false; setDeletingHistory(false); }
   };
   const refreshContext = async () => {
     setRefreshing(true); setQuickNotice('Actualisation du contexte…');
@@ -1751,7 +1756,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
 
   const preservePendingAndStartNew = () => {
     if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
-    if (busy || pendingReply.kind !== 'pending' || !pendingKey || !historyKey) return;
+    if (busy || deletingHistoryRef.current || pendingReply.kind !== 'pending' || !pendingKey || !historyKey) return;
     const pending = pendingReply;
     const copy = { threadId: pending.record.threadId, messages: [...pending.record.prepared.messages, { role: 'assistant' as const, text: pending.record.reply }] };
     const next = [copy, ...history.filter(item => item.threadId !== copy.threadId)];
@@ -1806,7 +1811,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
         </div>
         <div className="ph-agent-dock-actions">
           <button type="button" disabled={busy} title="Historique" aria-label="Historique des discussions" onClick={() => setDialog('history')}><History size={21} /></button>
-          <button type="button" disabled={busy || !!partialReply || preparePending || pendingReply.kind !== 'none'} title="Nouvelle discussion" aria-label="Nouvelle discussion" onClick={newConversation}><MessageSquarePlus size={21} /></button>
+          <button type="button" disabled={busy || deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} title="Nouvelle discussion" aria-label="Nouvelle discussion" onClick={newConversation}><MessageSquarePlus size={21} /></button>
           <button type="button" disabled={refreshing} title="Actualiser le contexte" aria-label="Actualiser le contexte" onClick={() => void refreshContext()}><RefreshCw size={21} /></button>
           <button type="button" title="Quota IA" aria-label="Quota IA" onClick={() => void openQuota()}><Hourglass size={21} /></button>
         </div>
@@ -1815,7 +1820,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       <div className="ph-agent-msgs" ref={listRef} role="log" aria-live="polite" aria-label="Conversation" onScroll={e => onConversationScroll(e.currentTarget)}>
         {quickNotice && <p className="ph-agent-quick-notice" role="status">{quickNotice}</p>}
         {preparePending && <div role="alert"><p>Une préparation interrompue doit être vérifiée avant un nouvel envoi. Le texte non envoyé peut être perdu après fermeture de la page.</p><button type="button" disabled={busy || identityInvalid} onClick={() => void checkInterruptedPrepare()}>Vérifier le serveur</button></div>}
-        {pendingReply.kind === 'pending' && <div role="status"><p>Une réponse attend la confirmation de sauvegarde. Elle est conservée sur cet appareil, sans renvoyer la question.</p><button type="button" disabled={busy} onClick={() => void recoverReply()}>Réessayer la sauvegarde</button> <button type="button" disabled={busy || identityInvalid} onClick={preservePendingAndStartNew}>Conserver une copie locale et ouvrir une nouvelle discussion</button></div>}
+        {pendingReply.kind === 'pending' && <div role="status"><p>Une réponse attend la confirmation de sauvegarde. Elle est conservée sur cet appareil, sans renvoyer la question.</p><button type="button" disabled={busy} onClick={() => void recoverReply()}>Réessayer la sauvegarde</button> <button type="button" disabled={busy || deletingHistory || identityInvalid} onClick={preservePendingAndStartNew}>Conserver une copie locale et ouvrir une nouvelle discussion</button></div>}
         {pendingReply.kind === 'invalid' && <p role="alert">Récupération locale indisponible ou invalide. Ne supprimez pas les données de cet appareil.</p>}
         {msgs.length === 0 && <div className="ph-agent-quick" role="group" aria-label="Actions rapides">
             {onNavigate && <button type="button" onClick={() => onNavigate('/m/settings/whats-new')}>Mises à jour</button>}

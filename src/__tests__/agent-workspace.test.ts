@@ -503,3 +503,18 @@ it('does not restore an old unscoped attachment draft belonging to an unknown ac
   expect(host.textContent).not.toContain('confidential.txt');
   expect(localStorage.getItem(key)).toBe(oldDraft);
 });
+
+it('updates preview thread metadata without overwriting the legacy history index', async () => {
+  const legacy = JSON.stringify([{ id: 'legacy-thread', title: 'Ancienne discussion', updated: 1 }]);
+  localStorage.setItem('atlas_agent_threads_v1:admin', legacy);
+  localStorage.setItem('atlas_agent_active_thread:admin', 'preview-thread');
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Bonjour' }] }, meta: { version: '1', storage: 'supabase-preview' } } as any);
+  vi.mocked(api.listAgentThreads).mockResolvedValue({ data: [], meta: { storage: 'supabase-preview' } } as any);
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Salut', tool_trace: [] } } as any);
+  await render();
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Nouvelle question'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
+  expect(localStorage.getItem('atlas_agent_threads_v1:admin')).toBe(legacy);
+  expect(localStorage.getItem('atlas_agent_threads_v1:admin:supabase-preview')).toContain('preview-thread');
+});
