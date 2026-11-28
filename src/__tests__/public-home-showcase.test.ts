@@ -87,3 +87,17 @@ it('places working primary actions in an Atlas receipt and labels the web versio
   await act(async () => receipt.querySelector<HTMLButtonElement>('.public-download-toggle')!.click());
   expect(receipt.querySelector('[role=menu]')).not.toBeNull();
 });
+
+it('layers the receipt with the home product preview and provides responsive theme styling', async () => {
+  await act(async () => root.render(createElement(MemoryRouter, { children: createElement(Home) })));
+  const stage = host.querySelector('.hm-hero-split')!;
+  expect(stage.querySelector('.atlas-download-receipt')).not.toBeNull();
+  expect(stage.querySelector('.hm-showcase img')).not.toBeNull();
+  const css = readFileSync('src/components/download-receipt.css', 'utf8');
+  expect(css).toContain('--receipt-bg: #fffdf9');
+  expect(css).toContain('html[data-theme="dark"] body .atlas-download-receipt');
+  expect(css).toContain('grid-column: 1 / 6; grid-row: 1');
+  expect(css).toContain('grid-column: 3 / 13; grid-row: 1');
+  expect(css).toContain('@media (max-width: 850px)');
+  expect(css).toContain('prefers-reduced-motion: reduce');
+});

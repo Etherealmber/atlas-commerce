@@ -318,9 +318,8 @@ export default function Desktop() {
                 <p className="dl-note">Choisissez un fichier adapté à votre système depuis les releases officielles.</p>
               </div>
               </DownloadReceipt>
-              <div className="dl-ed-mark" aria-hidden="true"><div><AtlasLockup markOnly play="view" idle label="" className="dl-ed-mark-svg" /></div><span>ATLAS · AU COMPTOIR</span></div>
+              <DownloadHeroVisual platform="desktop" />
             </div>
-            <DownloadHeroVisual platform="desktop" />
             <ul className="dl-ed-facts">
               <li><b>Fenêtre dédiée</b><span>Votre espace Atlas sur ordinateur.</span></li>
               <li><b>Ventes &amp; stock</b><span>Les outils du comptoir réunis.</span></li>

@@ -129,3 +129,13 @@ it('updates receipt metadata and the actual link for the selected desktop system
   expect(receipt.textContent).toContain('5.1'); expect(receipt.textContent).toContain('2.0 Mo');
   expect(receipt.querySelector<HTMLAnchorElement>('.dl-cta-main')?.href).toBe('https://example.com/atlas.dmg');
 });
+
+it.each([['Android', Download], ['bureau', Desktop]] as const)('places the %s receipt in the same hero stage as its truthful preview', async (_label, page) => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({}) })));
+  await render(page);
+  const stage = host.querySelector('.dl-ed-hero-grid')!;
+  expect(stage.querySelector('.atlas-download-receipt')).not.toBeNull();
+  expect(stage.querySelector('figure.dl-ed-visual')).not.toBeNull();
+  expect(stage.querySelector('figcaption')?.textContent).toContain('web');
+  expect(stage.querySelector('figcaption')?.textContent).toContain('fictives');
+});

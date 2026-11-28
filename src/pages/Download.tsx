@@ -215,9 +215,8 @@ export default function Download() {
                 <p className="dl-note">{state === 'ok' ? 'APK officielle · téléchargement sans connexion au compte' : state === 'loading' ? 'Vérification de la version officielle' : 'Consultez le dépôt pour les versions disponibles'}</p>
               </div>
               </DownloadReceipt>
-              <div className="dl-ed-mark" aria-hidden="true"><div><AtlasLockup markOnly play="view" idle label="" className="dl-ed-mark-svg" /></div><span>ATLAS · SUR LE TERRAIN</span></div>
+              <DownloadHeroVisual platform="android" />
             </div>
-            <DownloadHeroVisual platform="android" />
             <ul className="dl-ed-facts">
               <li><b>Stock &amp; scan</b><span>Votre catalogue à portée de main.</span></li>
               <li><b>Ventes &amp; PDF</b><span>Les documents de votre activité.</span></li>
