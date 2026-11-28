@@ -1,0 +1,17 @@
+html body .download-landing .workflow-comparison { padding-block: clamp(48px, 7vw, 100px); }
+html body .workflow-comparison h2 { max-width: 760px; font-size: clamp(2rem, 5vw, 4rem); line-height: 1.05; letter-spacing: -.04em; margin: 10px 0 18px; }
+html body .workflow-comparison > p:not(.workflow-kicker) { max-width: 740px; line-height: 1.6; color: var(--ed-muted); }
+html body .workflow-kicker { color: var(--ed-muted); font: 700 11px ui-monospace, monospace; letter-spacing: .1em; }
+html body .workflow-card { margin-top: 32px; padding: clamp(20px, 3vw, 36px); border: 1px solid var(--ed-line); border-radius: 20px; background: var(--ed-surface); }
+html body .workflow-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 22px 0; border-bottom: 1px solid var(--ed-line); }
+html body .workflow-row > div:first-child { display: grid; gap: 7px; }
+html body .workflow-row span, html body .workflow-result span { color: var(--ed-muted); font-size: 13px; line-height: 1.5; }
+html body .workflow-controls { display: flex; align-items: center; gap: 16px; }
+html body .workflow-controls output { font-size: clamp(1.6rem, 3vw, 2.5rem); font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+html body .workflow-card button { border: 1px solid var(--ed-line); border-radius: 999px; background: var(--ed-surface); color: inherit; padding: 10px 16px; cursor: pointer; }
+html body .workflow-card button:focus-visible { outline: 3px solid #d16b35; outline-offset: 3px; }
+html body .workflow-result { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; padding-top: 26px; }
+html body .workflow-result strong { font-size: clamp(2.5rem, 7vw, 5rem); line-height: 1; letter-spacing: -.05em; }
+html body .workflow-result span { max-width: 310px; }
+html body .workflow-result button { margin-inline-start: auto; }
+@media (max-width: 600px) { html body .workflow-row { align-items: start; flex-direction: column; } html body .workflow-controls { width: 100%; justify-content: space-between; } }

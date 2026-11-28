@@ -87,3 +87,10 @@ html body .home-landing .hm-showcase .hm-phone-shot img { display: block; width:
   html body .home-landing .hm-showcase { display: block; position: relative; }
   html body .home-landing .hm-showcase .hm-phone-shot { position: absolute; inset-inline-end: 4%; top: 6%; width: clamp(75px, 14%, 150px); z-index: 1; }
 }
+/* Place the phone across the edge of the desktop capture, not inside it. */
+html body .download-landing .dl-ed-visual--desktop .dl-ed-visual-inner { padding-inline-end: clamp(55px, 8vw, 115px); overflow: visible; }
+html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone { inset-inline-end: auto; inset-inline-start: calc(100% - clamp(55px, 8vw, 115px) - clamp(35px, 7%, 75px)); top: 13%; }
+@media (min-width: 701px) {
+  html body .home-landing .hm-showcase { padding-inline-end: clamp(55px, 8vw, 115px); }
+  html body .home-landing .hm-showcase .hm-phone-shot { inset-inline-end: auto; inset-inline-start: calc(100% - clamp(55px, 8vw, 115px) - clamp(35px, 7%, 75px)); top: 13%; }
+}

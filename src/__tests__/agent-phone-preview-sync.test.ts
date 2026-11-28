@@ -60,7 +60,7 @@ it('reconciles a lost reply acknowledgement without resending the model turn', a
   const prepared = { storage: 'supabase', version: '1', title: 'Question', messages: [{ role: 'user' as const, text: 'Question' }] };
   const client: any = { getAgentThread: vi.fn(), putAgentThread: vi.fn().mockResolvedValue({ data: { storage: 'supabase', version: '2' } }) };
   client.getAgentThread.mockResolvedValueOnce({ data: { messages: [...prepared.messages, { role: 'assistant', text: 'Réponse' }] }, meta: { storage: 'supabase', version: '2' } });
-  expect(await reconcilePhoneReply(client, 't', prepared, 'Réponse')).toBe('already-saved');
+  await expect(reconcilePhoneReply(client, 't', prepared, 'Réponse')).rejects.toThrow('origine ne peut pas être confirmée');
   expect(client.putAgentThread).not.toHaveBeenCalled();
   client.getAgentThread.mockResolvedValueOnce({ data: { messages: prepared.messages }, meta: { storage: 'supabase', version: '1' } });
   expect(await reconcilePhoneReply(client, 't', prepared, 'Réponse')).toBe('saved');

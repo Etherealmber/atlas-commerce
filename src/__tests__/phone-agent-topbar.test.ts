@@ -378,7 +378,7 @@ it('does not claim an empty server history when the list fails or mode changes',
   expect(section.textContent).not.toContain('Aucune conversation récente sur le serveur');
 });
 
-it('restores an unconfirmed reply after remount and reconciles without calling the model again', async () => {
+it('retains an unconfirmed reply when an identical server reply has unproven origin', async () => {
   localStorage.setItem('stock_auth_user', 'agent-user');
   vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
   const get = vi.spyOn(api, 'getAgentThread').mockResolvedValueOnce({ data: { messages: [] }, meta: { storage: 'supabase', version: null } } as any);
@@ -398,7 +398,7 @@ it('restores an unconfirmed reply after remount and reconciles without calling t
   expect(host.querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(true);
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Réessayer la sauvegarde')!.click());
   expect(chat).toHaveBeenCalledOnce(); expect(put).toHaveBeenCalledTimes(2);
-  expect(localStorage.getItem(key)).toBeNull(); expect(host.textContent).toContain('Réponse sauvegardée.');
+  expect(localStorage.getItem(key)).toContain('Réponse sauvegardée'); expect(host.textContent).toContain('origine ne peut pas être confirmée');
 });
 
 it('keeps the recovery record if a server conversation changed elsewhere', async () => {
@@ -457,4 +457,28 @@ it('preserves a pending reply separately before opening a fresh conversation', a
   expect(localStorage.getItem(`${prefix}:history`)).toContain('Réponse non confirmée');
   expect(host.textContent).toContain('sans confirmation de sauvegarde serveur');
   expect(host.querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(false);
+});
+
+
+it('persists an interrupted prepare and only releases it if the server stayed unchanged', async () => {
+  localStorage.setItem('stock_auth_user', 'agent-user');
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  const get = vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages: [] }, meta: { storage: 'supabase', version: null } } as any);
+  const put = vi.spyOn(api, 'putAgentThread').mockRejectedValue(new Error('ack lost'));
+  const chat = vi.spyOn(api, 'assistChat');
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Bonjour'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  const key = Object.keys(localStorage).find(k => k.endsWith(':supabase:pending-prepare'))!;
+  expect(localStorage.getItem(key)).toContain('Bonjour'); expect(chat).not.toHaveBeenCalled(); expect(put).toHaveBeenCalledOnce();
+  await act(async () => root.render(null));
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  expect(host.querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(true);
+  get.mockResolvedValueOnce({ data: { messages: [{ role: 'user', text: 'Bonjour' }] }, meta: { storage: 'supabase', version: '1' } } as any);
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Vérifier le serveur')!.click());
+  expect(localStorage.getItem(key)).not.toBeNull(); expect(host.textContent).toContain('Aucune écriture automatique');
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Vérifier le serveur')!.click());
+  expect(localStorage.getItem(key)).toBeNull(); expect(host.textContent).toContain('serveur est inchangé');
+  expect(chat).not.toHaveBeenCalled(); expect(put).toHaveBeenCalledOnce();
 });

@@ -53,7 +53,6 @@ import PageTransition from './components/PageTransition';
 import PageSkeleton, { AtlasAgentShimmerBody, type PageSkeletonVariant } from './components/PageSkeleton';
 import OfflineBanner from './components/OfflineBanner';
 import CookieConsent from './components/CookieConsent';
-import DownloadTeaser from './components/DownloadTeaser';
 import { TopbarUserMenu } from './components/shell/TopbarUserMenu';
 import { invalidateAvatarCache } from './lib/avatarCache';
 import { useProfileWarm, useProfileTick } from './lib/useProfileWarm';
@@ -1700,7 +1699,6 @@ export default function App() {
             <Route path="/*" element={<Protected><Shell /></Protected>} />
           </Routes>
           <CookieConsent />
-          <DownloadTeaser />
         </DemoProvider>
       </AppDialogsProvider>
     </BrowserRouter>

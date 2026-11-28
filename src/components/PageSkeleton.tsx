@@ -211,19 +211,15 @@ function LandingSkeleton() {
         </span>
         <span className="lp-sk lp-skel-cta-sm" />
       </div>
-      <div className="lp-skel-hero">
-        <span className="lp-sk lp-skel-eyebrow" />
-        <span className="lp-sk lp-skel-title" />
-        <span className="lp-sk lp-skel-title lp-skel-title--short" />
-        <span className="lp-sk lp-skel-lead" />
-        <span className="lp-sk lp-skel-lead lp-skel-lead--short" />
-        <span className="lp-skel-ctas">
-          <span className="lp-sk lp-skel-cta" />
-          <span className="lp-sk lp-skel-cta lp-skel-cta--ghost" />
-        </span>
-      </div>
-      <div className="lp-skel-window">
-        <span className="lp-sk lp-skel-window-inner" />
+      <div className="lp-skel-composition">
+        <div className="lp-skel-window"><span className="lp-sk lp-skel-window-inner" /><span className="lp-sk lp-skel-phone" /></div>
+        <div className="lp-skel-ticket">
+          <span className="lp-sk lp-skel-eyebrow" />
+          <span className="lp-sk lp-skel-title" /><span className="lp-sk lp-skel-title lp-skel-title--short" />
+          <span className="lp-sk lp-skel-lead" /><span className="lp-sk lp-skel-lead lp-skel-lead--short" />
+          <span className="lp-skel-ctas"><span className="lp-sk lp-skel-cta" /><span className="lp-sk lp-skel-cta lp-skel-cta--ghost" /></span>
+          <span className="lp-sk lp-skel-ticket-facts" />
+        </div>
       </div>
     </div>
   );

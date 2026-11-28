@@ -13,7 +13,7 @@ function strictMessages(messages: unknown): Message[] {
 }
 
 /** Reject divergence rather than importing a legacy local conversation. */
-export async function preparePhonePreviewTurn(client: Client, id: string, local: Message[], text: string): Promise<PreparedPhoneTurn | null> {
+export async function preparePhonePreviewTurn(client: Client, id: string, local: Message[], text: string, beforeWrite?: (intent: { threadId: string; storage: string; version: string | null; messages: Message[]; text: string }) => void): Promise<PreparedPhoneTurn | null> {
   const result = await client.getAgentThread(id);
   if (!['supabase-preview', 'supabase'].includes(result.meta?.storage || '')) return null;
   const storage = result.meta!.storage!;
@@ -24,6 +24,7 @@ export async function preparePhonePreviewTurn(client: Client, id: string, local:
   if (JSON.stringify(localMessages) !== JSON.stringify(remoteMessages)) throw new Error('La conversation locale diffère du serveur. Ouvrez une nouvelle discussion.');
   const messages: Message[] = [...localMessages, { role: 'user', text }];
   const title = (messages.find(m => m.role === 'user')?.text || 'Sans titre').trim().slice(0, 48);
+  beforeWrite?.({ threadId: id, storage, version, messages: localMessages, text });
   const saved = await client.putAgentThread(id, { title, messages, expected_version: version });
   if (saved.data?.storage !== storage || typeof saved.data.version !== 'string' || !saved.data.version) throw new Error('Confirmation de sauvegarde manquante.');
   return { version: saved.data.version, title, messages, storage };
@@ -39,14 +40,14 @@ export async function finishPhonePreviewTurn(client: Client, id: string, prepare
  * responsible for durable, account-scoped persistence of the recovery record.
  * Neither stale edits nor unknown storage modes may be overwritten.
  */
-export async function reconcilePhoneReply(client: Client, id: string, prepared: PreparedPhoneTurn, reply: string): Promise<'already-saved' | 'saved'> {
+export async function reconcilePhoneReply(client: Client, id: string, prepared: PreparedPhoneTurn, reply: string): Promise<'saved'> {
   if (!['supabase', 'supabase-preview'].includes(prepared.storage) || typeof prepared.version !== 'string' || !prepared.version || typeof prepared.title !== 'string' || typeof reply !== 'string' || !reply.trim()) throw new Error('Données de récupération invalides.');
   const base = strictMessages(prepared.messages);
   const desired: Message[] = [...base, { role: 'assistant', text: reply }];
   const current = await client.getAgentThread(id);
   if (current.meta?.storage !== prepared.storage || typeof current.meta.version !== 'string' || !current.meta.version) throw new Error('Conversation serveur indisponible.');
   const remote = strictMessages(current.data?.messages);
-  if (JSON.stringify(remote) === JSON.stringify(desired)) return 'already-saved';
+  if (JSON.stringify(remote) === JSON.stringify(desired)) throw new Error('La réponse existe sur le serveur, mais son origine ne peut pas être confirmée. Conservez la copie locale.');
   if (current.meta.version !== prepared.version || JSON.stringify(remote) !== JSON.stringify(base)) throw new Error('Conversation modifiée ailleurs : sauvegarde non écrasée.');
   await finishPhonePreviewTurn(client, id, prepared, reply);
   return 'saved';
