@@ -361,7 +361,7 @@ it('shows Supabase server history as read-only without replacing the local draft
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Historique des discussions"]')!.click());
   expect(list).toHaveBeenCalledOnce();
   const section = document.querySelector<HTMLElement>('[aria-label="Conversations serveur"]')!;
-  expect(section.textContent).toContain('Lecture seule');
+  expect(section.textContent).toContain('échanges texte compatibles');
   await act(async () => section.querySelector('button')!.click());
   expect(get).toHaveBeenCalledWith('desktop-thread');
   expect(section.textContent).toContain('Réponse du serveur');
@@ -584,4 +584,79 @@ it('blocks archiving a new conversation while a history deletion is in flight', 
   await act(async () => finish({ success: true }));
   expect(host.querySelector<HTMLButtonElement>('[aria-label="Nouvelle discussion"]')!.disabled).toBe(false);
   expect(host.textContent).toContain('Réponse');
+});
+
+it('resumes a text-only server thread, restores it after reload, and checks its version before sending', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  const original = [{ role: 'user', text: 'Ancienne question' }, { role: 'assistant', text: 'Ancienne réponse' }];
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 'desktop-thread', title: 'Discussion serveur' }], meta: { storage: 'supabase' } } as any);
+  const get = vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages: original }, meta: { storage: 'supabase', version: '2' } } as any);
+  const put = vi.spyOn(api, 'putAgentThread').mockResolvedValueOnce({ data: { storage: 'supabase', version: '3' } } as any).mockResolvedValueOnce({ data: { storage: 'supabase', version: '4' } } as any);
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Nouvelle réponse' } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Historique des discussions"]')!.click());
+  const section = document.querySelector<HTMLElement>('[aria-label="Conversations serveur"]')!;
+  await act(async () => [...section.querySelectorAll('button')].find(b => b.textContent === 'Discussion serveur')!.click());
+  await act(async () => [...section.querySelectorAll('button')].find(b => b.textContent === 'Reprendre cette discussion')!.click());
+  expect(host.textContent).toContain('Ancienne réponse'); expect(put).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  expect(host.textContent).toContain('Ancienne réponse');
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Nouvelle question'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(get).toHaveBeenCalledTimes(2);
+  expect(put).toHaveBeenNthCalledWith(1, 'desktop-thread', expect.objectContaining({ expected_version: '2', messages: [...original, { role: 'user', text: 'Nouvelle question' }] }));
+  expect(host.textContent).toContain('Nouvelle réponse');
+});
+
+it('does not resume rich server messages or overwrite a different local copy', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  const historyKey = `atlas-agent-mobile-msgs-v2:${encodeURIComponent(window.location.origin)}:alice:supabase:history`;
+  const local = JSON.stringify([{ threadId: 'desktop-thread', messages: [{ role: 'user', text: 'Copie locale différente' }] }]);
+  localStorage.setItem(historyKey, local);
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 'desktop-thread', title: 'Discussion serveur' }], meta: { storage: 'supabase' } } as any);
+  const get = vi.spyOn(api, 'getAgentThread').mockResolvedValueOnce({ data: { messages: [{ role: 'user', text: 'Texte', tools: [{ name: 'stock' }] }] }, meta: { storage: 'supabase', version: '2' } } as any).mockResolvedValueOnce({ data: { messages: [{ role: 'user', text: 'Texte' }] }, meta: { storage: 'supabase', version: '2' } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Historique des discussions"]')!.click());
+  const section = document.querySelector<HTMLElement>('[aria-label="Conversations serveur"]')!;
+  const open = () => [...section.querySelectorAll('button')].find(b => b.textContent === 'Discussion serveur')!;
+  await act(async () => open().click());
+  expect(section.textContent).toContain('Lecture seule'); expect([...section.querySelectorAll('button')].some(b => b.textContent === 'Reprendre cette discussion')).toBe(false);
+  await act(async () => open().click());
+  await act(async () => [...section.querySelectorAll('button')].find(b => b.textContent === 'Reprendre cette discussion')!.click());
+  expect(document.body.textContent).toContain('copie locale différente'); expect(localStorage.getItem(historyKey)).toBe(local); expect(get).toHaveBeenCalledTimes(2);
+});
+
+it('preserves an unsent input and refuses to resume a server thread over it', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 'server', title: 'Discussion serveur' }], meta: { storage: 'supabase' } } as any);
+  vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Question' }] }, meta: { storage: 'supabase', version: '1' } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Brouillon à garder'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Historique des discussions"]')!.click());
+  const section = document.querySelector<HTMLElement>('[aria-label="Conversations serveur"]')!;
+  await act(async () => section.querySelector('button')!.click());
+  await act(async () => [...section.querySelectorAll('button')].find(b => b.textContent === 'Reprendre cette discussion')!.click());
+  expect(document.body.textContent).toContain('brouillon avant de changer'); expect(input.value).toBe('Brouillon à garder');
+});
+
+it('refuses to resume when another tab has created a pending reply', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  const pending = `atlas-agent-mobile-msgs-v2:${encodeURIComponent(window.location.origin)}:alice:supabase:pending-reply`;
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 'server', title: 'Discussion serveur' }], meta: { storage: 'supabase' } } as any);
+  vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Question' }] }, meta: { storage: 'supabase', version: '1' } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Historique des discussions"]')!.click());
+  const section = document.querySelector<HTMLElement>('[aria-label="Conversations serveur"]')!;
+  await act(async () => section.querySelector('button')!.click());
+  const raw = JSON.stringify({ threadId: 'mobile-other', prepared: { storage: 'supabase', version: '1', title: 'Other', messages: [{ role: 'user', text: 'Question' }] }, reply: 'Pending answer' });
+  localStorage.setItem(pending, raw);
+  await act(async () => [...section.querySelectorAll('button')].find(b => b.textContent === 'Reprendre cette discussion')!.click());
+  expect(document.body.textContent).toContain('sauvegarde locale attend une vérification'); expect(localStorage.getItem(pending)).toBe(raw);
 });

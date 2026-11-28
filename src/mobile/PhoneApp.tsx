@@ -1405,7 +1405,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     try {
       const raw = storageKey && localStorage.getItem(storageKey);
       const saved = raw ? JSON.parse(raw) : null;
-      if (typeof saved?.threadId === 'string' && /^mobile-[a-zA-Z0-9-]{1,70}$/.test(saved.threadId)) return saved.threadId;
+      if (typeof saved?.threadId === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(saved.threadId) && saved.threadId !== '.' && saved.threadId !== '..') return saved.threadId;
     } catch { /* create a new thread */ }
     return newPhoneAgentThreadId();
   });
@@ -1433,14 +1433,15 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
   const [dialog, setDialog] = useState<'history' | 'quota' | 'activity' | 'language' | 'unlock' | 'photo' | null>(null);
   const [serverHistory, setServerHistory] = useState<{ id: string; title: string }[] | null>(null);
   const [serverHistoryState, setServerHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [serverDetail, setServerDetail] = useState<{ title: string; messages: Msg[] } | null>(null);
+  const [serverDetail, setServerDetail] = useState<{ id: string; title: string; messages: Msg[]; resumable: boolean } | null>(null);
   const [serverDetailLoading, setServerDetailLoading] = useState(false);
   const historyRequest = useRef(0);
   useEffect(() => {
     if (dialog !== 'history' || storageMode === 'r2') return;
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
     const request = ++historyRequest.current;
     const token = getToken(), user = getUsername(), base = getBase();
-    const same = () => request === historyRequest.current && token === getToken() && user === getUsername() && base === getBase();
+    const same = () => request === historyRequest.current && token === getToken() && user === getUsername() && base === getBase() && identityMatches();
     setServerHistory(null); setServerDetail(null); setServerDetailLoading(false); setServerHistoryState('loading');
     void api.listAgentThreads().then(result => {
       if (!same()) return;
@@ -1450,16 +1451,19 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     return () => { historyRequest.current++; };
   }, [dialog, storageMode]);
   const viewServerThread = async (thread: { id: string; title: string }) => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
     const request = ++historyRequest.current;
     const token = getToken(), user = getUsername(), base = getBase();
-    const same = () => request === historyRequest.current && token === getToken() && user === getUsername() && base === getBase();
+    const same = () => request === historyRequest.current && token === getToken() && user === getUsername() && base === getBase() && identityMatches();
     setServerDetailLoading(true); setServerDetail(null);
     try {
       const result = await api.getAgentThread(thread.id);
       if (!same()) return;
       if (result.meta?.storage !== storageMode || result.meta?.empty || !Array.isArray(result.data?.messages)) throw new Error('invalid conversation');
       const messages = result.data.messages.filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: any) => ({ role: m.role as Msg['role'], text: m.text }));
-      setServerDetail({ title: thread.title, messages });
+      let resumable = typeof result.meta.version === 'string' && !!result.meta.version;
+      try { strictMessages(result.data.messages); } catch { resumable = false; }
+      setServerDetail({ id: thread.id, title: thread.title, messages, resumable });
     } catch { if (same()) setQuickNotice('Lecture de la conversation serveur impossible.'); }
     finally { if (same()) setServerDetailLoading(false); }
   };
@@ -1566,6 +1570,22 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       catch { setQuickNotice('Impossible de conserver cette discussion sur cet appareil.'); return false; }
     }
     setHistory(next); return true;
+  };
+  const resumeServerThread = () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (!serverDetail?.resumable || !storageKey || !pendingKey || !prepareKey || busy || deletingHistoryRef.current || partialReplyRef.current || preparePending || pendingReply.kind !== 'none') return;
+    if (input.trim()) { setQuickNotice('Conservez ou effacez votre brouillon avant de changer de discussion.'); return; }
+    try {
+      if (readPendingPhoneReply(localStorage, pendingKey, storageMode).kind !== 'none' || localStorage.getItem(prepareKey) !== null) throw new Error('Une sauvegarde locale attend une vérification.');
+      const cached = history.find(item => item.threadId === serverDetail.id);
+      if ((cached && JSON.stringify(cached.messages) !== JSON.stringify(serverDetail.messages)) || (threadId === serverDetail.id && JSON.stringify(msgs) !== JSON.stringify(serverDetail.messages))) throw new Error('Une copie locale différente existe. Conservez-la avant de continuer.');
+      if (!archiveCurrent()) return;
+      const encoded = JSON.stringify({ threadId: serverDetail.id, messages: serverDetail.messages });
+      localStorage.setItem(storageKey, encoded);
+      if (localStorage.getItem(storageKey) !== encoded) throw new Error('Copie locale non confirmée.');
+      setThreadId(serverDetail.id); setMsgs(serverDetail.messages); setInput(''); setShowLatest(false); followMessages.current = true;
+      setDialog(null); setQuickNotice('Conversation ouverte. La version serveur sera vérifiée avant chaque envoi.');
+    } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Impossible d’ouvrir cette conversation.'); }
   };
   const newConversation = () => {
     if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
@@ -1866,13 +1886,13 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       {dialog === 'history' && <PhoneDialog titleId="ph-agent-history-title" onClose={() => setDialog(null)}>
         <h2 id="ph-agent-history-title">Historique des discussions</h2>{quickNotice && <p role="status">{quickNotice}</p>}
         {storageMode !== 'r2' && <section aria-label="Conversations serveur">
-          <h3>Conversations récentes du serveur</h3><p>Lecture seule pour le moment ; jusqu’à 20 conversations. Les pièces jointes et actions ne sont pas affichées ici.</p>
+          <h3>Conversations récentes du serveur</h3><p>Jusqu’à 20 conversations. Les échanges texte compatibles peuvent être repris ; les pièces jointes et actions ne sont pas affichées ici.</p>
           {serverHistoryState === 'loading' && <p role="status">Chargement de l’historique…</p>}
           {serverHistoryState === 'error' && <p role="status">Historique serveur indisponible. Fermez puis rouvrez pour réessayer.</p>}
           {serverHistoryState === 'ready' && !serverHistory?.length && <p>Aucune conversation récente sur le serveur.</p>}
           {serverHistory?.map(t => <button key={t.id} type="button" disabled={serverDetailLoading} onClick={() => void viewServerThread(t)}>{t.title || 'Conversation'}</button>)}
           {serverDetailLoading && <p role="status">Chargement de la conversation…</p>}
-          {serverDetail && <div><h4>{serverDetail.title}</h4>{serverDetail.messages.map((m, i) => <p key={i}><strong>{m.role === 'user' ? 'Vous' : 'Atlas Agent'} : </strong>{m.text}</p>)}</div>}
+          {serverDetail && <div><h4>{serverDetail.title}</h4>{serverDetail.messages.map((m, i) => <p key={i}><strong>{m.role === 'user' ? 'Vous' : 'Atlas Agent'} : </strong>{m.text}</p>)}{serverDetail.resumable ? <button type="button" disabled={busy || deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} onClick={resumeServerThread}>Reprendre cette discussion</button> : <p>Lecture seule : cette discussion contient des données non compatibles avec le mobile.</p>}</div>}
         </section>}
         <p>Copies enregistrées sur cet appareil pour ce compte.</p>
         {history.filter(t => t.threadId !== threadId).length === 0 && <p>Aucune autre discussion enregistrée.</p>}
