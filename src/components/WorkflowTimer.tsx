@@ -24,7 +24,7 @@ function isValidBenchmark(value: WorkflowBenchmark | null): value is WorkflowBen
 export default function WorkflowTimer({ benchmark = PUBLISHED_BENCHMARK }: { benchmark?: WorkflowBenchmark | null }) {
   const measured = isValidBenchmark(benchmark) ? benchmark : null;
   const difference = measured ? Math.abs(measured.atlasSeconds - measured.spreadsheetSeconds) : null;
-  const winner = measured && measured.atlasSeconds !== measured.spreadsheetSeconds ? (measured.atlasSeconds < measured.spreadsheetSeconds ? 'Atlas Bureau' : 'le tableur') : null;
+  const winner = measured && measured.atlasSeconds !== measured.spreadsheetSeconds ? (measured.atlasSeconds < measured.spreadsheetSeconds ? 'd’Atlas Bureau' : 'du tableur') : null;
   return <section className="dl-container workflow-comparison" aria-labelledby="workflow-timer-title">
     <p className="workflow-kicker">COMPARAISON · BENCHMARK</p>
     <h2 id="workflow-timer-title">Le temps de travail, comparé.</h2>
@@ -33,7 +33,7 @@ export default function WorkflowTimer({ benchmark = PUBLISHED_BENCHMARK }: { ben
       <div className="workflow-row"><div><strong>Atlas Bureau</strong><span>{measured ? 'Temps mesuré' : 'Mesure comparable non publiée'}</span></div><output aria-label="Temps Atlas Bureau">{measured ? `${measured.atlasSeconds.toFixed(1)} s` : '—'}</output></div>
       <div className="workflow-row"><div><strong>Tableur (par exemple Excel)</strong><span>{measured ? 'Temps mesuré' : 'Mesure comparable non publiée'}</span></div><output aria-label="Temps tableur">{measured ? `${measured.spreadsheetSeconds.toFixed(1)} s` : '—'}</output></div>
       <div className="workflow-result">
-        {measured ? <><strong>{difference!.toFixed(1)} s</strong><span>{winner ? `d’écart en faveur de ${winner}.` : 'd’écart entre les deux mesures.'} {measured.task} · {measured.dataset} · {measured.repetitions} mesure{measured.repetitions > 1 ? 's' : ''} · {measured.environment} · {measured.date}. <a href={measured.methodologyUrl} target="_blank" rel="noopener noreferrer">Méthodologie et résultats</a></span></> : <><strong>À venir</strong><span>Aucun benchmark comparatif vérifié n’est disponible pour le moment. Nous n’affichons pas de temps estimés comme des mesures réelles.</span></>}
+        {measured ? <><strong>{difference!.toFixed(1)} s</strong><span>{winner ? `d’écart en faveur ${winner}.` : 'd’écart entre les deux mesures.'} {measured.task} · {measured.dataset} · {measured.repetitions} mesure{measured.repetitions > 1 ? 's' : ''} · {measured.environment} · {measured.date}. <a href={measured.methodologyUrl} target="_blank" rel="noopener noreferrer">Méthodologie et résultats</a></span></> : <><strong>À venir</strong><span>Aucun benchmark comparatif vérifié n’est disponible pour le moment. Nous n’affichons pas de temps estimés comme des mesures réelles.</span></>}
       </div>
     </div>
   </section>;

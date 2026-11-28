@@ -16,7 +16,7 @@ it('shows a truthful automatic benchmark state, and renders verified supplied re
     await act(async () => root.render(createElement(WorkflowTimer, { benchmark: fixture })));
     expect(host.querySelectorAll('output')[0].textContent).toBe('8.4 s');
     expect(host.querySelectorAll('output')[1].textContent).toBe('9.8 s');
-    expect(host.textContent).toContain('1.4 s'); expect(host.textContent).toContain('faveur de Atlas Bureau');
+    expect(host.textContent).toContain('1.4 s'); expect(host.textContent).toContain('faveur d’Atlas Bureau');
     expect(host.textContent).toContain('5 mesures'); expect(host.textContent).toContain('Environnement de test');
     expect(host.querySelector('a')?.href).toBe(fixture.methodologyUrl);
     await act(async () => root.render(createElement(WorkflowTimer, { benchmark: { ...fixture, methodologyUrl: 'javascript:alert(1)' } })));
