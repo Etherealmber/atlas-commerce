@@ -653,3 +653,25 @@ it('starts with a new scoped active pointer without importing or deleting an amb
   expect(localStorage.getItem('atlas_agent_active_thread:admin')).toBe('old-private-id');
   expect(localStorage.getItem('atlas_agent_active_thread')).toBe('old-unscoped-id');
 });
+
+it('hides the previous conversation and confirmation controls when the account changes', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  localStorage.setItem(activeKey('alice'), 'alice-thread');
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Privé', messages: [{ role: 'user', text: 'Conversation privée Alice' }] }, meta: { storage: 'supabase', version: '1' } } as any);
+  await render(); expect(host.textContent).toContain('Conversation privée Alice');
+  localStorage.setItem('stock_auth_user', 'bob');
+  await act(async () => window.dispatchEvent(new Event('storage')));
+  expect(host.textContent).not.toContain('Conversation privée Alice');
+  expect(host.textContent).toContain('compte ou le serveur a changé');
+  expect(host.querySelector('textarea')).toBeNull();
+  expect(api.putAgentThread).not.toHaveBeenCalled();
+});
+
+it('does not hide the conversation for an unrelated profile refresh', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Conversation Alice' }] }, meta: { storage: 'supabase', version: '1' } } as any);
+  await render();
+  await act(async () => window.dispatchEvent(new Event('atlas-profile-changed')));
+  expect(host.textContent).toContain('Conversation Alice');
+  expect(host.textContent).not.toContain('compte ou le serveur a changé');
+});

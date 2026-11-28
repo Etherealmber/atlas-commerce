@@ -1,0 +1,72 @@
+name: Agent history contract
+
+# Isolated PGlite, mocked Worker and browser tests only. No credentials, remote
+# databases, production writes, migrations or deployment are used by this job.
+on:
+  pull_request:
+    paths:
+      - 'worker/**'
+      - 'supabase/agent-*.sql'
+      - 'experiments/agent-storage/**'
+      - 'src/components/AtlasAgent.tsx'
+      - 'src/components/settings/AgentDataExport.tsx'
+      - 'src/mobile/**'
+      - 'src/lib/agent*'
+      - 'src/__tests__/agent*'
+      - 'src/__tests__/phone-agent-topbar.test.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/agent-history-contract.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - 'supabase/agent-*.sql'
+      - 'experiments/agent-storage/**'
+      - 'src/components/AtlasAgent.tsx'
+      - 'src/components/settings/AgentDataExport.tsx'
+      - 'src/mobile/**'
+      - 'src/lib/agent*'
+      - 'src/__tests__/agent*'
+      - 'src/__tests__/phone-agent-topbar.test.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/agent-history-contract.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-history-contract-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-contract:
+    name: Isolated Agent history contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Worker, PGlite and client contract tests
+        run: >-
+          npx vitest run
+          worker/__tests__/agent-history-capabilities.test.ts
+          worker/__tests__/agent-supabase-adapter.test.ts
+          worker/__tests__/agent-supabase-preview-routes.test.ts
+          worker/__tests__/agent-supabase-turn-integration.test.ts
+          worker/__tests__/agent-supabase-rpc-draft.test.ts
+          worker/__tests__/agent-preview-chat.test.ts
+          worker/__tests__/agent-operation-receipts-routes.test.ts
+          worker/__tests__/agent-operation-receipts-draft.test.ts
+          worker/__tests__/agent-storage-security-integration.test.ts
+          src/__tests__/agent-workspace.test.ts
+          src/__tests__/phone-agent-topbar.test.ts
+          src/__tests__/agent-phone-preview-sync.test.ts
+          src/__tests__/agent-phone-pending.test.ts
+          src/__tests__/agent-settings-export.test.ts

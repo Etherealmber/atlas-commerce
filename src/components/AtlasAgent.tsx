@@ -665,6 +665,27 @@ export default function AtlasAgent() {
   const [syncEpoch, setSyncEpoch] = useState(0);
   const syncRef = useRef<{ id: string; user: string; sameSession: () => boolean; ready: boolean; version: string | null; baseline: string; inFlight: boolean; blocked: boolean; storage: string; failure: 'conflict' | 'offline' | 'recovery' | 'too-large' } | null>(null);
   const [reloadThread, setReloadThread] = useState(0);
+  const displayIdentity = useRef({ user: getUsername(), base: getApiBase() });
+  const [identityInvalid, setIdentityInvalid] = useState(false);
+  useEffect(() => {
+    const verify = () => {
+      if (getUsername() !== displayIdentity.current.user || getApiBase() !== displayIdentity.current.base) {
+        // Keep unsynced state in memory but hide it from the new account.
+        abortRef.current?.abort();
+        setIdentityInvalid(true);
+      }
+    };
+    window.addEventListener('storage', verify);
+    window.addEventListener('atlas-profile-changed', verify);
+    window.addEventListener('focus', verify);
+    document.addEventListener('visibilitychange', verify);
+    return () => {
+      window.removeEventListener('storage', verify);
+      window.removeEventListener('atlas-profile-changed', verify);
+      window.removeEventListener('focus', verify);
+      document.removeEventListener('visibilitychange', verify);
+    };
+  }, []);
  // unused (dictation removed)
   const [attachments, setAttachments] = useState<{ name: string; type: string; data_url: string; preview_url?: string; text_excerpt?: string }[]>([]);
   // Unsent attachments stay in memory. The old, unscoped plaintext draft is
@@ -1426,7 +1447,7 @@ export default function AtlasAgent() {
     finally { if (sameDeleteSession()) setDeletingThread(null); }
   };
   const saveConflictAsNew = () => {
-    if (syncStatus !== 'conflict' || busy) return;
+    if (syncStatus !== 'conflict' || busy || !syncRef.current?.sameSession()) return;
     const id = newThreadId();
     const title = String(msgs.find(m => m.role === 'user')?.text || 'Conversation').trim().slice(0, 48);
     if (!saveMsgs(id, msgs, syncRef.current?.storage)) { setSyncStatus('offline'); return; }
@@ -1461,6 +1482,7 @@ export default function AtlasAgent() {
     return () => { clearTimeout(timer); clearTimeout(hideTimer); };
   }, [open, isPhoneShell, hideAgent, location.pathname]);
   if (hideAgent) return null;
+  if (identityInvalid) return <div className="atlas-agent-sync-status" role="alert">Le compte ou le serveur a changé. L’ancienne conversation est masquée. Rechargez l’application ; les changements non synchronisés ne sont pas transférés et peuvent être perdus.</div>;
 
   const openAgent = () => {
     setMascotHint(''); setOpen(true);

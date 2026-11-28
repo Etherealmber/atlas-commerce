@@ -34,6 +34,15 @@ it.each([{ ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1' }, { EN
     registerMailboxRoutes(app, { sessionUserFromHeader } as any);
     registerAssistRoutes(app, { sessionUserFromHeader, clientIp: () => 'test', writeAudit: async () => {} } as any);
     const request = (path: string, method = 'GET', body?: any, user = 'alice') => app.request(path, { method, headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }, env);
+    // Capability negotiation is read-only and does not enable or create history.
+    const unavailable = await (await request('/api/assist/status')).json() as any;
+    expect(unavailable.data.agent_history).toBeNull();
+    env.AGENT_HISTORY_CONTRACT_VERIFIED = '1';
+    const status = await (await request('/api/assist/status')).json() as any;
+    expect(status.data.agent_history).toMatchObject({ storage: mode.ENVIRONMENT === 'production' ? 'supabase' : 'supabase-preview', version_type: 'string', require_expected_version: true });
+    expect(status.data.agent_history.operation_receipts).toBeUndefined();
+    expect(JSON.stringify(status)).not.toContain('sb_secret_test');
+    expect((await db.query<any>('select count(*)::int n from public.atlas_agent_conversations')).rows[0].n).toBe(0);
     const thread = '/api/admin/agent/threads/mobile-one';
     const messages = [{ role: 'user', text: 'Question privée' }];
     expect((await request('/api/assist/chat', 'POST', { message: messages[0].text, thread_id: 'mobile-one' })).status).toBe(409);
