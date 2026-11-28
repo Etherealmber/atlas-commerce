@@ -8,19 +8,19 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('self-tests the key and performs only an isolated read-only RPC', async () => {
   const fetcher = vi.fn(async (url: any, init: any) => {
-    expect(String(url)).toBe('https://project.supabase.co/rest/v1/rpc/atlas_agent_get');
-    expect(JSON.parse(init.body)).toMatchObject({ p_thread: 'probe' });
-    return Response.json(null);
+    if (String(url).endsWith('/atlas_agent_get')) { expect(JSON.parse(init.body)).toMatchObject({ p_thread: 'probe' }); return Response.json(null); }
+    expect(String(url)).toBe('https://project.supabase.co/rest/v1/rpc/atlas_agent_list');
+    expect(JSON.parse(init.body)).toMatchObject({ p_limit: 20 }); return Response.json([]);
   }) as any;
-  expect(await probeAgentStorage(env, fetcher)).toEqual({ key_self_test: 'pass', read_rpc: 'pass' });
-  expect(fetcher).toHaveBeenCalledOnce();
+  expect(await probeAgentStorage(env, fetcher)).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass' });
+  expect(fetcher).toHaveBeenCalledTimes(2);
   expect(await probeAgentStorage({ ...env, AGENT_HISTORY_ENCRYPTION_KEY: 'invalid' }, fetcher)).toEqual({ key_self_test: 'fail', read_rpc: 'not_checked' });
-  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher).toHaveBeenCalledTimes(2);
   expect(await probeAgentStorage(env, (async () => new Response('secret upstream error', { status: 500 })) as any)).toEqual({ key_self_test: 'pass', read_rpc: 'fail', read_error: 'upstream' });
 });
 
 it('requires a valid session and owner gate, and excludes demo without exposing secrets', async () => {
-  const fetcher = vi.fn(async () => Response.json(null)); vi.stubGlobal('fetch', fetcher);
+  const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith('atlas_agent_get') ? null : [])); vi.stubGlobal('fetch', fetcher);
   let auth = 'ok'; let allowed = true;
   const app = new Hono<any>(); registerAssistRoutes(app, { authFailReason: async () => auth, clientIp: () => 'test', requireOwner: (c: any) => allowed ? { ok: true, username: 'alice' } : { ok: false, response: c.json({ success: false }, 403) } } as any);
   const request = (bindings: any = env) => app.request('/api/admin/agent-storage-probe', { method: 'POST' }, bindings);
@@ -29,7 +29,7 @@ it('requires a valid session and owner gate, and excludes demo without exposing 
   allowed = true; expect((await request({ ...env, ATLAS_DEMO: '1' })).status).toBe(403); expect(fetcher).not.toHaveBeenCalled();
   const res = await request(); const body = await res.json() as any;
   expect(res.status).toBe(200); expect(res.headers.get('cache-control')).toContain('no-store');
-  expect(body.data).toEqual({ key_self_test: 'pass', read_rpc: 'pass', storage_mode_changed: false, write_test_performed: false });
+  expect(body.data).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', storage_mode_changed: false, write_test_performed: false });
   expect(JSON.stringify(body)).not.toContain(key); expect(JSON.stringify(body)).not.toContain('sb_secret_test');
 });
 
@@ -56,4 +56,11 @@ it('exposes only a bounded failure category to the owner, not upstream details',
   expect(body.data).toMatchObject({ read_rpc: 'fail', read_error: 'access_denied', write_test_performed: false });
   expect(JSON.stringify(body)).not.toContain('private upstream response');
   expect(JSON.stringify(body)).not.toContain('sb_secret_test');
+});
+
+it('separately reports a list RPC failure after a successful get without revealing response bodies', async () => {
+  const fetcher = vi.fn(async (url: string) => url.endsWith('atlas_agent_get') ? Response.json(null) : new Response('private response', { status: 403 }));
+  const result = await probeAgentStorage(env, fetcher as any);
+  expect(result).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'fail', list_error: 'access_denied' });
+  expect(JSON.stringify(result)).not.toContain('private response');
 });

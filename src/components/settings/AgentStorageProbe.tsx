@@ -8,7 +8,9 @@ export default function AgentStorageProbe() {
     setBusy(true); setResult('');
     try {
       const { data } = await api.probeAgentStorage();
-      if (data?.key_self_test === 'pass' && data.read_rpc === 'pass') setResult('Clé : autotest réussi. Lecture RPC : réussie. Cela ne vérifie pas les écritures, les images ou une clé antérieure.');
+      if (data?.key_self_test === 'pass' && data.read_rpc === 'pass' && data.list_rpc === 'pass') setResult('Clé : autotest réussi. Lecture et liste RPC : réussies. Cela ne vérifie pas les écritures, les images ou une clé antérieure.');
+      else if (data?.key_self_test === 'pass' && data.read_rpc === 'pass' && data.list_rpc === 'fail') setResult('Clé et lecture RPC : réussies. Liste RPC indisponible ; vérifiez le projet et les permissions serveur. Aucune écriture n’a été testée.');
+      else if (data?.key_self_test === 'pass' && data.read_rpc === 'pass') setResult('Clé : autotest réussi. Lecture RPC : réussie ; liste non vérifiée. Cela ne vérifie pas les écritures, les images ou une clé antérieure.');
       else if (data?.key_self_test === 'fail') setResult('Autotest de la clé impossible. Vérifiez la configuration serveur sans remplacer une clé existante.');
       else if (data?.key_self_test === 'pass') {
         const details: Record<string, string> = {

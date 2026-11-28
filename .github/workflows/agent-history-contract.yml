@@ -57,6 +57,7 @@ jobs:
         run: >-
           npx vitest run
           worker/__tests__/agent-history-capabilities.test.ts
+          worker/__tests__/agent-storage-probe.test.ts
           worker/__tests__/agent-supabase-adapter.test.ts
           worker/__tests__/agent-supabase-preview-routes.test.ts
           worker/__tests__/agent-supabase-turn-integration.test.ts
@@ -70,3 +71,4 @@ jobs:
           src/__tests__/agent-phone-preview-sync.test.ts
           src/__tests__/agent-phone-pending.test.ts
           src/__tests__/agent-settings-export.test.ts
+          src/__tests__/agent-storage-probe-ui.test.ts

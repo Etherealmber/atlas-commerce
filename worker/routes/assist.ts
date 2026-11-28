@@ -1,5 +1,5 @@
 import { probeAgentStorage } from '../lib/agentStorageProbe';
-import { agentSupabaseStorageLabel, getAgentDraft, listAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentReceiptsPreview, useAgentStoragePreview } from '../lib/agentSupabaseDraft';
+import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentReceiptsPreview, useAgentStoragePreview } from '../lib/agentSupabaseDraft';
 import type { Hono } from 'hono';
 import type { Env } from '../env';
 import { canMutateBusiness, normalizeRole } from '../lib/rbac';
@@ -1384,9 +1384,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       // A read-only check cannot establish write grants, retention or receipt
       // correctness; explicit operator verification of the full contract is also required.
       const probe = await probeAgentStorage(c.env);
-      if (probe.key_self_test === 'pass' && probe.read_rpc === 'pass') {
-        try { await listAgentDraft(c.env, `atlas-probe-${crypto.randomUUID()}`); historyReady = true; } catch { /* fail closed */ }
-      }
+      historyReady = probe.key_self_test === 'pass' && probe.read_rpc === 'pass' && probe.list_rpc === 'pass';
     }
     return c.json({
       success: true,
