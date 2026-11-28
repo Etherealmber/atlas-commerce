@@ -6,7 +6,7 @@
 import type { Hono } from 'hono';
 import { getAgentImageDraft, putAgentImageDraft } from '../../experiments/agent-storage/images';
 import { schemaOnceForDb } from '../lib/schema';
-import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
+import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, useAgentStoragePreview, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
 
 type MailboxRouteDeps = {
   verifyBackupAccess: (
@@ -292,7 +292,7 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
 
   // Isolated preview only. Objects are encrypted and never served directly by R2.
   app.post('/api/admin/agent/threads/:id/images', async (c) => {
-    if (!useAgentSupabaseStorage(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
+    if (!useAgentStoragePreview(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
     const gate = agentUserKeyFromRequest(c);
     if (!gate.ok) return gate.response;
     const id = String(c.req.param('id') || '');
@@ -310,7 +310,7 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
   });
 
   app.get('/api/admin/agent/threads/:id/images/:image', async (c) => {
-    if (!useAgentSupabaseStorage(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
+    if (!useAgentStoragePreview(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
     const gate = agentUserKeyFromRequest(c);
     if (!gate.ok) return gate.response;
     const id = String(c.req.param('id') || ''); const imageId = String(c.req.param('image') || '');

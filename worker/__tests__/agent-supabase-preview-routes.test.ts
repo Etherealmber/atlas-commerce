@@ -55,6 +55,13 @@ it('selects Supabase only with explicit production configuration and never falls
   const app = new Hono<any>(); registerMailboxRoutes(app, { sessionUserFromHeader: () => ({ username: 'alice', role: 'owner' }) } as any);
   const response = await app.request('/api/admin/agent/threads/t1', { method: 'PUT', headers: { Authorization: 'Bearer token', 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [], expected_version: null }) }, env);
   expect(response.status).toBe(503);
+  for (const method of ['GET', 'DELETE']) {
+    const result = await app.request('/api/admin/agent/threads/t1', { method, headers: { Authorization: 'Bearer token' } }, env);
+    expect(result.status).toBe(503);
+  }
+  expect((await app.request('/api/admin/agent/threads', { headers: { Authorization: 'Bearer token' } }, env)).status).toBe(503);
+  expect((await app.request('/api/admin/agent/threads/t1/images', { method: 'POST', headers: { Authorization: 'Bearer token', 'Content-Type': 'application/json' }, body: JSON.stringify({ data_url: 'data:image/png;base64,AAAA' }) }, env)).status).toBe(404);
+  expect((await app.request('/api/admin/agent/threads/t1/images/0123456789abcdef0123456789abcdef', { headers: { Authorization: 'Bearer token' } }, env)).status).toBe(404);
   expect(await purgeAgentConversationsOlderThan(env)).toEqual({ deleted: 0 });
   expect(bucket.put).not.toHaveBeenCalled(); expect(bucket.get).not.toHaveBeenCalled(); expect(bucket.list).not.toHaveBeenCalled(); expect(bucket.delete).not.toHaveBeenCalled();
 });

@@ -6,7 +6,7 @@ import { registerMailboxRoutes } from '../routes/mailbox';
 import { registerAssistRoutes } from '../routes/assist';
 
 afterEach(() => vi.unstubAllGlobals());
-it('runs versioned first turn, transcript, isolation, conflict and deletion through routes and SQL', async () => {
+it.each([{ ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1' }, { ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase' }])('runs a versioned first turn, transcript, isolation, conflict and deletion through routes and SQL in $ENVIRONMENT', async (mode) => {
   const db = new PGlite();
   try {
     await db.exec('create role anon; create role authenticated; create role service_role;');
@@ -28,7 +28,7 @@ it('runs versioned first turn, transcript, isolation, conflict and deletion thro
     }));
     const d1: any = { prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }), first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }) };
     const r2 = { get: vi.fn(), list: vi.fn(), put: vi.fn(), delete: vi.fn() };
-    const env: any = { ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1', SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))), GROQ_API_KEY: 'test', DB: d1, IMAGES: r2 };
+    const env: any = { ...mode, SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))), GROQ_API_KEY: 'test', DB: d1, IMAGES: r2 };
     const app = new Hono<any>();
     const sessionUserFromHeader = (header: string) => ({ username: header === 'Bearer bob' ? 'bob' : 'alice', role: 'admin' });
     registerMailboxRoutes(app, { sessionUserFromHeader } as any);
