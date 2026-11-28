@@ -649,41 +649,14 @@ export default function AtlasAgent() {
   // Remote (R2) hydration blocks edits until the saved version is known.
   // Cached conversations remain visible; empty threads show a shimmer.
   const [loadingThread, setLoadingThread] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<'loading' | 'saved' | 'pending' | 'saving' | 'offline' | 'conflict' | 'too-large'>('loading');
+  const [syncStatus, setSyncStatus] = useState<'loading' | 'saved' | 'pending' | 'saving' | 'offline' | 'conflict' | 'recovery' | 'too-large'>('loading');
   const [syncEpoch, setSyncEpoch] = useState(0);
-  const syncRef = useRef<{ id: string; user: string; ready: boolean; version: string | null; baseline: string; inFlight: boolean; blocked: boolean; storage: string; failure: 'conflict' | 'offline' | 'too-large' } | null>(null);
+  const syncRef = useRef<{ id: string; user: string; ready: boolean; version: string | null; baseline: string; inFlight: boolean; blocked: boolean; storage: string; failure: 'conflict' | 'offline' | 'recovery' | 'too-large' } | null>(null);
   const [reloadThread, setReloadThread] = useState(0);
  // unused (dictation removed)
   const [attachments, setAttachments] = useState<{ name: string; type: string; data_url: string; preview_url?: string; text_excerpt?: string }[]>([]);
-  // v256 — unsent composer attachments survive a page refresh (images are
-  // stored already-compressed; blob previews are recreated from the data URL).
-  const ATTACH_DRAFT_KEY = 'atlas-agent-attach-draft-v256';
-  useEffect(() => {
-    try {
-      if (!attachments.length) { localStorage.removeItem(ATTACH_DRAFT_KEY); return; }
-      const slim = attachments.map((a) => ({ name: a.name, type: a.type, data_url: a.data_url, text_excerpt: a.text_excerpt }));
-      localStorage.setItem(ATTACH_DRAFT_KEY, JSON.stringify(slim));
-    } catch { /* quota — attachments stay in memory only */ }
-  }, [attachments]);
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(ATTACH_DRAFT_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed) || !parsed.length) return;
-      const restored = parsed
-        .filter((a: any) => a && typeof a.data_url === 'string' && a.data_url)
-        .map((a: any) => ({
-          name: String(a.name || 'Pièce jointe'),
-          type: String(a.type || 'application/octet-stream'),
-          data_url: String(a.type || '').startsWith('image/') ? sanitizeImageDataUrl(a.data_url) : String(a.data_url),
-          text_excerpt: typeof a.text_excerpt === 'string' ? a.text_excerpt.slice(0, 12000) : undefined,
-        }))
-        .filter((a: any) => a.data_url)
-        .slice(-5);
-      if (restored.length) setAttachments((prev) => (prev.length ? prev : restored));
-    } catch { /* */ }
-  }, []);
+  // Unsent attachments stay in memory. The old, unscoped plaintext draft is
+  // intentionally not loaded or deleted: its owner cannot be established.
   // v242 — remember the latest uploaded files so "lis ça" without a new
   // attachment re-sends them to the model instead of answering blind.
   const lastFilesRef = useRef<{ name: string; type: string; data_url: string; preview_url?: string; text_excerpt?: string }[]>([]);
@@ -740,7 +713,7 @@ export default function AtlasAgent() {
     if (!open) return;
     let cancelled = false;
     const user = scopeUser();
-    const state = { id: threadId, user, ready: false, version: null as string | null, baseline: '', inFlight: false, blocked: false, storage: '', failure: 'offline' as 'conflict' | 'offline' | 'too-large' };
+    const state = { id: threadId, user, ready: false, version: null as string | null, baseline: '', inFlight: false, blocked: false, storage: '', failure: 'offline' as 'conflict' | 'offline' | 'recovery' | 'too-large' };
     syncRef.current = state;
     setLoadingThread(true); setSyncStatus('loading');
     setMsgs([WELCOME]);
@@ -756,9 +729,22 @@ export default function AtlasAgent() {
         const version = res?.meta?.version ?? null;
         const key = pendingKey(threadId, storage);
         let pending: { known: boolean; version: string | null } | null = null;
-        try { const raw = localStorage.getItem(key); if (raw) pending = JSON.parse(raw); } catch { /* handled as conflict below */ }
+        let invalidPending = false;
+        try {
+          const raw = localStorage.getItem(key);
+          if (raw !== null) {
+            const value = JSON.parse(raw);
+            if (!value || typeof value !== 'object' || typeof value.known !== 'boolean' || !(value.version === null || (typeof value.version === 'string' && value.version.length > 0))) invalidPending = true;
+            else pending = value;
+          }
+        } catch { invalidPending = true; }
         state.version = version; state.storage = storage; state.ready = true;
-        if (storage === 'r2' && pending && local.some(m => m.role === 'user') && remote.length && JSON.stringify(threadSnapshot(local)) === JSON.stringify(remote)) {
+        if (invalidPending || (pending && !local.some(m => m.role === 'user'))) {
+          // Do not discard an unreadable marker or overwrite a missing local copy.
+          state.blocked = true; state.failure = 'recovery';
+          state.baseline = JSON.stringify(threadSnapshot(local));
+          setMsgs(local.length ? local : [WELCOME]); setSyncStatus('recovery');
+        } else if (storage === 'r2' && pending && local.some(m => m.role === 'user') && remote.length && JSON.stringify(threadSnapshot(local)) === JSON.stringify(remote)) {
           // A write may have succeeded even if its acknowledgement was lost.
           try { localStorage.removeItem(key); } catch { /* local persistence unavailable */ }
           state.baseline = JSON.stringify(remote);
@@ -814,6 +800,7 @@ export default function AtlasAgent() {
     if (!open || loadingThread || !msgs.some(m => m.role === 'user')) return;
     const state = syncRef.current;
     if (!state || state.id !== threadId || state.user !== scopeUser() || !state.ready || !state.storage) return;
+    if (state.blocked && state.failure === 'recovery') { setSyncStatus('recovery'); return; }
     const snapshot = threadSnapshot(msgs);
     const serialized = JSON.stringify(snapshot);
     if (state.ready && serialized === state.baseline) return;
@@ -1183,6 +1170,7 @@ export default function AtlasAgent() {
       if ((!q && !files.length) || busy || loadingThread || deletingThread) return;
       const currentStorage = syncRef.current;
       if (!currentStorage?.ready || !currentStorage.storage || currentStorage.id !== threadId || currentStorage.user !== scopeUser()) { setSyncStatus('offline'); return; }
+      if (currentStorage.blocked && currentStorage.failure === 'recovery') { setSyncStatus('recovery'); return; }
       conversationRevision.current += 1;
       /* v225 security: blocked users and exhausted quotas cannot talk to the agent */
       if (agentPolicy?.blocked) {
@@ -1563,7 +1551,7 @@ export default function AtlasAgent() {
         {deletingThread && <div className="atlas-agent-sync-status" role="status">Suppression de la conversation…</div>}
         {deleteError && !historyOpen && <div className="atlas-agent-sync-status" role="alert">{deleteError}</div>}
         {syncStatus !== 'saved' && <div className="atlas-agent-sync-status" role="status">
-          {syncStatus === 'loading' ? 'Chargement du stockage…' : syncStatus === 'saving' || syncStatus === 'pending' ? `Sauvegarde de la conversation sur ${syncStorage}…` : syncStatus === 'conflict' ? `Conversation modifiée ailleurs : votre copie locale est conservée, sans écraser ${syncStorage}.` : syncStatus === 'too-large' ? `Conversation trop volumineuse pour ${syncStorage}. Démarrez une nouvelle conversation ; la copie locale est conservée si possible.` : `${syncStorage === 'serveur' ? 'Serveur' : syncStorage} indisponible : sauvegarde locale seulement, si le navigateur le permet.`}
+          {syncStatus === 'loading' ? 'Chargement du stockage…' : syncStatus === 'saving' || syncStatus === 'pending' ? `Sauvegarde de la conversation sur ${syncStorage}…` : syncStatus === 'recovery' ? 'Sauvegarde locale incomplète ou illisible : aucune modification ne sera envoyée. Conservez les données locales et contactez le support.' : syncStatus === 'conflict' ? `Conversation modifiée ailleurs : votre copie locale est conservée, sans écraser ${syncStorage}.` : syncStatus === 'too-large' ? `Conversation trop volumineuse pour ${syncStorage}. Démarrez une nouvelle conversation ; la copie locale est conservée si possible.` : `${syncStorage === 'serveur' ? 'Serveur' : syncStorage} indisponible : sauvegarde locale seulement, si le navigateur le permet.`}
           {syncStatus === 'offline' && <button type="button" className="secondary" onClick={() => setReloadThread(v => v + 1)}>Réessayer</button>}
           {syncStatus === 'conflict' && <button type="button" className="secondary" disabled={busy} onClick={saveConflictAsNew}>Enregistrer une copie</button>}
         </div>}

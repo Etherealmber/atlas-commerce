@@ -470,3 +470,36 @@ it('does not treat identical Supabase snapshots as proof of an interrupted local
   expect(host.textContent).toContain('modifiée ailleurs');
   expect(localStorage.getItem(key)).not.toBeNull(); expect(api.putAgentThread).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['corrupt marker', '{broken', JSON.stringify([{ role: 'user', text: 'Texte local à préserver' }])],
+  ['invalid marker', JSON.stringify({ known: 'yes', version: '1' }), JSON.stringify([{ role: 'user', text: 'Texte local à préserver' }])],
+  ['missing local snapshot', JSON.stringify({ known: true, version: '1' }), null],
+])('blocks writes and preserves recovery data with %s', async (_label, marker, snapshot) => {
+  const id = 'recovery-thread';
+  const key = `atlas_agent_pending_v1:admin:supabase-preview:${id}`;
+  const cache = `atlas_agent_msgs_v1:admin:supabase-preview:${id}`;
+  localStorage.setItem('atlas_agent_active_thread:admin', id);
+  localStorage.setItem(key, marker);
+  if (snapshot !== null) localStorage.setItem(cache, snapshot);
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Données serveur' }] }, meta: { storage: 'supabase-preview', version: '1' } } as any);
+  const chat = vi.spyOn(api, 'assistChat');
+  await render();
+  expect(host.textContent).toContain('Sauvegarde locale incomplète ou illisible');
+  expect(localStorage.getItem(key)).toBe(marker);
+  expect(localStorage.getItem(cache)).toBe(snapshot);
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Ne pas envoyer'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
+  expect(chat).not.toHaveBeenCalled(); expect(api.putAgentThread).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBe(marker); expect(localStorage.getItem(cache)).toBe(snapshot);
+});
+
+it('does not restore an old unscoped attachment draft belonging to an unknown account', async () => {
+  const key = 'atlas-agent-attach-draft-v256';
+  const oldDraft = JSON.stringify([{ name: 'confidential.txt', type: 'text/plain', data_url: 'data:text/plain;base64,c2VjcmV0', text_excerpt: 'secret' }]);
+  localStorage.setItem(key, oldDraft);
+  await render();
+  expect(host.textContent).not.toContain('confidential.txt');
+  expect(localStorage.getItem(key)).toBe(oldDraft);
+});
