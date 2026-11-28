@@ -1,15 +1,27 @@
+html body .workflow-comparison { --workflow-surface: #121720; --workflow-text: #f4f6fa; --workflow-muted: #b6c4d8; --workflow-border: #425064; color: var(--workflow-text); }
 html body .download-landing .workflow-comparison { padding-block: clamp(48px, 7vw, 100px); }
-html body .workflow-comparison h2 { max-width: 760px; font-size: clamp(2rem, 5vw, 4rem); line-height: 1.05; letter-spacing: -.04em; margin: 10px 0 18px; }
-html body .workflow-comparison > p:not(.workflow-kicker) { max-width: 740px; line-height: 1.6; color: var(--ed-muted); }
-html body .workflow-kicker { color: var(--ed-muted); font: 700 11px ui-monospace, monospace; letter-spacing: .1em; }
-html body .workflow-card { margin-top: 32px; padding: clamp(20px, 3vw, 36px); border: 1px solid var(--ed-line); border-radius: 20px; background: var(--ed-surface); }
-html body .workflow-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 22px 0; border-bottom: 1px solid var(--ed-line); }
-html body .workflow-row > div { display: grid; gap: 7px; }
-html body .workflow-row span, html body .workflow-result span { color: var(--ed-muted); font-size: 13px; line-height: 1.5; }
-html body .workflow-row output { font-size: clamp(1.6rem, 3vw, 2.5rem); font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
-html body .workflow-result { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; padding-top: 26px; }
-html body .workflow-result strong { font-size: clamp(2.5rem, 7vw, 5rem); line-height: 1; letter-spacing: -.05em; }
-html body .workflow-result span { max-width: 520px; }
-html body .workflow-result a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
-html body .workflow-result a:focus-visible { outline: 3px solid #d16b35; outline-offset: 3px; }
-@media (max-width: 600px) { html body .workflow-row { gap: 12px; } html body .workflow-result { align-items: start; flex-direction: column; } }
+html body .home-landing .workflow-comparison { padding: 0; }
+html body .workflow-comparison h2 { max-width: 800px; font-size: clamp(2rem, 5vw, 4rem); line-height: 1.05; letter-spacing: -.04em; margin: 10px 0 18px; text-align: left; }
+html body .workflow-comparison > p:not(.workflow-kicker) { max-width: 740px; line-height: 1.6; color: var(--dl-sub, #a1a1aa); }
+html body .workflow-kicker { color: var(--dl-accent, #db9261); font: 700 11px ui-monospace, monospace; letter-spacing: .1em; }
+html body .workflow-card { margin-top: 32px; padding: clamp(20px, 3vw, 36px); border: 1px solid var(--workflow-border); border-radius: 20px; background: var(--workflow-surface); color: var(--workflow-text); }
+html body .workflow-options { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--workflow-border); }
+html body .workflow-options button { padding: 10px 14px; color: var(--workflow-text); background: transparent; border: 1px solid var(--workflow-border); border-radius: 8px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+html body .workflow-options button[aria-pressed='true'] { color: #10151d; background: #f3f5f8; border-color: #f3f5f8; }
+html body .workflow-options button:focus-visible { outline: 3px solid #70dea2; outline-offset: 3px; }
+html body .workflow-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 24px 0 18px; }
+html body .workflow-product { display: flex; align-items: center; gap: 12px; }
+html body .workflow-product img { object-fit: contain; }
+html body .workflow-time { display: grid; justify-items: end; gap: 5px; text-align: right; }
+html body .workflow-time strong { font-size: clamp(1.45rem, 3vw, 2.3rem); line-height: 1; }
+html body .workflow-time span, html body .workflow-result span, html body .workflow-disclaimer { color: var(--workflow-muted); font-size: 13px; line-height: 1.5; }
+html body .workflow-bar { height: 3px; background: #344052; overflow: hidden; }
+html body .workflow-bar span { display: block; height: 100%; }
+html body .workflow-bar-atlas { width: 45%; background: #59d778; }
+html body .workflow-bar-excel { width: 75%; background: #a8b7ca; }
+html body .workflow-result { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; padding-top: 30px; }
+html body .workflow-result strong { max-width: 450px; font-size: clamp(2rem, 5vw, 3.5rem); line-height: 1.02; letter-spacing: -.05em; }
+html body .workflow-result span { max-width: 360px; }
+html body .workflow-disclaimer { margin: 25px 0 0; border-top: 1px solid var(--workflow-border); padding-top: 16px; }
+html[data-theme='light'] body .workflow-comparison > p:not(.workflow-kicker) { color: #5f5752; }
+@media (max-width: 600px) { html body .workflow-row { align-items: start; } html body .workflow-product { gap: 8px; } html body .workflow-time span { max-width: 150px; } html body .workflow-result { align-items: start; flex-direction: column; } }

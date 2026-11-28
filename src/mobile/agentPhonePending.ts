@@ -16,7 +16,12 @@ export function readPendingPhoneReply(storage: Storage, key: string, mode: strin
 /** Do not replace an older outstanding recovery record. */
 export function savePendingPhoneReply(storage: Storage, key: string, record: PendingPhoneReply): string {
   if (storage.getItem(key) !== null) throw new Error('Une autre réponse attend déjà sa sauvegarde.');
-  const serialized = JSON.stringify(record); storage.setItem(key, serialized); return serialized;
+  const serialized = JSON.stringify(record);
+  storage.setItem(key, serialized);
+  // A recovery record must be readable before the caller sends the write.
+  // This does not make localStorage atomic across tabs or guarantee durability.
+  if (storage.getItem(key) !== serialized) throw new Error('Sauvegarde locale non confirmée.');
+  return serialized;
 }
 
 /** Avoid deleting a newer record if another tab changed the local cache. */

@@ -19,3 +19,7 @@ it('fails closed on corrupt or rich pending messages without deleting them', () 
   expect(readPendingPhoneReply(localStorage, 'pending', 'supabase')).toEqual({ kind: 'invalid' });
   expect(localStorage.getItem('pending')).toBe(raw);
 });
+it('fails closed when storage does not return the reply it accepted', () => {
+  const unavailable = { getItem: () => null, setItem: () => {}, removeItem: () => {}, clear: () => {}, key: () => null, length: 0 } satisfies Storage;
+  expect(() => savePendingPhoneReply(unavailable, 'pending', record)).toThrow('Sauvegarde locale non confirmée');
+});

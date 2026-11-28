@@ -1,40 +1,33 @@
+import { useState } from 'react';
 import './workflow-timer.css';
 
-/** A paired, documented benchmark of the same workflow in both applications. */
-export type WorkflowBenchmark = {
-  task: string;
-  dataset: string;
-  environment: string;
-  date: string;
-  repetitions: number;
-  atlasSeconds: number;
-  spreadsheetSeconds: number;
-  methodologyUrl: string;
-};
+const scenarios = [
+  { id: 'invoice', label: 'Créer une facture', atlas: '≈ 20 s', excel: '≈ 5 min', atlasDetail: 'Facture créée dans le parcours Atlas', excelDetail: 'Saisie et mise en forme dans Office', summary: 'Une facture en quelques étapes', description: 'Les temps indiqués sont des estimations fournies pour un usage courant, pas des mesures chronométrées.' },
+  { id: 'reports', label: 'Créer un rapport', atlas: 'Instantané', excel: 'Temps variable', atlasDetail: 'Rapports disponibles dans Atlas', excelDetail: 'Calculs dans Excel, puis création du rapport dans Office', summary: 'Des rapports prêts à consulter', description: 'Le temps dépend des données, des formules et des modèles utilisés.' },
+  { id: 'products', label: 'Ajouter des produits', atlas: 'Moins d’1 min', excel: 'Temps variable', atlasDetail: 'Saisie des produits dans Atlas', excelDetail: 'Saisie et calculs à préparer dans Excel', summary: 'Une saisie simplifiée', description: 'Le temps dépend du nombre de produits, des données et de la configuration.' },
+] as const;
 
-// No comparable Atlas Bureau / Excel measurements have been verified yet.
-// Replace only with an independently documented, reproducible paired benchmark.
-const PUBLISHED_BENCHMARK: WorkflowBenchmark | null = null;
-
-function isValidBenchmark(value: WorkflowBenchmark | null): value is WorkflowBenchmark {
-  if (!value || !value.task.trim() || !value.dataset.trim() || !value.environment.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(value.date) || !Number.isInteger(value.repetitions) || value.repetitions < 1 || !Number.isFinite(value.atlasSeconds) || value.atlasSeconds <= 0 || !Number.isFinite(value.spreadsheetSeconds) || value.spreadsheetSeconds <= 0) return false;
-  try { return new URL(value.methodologyUrl).protocol === 'https:'; } catch { return false; }
+function SpreadsheetIcon() {
+  return <svg className="workflow-excel-icon" width="34" height="38" viewBox="0 0 34 38" aria-hidden="true"><path d="M5 1h16l8 8v28H5z" fill="#177348"/><path d="M21 1v8h8" fill="#8ed6ac"/><path d="M8 14h18M8 20h18M8 26h18M8 32h18M14 14v18M20 14v18" stroke="#b5e7c9" strokeWidth="1"/><rect x="1" y="13" width="15" height="17" rx="2" fill="#0b5c37"/><path d="m5 17 7 9m0-9-7 9" stroke="white" strokeWidth="2"/></svg>;
 }
 
-export default function WorkflowTimer({ benchmark = PUBLISHED_BENCHMARK }: { benchmark?: WorkflowBenchmark | null }) {
-  const measured = isValidBenchmark(benchmark) ? benchmark : null;
-  const difference = measured ? Math.abs(measured.atlasSeconds - measured.spreadsheetSeconds) : null;
-  const winner = measured && measured.atlasSeconds !== measured.spreadsheetSeconds ? (measured.atlasSeconds < measured.spreadsheetSeconds ? 'd’Atlas Bureau' : 'du tableur') : null;
-  return <section className="dl-container workflow-comparison" aria-labelledby="workflow-timer-title">
-    <p className="workflow-kicker">COMPARAISON · BENCHMARK</p>
-    <h2 id="workflow-timer-title">Le temps de travail, comparé.</h2>
-    <p>Une comparaison utile mesure la même tâche, avec les mêmes données et dans les mêmes conditions. Les résultats apparaissent automatiquement lorsqu’un benchmark vérifié est disponible.</p>
+export default function WorkflowTimer() {
+  const [selected, setSelected] = useState<string>('invoice');
+  const scenario = scenarios.find(item => item.id === selected) ?? scenarios[0];
+  return <section className="workflow-comparison" aria-labelledby="workflow-timer-title">
+    <p className="workflow-kicker">COMPARAISON · USAGES</p>
+    <h2 id="workflow-timer-title">Moins de temps à préparer. Plus de temps pour avancer.</h2>
+    <p>Découvrez trois exemples de tâches courantes avec Atlas Bureau et un tableur.</p>
     <div className="workflow-card">
-      <div className="workflow-row"><div><strong>Atlas Bureau</strong><span>{measured ? 'Temps mesuré' : 'Mesure comparable non publiée'}</span></div><output aria-label="Temps Atlas Bureau">{measured ? `${measured.atlasSeconds.toFixed(1)} s` : '—'}</output></div>
-      <div className="workflow-row"><div><strong>Tableur (par exemple Excel)</strong><span>{measured ? 'Temps mesuré' : 'Mesure comparable non publiée'}</span></div><output aria-label="Temps tableur">{measured ? `${measured.spreadsheetSeconds.toFixed(1)} s` : '—'}</output></div>
-      <div className="workflow-result">
-        {measured ? <><strong>{difference!.toFixed(1)} s</strong><span>{winner ? `d’écart en faveur ${winner}.` : 'd’écart entre les deux mesures.'} {measured.task} · {measured.dataset} · {measured.repetitions} mesure{measured.repetitions > 1 ? 's' : ''} · {measured.environment} · {measured.date}. <a href={measured.methodologyUrl} target="_blank" rel="noopener noreferrer">Méthodologie et résultats</a></span></> : <><strong>À venir</strong><span>Aucun benchmark comparatif vérifié n’est disponible pour le moment. Nous n’affichons pas de temps estimés comme des mesures réelles.</span></>}
+      <div className="workflow-options" role="group" aria-label="Choisir une tâche">{scenarios.map(item => <button type="button" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.label}</button>)}</div>
+      <div className="workflow-results" aria-live="polite">
+        <div className="workflow-row"><div className="workflow-product"><img src="/atlas-icon-dark.png" alt="" width="38" height="38" /><strong>Atlas Bureau</strong></div><div className="workflow-time"><strong>{scenario.atlas}</strong><span>{scenario.atlasDetail}</span></div></div>
+        <div className="workflow-bar" aria-hidden="true"><span className="workflow-bar-atlas" /></div>
+        <div className="workflow-row"><div className="workflow-product"><SpreadsheetIcon /><strong>Excel / Office</strong></div><div className="workflow-time"><strong>{scenario.excel}</strong><span>{scenario.excelDetail}</span></div></div>
+        <div className="workflow-bar" aria-hidden="true"><span className="workflow-bar-excel" /></div>
+        <div className="workflow-result"><strong>{scenario.summary}</strong><span>{scenario.description}</span></div>
       </div>
+      <p className="workflow-disclaimer">Estimations indicatives communiquées par le projet selon l’usage ; elles ne proviennent pas d’un benchmark comparatif vérifié. Les barres sont décoratives ; les résultats réels varient selon la tâche, les données et l’utilisateur.</p>
     </div>
   </section>;
 }

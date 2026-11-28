@@ -1,3 +1,4 @@
+import WorkflowTimer from '../components/WorkflowTimer';
 import ExcelComparison from '../components/ExcelComparison';
 import ZoomScreenshot from '../components/ZoomScreenshot';
 import DownloadReceipt from '../components/DownloadReceipt';
@@ -182,6 +183,7 @@ export default function Home() {
           </ol>
         </section>
 
+        <div className="hm-sec"><WorkflowTimer /></div>
         <div className="hm-sec"><ExcelComparison /></div>
 
         {/* ---------------- Confiance ---------------- */}
