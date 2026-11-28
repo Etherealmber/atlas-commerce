@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { registerMailboxRoutes } from '../routes/mailbox';
 import { agentAccountId, agentCleanupQueueDraft, putAgentDraft } from '../lib/agentSupabaseDraft';
 import { runAgentCleanupDraft } from '../../experiments/agent-storage/cleanup';
+import { preparePreviewImageExport } from '../../src/lib/agentPreviewImageExport';
 
 afterEach(() => vi.unstubAllGlobals());
 it('encrypts preview images, restricts access to the account, and queues cleanup on deletion', async () => {
@@ -47,11 +48,21 @@ it('encrypts preview images, restricts access to the account, and queues cleanup
     const read = await request('GET', `${root}/images/${imageId}`); expect((await read.json() as any).data.data_url).toBe(dataUrl);
     expect(read.headers.get('cache-control')).toContain('no-store');
     expect((await request('GET', `${root}/images/${imageId}`, 'bob')).status).toBe(404);
+    const exportClient = (user: string) => ({
+      getAgentThread: async () => { const result = await request('GET', root, user); if (!result.ok) throw new Error('thread unavailable'); return await result.json() as any; },
+      getAgentPreviewImage: async (_thread: string, image: string) => { const result = await request('GET', `${root}/images/${image}`, user); if (!result.ok) throw new Error('image unavailable'); return await result.json() as any; },
+    });
+    const exportCopy = await preparePreviewImageExport(exportClient('alice'), 'thread', '1', [imageId], () => true);
+    expect(exportCopy.images).toEqual([{ id: imageId, data_url: dataUrl }]);
+    expect([...objects.values()][0]).not.toContain('aGVsbG8='); // the export does not replace the encrypted object
+    await expect(preparePreviewImageExport(exportClient('bob'), 'thread', '1', [imageId], () => true)).rejects.toThrow();
+
     expect((await request('POST', `${root}/images`, 'alice', JSON.stringify({ data_url: 'data:text/html;base64,YQ==' }))).status).toBe(400);
     expect((await request('POST', `${root}/images`, 'alice', 'x'.repeat(1_340_001))).status).toBe(413);
     expect((await request('GET', `${root}/images/${imageId}`, 'alice', undefined, { ...env, ENVIRONMENT: 'production' })).status).toBe(404);
     const deleted = await request('DELETE', root); expect((await deleted.json() as any).meta.image_cleanup_pending).toBe(true);
     expect((await request('GET', `${root}/images/${imageId}`)).status).toBe(404);
+    await expect(preparePreviewImageExport(exportClient('alice'), 'thread', '1', [imageId], () => true)).rejects.toThrow();
     expect(objects.size).toBe(1); // tombstone is not a claim of physical deletion
     expect(await runAgentCleanupDraft(agentCleanupQueueDraft(env), bucket)).toEqual({ expired: 0, claimed: 1, failed: 0, pending: 0 });
     expect(objects.size).toBe(0);

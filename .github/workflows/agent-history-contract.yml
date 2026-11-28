@@ -86,4 +86,5 @@ jobs:
           src/__tests__/agent-phone-pending.test.ts
           src/__tests__/agent-settings-export.test.ts
           src/__tests__/agent-conversation-export.test.ts
+          src/__tests__/agent-preview-image-export.test.ts
           src/__tests__/agent-storage-probe-ui.test.ts

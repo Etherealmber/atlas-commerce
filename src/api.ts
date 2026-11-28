@@ -493,6 +493,9 @@ export const api = {
     request<{ data: { title?: string; messages?: any[]; updated_at?: string }; meta?: { version: string | null; empty?: boolean; storage?: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { silent: true, cache: 'no-store' }),
   putAgentThread: (id: string, body: { title?: string; messages?: any[]; expected_version?: string | null; operation_id?: string }) =>
     request<{ data: { id: string; storage: string; version: string; operation_id?: string; current_version?: string; replayed?: boolean } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body), silent: true } as any),
+  /** Isolated preview only; production image routes remain unavailable. */
+  getAgentPreviewImage: (threadId: string, imageId: string) =>
+    request<{ data: { data_url: string } }>(`/api/admin/agent/threads/${encodeURIComponent(threadId)}/images/${encodeURIComponent(imageId)}`, { silent: true, cache: 'no-store' }),
   getAgentWriteReceipt: (id: string, operationId: string) =>
     request<{ data: { operation_id: string; version: string; current_version: string; storage: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}/operations/${encodeURIComponent(operationId)}`, { silent: true, cache: 'no-store' }),
   deleteAgentThread: (id: string) =>
