@@ -660,3 +660,16 @@ it('refuses to resume when another tab has created a pending reply', async () =>
   await act(async () => [...section.querySelectorAll('button')].find(b => b.textContent === 'Reprendre cette discussion')!.click());
   expect(document.body.textContent).toContain('sauvegarde locale attend une vérification'); expect(localStorage.getItem(pending)).toBe(raw);
 });
+
+it('treats explicit unavailable history as unavailable, never as legacy R2', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  const key = `atlas-agent-mobile-msgs-v2:${encodeURIComponent(window.location.origin)}:alice`;
+  const saved = JSON.stringify({ threadId: 'old', messages: [{ role: 'user', text: 'Ancienne discussion privée' }] });
+  localStorage.setItem(key, saved);
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: null } } as any);
+  const list = vi.spyOn(api, 'listAgentThreads'); const chat = vi.spyOn(api, 'assistChat');
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  expect(host.textContent).toContain('Stockage de l’Agent indisponible');
+  expect(host.textContent).not.toContain('Ancienne discussion privée');
+  expect(localStorage.getItem(key)).toBe(saved); expect(list).not.toHaveBeenCalled(); expect(chat).not.toHaveBeenCalled();
+});

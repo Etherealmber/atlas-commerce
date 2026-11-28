@@ -553,3 +553,51 @@ it('does not call the model or clear input when Supabase has a conflicting local
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
   expect(chat).not.toHaveBeenCalled(); expect(input.value).toBe('Ne pas envoyer'); expect(host.textContent).toContain('modifiée ailleurs');
 });
+
+it('preserves opaque Supabase versions through desktop first-turn creation and subsequent CAS', async () => {
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { storage: 'supabase', version: null } } as any);
+  const put = vi.mocked(api.putAgentThread);
+  put.mockResolvedValueOnce({ data: { storage: 'supabase', version: 'revision:Ω/1' } } as any).mockResolvedValue({ data: { storage: 'supabase', version: 'revision:Ω/2' } } as any);
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Réponse' } } as any);
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+  expect(put.mock.calls[0][1].expected_version).toBeNull();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
+  expect(put.mock.calls[1][1].expected_version).toBe('revision:Ω/1');
+});
+
+it('ignores a late thread response after the token changes for the same username', async () => {
+  localStorage.setItem('stock_auth_token', 'first');
+  let resolve!: (result: any) => void;
+  vi.mocked(api.getAgentThread).mockImplementation(() => new Promise(r => { resolve = r; }));
+  await render();
+  localStorage.setItem('stock_auth_token', 'second');
+  await act(async () => resolve({ data: { title: 'Privé', messages: [{ role: 'user', text: 'Données de la première session' }] }, meta: { storage: 'supabase', version: 'v:1' } }));
+  expect(host.textContent).not.toContain('Données de la première session');
+  expect(Object.keys(localStorage).filter(k => k.startsWith('atlas_agent_msgs_v1:')).every(k => !localStorage.getItem(k)?.includes('Données de la première session'))).toBe(true);
+});
+
+it('ignores streamed events and a completed response after a same-user session change', async () => {
+  localStorage.setItem('stock_auth_token', 'first');
+  let emit!: (event: string, data: any) => void; let finish!: (result: any) => void;
+  vi.spyOn(api, 'assistChat').mockImplementation((_prompt: any, options: any) => { emit = options.onAgentEvent; return new Promise(resolve => { finish = resolve; }); });
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+  localStorage.setItem('stock_auth_token', 'second');
+  await act(async () => { emit('token', { t: 'Ancienne session' }); finish({ data: { reply: 'Réponse ancienne session' } }); });
+  expect(host.textContent).not.toContain('Ancienne session');
+  expect(host.textContent).not.toContain('Réponse ancienne session');
+});
+
+it('does not delete a selected conversation after the session changes before confirmation', async () => {
+  localStorage.setItem('stock_auth_token', 'first');
+  localStorage.setItem('atlas_agent_threads_v1:admin', JSON.stringify([{ id: 'thread-a', title: 'Factures', updated: 10 }]));
+  localStorage.setItem('atlas_agent_active_thread:admin', 'thread-a');
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Factures', messages: [{ role: 'user', text: 'Factures' }] }, meta: { version: 'v1' } } as any);
+  const remove = vi.spyOn(api, 'deleteAgentThread');
+  await render(); await click('[aria-label="Agrandir le panneau"]');
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-workspace-sidebar [aria-label="Supprimer Factures"]')!.click());
+  localStorage.setItem('stock_auth_token', 'second');
+  await act(async () => document.querySelector<HTMLButtonElement>('.ac-confirm-ok')!.click());
+  expect(remove).not.toHaveBeenCalled();
+});

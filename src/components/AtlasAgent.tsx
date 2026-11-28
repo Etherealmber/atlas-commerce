@@ -12,7 +12,7 @@ import { AtlasAgentShimmerBody } from './PageSkeleton';
 import { bumpAtlasLayer } from './GlobalSearchPanel';
 import PromptBar from './ui/PromptBar';
 import { ImageLightbox } from './ui/ImageLightbox';
-import { sanitizeImageDataUrl , getUsername } from '../auth';
+import { sanitizeImageDataUrl , getUsername, getToken } from '../auth';
 import { Attachment01Icon } from '@hugeicons/core-free-icons';
 import { createPortal } from 'react-dom';
 import { AgentMarkdown } from './agent/AgentMarkdown';
@@ -20,6 +20,7 @@ import { AgentClarification, parseClarification } from './agent/AgentClarificati
 import ImageAnnotator from './ui/ImageAnnotator';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { getApiBase } from '../config';
 import { friendlyError } from '../lib/errors';
 import { isStockRole, canOfficeWork, canSell } from '../auth';
 import { setDensity, type Density } from '../lib/density';
@@ -96,6 +97,10 @@ const ACTIVE_THREAD_KEY = 'atlas_agent_active_thread';
    expose another account's threads, messages or active-thread pointer. */
 function scopeUser(): string {
   try { return String(getUsername() || 'anon').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64); } catch { return 'anon'; }
+}
+function captureAgentSession() {
+  const user = scopeUser(), token = getToken(), base = getApiBase();
+  return () => scopeUser() === user && getToken() === token && getApiBase() === base;
 }
 function threadsKey(storage = 'r2'): string { return `${THREADS_KEY}:${scopeUser()}${storage === 'supabase' ? ':supabase-prod' : storage === 'supabase-preview' ? ':supabase-preview' : ''}`; }
 function activeThreadKey(): string { return `${ACTIVE_THREAD_KEY}:${scopeUser()}`; }
@@ -569,7 +574,7 @@ export default function AtlasAgent() {
   const [historyError, setHistoryError] = useState(false);
   const [historyPending, setHistoryPending] = useState(false);
   const [deletingThread, setDeletingThread] = useState<string | null>(null);
-  const [deleteCandidate, setDeleteCandidate] = useState<(ThreadMeta & { user: string }) | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<(ThreadMeta & { sameSession: () => boolean }) | null>(null);
   const [deleteError, setDeleteError] = useState('');
   const deletedThreads = useRef(new Set<string>());
   const [expanded, setExpanded] = useState(() => {
@@ -653,7 +658,7 @@ export default function AtlasAgent() {
   const [loadingThread, setLoadingThread] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'loading' | 'saved' | 'pending' | 'saving' | 'offline' | 'conflict' | 'recovery' | 'too-large'>('loading');
   const [syncEpoch, setSyncEpoch] = useState(0);
-  const syncRef = useRef<{ id: string; user: string; ready: boolean; version: string | null; baseline: string; inFlight: boolean; blocked: boolean; storage: string; failure: 'conflict' | 'offline' | 'recovery' | 'too-large' } | null>(null);
+  const syncRef = useRef<{ id: string; user: string; sameSession: () => boolean; ready: boolean; version: string | null; baseline: string; inFlight: boolean; blocked: boolean; storage: string; failure: 'conflict' | 'offline' | 'recovery' | 'too-large' } | null>(null);
   const [reloadThread, setReloadThread] = useState(0);
  // unused (dictation removed)
   const [attachments, setAttachments] = useState<{ name: string; type: string; data_url: string; preview_url?: string; text_excerpt?: string }[]>([]);
@@ -715,17 +720,17 @@ export default function AtlasAgent() {
     if (!open) return;
     let cancelled = false;
     const user = scopeUser();
-    const state = { id: threadId, user, ready: false, version: null as string | null, baseline: '', inFlight: false, blocked: false, storage: '', failure: 'offline' as 'conflict' | 'offline' | 'recovery' | 'too-large' };
+    const state = { id: threadId, user, sameSession: captureAgentSession(), ready: false, version: null as string | null, baseline: '', inFlight: false, blocked: false, storage: '', failure: 'offline' as 'conflict' | 'offline' | 'recovery' | 'too-large' };
     syncRef.current = state;
     setLoadingThread(true); setSyncStatus('loading');
     setMsgs([WELCOME]);
     (async () => {
       try {
         const res = await api.getAgentThread(threadId);
-        if (cancelled || syncRef.current !== state || scopeUser() !== user) return;
+        if (cancelled || syncRef.current !== state || !state.sameSession()) return;
         const storage = String(res?.meta?.storage || 'r2');
         if (!['r2', 'supabase-preview', 'supabase'].includes(storage)) throw new Error('Mode de stockage inconnu.');
-        if (storage !== 'r2' && (!Array.isArray(res?.data?.messages) || !(res?.meta?.version === null || (typeof res?.meta?.version === 'string' && /^[1-9][0-9]{0,18}$/.test(res.meta.version))))) throw new Error('Conversation serveur invalide.');
+        if (storage !== 'r2' && (!Array.isArray(res?.data?.messages) || !(res?.meta?.version === null || (typeof res?.meta?.version === 'string' && res.meta.version.length > 0 && res.meta.version.length <= 128)))) throw new Error('Conversation serveur invalide.');
         const local = loadMsgs(threadId, storage);
         const remote = Array.isArray(res?.data?.messages) ? threadSnapshot(res.data.messages) : [];
         const version = res?.meta?.version ?? null;
@@ -790,7 +795,7 @@ export default function AtlasAgent() {
         }
         setSyncEpoch(v => v + 1);
       } catch {
-        if (!cancelled && syncRef.current === state) { state.blocked = true; setSyncStatus('offline'); }
+        if (!cancelled && syncRef.current === state && state.sameSession()) { state.blocked = true; setSyncStatus('offline'); }
       } finally {
         if (!cancelled) setLoadingThread(false);
       }
@@ -801,7 +806,7 @@ export default function AtlasAgent() {
   useEffect(() => {
     if (!open || loadingThread || !msgs.some(m => m.role === 'user')) return;
     const state = syncRef.current;
-    if (!state || state.id !== threadId || state.user !== scopeUser() || !state.ready || !state.storage) return;
+    if (!state || state.id !== threadId || !state.sameSession() || !state.ready || !state.storage) return;
     if (state.blocked && state.failure === 'recovery') { setSyncStatus('recovery'); return; }
     const snapshot = threadSnapshot(msgs);
     const serialized = JSON.stringify(snapshot);
@@ -818,18 +823,18 @@ export default function AtlasAgent() {
     if (state.inFlight) return;
     setSyncStatus('pending');
     const timer = window.setTimeout(() => {
-      if (syncRef.current !== state || scopeUser() !== state.user) return;
+      if (syncRef.current !== state || !state.sameSession()) return;
       state.inFlight = true; setSyncStatus('saving');
       const title = loadThreads(state.storage).find(t => t.id === threadId)?.title || String(snapshot.find(m => m.role === 'user')?.text || 'Sans titre').trim().slice(0, 48);
       void api.putAgentThread(threadId, { title, messages: snapshot, expected_version: state.version }).then(res => {
-        if (scopeUser() !== state.user) return;
-        if (res?.data?.storage !== state.storage || typeof res.data.version !== 'string' || !res.data.version || (state.storage !== 'r2' && !/^[1-9][0-9]{0,18}$/.test(res.data.version))) throw new Error('No matching storage acknowledgement');
+        if (!state.sameSession()) return;
+        if (res?.data?.storage !== state.storage || typeof res.data.version !== 'string' || !res.data.version || (state.storage !== 'r2' && res.data.version.length > 128)) throw new Error('No matching storage acknowledgement');
         state.version = res.data.version; state.baseline = serialized;
         const latest = loadMsgs(threadId, state.storage);
         if (JSON.stringify(threadSnapshot(latest)) === serialized) { localStorage.removeItem(pendingStorageKey); if (syncRef.current === state) setSyncStatus('saved'); }
         else { localStorage.setItem(pendingStorageKey, JSON.stringify({ known: true, version: state.version })); if (syncRef.current === state) setSyncStatus('pending'); }
       }).catch((err: any) => {
-        if (syncRef.current !== state) return;
+        if (syncRef.current !== state || !state.sameSession()) return;
         state.blocked = true; state.failure = err?.code === 'AGENT_THREAD_CONFLICT' ? 'conflict' : err?.code === 'AGENT_THREAD_TOO_LARGE' ? 'too-large' : 'offline'; setSyncStatus(state.failure);
       }).finally(() => {
         state.inFlight = false;
@@ -844,12 +849,13 @@ export default function AtlasAgent() {
     if (!open) return;
     let cancelled = false;
     const historyUser = scopeUser();
+    const sameHistorySession = captureAgentSession();
     const cachedLegacyThreads = loadThreads();
     setThreads([]);
     (async () => {
       try {
         const res = await api.listAgentThreads();
-        if (cancelled || scopeUser() !== historyUser) return;
+        if (cancelled || !sameHistorySession()) return;
         setHistoryError(Boolean(res?.meta?.unreadable_count));
         setHistoryPending(Boolean(res?.meta?.pending_count));
         const remote = res?.data;
@@ -873,7 +879,7 @@ export default function AtlasAgent() {
           saveThreads(next, preview ? res.meta!.storage : 'r2');
           return next;
         });
-      } catch { if (!cancelled) setHistoryError(true); }
+      } catch { if (!cancelled && sameHistorySession()) setHistoryError(true); }
     })();
     return () => {
       cancelled = true;
@@ -920,6 +926,7 @@ export default function AtlasAgent() {
 
   const applyAction = useCallback(
     async (action: LocalAction, confirmed = false) => {
+      if (!syncRef.current?.sameSession()) { uiToast('La session a changé. Rouvrez Atlas Agent.', 'error'); return; }
       // Opening a form is not destructive — never block on "ask" mode
       const formOpen =
         action.type === 'create_client' ||
@@ -1171,7 +1178,7 @@ export default function AtlasAgent() {
       if (!isRetry && picked.length) lastFilesRef.current = picked;
       if ((!q && !files.length) || busy || loadingThread || deletingThread) return;
       const currentStorage = syncRef.current;
-      if (!currentStorage?.ready || !currentStorage.storage || currentStorage.id !== threadId || currentStorage.user !== scopeUser()) { setSyncStatus('offline'); return; }
+      if (!currentStorage?.ready || !currentStorage.storage || currentStorage.id !== threadId || !currentStorage.sameSession()) { setSyncStatus('offline'); return; }
       if (msgs.some(m => m.partial)) return;
       if (currentStorage.blocked) { setSyncStatus(currentStorage.failure); return; }
       if (currentStorage.inFlight) { setSyncStatus('saving'); return; }
@@ -1276,16 +1283,17 @@ export default function AtlasAgent() {
         ].filter(Boolean).join('\n');
         const state = syncRef.current;
         if (state && ['supabase-preview', 'supabase'].includes(state.storage) && state.version === null) {
-          if (!state.ready || state.blocked || state.inFlight || state.id !== threadId || state.user !== scopeUser()) throw new Error('Conversation indisponible : réessayez après synchronisation.');
+          if (!state.ready || state.blocked || state.inFlight || state.id !== threadId || !state.sameSession()) throw new Error('Conversation indisponible : réessayez après synchronisation.');
           state.inFlight = true;
           try {
             const created = await api.putAgentThread(threadId, { title: 'Sans titre', messages: [], expected_version: null });
-            if (created?.data?.storage !== state.storage || typeof created.data.version !== 'string' || !/^[1-9][0-9]{0,18}$/.test(created.data.version)) throw new Error('Confirmation de sauvegarde manquante.');
-            if (syncRef.current !== state || state.user !== scopeUser() || ac.signal.aborted) throw new Error('Conversation modifiée.');
+            if (created?.data?.storage !== state.storage || typeof created.data.version !== 'string' || !created.data.version || created.data.version.length > 128) throw new Error('Confirmation de sauvegarde manquante.');
+            if (syncRef.current !== state || !state.sameSession() || ac.signal.aborted) throw new Error('Conversation modifiée.');
             state.version = created.data.version;
             // The current message will be saved using this new version after the reply.
             try { localStorage.setItem(pendingKey(threadId, state.storage), JSON.stringify({ known: true, version: state.version })); } catch { throw new Error('Sauvegarde locale indisponible.'); }
           } catch (error: any) {
+            if (!state.sameSession()) throw error;
             state.blocked = true; state.failure = error?.code === 'AGENT_THREAD_CONFLICT' ? 'conflict' : 'offline'; setSyncStatus(state.failure);
             throw error;
           } finally { state.inFlight = false; }
@@ -1301,7 +1309,7 @@ export default function AtlasAgent() {
           agent_perm_mode: agentPermMode,
           signal: ac.signal,
           onAgentEvent: (event, data) => {
-            if (ac.signal.aborted) return;
+            if (ac.signal.aborted || !currentStorage.sameSession()) return;
             if (event === 'tool_start' && typeof data?.name === 'string') {
               setActiveTool(data.name);
             } else if (event === 'tool' && typeof data?.name === 'string') {
@@ -1320,7 +1328,7 @@ export default function AtlasAgent() {
             }
           },
         });
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted || !currentStorage.sameSession()) return;
         const ms = Math.round(performance.now() - t0);
         const tools: ToolTrace[] = (res.data?.tool_trace || []).map((t: any) => ({
           name: t.name,
@@ -1338,6 +1346,7 @@ export default function AtlasAgent() {
           prompt: q,
         });
       } catch (e: any) {
+        if (!currentStorage.sameSession()) return;
         const failure: Msg = {
           role: 'assistant', text: ac.signal.aborted ? 'Réception arrêtée. Une action déjà lancée peut se poursuivre.' : friendlyError(e) || 'Je ne peux pas répondre pour le moment.',
           ms: Math.round(performance.now() - t0), failed: true, prompt: q,
@@ -1396,17 +1405,18 @@ export default function AtlasAgent() {
   const deleteThread = async (thread: ThreadMeta) => {
     if (busy || loadingThread || deletingThread || syncStatus === 'pending' || syncStatus === 'saving') return;
     const user = scopeUser();
+    const sameDeleteSession = captureAgentSession();
     setDeletingThread(thread.id); setDeleteError('');
     try {
       const result = await api.deleteAgentThread(thread.id);
       if (result?.success !== true) throw new Error('Deletion not acknowledged');
+      if (!sameDeleteSession()) return;
       deletedThreads.current.add(`${user}:${thread.id}`);
-      if (scopeUser() !== user) return;
       try { localStorage.removeItem(msgsKey(thread.id, syncRef.current?.storage)); sessionStorage.removeItem(msgsKey(thread.id, syncRef.current?.storage)); localStorage.removeItem(pendingKey(thread.id, syncRef.current?.storage)); } catch { /* remote deletion already completed */ }
       setThreads(prev => { const next = prev.filter(t => t.id !== thread.id); saveThreads(next, syncRef.current?.storage); return next; });
       if (thread.id === threadId) { conversationRevision.current++; syncRef.current = null; setThreadId(newThreadId()); setMsgs([WELCOME]); setInput(''); setAttachments([]); setPendingAction(null); }
-    } catch { if (scopeUser() === user) setDeleteError('Suppression impossible. La conversation reste affichée ; réessayez.'); }
-    finally { if (scopeUser() === user) setDeletingThread(null); }
+    } catch { if (sameDeleteSession()) setDeleteError('Suppression impossible. La conversation reste affichée ; réessayez.'); }
+    finally { if (sameDeleteSession()) setDeletingThread(null); }
   };
   const saveConflictAsNew = () => {
     if (syncStatus !== 'conflict' || busy) return;
@@ -1487,7 +1497,7 @@ export default function AtlasAgent() {
           {historyPending && <p className="atlas-agent-history-error" role="status">Certains titres se chargent à l’ouverture.</p>}
           {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
           <div className="atlas-agent-workspace-threads">
-            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}>{thread.title}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, user: scopeUser() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}>{thread.title}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureAgentSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
           </div>
         </nav>}
         <div className="atlas-agent-main">
@@ -1503,7 +1513,7 @@ export default function AtlasAgent() {
               <div className="atlas-agent-history-caption">Conversations récentes</div>
               {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
               <div className="atlas-agent-history-list">
-                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, user: scopeUser() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureAgentSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
               </div>
               <button type="button" className="atlas-agent-history-new" disabled={busy || loadingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => switchThread(newThreadId())}><Plus size={15} /> Nouvelle conversation</button>
             </div>}
@@ -2036,7 +2046,7 @@ export default function AtlasAgent() {
             sendDisabled={msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}
             onSend={(text) => {
               const current = syncRef.current;
-              if (!current?.ready || current.blocked || current.inFlight || msgs.some(m => m.partial) || (current.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))) return false;
+              if (!current?.ready || !current.sameSession() || current.blocked || current.inFlight || msgs.some(m => m.partial) || (current.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))) return false;
               if (current.storage !== 'r2' && attachments.length) { uiToast('Les pièces jointes ne sont pas encore disponibles pour cette conversation Supabase.', 'error'); return false; }
               setInput(text);
               void send(text);
@@ -2098,7 +2108,7 @@ export default function AtlasAgent() {
           />
         )}
       </aside>
-      <ConfirmDialog open={!!deleteCandidate} title="Supprimer la conversation ?" message={`Supprimer « ${deleteCandidate?.title || ''} » et son contexte R2 ? Cette action est immédiate et sans annulation.`} confirmLabel="Supprimer" onCancel={() => setDeleteCandidate(null)} onConfirm={() => { const candidate = deleteCandidate; setDeleteCandidate(null); if (candidate && candidate.user === scopeUser()) void deleteThread(candidate); }} />
+      <ConfirmDialog open={!!deleteCandidate} title="Supprimer la conversation ?" message={`Supprimer « ${deleteCandidate?.title || ''} » et son contexte ? Cette action est sans annulation ; le nettoyage des pièces jointes peut être différé.`} confirmLabel="Supprimer" onCancel={() => setDeleteCandidate(null)} onConfirm={() => { const candidate = deleteCandidate; setDeleteCandidate(null); if (candidate && candidate.sameSession()) void deleteThread(candidate); }} />
     </>
   );
 }

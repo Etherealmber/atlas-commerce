@@ -1371,7 +1371,8 @@ export function PhoneAgentMobile(props: PhoneAgentProps = {}) {
       const capability = result.data.agent_history;
       setReceiptsPreview(capability?.storage === 'supabase-preview' && capability.operation_receipts === 'preview-v1');
       // Older Workers omit the field and use the legacy protocol.
-      if (!capability) { setMode('r2'); return; }
+      if (capability === undefined) { setMode('r2'); return; }
+      if (capability === null) { setFailure(true); return; }
       if (capability.storage === 'r2' && capability.require_expected_version === false) setMode('r2');
       else if ((capability.storage === 'supabase' || capability.storage === 'supabase-preview') && capability.require_expected_version === true && capability.version_type === 'string') setMode(capability.storage);
       else setFailure(true);
