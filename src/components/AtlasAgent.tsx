@@ -667,10 +667,16 @@ export default function AtlasAgent() {
   const [reloadThread, setReloadThread] = useState(0);
   const displayIdentity = useRef({ user: getUsername(), base: getApiBase() });
   const [identityInvalid, setIdentityInvalid] = useState(false);
+  const identityInvalidRef = useRef(false);
+  const captureBoundSession = () => {
+    const sameSession = captureAgentSession();
+    return () => !identityInvalidRef.current && sameSession();
+  };
   useEffect(() => {
     const verify = () => {
       if (getUsername() !== displayIdentity.current.user || getApiBase() !== displayIdentity.current.base) {
         // Keep unsynced state in memory but hide it from the new account.
+        identityInvalidRef.current = true;
         abortRef.current?.abort();
         setIdentityInvalid(true);
       }
@@ -746,7 +752,7 @@ export default function AtlasAgent() {
     if (!open) return;
     let cancelled = false;
     const user = scopeUser();
-    const state = { id: threadId, user, sameSession: captureAgentSession(), ready: false, version: null as string | null, baseline: '', inFlight: false, blocked: false, storage: '', failure: 'offline' as 'conflict' | 'offline' | 'recovery' | 'too-large' };
+    const state = { id: threadId, user, sameSession: captureBoundSession(), ready: false, version: null as string | null, baseline: '', inFlight: false, blocked: false, storage: '', failure: 'offline' as 'conflict' | 'offline' | 'recovery' | 'too-large' };
     syncRef.current = state;
     setLoadingThread(true); setSyncStatus('loading');
     setMsgs([WELCOME]);
@@ -815,6 +821,7 @@ export default function AtlasAgent() {
         }
         if (res?.data?.title && remote.length) {
           setThreads(prev => {
+            if (!state.sameSession()) return prev;
             const cached = storage === 'r2' ? loadThreads(storage) : [];
             const others = new Map([...cached, ...prev].filter(x => x.id !== threadId && !deletedThreads.current.has(`${user}:${x.id}`)).map(x => [x.id, x]));
             const next = [{ id: threadId, title: String(res.data.title).slice(0, 48), updated: Date.now() }, ...others.values()].slice(0, 20);
@@ -877,7 +884,7 @@ export default function AtlasAgent() {
     if (!open) return;
     let cancelled = false;
     const historyUser = scopeUser();
-    const sameHistorySession = captureAgentSession();
+    const sameHistorySession = captureBoundSession();
     const cachedLegacyThreads = loadThreads();
     setThreads([]);
     (async () => {
@@ -890,6 +897,7 @@ export default function AtlasAgent() {
         if (!Array.isArray(remote)) return;
         const preview = ['supabase-preview', 'supabase'].includes(res?.meta?.storage || '');
         setThreads((prev) => {
+          if (!sameHistorySession()) return prev;
           const byId = new Map<string, ThreadMeta>();
           if (!preview) for (const t of [...cachedLegacyThreads, ...prev]) if (!deletedThreads.current.has(`${historyUser}:${t.id}`)) byId.set(t.id, t);
           for (const r of remote) {
@@ -1433,7 +1441,7 @@ export default function AtlasAgent() {
   const deleteThread = async (thread: ThreadMeta) => {
     if (busy || loadingThread || deletingThread || syncStatus === 'pending' || syncStatus === 'saving') return;
     const user = scopeUser();
-    const sameDeleteSession = captureAgentSession();
+    const sameDeleteSession = captureBoundSession();
     setDeletingThread(thread.id); setDeleteError('');
     try {
       const result = await api.deleteAgentThread(thread.id);
@@ -1526,7 +1534,7 @@ export default function AtlasAgent() {
           {historyPending && <p className="atlas-agent-history-error" role="status">Certains titres se chargent à l’ouverture.</p>}
           {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
           <div className="atlas-agent-workspace-threads">
-            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}>{thread.title}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureAgentSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}>{thread.title}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
           </div>
         </nav>}
         <div className="atlas-agent-main">
@@ -1542,7 +1550,7 @@ export default function AtlasAgent() {
               <div className="atlas-agent-history-caption">Conversations récentes</div>
               {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
               <div className="atlas-agent-history-list">
-                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureAgentSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
               </div>
               <button type="button" className="atlas-agent-history-new" disabled={busy || loadingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => switchThread(newThreadId())}><Plus size={15} /> Nouvelle conversation</button>
             </div>}

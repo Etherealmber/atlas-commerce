@@ -675,3 +675,30 @@ it('does not hide the conversation for an unrelated profile refresh', async () =
   expect(host.textContent).toContain('Conversation Alice');
   expect(host.textContent).not.toContain('compte ou le serveur a changé');
 });
+
+it('ignores late desktop hydration after an observed account change away and back', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  let resolve!: (result: any) => void;
+  vi.mocked(api.getAgentThread).mockImplementation(() => new Promise(r => { resolve = r; }));
+  await render();
+  await act(async () => { localStorage.setItem('stock_auth_user', 'bob'); window.dispatchEvent(new Event('storage')); });
+  localStorage.setItem('stock_auth_user', 'alice');
+  await act(async () => resolve({ data: { title: 'Late private title', messages: [{ role: 'user', text: 'Late private history' }] }, meta: { storage: 'supabase', version: 'v1' } }));
+  expect(host.textContent).toContain('ancienne conversation est masquée');
+  expect(host.textContent).not.toContain('Late private history');
+  expect(Object.values(localStorage).join(' ')).not.toContain('Late private history');
+  expect(Object.values(localStorage).join(' ')).not.toContain('Late private title');
+  expect(api.putAgentThread).not.toHaveBeenCalled();
+});
+
+it('ignores late desktop history listing after an observed account change away and back', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  let resolve!: (result: any) => void;
+  vi.mocked(api.listAgentThreads).mockImplementation(() => new Promise(r => { resolve = r; }));
+  await render();
+  await act(async () => { localStorage.setItem('stock_auth_user', 'bob'); window.dispatchEvent(new Event('storage')); });
+  localStorage.setItem('stock_auth_user', 'alice');
+  await act(async () => resolve({ data: [{ id: 'late-thread', title: 'Late private title' }], meta: { storage: 'supabase' } }));
+  expect(host.textContent).not.toContain('Late private title');
+  expect(Object.values(localStorage).join(' ')).not.toContain('Late private title');
+});
