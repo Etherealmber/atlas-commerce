@@ -471,7 +471,7 @@ it('persists an interrupted prepare and only releases it if the server stayed un
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Bonjour'); input.dispatchEvent(new Event('input', { bubbles: true })); });
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   const key = Object.keys(localStorage).find(k => k.endsWith(':supabase:pending-prepare'))!;
-  expect(localStorage.getItem(key)).toContain('Bonjour'); expect(chat).not.toHaveBeenCalled(); expect(put).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(key)).not.toContain('Bonjour'); expect(chat).not.toHaveBeenCalled(); expect(put).toHaveBeenCalledOnce();
   await act(async () => root.render(null));
   await act(async () => root.render(createElement(PhoneAgentMobile)));
   expect(host.querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(true);
@@ -481,4 +481,47 @@ it('persists an interrupted prepare and only releases it if the server stayed un
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Vérifier le serveur')!.click());
   expect(localStorage.getItem(key)).toBeNull(); expect(host.textContent).toContain('serveur est inchangé');
   expect(chat).not.toHaveBeenCalled(); expect(put).toHaveBeenCalledOnce();
+});
+
+it('shows streamed text before completion and retains an interrupted partial response only in memory', async () => {
+  let emit!: (event: string, data: any) => void; let reject!: (reason: Error) => void;
+  vi.spyOn(api, 'assistChat').mockImplementation((_text, options) => { emit = options!.onAgentEvent!; return new Promise((_, fail) => { reject = fail; }); });
+  localStorage.setItem('stock_auth_user', 'stream-user');
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Bonjour'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  await act(async () => { emit('token', { t: 'Réponse ' }); emit('token', { t: 'partielle' }); });
+  expect(host.textContent).toContain('Réponse partielle'); expect(host.textContent).toContain('Atlas Agent répond');
+  expect(Object.values(localStorage).join(' ')).not.toContain('Réponse partielle');
+  await act(async () => reject(new Error('network')));
+  expect(host.textContent).toContain('réponse partielle non confirmée'); expect(input.disabled).toBe(true);
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Écarter la réponse partielle')!.click());
+  expect(input.disabled).toBe(false);
+});
+
+it('replaces streaming text with the confirmed final answer', async () => {
+  let emit!: (event: string, data: any) => void; let finish!: (value: any) => void;
+  vi.spyOn(api, 'assistChat').mockImplementation((_text, options) => { emit = options!.onAgentEvent!; return new Promise(resolve => { finish = resolve; }); });
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('Quels articles'))!.click());
+  await act(async () => emit('token', { t: 'Bonjour' }));
+  await act(async () => finish({ data: { reply: 'Bonjour, réponse complète.' } }));
+  expect(host.textContent).toContain('Bonjour, réponse complète.');
+  expect(host.textContent).not.toContain('réponse partielle non confirmée');
+  expect(host.querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(false);
+});
+
+it('clears streamed output if the active account changes during a failed request', async () => {
+  let emit!: (event: string, data: any) => void; let reject!: (reason: Error) => void;
+  vi.spyOn(api, 'assistChat').mockImplementation((_text, options) => { emit = options!.onAgentEvent!; return new Promise((_, fail) => { reject = fail; }); });
+  localStorage.setItem('stock_auth_user', 'alice');
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('Quels articles'))!.click());
+  await act(async () => emit('token', { t: 'Secret Alice' }));
+  expect(host.textContent).toContain('Secret Alice');
+  localStorage.setItem('stock_auth_user', 'bob');
+  await act(async () => reject(new Error('network')));
+  expect(host.textContent).not.toContain('Secret Alice');
+  expect(host.textContent).toContain('compte ou le serveur a changé');
 });

@@ -21660,3 +21660,15 @@ html body .ac-onboard-card button.ac-onboard-close:not(#ac-ob):hover { backgroun
 .lp-skel-support-facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; }
 .lp-skel-support-facts .lp-sk { height: 36px; }
 @media (max-width: 700px) { .lp-skel-support { grid-template-columns: 1fr; } .lp-skel-support-mark { display: none; } .lp-skel-support-facts { grid-template-columns: repeat(2, 1fr); } .lp-skel-support .lp-skel-ctas { align-items: start; } }
+
+/* Keep the public controls visible and anchor the menu at the far edge on mobile. */
+@media (max-width: 960px) {
+  html body header:has(> nav[aria-label="Navigation publique"]) .pn-bar-actions { margin-inline-start: auto !important; gap: 5px !important; }
+}
+@media (max-width: 600px) {
+  html body header:has(> nav[aria-label="Navigation publique"]) { padding-inline: 8px !important; }
+  html body header > nav[aria-label="Navigation publique"] { gap: 5px !important; padding-inline: 10px !important; }
+  html body header > nav[aria-label="Navigation publique"] .pn-bar-actions .public-lang-pill { margin: 0; }
+  html body header > nav[aria-label="Navigation publique"] .pn-bar-actions .public-theme-trio:not(.public-lang-pill) { gap: 0; }
+  html body header > nav[aria-label="Navigation publique"] .pn-bar-actions .public-theme-trio button { width: 30px; height: 30px; min-height: 30px; padding: 0; }
+}

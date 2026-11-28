@@ -13,7 +13,7 @@ function strictMessages(messages: unknown): Message[] {
 }
 
 /** Reject divergence rather than importing a legacy local conversation. */
-export async function preparePhonePreviewTurn(client: Client, id: string, local: Message[], text: string, beforeWrite?: (intent: { threadId: string; storage: string; version: string | null; messages: Message[]; text: string }) => void): Promise<PreparedPhoneTurn | null> {
+export async function preparePhonePreviewTurn(client: Client, id: string, local: Message[], text: string, beforeWrite?: (intent: { threadId: string; storage: string; version: string | null }) => void): Promise<PreparedPhoneTurn | null> {
   const result = await client.getAgentThread(id);
   if (!['supabase-preview', 'supabase'].includes(result.meta?.storage || '')) return null;
   const storage = result.meta!.storage!;
@@ -24,7 +24,7 @@ export async function preparePhonePreviewTurn(client: Client, id: string, local:
   if (JSON.stringify(localMessages) !== JSON.stringify(remoteMessages)) throw new Error('La conversation locale diffère du serveur. Ouvrez une nouvelle discussion.');
   const messages: Message[] = [...localMessages, { role: 'user', text }];
   const title = (messages.find(m => m.role === 'user')?.text || 'Sans titre').trim().slice(0, 48);
-  beforeWrite?.({ threadId: id, storage, version, messages: localMessages, text });
+  beforeWrite?.({ threadId: id, storage, version });
   const saved = await client.putAgentThread(id, { title, messages, expected_version: version });
   if (saved.data?.storage !== storage || typeof saved.data.version !== 'string' || !saved.data.version) throw new Error('Confirmation de sauvegarde manquante.');
   return { version: saved.data.version, title, messages, storage };

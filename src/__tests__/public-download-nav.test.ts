@@ -55,3 +55,14 @@ it('opens a hero screenshot in the accessible image viewer', async () => {
   await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('[role="dialog"][aria-label="Tableau de bord web sur ordinateur"]')).toBeNull();
 });
+
+it('keeps language and theme controls in the public bar next to the menu', async () => {
+  const { readFileSync } = await import('node:fs');
+  await act(async () => root.render(createElement(MemoryRouter, { children: createElement(PublicNav, { classic: true, links: [] }) })));
+  const bar = host.querySelector('.pn-bar-actions')!;
+  expect(bar.querySelector('[aria-label="Changer la langue"]')).not.toBeNull();
+  expect(bar.querySelector('[aria-label="Thème"]')).not.toBeNull();
+  expect(bar.lastElementChild?.getAttribute('aria-label')).toBe('Menu');
+  const css = readFileSync('src/App.css', 'utf8');
+  expect(css).toContain('.pn-bar-actions { margin-inline-start: auto !important');
+});
