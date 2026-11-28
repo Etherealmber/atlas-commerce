@@ -16,9 +16,9 @@ it('shows usage estimates automatically and changes scenarios without claiming m
     const buttons = host.querySelectorAll('button');
     expect(buttons[0].getAttribute('aria-pressed')).toBe('true');
     await act(async () => buttons[1].click());
-    expect(host.textContent).toContain('Instantané'); expect(host.textContent).toContain('Calculs dans Excel');
+    expect(host.textContent).toContain('Moins de 10 s'); expect(host.textContent).toContain('≈ 20 min'); expect(host.textContent).toContain('Calculs dans Excel');
     expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
     await act(async () => buttons[2].click());
-    expect(host.textContent).toContain('Moins d’1 min'); expect(host.textContent).toContain('Saisie et calculs');
+    expect(host.textContent).toContain('≈ 10 s'); expect(host.textContent).toContain('≈ 20–30 s'); expect(host.textContent).toContain('Saisie et calculs');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

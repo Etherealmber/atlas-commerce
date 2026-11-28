@@ -7,7 +7,10 @@ html body .workflow-kicker { color: var(--dl-accent, #db9261); font: 700 11px ui
 html body .workflow-card { margin-top: 32px; padding: clamp(20px, 3vw, 36px); border: 1px solid var(--workflow-border); border-radius: 20px; background: var(--workflow-surface); color: var(--workflow-text); }
 html body .workflow-options { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 22px; border-bottom: 1px solid var(--workflow-border); }
 html body .workflow-options button { padding: 10px 14px; color: var(--workflow-text); background: transparent; border: 1px solid var(--workflow-border); border-radius: 8px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
-html body .workflow-options button[aria-pressed='true'] { color: #10151d; background: #f3f5f8; border-color: #f3f5f8; }
+html body .home-landing .workflow-options button[aria-pressed='true'], html body .download-landing .workflow-options button[aria-pressed='true'] { color: #10151d !important; -webkit-text-fill-color: #10151d !important; background: #f3f5f8 !important; border: 1px solid #f3f5f8 !important; box-shadow: 0 0 0 2px #76dba1 !important; }
+html body .home-landing .workflow-options button[aria-pressed='false'], html body .download-landing .workflow-options button[aria-pressed='false'] { color: #c6d2e2 !important; -webkit-text-fill-color: #c6d2e2 !important; background: #18212d !important; border: 1px solid #69798c !important; box-shadow: none !important; }
+html body .workflow-selected-mark { display: none; margin-right: 7px; font-weight: 900; }
+html body .workflow-options button[aria-pressed='true'] .workflow-selected-mark { display: inline; }
 html body .workflow-options button:focus-visible { outline: 3px solid #70dea2; outline-offset: 3px; }
 html body .workflow-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 24px 0 18px; }
 html body .workflow-product { display: flex; align-items: center; gap: 12px; }

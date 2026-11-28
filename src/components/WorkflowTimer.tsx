@@ -3,8 +3,8 @@ import './workflow-timer.css';
 
 const scenarios = [
   { id: 'invoice', label: 'Créer une facture', atlas: '≈ 20 s', excel: '≈ 5 min', atlasDetail: 'Facture créée dans le parcours Atlas', excelDetail: 'Saisie et mise en forme dans Office', summary: 'Une facture en quelques étapes', description: 'Les temps indiqués sont des estimations fournies pour un usage courant, pas des mesures chronométrées.' },
-  { id: 'reports', label: 'Créer un rapport', atlas: 'Instantané', excel: 'Temps variable', atlasDetail: 'Rapports disponibles dans Atlas', excelDetail: 'Calculs dans Excel, puis création du rapport dans Office', summary: 'Des rapports prêts à consulter', description: 'Le temps dépend des données, des formules et des modèles utilisés.' },
-  { id: 'products', label: 'Ajouter des produits', atlas: 'Moins d’1 min', excel: 'Temps variable', atlasDetail: 'Saisie des produits dans Atlas', excelDetail: 'Saisie et calculs à préparer dans Excel', summary: 'Une saisie simplifiée', description: 'Le temps dépend du nombre de produits, des données et de la configuration.' },
+  { id: 'reports', label: 'Créer un rapport', atlas: 'Moins de 10 s', excel: '≈ 20 min', atlasDetail: 'Rapports disponibles dans Atlas', excelDetail: 'Calculs dans Excel, puis création du rapport dans Office', summary: 'Des rapports prêts à consulter', description: 'Le temps dépend des données, des formules et des modèles utilisés.' },
+  { id: 'products', label: 'Ajouter des produits', atlas: '≈ 10 s', excel: '≈ 20–30 s', atlasDetail: 'Saisie des produits dans Atlas', excelDetail: 'Saisie et calculs à préparer dans Excel', summary: 'Une saisie simplifiée', description: 'Le temps dépend du nombre de produits, des données et de la configuration.' },
 ] as const;
 
 function SpreadsheetIcon() {
@@ -19,7 +19,7 @@ export default function WorkflowTimer() {
     <h2 id="workflow-timer-title">Moins de temps à préparer. Plus de temps pour avancer.</h2>
     <p>Découvrez trois exemples de tâches courantes avec Atlas Bureau et un tableur.</p>
     <div className="workflow-card">
-      <div className="workflow-options" role="group" aria-label="Choisir une tâche">{scenarios.map(item => <button type="button" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.label}</button>)}</div>
+      <div className="workflow-options" role="group" aria-label="Choisir une tâche">{scenarios.map(item => <button type="button" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}><span className="workflow-selected-mark" aria-hidden="true">✓</span>{item.label}</button>)}</div>
       <div className="workflow-results" aria-live="polite">
         <div className="workflow-row"><div className="workflow-product"><img src="/atlas-icon-dark.png" alt="" width="38" height="38" /><strong>Atlas Bureau</strong></div><div className="workflow-time"><strong>{scenario.atlas}</strong><span>{scenario.atlasDetail}</span></div></div>
         <div className="workflow-bar" aria-hidden="true"><span className="workflow-bar-atlas" /></div>
