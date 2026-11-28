@@ -673,3 +673,43 @@ it('treats explicit unavailable history as unavailable, never as legacy R2', asy
   expect(host.textContent).not.toContain('Ancienne discussion privée');
   expect(localStorage.getItem(key)).toBe(saved); expect(list).not.toHaveBeenCalled(); expect(chat).not.toHaveBeenCalled();
 });
+
+it('resumes a long Supabase conversation after restart and sends the full history with the opaque server version', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  const messages = Array.from({ length: 42 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', text: `Message ${i}` }));
+  const cache = `atlas-agent-mobile-msgs-v2:${encodeURIComponent(window.location.origin)}:alice:supabase`;
+  localStorage.setItem(cache, JSON.stringify({ threadId: 'mobile-long', messages }));
+  const get = vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages }, meta: { storage: 'supabase', version: 'opaque:Ω/42' } } as any);
+  const put = vi.spyOn(api, 'putAgentThread').mockResolvedValueOnce({ data: { storage: 'supabase', version: 'opaque:Ω/43' } } as any).mockResolvedValueOnce({ data: { storage: 'supabase', version: 'opaque:Ω/44' } } as any);
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Suite' } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  expect(host.textContent).toContain('Message 0');
+  await act(async () => root.render(null));
+  expect(JSON.parse(localStorage.getItem(cache)!).messages).toHaveLength(42);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Continuer'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(get).toHaveBeenCalledWith('mobile-long');
+  expect(put.mock.calls[0][1]).toMatchObject({ expected_version: 'opaque:Ω/42', messages: [...messages, { role: 'user', text: 'Continuer' }] });
+  expect(put.mock.calls[1][1].messages).toHaveLength(44);
+});
+
+it('does not archive or change threads while a server deletion is pending', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Réponse' } } as any);
+  let finish!: (value: any) => void;
+  vi.spyOn(api, 'deleteAgentThread').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => host.querySelector<HTMLButtonElement>('.ph-agent-prompts button')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Nouvelle discussion"]')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Historique des discussions"]')!.click());
+  const dialog = document.body.querySelector('[role="dialog"]')!;
+  await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label^="Supprimer "]')!.click());
+  await act(async () => [...dialog.querySelectorAll('button')].find(b => b.textContent === 'Confirmer la suppression')!.click());
+  expect(dialog.textContent).toContain('Quels articles');
+  expect(dialog.querySelector<HTMLButtonElement>('.ph-agent-history-row button')!.disabled).toBe(true);
+  await act(async () => finish({ success: true }));
+  expect(dialog.textContent).not.toContain('Quels articles');
+});
