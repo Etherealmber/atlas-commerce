@@ -29,7 +29,7 @@ it('requires a valid session and owner gate, and excludes demo without exposing 
   allowed = true; expect((await request({ ...env, ATLAS_DEMO: '1' })).status).toBe(403); expect(fetcher).not.toHaveBeenCalled();
   const res = await request(); const body = await res.json() as any;
   expect(res.status).toBe(200); expect(res.headers.get('cache-control')).toContain('no-store');
-  expect(body.data).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', storage_mode_changed: false, write_test_performed: false });
+  expect(body.data).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', selected_storage: 'r2', contract_verified: false, supabase_advertised: false, storage_mode_changed: false, write_test_performed: false });
   expect(JSON.stringify(body)).not.toContain(key); expect(JSON.stringify(body)).not.toContain('sb_secret_test');
 });
 
@@ -63,4 +63,30 @@ it('separately reports a list RPC failure after a successful get without reveali
   const result = await probeAgentStorage(env, fetcher as any);
   expect(result).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'fail', list_error: 'access_denied' });
   expect(JSON.stringify(result)).not.toContain('private response');
+});
+
+it('reports selected mode and capability gates without switching modes or exposing settings', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('atlas_agent_get') ? null : [])));
+  const app = new Hono<any>();
+  registerAssistRoutes(app, { authFailReason: async () => 'ok', clientIp: () => 'test', requireOwner: () => ({ ok: true, username: 'alice' }) } as any);
+  const bindings: any = { ...env, ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase' };
+  const request = () => app.request('/api/admin/agent-storage-probe', { method: 'POST' }, bindings);
+  const before = (await (await request()).json() as any).data;
+  expect(before).toMatchObject({ selected_storage: 'supabase', contract_verified: false, supabase_advertised: false, write_test_performed: false });
+  bindings.AGENT_HISTORY_CONTRACT_VERIFIED = '1';
+  const after = (await (await request()).json() as any).data;
+  expect(after).toMatchObject({ selected_storage: 'supabase', contract_verified: true, supabase_advertised: true, storage_mode_changed: false });
+  expect(JSON.stringify(after)).not.toContain(key); expect(JSON.stringify(after)).not.toContain('sb_secret_test');
+});
+
+it('runs both read-only probes concurrently for lower readiness latency', async () => {
+  const resolvers: Array<(response: Response) => void> = [];
+  const fetcher = vi.fn((_url: string) => new Promise<Response>(resolve => resolvers.push(resolve)));
+  const running = probeAgentStorage(env, fetcher as any);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  for (const [index, call] of fetcher.mock.calls.entries()) {
+    const url = String(call[0]);
+    resolvers[index](Response.json(url.endsWith('/atlas_agent_get') ? null : []));
+  }
+  expect(await running).toMatchObject({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass' });
 });

@@ -57,3 +57,16 @@ it('distinguishes a failed list RPC from a successful complete read diagnostic',
     expect(host.textContent).toContain('Lecture et liste RPC : réussies'); expect(host.textContent).toContain('ne vérifie pas les écritures');
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
+
+it('shows the selected storage and missing contract attestation without claiming activation', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  vi.spyOn(api, 'probeAgentStorage').mockResolvedValue({ data: { key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', selected_storage: 'supabase', contract_verified: false, supabase_advertised: false, storage_mode_changed: false, write_test_performed: false } });
+  try {
+    await act(async () => root.render(createElement(AgentStorageProbe)));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('Stockage Agent sélectionné : Supabase');
+    expect(host.textContent).toContain('Capacité non annoncée');
+    expect(host.textContent).toContain('ne vérifie pas les écritures');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});

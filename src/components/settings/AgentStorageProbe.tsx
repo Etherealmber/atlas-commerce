@@ -4,10 +4,17 @@ import { api } from '../../api';
 export default function AgentStorageProbe() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
+  const [mode, setMode] = useState('');
   const run = async () => {
-    setBusy(true); setResult('');
+    setBusy(true); setResult(''); setMode('');
     try {
       const { data } = await api.probeAgentStorage();
+      if (data?.selected_storage === 'r2') setMode('Stockage Agent sélectionné : R2. Le diagnostic ne change pas ce choix.');
+      else if (data?.selected_storage === 'supabase' || data?.selected_storage === 'supabase-preview') {
+        const label = data.selected_storage === 'supabase' ? 'Supabase' : 'Supabase (aperçu isolé)';
+        const advertisement = data.supabase_advertised === true ? 'Capacité Supabase annoncée aux clients.' : data.contract_verified === false ? 'Capacité non annoncée : vérification complète non attestée.' : 'Capacité non annoncée : vérifiez la clé et les lectures.';
+        setMode(`Stockage Agent sélectionné : ${label}. ${advertisement}`);
+      }
       if (data?.key_self_test === 'pass' && data.read_rpc === 'pass' && data.list_rpc === 'pass') setResult('Clé : autotest réussi. Lecture et liste RPC : réussies. Cela ne vérifie pas les écritures, les images ou une clé antérieure.');
       else if (data?.key_self_test === 'pass' && data.read_rpc === 'pass' && data.list_rpc === 'fail') setResult('Clé et lecture RPC : réussies. Liste RPC indisponible ; vérifiez le projet et les permissions serveur. Aucune écriture n’a été testée.');
       else if (data?.key_self_test === 'pass' && data.read_rpc === 'pass') setResult('Clé : autotest réussi. Lecture RPC : réussie ; liste non vérifiée. Cela ne vérifie pas les écritures, les images ou une clé antérieure.');
@@ -27,5 +34,5 @@ export default function AgentStorageProbe() {
     } catch { setResult('Diagnostic indisponible. Vérifiez la connexion et vos droits.'); }
     finally { setBusy(false); }
   };
-  return <section><h2>Diagnostic du stockage Agent</h2><p>Teste la clé et une lecture Supabase sans écrire de conversation ni activer le stockage.</p><button type="button" disabled={busy} onClick={() => void run()}>{busy ? 'Vérification…' : 'Vérifier la connexion Agent'}</button>{result && <p role="status">{result}</p>}</section>;
+  return <section><h2>Diagnostic du stockage Agent</h2><p>Teste la clé et une lecture Supabase sans écrire de conversation ni activer le stockage.</p><button type="button" disabled={busy} onClick={() => void run()}>{busy ? 'Vérification…' : 'Vérifier la connexion Agent'}</button>{mode && <p role="status">{mode}</p>}{result && <p role="status">{result}</p>}</section>;
 }

@@ -1411,7 +1411,17 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     if (!gate.ok) return gate.response;
     if (c.env.ATLAS_DEMO === '1') return c.json({ success: false, error: 'Diagnostic indisponible en démo.' }, 403, { 'Cache-Control': 'private, no-store' });
     const result = await probeAgentStorage(c.env);
-    return c.json({ success: true, data: { ...result, storage_mode_changed: false, write_test_performed: false } }, 200, { 'Cache-Control': 'private, no-store' });
+    const supabaseSelected = useAgentSupabaseStorage(c.env);
+    const contractVerified = c.env.AGENT_HISTORY_CONTRACT_VERIFIED === '1';
+    const supabaseAdvertised = supabaseSelected && contractVerified && result.key_self_test === 'pass' && result.read_rpc === 'pass' && result.list_rpc === 'pass';
+    return c.json({ success: true, data: {
+      ...result,
+      selected_storage: supabaseSelected ? agentSupabaseStorageLabel(c.env) : 'r2',
+      contract_verified: contractVerified,
+      supabase_advertised: supabaseAdvertised,
+      storage_mode_changed: false,
+      write_test_performed: false,
+    } }, 200, { 'Cache-Control': 'private, no-store' });
   });
 
   /** Admin: Atlas Agent provider (Groq only). */
