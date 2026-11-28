@@ -430,3 +430,31 @@ it('detects a recovery record created by another tab before starting a new turn'
   expect(host.textContent).toContain('Réponse à récupérer'); expect(input.value).toBe('Brouillon');
   expect(input.disabled).toBe(true); expect(localStorage.getItem(key)).not.toBeNull();
 });
+
+it('refuses a turn after the mounted account changes and leaves the old cache untouched', async () => {
+  localStorage.setItem('stock_auth_user', 'alice');
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  const get = vi.spyOn(api, 'getAgentThread'); const chat = vi.spyOn(api, 'assistChat');
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Bonjour'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  const key = `atlas-agent-mobile-msgs-v2:${encodeURIComponent(window.location.origin)}:alice:supabase`;
+  const before = localStorage.getItem(key); localStorage.setItem('stock_auth_user', 'bob');
+  await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(get).not.toHaveBeenCalled(); expect(chat).not.toHaveBeenCalled(); expect(localStorage.getItem(key)).toBe(before);
+  expect(host.textContent).toContain('compte ou le serveur a changé'); expect(input.disabled).toBe(true);
+});
+
+it('preserves a pending reply separately before opening a fresh conversation', async () => {
+  localStorage.setItem('stock_auth_user', 'agent-user');
+  const prefix = `atlas-agent-mobile-msgs-v2:${encodeURIComponent(window.location.origin)}:agent-user:supabase`;
+  const value = JSON.stringify({ threadId: 'mobile-123', prepared: { storage: 'supabase', version: '1', title: 'Question', messages: [{ role: 'user', text: 'Question' }] }, reply: 'Réponse non confirmée' });
+  localStorage.setItem(`${prefix}:pending-reply`, value);
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', version_type: 'string', require_expected_version: true } } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('Conserver une copie locale'))!.click());
+  expect(localStorage.getItem(`${prefix}:pending-reply`)).toBeNull();
+  expect(localStorage.getItem(`${prefix}:history`)).toContain('Réponse non confirmée');
+  expect(host.textContent).toContain('sans confirmation de sauvegarde serveur');
+  expect(host.querySelector<HTMLTextAreaElement>('textarea')!.disabled).toBe(false);
+});

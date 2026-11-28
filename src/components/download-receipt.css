@@ -68,3 +68,22 @@ html body .home-landing .hm-shot-caption { text-align: end; }
 @media (prefers-reduced-motion: reduce) {
   html body :is(.home-landing .hm-hero-split, .download-landing .dl-ed-hero-grid) > .atlas-download-receipt { transform: none; }
 }
+/* The pale receipt header remains readable even under global dark-theme text rules. */
+html[data-theme="dark"] body .atlas-download-receipt-head strong { color: #171b22 !important; -webkit-text-fill-color: #171b22 !important; }
+html[data-theme="dark"] body .atlas-download-receipt-head div span,
+html[data-theme="dark"] body .atlas-download-receipt-number { color: #555d68 !important; -webkit-text-fill-color: #555d68 !important; }
+html body :is(.home-landing, .download-landing) button.atlas-screenshot-zoom { display: block; position: relative; min-width: 0; width: 100%; padding: 0 !important; border: 0 !important; border-radius: 12px; background: transparent !important; box-shadow: none !important; cursor: zoom-in; }
+html body :is(.home-landing, .download-landing) button.atlas-screenshot-zoom:focus-visible { outline: 3px solid #d16b35; outline-offset: 4px; }
+html body .download-landing .dl-ed-visual-inner { position: relative; }
+html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom { width: min(30%, 240px); }
+html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom img { width: 100%; }
+html body .download-landing .dl-ed-visual--desktop .atlas-preview-desktop { width: 100%; }
+html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone { position: absolute; top: 5%; inset-inline-end: 4%; width: clamp(70px, 14%, 150px); z-index: 1; }
+html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone img { width: 100%; border: 3px solid var(--ed-surface); border-radius: 14px; }
+html body .home-landing .hm-showcase .hm-phone-shot { position: relative; width: 100%; }
+html body .home-landing .hm-showcase .hm-phone-shot img { display: block; width: 100%; border-radius: 14px; }
+@media (max-width: 700px) { html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom { width: min(46%, 210px); } }
+@media (min-width: 701px) {
+  html body .home-landing .hm-showcase { display: block; position: relative; }
+  html body .home-landing .hm-showcase .hm-phone-shot { position: absolute; inset-inline-end: 4%; top: 6%; width: clamp(75px, 14%, 150px); z-index: 1; }
+}

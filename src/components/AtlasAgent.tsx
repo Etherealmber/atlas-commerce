@@ -813,7 +813,7 @@ export default function AtlasAgent() {
   useEffect(() => {
     if (!open || loadingThread || !msgs.some(m => m.role === 'user')) return;
     const state = syncRef.current;
-    if (!state || state.id !== threadId || state.user !== scopeUser() || (!state.ready && !state.blocked)) return;
+    if (!state || state.id !== threadId || state.user !== scopeUser() || !state.ready || !state.storage) return;
     const snapshot = threadSnapshot(msgs);
     const serialized = JSON.stringify(snapshot);
     if (state.ready && serialized === state.baseline) return;
@@ -1181,6 +1181,8 @@ export default function AtlasAgent() {
         : picked;
       if (!isRetry && picked.length) lastFilesRef.current = picked;
       if ((!q && !files.length) || busy || loadingThread || deletingThread) return;
+      const currentStorage = syncRef.current;
+      if (!currentStorage?.ready || !currentStorage.storage || currentStorage.id !== threadId || currentStorage.user !== scopeUser()) { setSyncStatus('offline'); return; }
       conversationRevision.current += 1;
       /* v225 security: blocked users and exhausted quotas cannot talk to the agent */
       if (agentPolicy?.blocked) {
@@ -1561,7 +1563,7 @@ export default function AtlasAgent() {
         {deletingThread && <div className="atlas-agent-sync-status" role="status">Suppression de la conversation…</div>}
         {deleteError && !historyOpen && <div className="atlas-agent-sync-status" role="alert">{deleteError}</div>}
         {syncStatus !== 'saved' && <div className="atlas-agent-sync-status" role="status">
-          {syncStatus === 'loading' ? 'Chargement de la conversation…' : syncStatus === 'saving' || syncStatus === 'pending' ? `Sauvegarde de la conversation sur ${syncStorage}…` : syncStatus === 'conflict' ? `Conversation modifiée ailleurs : votre copie locale est conservée, sans écraser ${syncStorage}.` : syncStatus === 'too-large' ? `Conversation trop volumineuse pour ${syncStorage}. Démarrez une nouvelle conversation ; la copie locale est conservée si possible.` : `${syncStorage === 'serveur' ? 'Serveur' : syncStorage} indisponible : sauvegarde locale seulement, si le navigateur le permet.`}
+          {syncStatus === 'loading' ? 'Chargement du stockage…' : syncStatus === 'saving' || syncStatus === 'pending' ? `Sauvegarde de la conversation sur ${syncStorage}…` : syncStatus === 'conflict' ? `Conversation modifiée ailleurs : votre copie locale est conservée, sans écraser ${syncStorage}.` : syncStatus === 'too-large' ? `Conversation trop volumineuse pour ${syncStorage}. Démarrez une nouvelle conversation ; la copie locale est conservée si possible.` : `${syncStorage === 'serveur' ? 'Serveur' : syncStorage} indisponible : sauvegarde locale seulement, si le navigateur le permet.`}
           {syncStatus === 'offline' && <button type="button" className="secondary" onClick={() => setReloadThread(v => v + 1)}>Réessayer</button>}
           {syncStatus === 'conflict' && <button type="button" className="secondary" disabled={busy} onClick={saveConflictAsNew}>Enregistrer une copie</button>}
         </div>}

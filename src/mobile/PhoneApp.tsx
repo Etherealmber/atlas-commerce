@@ -1390,6 +1390,10 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       return `atlas-agent-mobile-msgs-v2:${encodeURIComponent(getBase() || window.location.origin)}:${encodeURIComponent(username)}${storageMode === 'r2' ? '' : `:${storageMode}`}`;
     } catch { return null; }
   }, [storageMode]);
+  const identityAtMount = useRef({ user: getUsername(), base: getBase() });
+  const [identityInvalid, setIdentityInvalid] = useState(false);
+  const identityMatches = () => identityAtMount.current.user === getUsername() && identityAtMount.current.base === getBase();
+  const invalidateIdentity = () => { setMsgs([]); setPendingReply({ kind: 'none' }); setInput(''); setIdentityInvalid(true); setQuickNotice('Le compte ou le serveur a changé. Fermez puis rouvrez l’Agent.'); };
   const pendingKey = storageMode !== 'r2' && storageKey ? `${storageKey}:pending-reply` : null;
   const [pendingReply, setPendingReply] = useState<PendingRead>(() => pendingKey ? readPendingPhoneReply(localStorage, pendingKey, storageMode) : { kind: 'none' });
   const [threadId, setThreadId] = useState(() => {
@@ -1411,7 +1415,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
         if (Array.isArray(p)) {
           const valid = p.filter((m): m is Msg => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string');
           if (valid.length === 1 && valid[0].role === 'assistant' && ['Bonjour — je suis Atlas Agent (mobile). Posez une question sur le stock, les produits ou les actions terrain.', 'Bonjour, comment puis-je vous aider ?'].includes(valid[0].text)) return [];
-          if (valid.length) return valid.slice(-40);
+          if (valid.length) return storageMode === 'r2' ? valid.slice(-40) : valid;
         }
       }
     } catch { /* */ }
@@ -1420,7 +1424,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
   type SavedThread = { threadId: string; messages: Msg[] };
   const historyKey = storageKey ? `${storageKey}:history` : null;
   const [history, setHistory] = useState<SavedThread[]>(() => {
-    try { const value = historyKey && JSON.parse(localStorage.getItem(historyKey) || '[]'); return Array.isArray(value) ? value.filter(t => typeof t?.threadId === 'string' && Array.isArray(t.messages)).map(t => ({ threadId: t.threadId, messages: t.messages.filter((m: Msg) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string').slice(-40) })) : []; } catch { return []; }
+    try { const value = historyKey && JSON.parse(localStorage.getItem(historyKey) || '[]'); return Array.isArray(value) ? value.filter(t => typeof t?.threadId === 'string' && Array.isArray(t.messages)).map(t => ({ threadId: t.threadId, messages: t.messages.filter((m: Msg) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string').slice(storageMode === 'r2' ? -40 : 0) })) : []; } catch { return []; }
   });
   const [dialog, setDialog] = useState<'history' | 'quota' | 'activity' | 'language' | 'unlock' | 'photo' | null>(null);
   const [serverHistory, setServerHistory] = useState<{ id: string; title: string }[] | null>(null);
@@ -1517,7 +1521,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
 
   useEffect(() => {
     try {
-      if (storageKey && pendingReply.kind === 'none') localStorage.setItem(storageKey, JSON.stringify({ threadId, messages: msgs.slice(-40) }));
+      if (storageKey && identityMatches() && !identityInvalid && pendingReply.kind === 'none') localStorage.setItem(storageKey, JSON.stringify({ threadId, messages: storageMode === 'r2' ? msgs.slice(-40) : msgs }));
     } catch { /* conversation remains available for this session */ }
     const el = listRef.current;
     if (el && msgs.length && followMessages.current) {
@@ -1543,8 +1547,9 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
 
   // Archive only on explicit navigation; preserve the current cache format for existing users.
   const archiveCurrent = () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return false; }
     if (!msgs.length) return true;
-    const next = [{ threadId, messages: msgs.slice(-40) }, ...history.filter(t => t.threadId !== threadId)];
+    const next = [{ threadId, messages: storageMode === 'r2' ? msgs.slice(-40) : msgs }, ...history.filter(t => t.threadId !== threadId)];
     if (historyKey) {
       try { localStorage.setItem(historyKey, JSON.stringify(next)); }
       catch { setQuickNotice('Impossible de conserver cette discussion sur cet appareil.'); return false; }
@@ -1552,6 +1557,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     setHistory(next); return true;
   };
   const newConversation = () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
     if (pendingReply.kind !== 'none' || !archiveCurrent()) return;
     followMessages.current = true; setThreadId(newPhoneAgentThreadId()); setMsgs([]); setInput(''); setShowLatest(false); setQuickNotice('');
   };
@@ -1589,6 +1595,8 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
   };
 
   const send = async (prompt?: string) => {
+    if (!identityMatches()) { invalidateIdentity(); return; }
+    if (identityInvalid) return;
     const text = (prompt ?? input).trim();
     if (!text || sending.current || pendingReply.kind !== 'none' || (demoAiReset && Date.now() < demoAiReset)) return;
     sending.current = true;
@@ -1623,6 +1631,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       posted = true;
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Casablanca';
       const res = await api.assistChat(text, { task: 'mobile_field', timezone, thread_id: threadId });
+      if (!sameSession() || !identityMatches()) { invalidateIdentity(); return; }
       const reply = res.data?.reply;
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('Aucune réponse reçue. Réessayez.');
       setMsgs((m) => [...m, { role: 'assistant', text: reply }]);
@@ -1630,7 +1639,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
         const record = { threadId, prepared, reply };
         let serialized = '';
         try {
-          if (!pendingKey) throw new Error('Local storage unavailable');
+          if (!pendingKey || !sameSession() || !identityMatches()) throw new Error('Local storage or session unavailable');
           serialized = savePendingPhoneReply(localStorage, pendingKey, record);
           setPendingReply({ kind: 'pending', record, serialized });
         } catch {
@@ -1664,7 +1673,24 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     }
   };
 
+  const preservePendingAndStartNew = () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (busy || pendingReply.kind !== 'pending' || !pendingKey || !historyKey) return;
+    const pending = pendingReply;
+    const copy = { threadId: pending.record.threadId, messages: [...pending.record.prepared.messages, { role: 'assistant' as const, text: pending.record.reply }] };
+    const next = [copy, ...history.filter(item => item.threadId !== copy.threadId)];
+    try {
+      const encoded = JSON.stringify(next);
+      localStorage.setItem(historyKey, encoded);
+      if (localStorage.getItem(historyKey) !== encoded || !clearPendingPhoneReply(localStorage, pendingKey, pending.serialized)) throw new Error('unconfirmed local copy');
+      setHistory(next); setPendingReply({ kind: 'none' }); setThreadId(newPhoneAgentThreadId()); setMsgs([]); setInput('');
+      setQuickNotice('Copie locale conservée, sans confirmation de sauvegarde serveur.');
+    } catch { setQuickNotice('Impossible de confirmer la copie locale. La réponse reste en attente.'); }
+  };
+
   const recoverReply = async () => {
+    if (!identityMatches()) { invalidateIdentity(); return; }
+    if (identityInvalid) return;
     if (pendingReply.kind !== 'pending' || busy || !pendingKey || pendingReply.record.threadId !== threadId) return;
     const pending = pendingReply; const user = getUsername(), token = getToken(), base = getBase();
     setBusy(true); setQuickNotice('');
@@ -1699,7 +1725,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       </nav>
       <div className="ph-agent-msgs" ref={listRef} role="log" aria-live="polite" aria-label="Conversation" onScroll={e => onConversationScroll(e.currentTarget)}>
         {quickNotice && <p className="ph-agent-quick-notice" role="status">{quickNotice}</p>}
-        {pendingReply.kind === 'pending' && <div role="status"><p>Une réponse attend la confirmation de sauvegarde. Elle est conservée sur cet appareil, sans renvoyer la question.</p><button type="button" disabled={busy} onClick={() => void recoverReply()}>Réessayer la sauvegarde</button></div>}
+        {pendingReply.kind === 'pending' && <div role="status"><p>Une réponse attend la confirmation de sauvegarde. Elle est conservée sur cet appareil, sans renvoyer la question.</p><button type="button" disabled={busy} onClick={() => void recoverReply()}>Réessayer la sauvegarde</button> <button type="button" disabled={busy || identityInvalid} onClick={preservePendingAndStartNew}>Conserver une copie locale et ouvrir une nouvelle discussion</button></div>}
         {pendingReply.kind === 'invalid' && <p role="alert">Récupération locale indisponible ou invalide. Ne supprimez pas les données de cet appareil.</p>}
         {msgs.length === 0 && <div className="ph-agent-quick" role="group" aria-label="Actions rapides">
             {onNavigate && <button type="button" onClick={() => onNavigate('/m/settings/whats-new')}>Mises à jour</button>}
@@ -1782,14 +1808,14 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
           enterKeyHint="send"
           placeholder="Écrivez votre question…"
           value={input}
-          disabled={busy || !!demoAiReset || pendingReply.kind !== 'none'}
+          disabled={busy || !!demoAiReset || identityInvalid || pendingReply.kind !== 'none'}
           onChange={(e) => { const field = e.currentTarget; field.style.height = 'auto'; field.style.height = `${Math.min(120, field.scrollHeight)}px`; setInput(field.value); }}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
         />
         <button
           type="submit"
           className="theme-toggle ph-agent-send"
-          disabled={busy || !!demoAiReset || pendingReply.kind !== 'none' || !input.trim()}
+          disabled={busy || !!demoAiReset || identityInvalid || pendingReply.kind !== 'none' || !input.trim()}
           aria-label="Envoyer"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>

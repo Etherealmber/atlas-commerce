@@ -45,3 +45,13 @@ it('uses separate, labelled Android and computer previews', async () => {
   expect(host.querySelectorAll('img')).toHaveLength(1);
   expect(host.textContent).toContain('données fictives');
 });
+
+it('opens a hero screenshot in the accessible image viewer', async () => {
+  const { default: DownloadHeroVisual } = await import('../components/DownloadHeroVisual');
+  await act(async () => root.render(createElement(DownloadHeroVisual, { platform: 'desktop' })));
+  const button = host.querySelector<HTMLButtonElement>('[aria-label="Agrandir : Tableau de bord web sur ordinateur"]')!;
+  await act(async () => button.click());
+  expect(document.querySelector('[role="dialog"][aria-label="Tableau de bord web sur ordinateur"]')).not.toBeNull();
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"][aria-label="Tableau de bord web sur ordinateur"]')).toBeNull();
+});

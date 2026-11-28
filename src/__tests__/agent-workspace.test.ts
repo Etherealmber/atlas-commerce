@@ -446,3 +446,15 @@ it.each([
   expect(host.textContent).toContain('Serveur indisponible');
   expect(api.putAgentThread).not.toHaveBeenCalled();
 });
+
+it('does not send or replace a legacy cache when storage discovery fails', async () => {
+  localStorage.setItem('atlas_agent_active_thread:admin', 'offline');
+  const key = 'atlas_agent_msgs_v1:admin:offline'; const cached = JSON.stringify([{ role: 'user', text: 'Ancien texte privé' }]);
+  localStorage.setItem(key, cached); vi.mocked(api.getAgentThread).mockRejectedValue(new Error('offline'));
+  const chat = vi.spyOn(api, 'assistChat');
+  await render();
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Nouvelle question'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
+  expect(chat).not.toHaveBeenCalled(); expect(api.putAgentThread).not.toHaveBeenCalled(); expect(localStorage.getItem(key)).toBe(cached);
+});

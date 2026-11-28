@@ -10,7 +10,8 @@ export default function AgentStorageProbe() {
       const { data } = await api.probeAgentStorage();
       if (data?.key_self_test === 'pass' && data.read_rpc === 'pass') setResult('Clé : autotest réussi. Lecture RPC : réussie. Cela ne vérifie pas les écritures, les images ou une clé antérieure.');
       else if (data?.key_self_test === 'fail') setResult('Autotest de la clé impossible. Vérifiez la configuration serveur sans remplacer une clé existante.');
-      else setResult('Clé : autotest réussi. Lecture RPC indisponible ; vérifiez le projet Supabase et les accès serveur.');
+      else if (data?.key_self_test === 'pass') setResult('Clé : autotest réussi. Lecture RPC indisponible ; vérifiez le projet Supabase et les accès serveur.');
+      else setResult('Diagnostic indisponible. Vérifiez la connexion et vos droits.');
     } catch { setResult('Diagnostic indisponible. Vérifiez la connexion et vos droits.'); }
     finally { setBusy(false); }
   };

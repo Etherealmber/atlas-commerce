@@ -18,3 +18,15 @@ it('only checks storage when requested and does not claim a full cutover', async
     expect(host.textContent).toContain('ne vérifie pas les écritures');
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
+
+it.each([undefined, {}, { key_self_test: 'unknown', read_rpc: 'fail' }])('does not claim key success without an explicit pass: %#', async data => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  vi.spyOn(api, 'probeAgentStorage').mockResolvedValue({ data } as any);
+  try {
+    await act(async () => root.render(createElement(AgentStorageProbe)));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('Diagnostic indisponible');
+    expect(host.textContent).not.toContain('autotest réussi');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
