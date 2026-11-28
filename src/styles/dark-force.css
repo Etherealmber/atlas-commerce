@@ -8109,3 +8109,39 @@ html body aside.atlas-agent-panel .agent-clarification button { margin-top: 8px;
 .ph-agent-shell .agent-clarification label { display: flex; align-items: center; gap: 8px; padding: 7px 0; }
 .ph-agent-shell .agent-clarification input[type="radio"] { width: auto; }
 .ph-agent-shell .agent-clarification input[aria-label="Autre réponse"] { width: 100%; }
+
+/* Keep response prose in the panel; only wide tables/code scroll horizontally. */
+html body aside.atlas-agent-panel .atlas-agent-msg.assistant {
+  width: 100%; max-width: 100%; min-width: 0;
+}
+html body aside.atlas-agent-panel .atlas-agent-msg.assistant .atlas-agent-bubble:not(.thinking) {
+  width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box;
+}
+html body aside.atlas-agent-panel .agent-markdown,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown {
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; word-break: normal;
+}
+html body aside.atlas-agent-panel .agent-markdown-table-scroll,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll {
+  max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; margin: .7em 0;
+}
+html body aside.atlas-agent-panel .agent-markdown-table-scroll table,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll table {
+  display: table; width: 100%; min-width: 30rem; max-width: none; margin: 0; border-collapse: collapse;
+}
+html body aside.atlas-agent-panel .agent-markdown-table-scroll :is(th, td),
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll :is(th, td) {
+  white-space: normal; word-break: normal; overflow-wrap: anywhere; vertical-align: top; text-align: start;
+}
+html body aside.atlas-agent-panel .agent-markdown-table-scroll:focus-visible,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll:focus-visible {
+  outline: 2px solid #6687dd; outline-offset: 2px;
+}
+
+/* Focus pages (including Settings) keep their single grid column beside the dock. */
+@media (min-width: 901px) {
+  html.atlas-agent-docked body .layout.layout--focus { box-sizing: border-box; padding-right: var(--atlas-agent-w, 380px); }
+}
+@media (max-width: 900px) {
+  html.atlas-agent-docked body .layout.layout--focus { padding-right: 0; }
+}

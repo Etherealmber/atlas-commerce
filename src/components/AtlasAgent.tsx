@@ -533,6 +533,10 @@ export default function AtlasAgent() {
   const location = useLocation();
   const navigate = useNavigate();
   const page = pageMeta(location.pathname);
+  // Settings is part of the authenticated workspace; keep the active Agent there.
+  const hideAgent = ['/about', '/whats-new', '/login', '/welcome', '/privacy', '/terms', '/licenses'].some(
+    (p) => location.pathname === p || location.pathname.startsWith(p + '/'),
+  );
   const stockOnly = isStockRole();
   const isPhoneShell = (() => {
     try {
@@ -608,12 +612,12 @@ export default function AtlasAgent() {
       setOpen(next);
       try {
         sessionStorage.setItem(OPEN_KEY, next ? '1' : '0');
-        document.documentElement.classList.toggle('atlas-agent-docked', next);
+        document.documentElement.classList.toggle('atlas-agent-docked', next && !hideAgent);
       } catch { /* */ }
     };
     window.addEventListener('atlas-agent-open', onOpen as EventListener);
     return () => window.removeEventListener('atlas-agent-open', onOpen as EventListener);
-  }, []);
+  }, [hideAgent]);
 
   // Mobile: close drawer when navigating away from /m/agent (or any route change if not agent tab)
   useEffect(() => {
@@ -725,12 +729,12 @@ export default function AtlasAgent() {
       sessionStorage.setItem(OPEN_KEY, open ? '1' : '0');
       localStorage.setItem(activeThreadKey(), threadId);
     } catch { /* */ }
-    document.documentElement.classList.toggle('atlas-agent-docked', open);
+    document.documentElement.classList.toggle('atlas-agent-docked', open && !hideAgent);
     // v0.7.7 — l'agent ouvert passe AU-DESSUS du panneau recherche ouvert avant
     // (et réciproquement) : compteur de couches partagé, jamais de boucle.
     if (open) bumpAtlasLayer('--z-agent');
     return () => document.documentElement.classList.remove('atlas-agent-docked');
-  }, [open, threadId]);
+  }, [open, threadId, hideAgent]);
 
   // Load R2 before any write. A cached pending edit may only be sent when its
   // recorded base version still matches; a different device wins otherwise.
@@ -1427,9 +1431,6 @@ export default function AtlasAgent() {
   const hasStreamingText = msgs.some((message) => message.streaming && message.text.trim());
   const visibleThreads = threads.filter((thread) => thread.title.toLocaleLowerCase().includes(historySearch.trim().toLocaleLowerCase()));
 
-  const hideAgent = ['/settings', '/about', '/whats-new', '/login', '/welcome', '/privacy', '/terms', '/licenses'].some(
-    (p) => location.pathname === p || location.pathname.startsWith(p + '/'),
-  );
   useEffect(() => {
     if (open || isPhoneShell || hideAgent) { setMascotHint(''); return; }
     const suggestions = ['Besoin d’aide ? Touchez-moi !', 'Une question sur cette page ? Je peux vous aider.', 'Un coup de main avec votre stock ?', 'Je suis là si vous avez besoin d’aide.'];
