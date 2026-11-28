@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { afterEach, expect, it, vi } from 'vitest';
 import { registerMailboxRoutes } from '../routes/mailbox';
 import { registerAssistRoutes } from '../routes/assist';
+import { finishPhonePreviewTurn, reconcilePhoneReply } from '../../src/mobile/agentPreviewSync';
 
 afterEach(() => vi.unstubAllGlobals());
 it('exposes server-confirmed receipt replay only in isolated preview, scoped and without plaintext', async () => {
@@ -36,6 +37,27 @@ it('exposes server-confirmed receipt replay only in isolated preview, scoped and
     expect((await receipt.json() as any).data).toMatchObject({ operation_id: id, version: '1', current_version: '1' });
     expect((await request(`${root}/operations/${id}`, 'GET', undefined, 'bob')).status).toBe(404);
     const stored = await db.query<any>('select * from public.atlas_agent_write_receipts'); expect(JSON.stringify(stored.rows)).not.toContain('Secret'); expect(JSON.stringify(stored.rows)).not.toContain('Private');
+    // Exercise the actual phone replay helper through the Worker and SQL RPCs.
+    // The first server commit succeeds, but the client sees a lost response.
+    const phoneId = 'phone', phoneRoot = '/api/admin/agent/threads/phone';
+    expect((await request(phoneRoot, 'PUT', { title: 'Question', messages: [{ role: 'user', text: 'Question' }], expected_version: null, operation_id: 'b'.repeat(32) })).status).toBe(200);
+    const prepared = { storage: 'supabase-preview', version: '1', title: 'Question', messages: [{ role: 'user' as const, text: 'Question' }] };
+    const phoneClient = {
+      getAgentThread: async (thread: string) => await (await request(`/api/admin/agent/threads/${thread}`)).json() as any,
+      putAgentThread: async (thread: string, data: any) => {
+        const response = await request(`/api/admin/agent/threads/${thread}`, 'PUT', data);
+        if (!response.ok) throw new Error('write conflict');
+        return await response.json() as any;
+      },
+    };
+    const replyId = 'c'.repeat(32);
+    const lostClient = { ...phoneClient, putAgentThread: async (thread: string, data: any) => { await phoneClient.putAgentThread(thread, data); throw new Error('response lost'); } };
+    await expect(finishPhonePreviewTurn(lostClient, phoneId, prepared, 'Answer', replyId)).rejects.toThrow('response lost');
+    expect(await reconcilePhoneReply(phoneClient, phoneId, prepared, 'Answer', replyId)).toBe('saved');
+    expect((await (await request(`${phoneRoot}/operations/${replyId}`)).json() as any).data).toMatchObject({ version: '2', current_version: '2' });
+    expect((await request(phoneRoot, 'PUT', { title: 'Other', messages: [{ role: 'user', text: 'Other' }], expected_version: '2', operation_id: 'd'.repeat(32) })).status).toBe(200);
+    await expect(reconcilePhoneReply(phoneClient, phoneId, prepared, 'Answer', replyId)).rejects.toThrow('Confirmation');
+    expect((await (await request(phoneRoot)).json() as any).data.messages).toEqual([{ role: 'user', text: 'Other' }]);
     const prod = { ...env, ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase' };
     expect((await request(root, 'PUT', body, 'alice', prod)).status).toBe(422);
     expect((await request(`${root}/operations/${id}`, 'GET', undefined, 'alice', prod)).status).toBe(404);

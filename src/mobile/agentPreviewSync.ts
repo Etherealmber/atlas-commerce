@@ -43,6 +43,14 @@ export async function finishPhonePreviewTurn(client: Client, id: string, prepare
 export async function reconcilePhoneReply(client: Client, id: string, prepared: PreparedPhoneTurn, reply: string, operationId?: string): Promise<'saved'> {
   if (!['supabase', 'supabase-preview'].includes(prepared.storage) || typeof prepared.version !== 'string' || !prepared.version || typeof prepared.title !== 'string' || typeof reply !== 'string' || !reply.trim()) throw new Error('Données de récupération invalides.');
   const base = strictMessages(prepared.messages);
+  // Replaying the exact durable operation is safe even if its first request is
+  // still in flight. The server serializes the operation ID and applies CAS;
+  // only its receipt can distinguish our write from an identical foreign one.
+  if (operationId) {
+    if (!/^[a-f0-9]{32}$/.test(operationId) || prepared.storage !== 'supabase-preview') throw new Error('Opération de récupération invalide.');
+    await finishPhonePreviewTurn(client, id, prepared, reply, operationId);
+    return 'saved';
+  }
   const desired: Message[] = [...base, { role: 'assistant', text: reply }];
   const current = await client.getAgentThread(id);
   if (current.meta?.storage !== prepared.storage || typeof current.meta.version !== 'string' || !current.meta.version) throw new Error('Conversation serveur indisponible.');

@@ -54,7 +54,13 @@ function cacheTtlForPath(path: string): number {
 
 async function requestRaw<T>(path: string, options?: RequestInit & { silent?: boolean; onAgentEvent?: (event: string, data: any) => void }): Promise<T> {
   const token = getToken();
+  const requestBase = getApiBase();
   let requestToken = token;
+  const assertRequestIdentity = () => {
+    if (getToken() !== requestToken || getApiBase() !== requestBase) {
+      throw Object.assign(new Error('La session a changé ou le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
+    }
+  };
   const fp = await getCachedFingerprint().catch(() => 'none');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -72,8 +78,12 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   let res: Response | null = null;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
-      res = await fetch(`${getApiBase()}${path}`, { ...options, headers });
+      assertRequestIdentity();
+      res = await fetch(`${requestBase}${path}`, { ...options, headers });
       if (res.status === 409 && token && ((await res.clone().json().catch(() => ({}))) as { code?: string })?.code === 'ROLE_CHANGED') {
+        // Concurrent requests may already have refreshed this token. The base
+        // must still match before any refresh or replay sends credentials.
+        if (getApiBase() !== requestBase) throw Object.assign(new Error('Le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
         const refreshed = await refreshSessionRole(token, fp);
         if (refreshed === 'updated') {
           // A delayed response must never be retried under a different account.
@@ -81,7 +91,8 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
           if (!nextToken) throw Object.assign(new Error('La session a changé. Réessayez.'), { roleRefreshFailure: true });
           headers.Authorization = `Bearer ${nextToken}`;
           requestToken = nextToken;
-          res = await fetch(`${getApiBase()}${path}`, { ...options, headers });
+          assertRequestIdentity();
+          res = await fetch(`${requestBase}${path}`, { ...options, headers });
         } else if (refreshed === 'invalid' && getToken() === token) {
           clearToken();
           if (!window.location.pathname.includes('/login')) window.location.href = '/login?reason=UNAUTHORIZED';
@@ -129,18 +140,16 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   }
   // Discard late responses from a session that has since been replaced. This
   // also prevents old-account responses from warming the new account's cache.
-  if (requestToken && getToken() !== requestToken) {
-    throw new Error('La session a changé. Réessayez.');
-  }
+  assertRequestIdentity();
   if (res.ok && options?.onAgentEvent && res.headers.get('content-type')?.includes('text/event-stream') && res.body) {
     const data = await readAgentStream(res.body, options.onAgentEvent, () => {
-      if (requestToken && getToken() !== requestToken) throw new Error('La session a changé. Réessayez.');
+      assertRequestIdentity();
     });
     return { data } as T;
   }
   if (res.ok && options?.onAgentEvent) throw new Error('Le flux de l’agent est indisponible. Réessayez.');
   const text = await res.text();
-  if (requestToken && getToken() !== requestToken) throw new Error('La session a changé. Réessayez.');
+  assertRequestIdentity();
   let data: any = {};
   try {
     data = text ? JSON.parse(text) : {};

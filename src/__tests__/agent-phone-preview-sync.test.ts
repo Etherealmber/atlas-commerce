@@ -93,3 +93,18 @@ it('rechecks the session between the server read and conditional write', async (
   await expect(preparePhonePreviewTurn(guardPhoneAgentClient(client, () => active), 't', [], 'hello')).rejects.toThrow('session');
   expect(client.putAgentThread).not.toHaveBeenCalled();
 });
+
+it('replays the exact durable preview operation without trusting a potentially stale read', async () => {
+  const { reconcilePhoneReply } = await import('../mobile/agentPreviewSync');
+  const operationId = 'a'.repeat(32);
+  const prepared = { storage: 'supabase-preview', version: '1', title: 'Question', messages: [{ role: 'user' as const, text: 'Question' }] };
+  const client = { getAgentThread: vi.fn(), putAgentThread: vi.fn().mockResolvedValue({ data: { storage: 'supabase-preview', operation_id: operationId, version: '2', current_version: '2', replayed: true } }) };
+  expect(await reconcilePhoneReply(client, 't', prepared, 'Réponse', operationId)).toBe('saved');
+  expect(client.getAgentThread).not.toHaveBeenCalled();
+  expect(client.putAgentThread).toHaveBeenCalledWith('t', { title: 'Question', messages: [...prepared.messages, { role: 'assistant', text: 'Réponse' }], expected_version: '1', operation_id: operationId });
+  client.putAgentThread.mockResolvedValueOnce({ data: { storage: 'supabase-preview', operation_id: operationId, version: '2', current_version: '3', replayed: true } });
+  await expect(reconcilePhoneReply(client, 't', prepared, 'Réponse', operationId)).rejects.toThrow('Confirmation');
+  client.putAgentThread.mockResolvedValueOnce({ data: { storage: 'supabase-preview', operation_id: 'b'.repeat(32), version: '2', current_version: '2', replayed: true } });
+  await expect(reconcilePhoneReply(client, 't', prepared, 'Réponse', operationId)).rejects.toThrow('Confirmation');
+  await expect(reconcilePhoneReply(client, 't', { ...prepared, storage: 'supabase' }, 'Réponse', operationId)).rejects.toThrow('invalide');
+});
