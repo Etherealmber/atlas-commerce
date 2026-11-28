@@ -33,8 +33,9 @@ on:
           - journal-retention
           - mail-inventory
           - delete-test-mail
+          - agent-preview-probe
       confirm:
-        description: 'Type APPLY for D1 changes, or CREATE-JOURNAL to provision a new private journal bucket'
+        description: 'Type APPLY for D1 changes, CREATE-JOURNAL for journal bucket, or TEST-AGENT for the isolated probe'
         required: false
         default: ''
         type: string
@@ -48,7 +49,7 @@ concurrency:
 
 jobs:
   migrations:
-    if: inputs.action != 'journal-setup' && inputs.action != 'journal-check' && inputs.action != 'journal-retention' && inputs.action != 'mail-inventory' && inputs.action != 'delete-test-mail'
+    if: inputs.action != 'journal-setup' && inputs.action != 'journal-check' && inputs.action != 'journal-retention' && inputs.action != 'mail-inventory' && inputs.action != 'delete-test-mail' && inputs.action != 'agent-preview-probe'
     name: D1 migrations — ${{ inputs.action }} (production)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -369,3 +370,84 @@ jobs:
           if [ "$changes" != 129 ]; then echo "::error::Inventory changed or deletion incomplete: deleted $changes rows. Review before retry."; exit 1; fi
           echo '::notice::Deleted 129 inventoried test mail rows; no R2 objects were deleted.'
           echo 'Deleted 129 inventoried test mail rows; referenced R2 objects were not deleted.' >> "$GITHUB_STEP_SUMMARY"
+
+  agent-preview-probe:
+    if: inputs.action == 'agent-preview-probe'
+    name: Synthetic Agent Worker-to-Supabase probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+      AGENT_TEST_SUPABASE_URL: ${{ secrets.AGENT_TEST_SUPABASE_URL }}
+      AGENT_TEST_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_TEST_SUPABASE_SECRET_KEY }}
+    steps:
+      - name: Require explicit test confirmation and configuration
+        env:
+          CONFIRM_PROBE: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM_PROBE" != 'TEST-AGENT' ]; then echo '::error::Type TEST-AGENT to run the synthetic Agent probe.'; exit 1; fi
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$AGENT_TEST_SUPABASE_URL" ] || [ -z "$AGENT_TEST_SUPABASE_SECRET_KEY" ]; then
+            echo '::error::Cloudflare token and the AGENT_TEST_SUPABASE_URL and AGENT_TEST_SUPABASE_SECRET_KEY secrets are required.'
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Validate synthetic probe locally
+        run: npx vitest run worker/__tests__/agent-live-probe-worker.test.ts
+      - name: Deploy separate temporary Worker and test synthetic Agent records
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            if [ -z "$CF_ZONE_ID" ]; then echo '::error::CLOUDFLARE_ACCOUNT_ID or CF_ZONE_ID is required.'; exit 1; fi
+            CLOUDFLARE_ACCOUNT_ID=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID" | jq -er '.result.account.id')
+            export CLOUDFLARE_ACCOUNT_ID
+          fi
+          name="atlas-agent-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          temp=$(mktemp -d)
+          deployed=0
+          cleanup() {
+            if [ "$deployed" = 1 ]; then
+              if ! npx wrangler delete "$name" --config "$temp/wrangler.json" --force; then
+                echo "::warning::Temporary Worker $name could not be removed; delete it manually in Cloudflare."
+              fi
+            fi
+            rm -rf "$temp"
+          }
+          trap cleanup EXIT
+          export AGENT_PROBE_TOKEN=$(openssl rand -hex 32)
+          export AGENT_TEMP_ENCRYPTION_KEY=$(openssl rand -base64 32)
+          echo "::add-mask::$AGENT_PROBE_TOKEN"
+          echo "::add-mask::$AGENT_TEMP_ENCRYPTION_KEY"
+          export PROBE_NAME="$name" PROBE_MAIN="$GITHUB_WORKSPACE/experiments/agent-storage/liveProbeWorker.ts" PROBE_TEMP="$temp"
+          python3 - <<'PYTHON'
+          import json, os
+          p=os.environ['PROBE_TEMP']
+          with open(p+'/wrangler.json','w') as f: json.dump({'name':os.environ['PROBE_NAME'],'main':os.environ['PROBE_MAIN'],'compatibility_date':'2026-10-20','workers_dev':True},f)
+          with open(p+'/secrets.json','w') as f: json.dump({'SUPABASE_JOURNAL_URL':os.environ['AGENT_TEST_SUPABASE_URL'],'SUPABASE_JOURNAL_SECRET_KEY':os.environ['AGENT_TEST_SUPABASE_SECRET_KEY'],'AGENT_HISTORY_ENCRYPTION_KEY':os.environ['AGENT_TEMP_ENCRYPTION_KEY'],'AGENT_PROBE_TOKEN':os.environ['AGENT_PROBE_TOKEN']},f)
+          os.chmod(p+'/secrets.json',0o600)
+          PYTHON
+          if ! npx wrangler deploy --config "$temp/wrangler.json" --secrets-file "$temp/secrets.json" > "$temp/deploy.log" 2>&1; then
+            echo "::error::Temporary Worker deploy failed; check Cloudflare Worker permissions and workers.dev setup. A partially created Worker named $name may need manual removal."
+            exit 1
+          fi
+          deployed=1
+          url=$(grep -Eo "https://${name}\.[a-z0-9-]+\.workers\.dev" "$temp/deploy.log" | head -1 || true)
+          if [ -z "$url" ]; then echo '::error::Temporary Worker URL not found; confirm workers.dev is enabled.'; exit 1; fi
+          if ! curl --fail-with-body --max-time 60 -sS -X POST -H "Authorization: Bearer $AGENT_PROBE_TOKEN" "$url/probe" > "$temp/result.json"; then
+            echo '::error::Synthetic Agent probe failed. No production deployment was performed.'
+            jq -c '{ok,checks}' "$temp/result.json" || true
+            exit 1
+          fi
+          jq -e '.ok == true and .checks.synthetic_tombstone == "pass"' "$temp/result.json" >/dev/null
+          echo 'Synthetic Worker/PostgREST key self-test, get/list, encrypted create/read/update and stale CAS passed; synthetic thread tombstoned.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Temporary key only: existing production key compatibility, full app routes, Android and R2 were not checked.' >> "$GITHUB_STEP_SUMMARY"

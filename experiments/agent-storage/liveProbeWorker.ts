@@ -1,0 +1,55 @@
+/** Temporary, standalone Worker for synthetic Agent PostgREST checks only. */
+import type { Env } from '../../worker/env';
+import { probeAgentStorage } from '../../worker/lib/agentStorageProbe';
+import { AgentStorageConflict, AgentStorageUnavailable, getAgentDraft, putAgentDraft, tombstoneAgentDraft } from '../../worker/lib/agentSupabaseDraft';
+
+type ProbeEnv = Env & { AGENT_PROBE_TOKEN?: string };
+function authorised(request: Request, env: ProbeEnv): boolean {
+  const expected = String(env.AGENT_PROBE_TOKEN || '');
+  const supplied = request.headers.get('Authorization') || '';
+  if (!/^[a-f0-9]{64}$/.test(expected) || supplied.length !== 71 || !supplied.startsWith('Bearer ')) return false;
+  let difference = 0;
+  for (let i = 0; i < 64; i++) difference |= expected.charCodeAt(i) ^ supplied.charCodeAt(i + 7);
+  return difference === 0;
+}
+export default {
+  async fetch(request: Request, env: ProbeEnv): Promise<Response> {
+    const headers = { 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+    if (request.method !== 'POST' || new URL(request.url).pathname !== '/probe' || !authorised(request, env)) return new Response(null, { status: 404, headers });
+    const user = `synthetic-probe-${crypto.randomUUID()}`;
+    const thread = `test-${crypto.randomUUID()}`;
+    const report: Record<string, string> = {};
+    let created = false;
+    try {
+      const read = await probeAgentStorage(env);
+      report.key_self_test = read.key_self_test;
+      report.read_rpc = read.read_rpc;
+      report.list_rpc = read.list_rpc || 'not_checked';
+      if (read.key_self_test !== 'pass' || read.read_rpc !== 'pass' || read.list_rpc !== 'pass') throw new Error('read_probe');
+      const summary = { title: 'synthetic', message_count: 1 };
+      const first = await putAgentDraft(env, user, thread, 'synthetic-first', null, summary);
+      created = true;
+      report.create = 'pass';
+      const record = await getAgentDraft(env, user, thread);
+      if (!record || record.payload !== 'synthetic-first' || record.version !== first) throw new Error('read_back');
+      report.read_back = 'pass';
+      const second = await putAgentDraft(env, user, thread, 'synthetic-second', first, summary);
+      if (!second || second === first) throw new Error('revision');
+      let conflicted = false;
+      try { await putAgentDraft(env, user, thread, 'synthetic-stale', first, summary); }
+      catch (error) { if (error instanceof AgentStorageConflict) conflicted = true; else throw error; }
+      if (!conflicted) throw new Error('cas');
+      const latest = await getAgentDraft(env, user, thread);
+      if (!latest || latest.version !== second || latest.payload !== 'synthetic-second') throw new Error('cas_read_back');
+      report.update_and_stale_cas = 'pass';
+    } catch (error) {
+      report.failure = error instanceof AgentStorageUnavailable ? error.reason : 'assertion_or_conflict';
+    }
+    if (created) {
+      try { await tombstoneAgentDraft(env, user, thread); report.synthetic_tombstone = 'pass'; }
+      catch { report.synthetic_tombstone = 'failed'; }
+    } else report.synthetic_tombstone = 'not_confirmed';
+    const ok = report.update_and_stale_cas === 'pass' && report.synthetic_tombstone === 'pass';
+    return new Response(JSON.stringify({ ok, checks: report }), { status: ok ? 200 : 503, headers });
+  },
+};
