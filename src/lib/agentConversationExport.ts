@@ -14,16 +14,33 @@ export function formatAgentConversation(messages: ExportMessage[]): string {
   ].join('\n\n');
 }
 
-export function downloadAgentConversation(messages: ExportMessage[]): void {
-  const content = formatAgentConversation(messages);
+function downloadText(content: string, filename: string): void {
   const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }));
   try {
     const anchor = document.createElement('a');
-    anchor.href = url; anchor.download = 'atlas-agent-conversation.txt';
+    anchor.href = url; anchor.download = filename;
     anchor.style.display = 'none'; document.body.appendChild(anchor);
     try { anchor.click(); } finally { anchor.remove(); }
   } finally {
     // Browsers may consume the object URL asynchronously after the click.
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
+}
+
+export function downloadAgentConversation(messages: ExportMessage[]): void {
+  downloadText(formatAgentConversation(messages), 'atlas-agent-conversation.txt');
+}
+
+/** A bounded set of recent saved snapshots, not a complete account export. */
+export function formatRecentAgentConversations(threads: Array<{ title: string; messages: ExportMessage[] }>): string {
+  if (!threads.length || threads.length > 20) throw new Error('Aucune conversation récente à télécharger.');
+  return [
+    'Atlas Agent — texte des conversations récentes enregistrées sur le serveur (20 maximum)',
+    'Cette copie ne contient pas nécessairement toutes les conversations et ne constitue pas une sauvegarde complète du compte.',
+    ...threads.map((thread, index) => `\n===== ${index + 1}. ${thread.title.replace(/[\r\n]+/g, ' ').slice(0, 100)} =====\n\n${formatAgentConversation(thread.messages)}`),
+  ].join('\n\n');
+}
+
+export function downloadRecentAgentConversations(threads: Array<{ title: string; messages: ExportMessage[] }>): void {
+  downloadText(formatRecentAgentConversations(threads), 'atlas-agent-conversations-recentes.txt');
 }

@@ -21,3 +21,11 @@ describe('Agent visible conversation export', () => {
     } finally { vi.restoreAllMocks(); vi.useRealTimers(); }
   });
 });
+
+it('formats a bounded multi-conversation text copy without claiming a full backup', async () => {
+  const { formatRecentAgentConversations } = await import('../lib/agentConversationExport');
+  const text = formatRecentAgentConversations([{ title: 'Test\nInjected', messages: [{ role: 'user', text: 'Question' }] }]);
+  expect(text).toContain('20 maximum'); expect(text).toContain('ne constitue pas une sauvegarde complète');
+  expect(text).toContain('Test Injected'); expect(text).toContain('Question');
+  expect(() => formatRecentAgentConversations([])).toThrow();
+});

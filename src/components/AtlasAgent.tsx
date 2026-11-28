@@ -1,3 +1,4 @@
+import { agentScopedActiveThreadKey, agentScopedCacheKey } from '../lib/agentCacheScope';
 import { failAgentReply, finishAgentReply } from '../lib/agentMessages';
 import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2 } from 'lucide-react';
 /**
@@ -91,7 +92,6 @@ type ThreadMeta = { id: string; title: string; updated: number };
 const OPEN_KEY = 'atlas_agent_open';
 const MSGS_KEY = 'atlas_agent_msgs_v1';
 const THREADS_KEY = 'atlas_agent_threads_v1';
-const ACTIVE_THREAD_KEY = 'atlas_agent_active_thread';
 
 /* v240.4 — storage is PER USER: switching accounts in one browser must never
    expose another account's threads, messages or active-thread pointer. */
@@ -99,11 +99,15 @@ function scopeUser(): string {
   try { return String(getUsername() || 'anon').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64); } catch { return 'anon'; }
 }
 function captureAgentSession() {
-  const user = scopeUser(), token = getToken(), base = getApiBase();
-  return () => scopeUser() === user && getToken() === token && getApiBase() === base;
+  const user = getUsername(), token = getToken(), base = getApiBase();
+  return () => getUsername() === user && getToken() === token && getApiBase() === base;
 }
-function threadsKey(storage = 'r2'): string { return `${THREADS_KEY}:${scopeUser()}${storage === 'supabase' ? ':supabase-prod' : storage === 'supabase-preview' ? ':supabase-preview' : ''}`; }
-function activeThreadKey(): string { return `${ACTIVE_THREAD_KEY}:${scopeUser()}`; }
+function scopedKey(kind: 'messages' | 'pending' | 'threads', storage: string, id = ''): string | null {
+  if (storage !== 'supabase' && storage !== 'supabase-preview') return null;
+  return agentScopedCacheKey(kind, storage, getApiBase() || window.location.origin, getUsername(), id);
+}
+function threadsKey(storage = 'r2'): string { return scopedKey('threads', storage) || `${THREADS_KEY}:${scopeUser()}`; }
+function activeThreadKey(): string { return agentScopedActiveThreadKey(getApiBase() || window.location.origin, getUsername()); }
 
 function pageMeta(pathname: string): { title: string; hint: string; path: string } {
   if (pathname === '/agent')
@@ -215,7 +219,8 @@ function threadSnapshot(messages: Msg[]): Msg[] {
     return { ...rest, ...(images?.length ? { images } : { images: undefined }) };
   });
 }
-function pendingKey(id: string, storage = 'r2') { return `atlas_agent_pending_v1:${scopeUser()}:${storage === 'supabase' ? 'supabase-prod:' : storage === 'supabase-preview' ? 'supabase-preview:' : ''}${id}`; }
+function legacyPendingKey(id: string, storage: string) { return `atlas_agent_pending_v1:${scopeUser()}:${storage === 'supabase' ? 'supabase-prod:' : 'supabase-preview:'}${id}`; }
+function pendingKey(id: string, storage = 'r2') { return scopedKey('pending', storage, id) || `atlas_agent_pending_v1:${scopeUser()}:${id}`; }
 
 function saveThreads(list: ThreadMeta[], storage = 'r2') {
   try {
@@ -231,7 +236,7 @@ function fmtReset(iso?: string): string {
 }
 
 function msgsKey(threadId: string, storage = 'r2') {
-  return `${MSGS_KEY}:${scopeUser()}:${storage === 'supabase' ? 'supabase-prod:' : storage === 'supabase-preview' ? 'supabase-preview:' : ''}${threadId}`;
+  return scopedKey('messages', storage, threadId) || `${MSGS_KEY}:${scopeUser()}:${threadId}`;
 }
 
 function loadMsgs(threadId: string, storage = 'r2'): Msg[] {
@@ -562,7 +567,7 @@ export default function AtlasAgent() {
   });
   const [threadId, setThreadId] = useState(() => {
     try {
-      return localStorage.getItem(activeThreadKey()) || localStorage.getItem(ACTIVE_THREAD_KEY) || newThreadId();
+      return localStorage.getItem(activeThreadKey()) || newThreadId();
     } catch {
       return newThreadId();
     }
@@ -738,6 +743,8 @@ export default function AtlasAgent() {
         let pending: { known: boolean; version: string | null } | null = null;
         let invalidPending = false;
         try {
+          // An old marker has no server identity. Never import, delete or overwrite it.
+          if (storage !== 'r2' && localStorage.getItem(legacyPendingKey(threadId, storage)) !== null) invalidPending = true;
           const raw = localStorage.getItem(key);
           if (raw !== null) {
             const value = JSON.parse(raw);
@@ -1564,7 +1571,7 @@ export default function AtlasAgent() {
         {deletingThread && <div className="atlas-agent-sync-status" role="status">Suppression de la conversation…</div>}
         {deleteError && !historyOpen && <div className="atlas-agent-sync-status" role="alert">{deleteError}</div>}
         {syncStatus !== 'saved' && <div className="atlas-agent-sync-status" role="status">
-          {syncStatus === 'loading' ? 'Chargement du stockage…' : syncStatus === 'saving' || syncStatus === 'pending' ? `Sauvegarde de la conversation sur ${syncStorage}…` : syncStatus === 'recovery' ? 'Sauvegarde locale incomplète ou illisible : aucune modification ne sera envoyée. Conservez les données locales et contactez le support.' : syncStatus === 'conflict' ? `Conversation modifiée ailleurs : votre copie locale est conservée, sans écraser ${syncStorage}.` : syncStatus === 'too-large' ? `Conversation trop volumineuse pour ${syncStorage}. Démarrez une nouvelle conversation ; la copie locale est conservée si possible.` : `${syncStorage === 'serveur' ? 'Serveur' : syncStorage} indisponible : sauvegarde locale seulement, si le navigateur le permet.`}
+          {syncStatus === 'loading' ? 'Chargement du stockage…' : syncStatus === 'saving' || syncStatus === 'pending' ? `Sauvegarde de la conversation sur ${syncStorage}…` : syncStatus === 'recovery' ? 'Sauvegarde locale incomplète, illisible ou d’origine non vérifiable : aucune modification ne sera envoyée. Les anciennes données restent sur cet appareil ; contactez le support.' : syncStatus === 'conflict' ? `Conversation modifiée ailleurs : votre copie locale est conservée, sans écraser ${syncStorage}.` : syncStatus === 'too-large' ? `Conversation trop volumineuse pour ${syncStorage}. Démarrez une nouvelle conversation ; la copie locale est conservée si possible.` : `${syncStorage === 'serveur' ? 'Serveur' : syncStorage} indisponible : sauvegarde locale seulement, si le navigateur le permet.`}
           {syncStatus === 'offline' && <button type="button" className="secondary" onClick={() => setReloadThread(v => v + 1)}>Réessayer</button>}
           {syncStatus === 'conflict' && <button type="button" className="secondary" disabled={busy} onClick={saveConflictAsNew}>Enregistrer une copie</button>}
         </div>}

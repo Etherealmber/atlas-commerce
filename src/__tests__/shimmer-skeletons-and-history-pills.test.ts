@@ -97,7 +97,7 @@ describe('Atlas Agent shimmer', () => {
   });
 
   it('resumes the per-user active thread (scoped key is the one written)', () => {
-    expect(src).toContain('localStorage.getItem(activeThreadKey()) || localStorage.getItem(ACTIVE_THREAD_KEY) || newThreadId()');
+    expect(src).toContain('localStorage.getItem(activeThreadKey()) || newThreadId()');
   });
 
   it('renders neutral, fixed-width placeholder bubbles that never overflow', async () => {

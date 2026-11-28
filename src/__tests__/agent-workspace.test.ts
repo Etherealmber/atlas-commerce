@@ -5,6 +5,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AtlasAgent from '../components/AtlasAgent';
 import { api } from '../api';
+import { agentScopedActiveThreadKey, agentScopedCacheKey } from '../lib/agentCacheScope';
+const activeKey = (user = 'admin') => agentScopedActiveThreadKey(window.location.origin, user);
+const scoped = (kind: 'messages' | 'pending' | 'threads', id = '') => agentScopedCacheKey(kind, 'supabase-preview', window.location.origin, 'admin', id);
 
 let host: HTMLDivElement;
 let root: Root;
@@ -42,7 +45,7 @@ it('shows the welcome workspace and opens the conversation picker', async () => 
 
 it('switches existing conversations without carrying messages into a new conversation', async () => {
   localStorage.setItem('atlas_agent_threads_v1:admin', JSON.stringify([{ id: 'thread-a', title: 'Premier échange', updated: 10 }, { id: 'thread-b', title: 'Autre échange', updated: 5 }]));
-  localStorage.setItem('atlas_agent_active_thread:admin', 'thread-a');
+  localStorage.setItem(activeKey(), 'thread-a');
   localStorage.setItem('atlas_agent_msgs_v1:admin:thread-a', JSON.stringify([{ role: 'user', text: 'Question A' }, { role: 'assistant', text: 'Réponse A' }]));
   localStorage.setItem('atlas_agent_msgs_v1:admin:thread-b', JSON.stringify([{ role: 'user', text: 'Question B' }, { role: 'assistant', text: 'Réponse B' }]));
   vi.mocked(api.getAgentThread).mockImplementation(async (id: string) => ({ data: { title: id, messages: JSON.parse(localStorage.getItem(`atlas_agent_msgs_v1:admin:${id}`) || '[]') }, meta: { version: id } } as any));
@@ -91,7 +94,7 @@ it('shows the real completed tool steps above the answer and lets them expand', 
 });
 
 it('reads the remote conversation without overwriting it on mount', async () => {
-  localStorage.setItem('atlas_agent_active_thread:admin', 'remote-thread');
+  localStorage.setItem(activeKey(), 'remote-thread');
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'R2', messages: [{ role: 'user', text: 'Question R2' }, { role: 'assistant', text: 'Réponse R2', tools: [{ name: 'search_products', ok: true }] }] }, meta: { version: 'r2-v1' } } as any);
   await render();
   expect(host.textContent).toContain('Réponse R2');
@@ -117,7 +120,7 @@ it('saves a completed reply with the R2 version and shows a failure instead of c
 });
 
 it('preserves a local edit when another device has changed the R2 version', async () => {
-  localStorage.setItem('atlas_agent_active_thread:admin', 'conflict');
+  localStorage.setItem(activeKey(), 'conflict');
   localStorage.setItem('atlas_agent_msgs_v1:admin:conflict', JSON.stringify([{ role: 'user', text: 'Mon édition locale' }]));
   localStorage.setItem('atlas_agent_pending_v1:admin:conflict', JSON.stringify({ known: true, version: 'old' }));
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Remote', messages: [{ role: 'user', text: 'Autre appareil' }] }, meta: { version: 'new' } } as any);
@@ -144,9 +147,9 @@ it('saves to R2 then restores the answer on a fresh browser cache', async () => 
     await act(async () => { await vi.advanceTimersByTimeAsync(550); });
     expect(stored.messagesData.messages.some((m: any) => m.text === 'Réponse sauvegardée')).toBe(true);
     expect(Object.keys(localStorage).some(key => key.startsWith('atlas_agent_pending_v1:admin:'))).toBe(false);
-    const id = localStorage.getItem('atlas_agent_active_thread:admin')!;
+    const id = localStorage.getItem(activeKey())!;
     await act(async () => root.unmount());
-    localStorage.clear(); localStorage.setItem('atlas_agent_active_thread:admin', id);
+    localStorage.clear(); localStorage.setItem(activeKey(), id);
     root = createRoot(host);
     await render();
     expect(host.textContent).toContain('Réponse sauvegardée');
@@ -170,7 +173,7 @@ it('shows a shimmer only while an empty conversation hydrates from R2', async ()
 
 it('renders one header title and immediately deletes the selected R2 thread after confirmation', async () => {
   localStorage.setItem('atlas_agent_threads_v1:admin', JSON.stringify([{ id: 'thread-a', title: 'Factures impayées', updated: 10 }]));
-  localStorage.setItem('atlas_agent_active_thread:admin', 'thread-a');
+  localStorage.setItem(activeKey(), 'thread-a');
   vi.mocked(api.getAgentThread).mockImplementation(async id => id === 'thread-a' ? { data: { title: 'Factures impayées', messages: [{ role: 'user', text: 'Factures impayées' }] }, meta: { version: 'v1' } } as any : { data: { messages: [] }, meta: { version: null } } as any);
   const remove = vi.spyOn(api, 'deleteAgentThread').mockResolvedValue({ success: true } as any);
   await render();
@@ -209,7 +212,7 @@ it('restores the previously selected expanded state on remount', async () => {
 });
 
 it('places the agent name inside the answer, and keeps the user name accessible without a visible label', async () => {
-  localStorage.setItem('atlas_agent_active_thread:admin', 'labels');
+  localStorage.setItem(activeKey(), 'labels');
   localStorage.setItem('atlas_agent_msgs_v1:admin:labels', JSON.stringify([{ role: 'user', text: 'Bonjour' }, { role: 'assistant', text: 'Bienvenue' }]));
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Bonjour' }, { role: 'assistant', text: 'Bienvenue' }] }, meta: { version: 'v1' } } as any);
   await render();
@@ -243,7 +246,7 @@ it('keeps automatic modification unavailable even with a legacy auto preference'
 
 it('shows real expandable activity without a redundant generic invoice shortcut, including in saved history', async () => {
   localStorage.setItem('atlas_agent_threads_v1:admin', JSON.stringify([{ id: 'thread-a', title: 'Factures impayées', updated: 10 }]));
-  localStorage.setItem('atlas_agent_active_thread:admin', 'thread-a');
+  localStorage.setItem(activeKey(), 'thread-a');
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Factures impayées', messages: [{ role: 'assistant', text: 'Aucune facture impayée.', tools: [{ name: 'list_unpaid_invoices', ok: true, data: [] }], sources: [{ label: 'Factures', href: '/invoices' }] }] }, meta: { version: 'v1' } } as any);
   await render();
   expect(host.querySelector('.atlas-agent-source')).toBeNull();
@@ -258,7 +261,7 @@ it('shows real expandable activity without a redundant generic invoice shortcut,
 });
 
 it('does not resurrect a deleted conversation when an older history request finishes', async () => {
-  localStorage.setItem('atlas_agent_active_thread:admin', 'stale');
+  localStorage.setItem(activeKey(), 'stale');
   let finishList!: (value: any) => void;
   vi.mocked(api.listAgentThreads).mockReturnValue(new Promise(resolve => { finishList = resolve; }));
   vi.mocked(api.getAgentThread).mockImplementation(async id => id === 'stale' ? { data: { title: 'À supprimer', messages: [{ role: 'user', text: 'Question' }] }, meta: { version: '1' } } as any : { data: { messages: [] }, meta: { version: null } } as any);
@@ -273,7 +276,7 @@ it('does not resurrect a deleted conversation when an older history request fini
 });
 
 it('does not expose legacy history while storage mode is unknown', async () => {
-  localStorage.setItem('atlas_agent_active_thread:admin', 'stale');
+  localStorage.setItem(activeKey(), 'stale');
   localStorage.setItem('atlas_agent_threads_v1:admin', JSON.stringify([{ id: 'stale', title: 'Legacy secret', updated: 10 }]));
   localStorage.setItem('atlas_agent_msgs_v1:admin:stale', JSON.stringify([{ role: 'user', text: 'Old private text' }]));
   let finishList!: (value: any) => void;
@@ -291,7 +294,7 @@ it('does not expose legacy history while storage mode is unknown', async () => {
 });
 
 it('does not expose legacy history when storage discovery fails', async () => {
-  localStorage.setItem('atlas_agent_active_thread:admin', 'stale');
+  localStorage.setItem(activeKey(), 'stale');
   localStorage.setItem('atlas_agent_threads_v1:admin', JSON.stringify([{ id: 'stale', title: 'Legacy secret', updated: 10 }]));
   localStorage.setItem('atlas_agent_msgs_v1:admin:stale', JSON.stringify([{ role: 'user', text: 'Old private text' }]));
   vi.mocked(api.listAgentThreads).mockRejectedValue(new Error('offline'));
@@ -342,7 +345,7 @@ it('does not call the model when first snapshot creation conflicts', async () =>
 it('does not merge or republish legacy R2 caches into an empty Supabase preview', async () => {
   vi.useFakeTimers();
   try {
-    localStorage.setItem('atlas_agent_active_thread:admin', 'old-thread');
+    localStorage.setItem(activeKey(), 'old-thread');
     localStorage.setItem('atlas_agent_threads_v1:admin', JSON.stringify([{ id: 'old-thread', title: 'Legacy secret', updated: 10 }]));
     localStorage.setItem('atlas_agent_msgs_v1:admin:old-thread', JSON.stringify([{ role: 'user', text: 'Old local conversation' }]));
     localStorage.setItem('atlas_agent_pending_v1:admin:old-thread', JSON.stringify({ known: true, version: null }));
@@ -361,7 +364,7 @@ it('does not merge or republish legacy R2 caches into an empty Supabase preview'
 it('persists new preview replies in a separate local namespace', async () => {
   vi.useFakeTimers();
   try {
-    localStorage.setItem('atlas_agent_active_thread:admin', 'old-thread');
+    localStorage.setItem(activeKey(), 'old-thread');
     localStorage.setItem('atlas_agent_msgs_v1:admin:old-thread', JSON.stringify([{ role: 'user', text: 'Do not import' }]));
     vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { version: null, storage: 'supabase-preview', empty: true } } as any);
     vi.mocked(api.listAgentThreads).mockResolvedValue({ data: [], meta: { storage: 'supabase-preview' } } as any);
@@ -375,7 +378,7 @@ it('persists new preview replies in a separate local namespace', async () => {
     expect(JSON.stringify(writes)).not.toContain('Do not import');
     expect(writes[writes.length - 1][1].expected_version).toBe('1');
     expect(localStorage.getItem('atlas_agent_msgs_v1:admin:old-thread')).toContain('Do not import');
-    expect(localStorage.getItem('atlas_agent_msgs_v1:admin:supabase-preview:old-thread')).toContain('Fresh reply');
+    expect(localStorage.getItem(scoped('messages', 'old-thread'))).toContain('Fresh reply');
   } finally { vi.useRealTimers(); }
 });
 
@@ -417,7 +420,7 @@ it('does not call the model when a first-turn acknowledgement changes storage mo
 it('retains pending edits when a save acknowledges a different storage mode', async () => {
   vi.useFakeTimers();
   try {
-    localStorage.setItem('atlas_agent_active_thread:admin', 'same-thread');
+    localStorage.setItem(activeKey(), 'same-thread');
     vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Bonjour' }] }, meta: { version: '1', storage: 'supabase-preview' } } as any);
     vi.mocked(api.putAgentThread).mockResolvedValue({ data: { storage: 'supabase', version: '2' } } as any);
     vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Réponse', tool_trace: [] } } as any);
@@ -427,7 +430,7 @@ it('retains pending edits when a save acknowledges a different storage mode', as
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
     await act(async () => { await vi.advanceTimersByTimeAsync(550); });
     expect(api.putAgentThread).toHaveBeenCalled();
-    expect(localStorage.getItem('atlas_agent_pending_v1:admin:supabase-preview:same-thread')).not.toBeNull();
+    expect(localStorage.getItem(scoped('pending', 'same-thread'))).not.toBeNull();
     expect(host.textContent).toContain('Supabase indisponible');
   } finally { vi.useRealTimers(); }
 });
@@ -438,7 +441,7 @@ it.each([
   { data: { messages: [] }, meta: { storage: 'supabase', version: 12 } },
   { data: {}, meta: { storage: 'supabase', version: null } },
 ])('does not hydrate from an invalid storage capability or version: %#', async (result) => {
-  localStorage.setItem('atlas_agent_active_thread:admin', 'stale');
+  localStorage.setItem(activeKey(), 'stale');
   localStorage.setItem('atlas_agent_msgs_v1:admin:stale', JSON.stringify([{ role: 'user', text: 'Legacy private' }]));
   vi.mocked(api.getAgentThread).mockResolvedValue(result as any);
   await render();
@@ -448,7 +451,7 @@ it.each([
 });
 
 it('does not send or replace a legacy cache when storage discovery fails', async () => {
-  localStorage.setItem('atlas_agent_active_thread:admin', 'offline');
+  localStorage.setItem(activeKey(), 'offline');
   const key = 'atlas_agent_msgs_v1:admin:offline'; const cached = JSON.stringify([{ role: 'user', text: 'Ancien texte privé' }]);
   localStorage.setItem(key, cached); vi.mocked(api.getAgentThread).mockRejectedValue(new Error('offline'));
   const chat = vi.spyOn(api, 'assistChat');
@@ -461,9 +464,9 @@ it('does not send or replace a legacy cache when storage discovery fails', async
 
 it('does not treat identical Supabase snapshots as proof of an interrupted local write', async () => {
   const id = 'uncertain'; const messages = [{ role: 'user', text: 'Question identique' }];
-  localStorage.setItem('atlas_agent_active_thread:admin', id);
-  localStorage.setItem(`atlas_agent_msgs_v1:admin:supabase-preview:${id}`, JSON.stringify(messages));
-  const key = `atlas_agent_pending_v1:admin:supabase-preview:${id}`;
+  localStorage.setItem(activeKey(), id);
+  localStorage.setItem(scoped('messages', id), JSON.stringify(messages));
+  const key = scoped('pending', id);
   localStorage.setItem(key, JSON.stringify({ known: true, version: '1' }));
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Question', messages }, meta: { storage: 'supabase-preview', version: '2' } } as any);
   await render();
@@ -477,15 +480,15 @@ it.each([
   ['missing local snapshot', JSON.stringify({ known: true, version: '1' }), null],
 ])('blocks writes and preserves recovery data with %s', async (_label, marker, snapshot) => {
   const id = 'recovery-thread';
-  const key = `atlas_agent_pending_v1:admin:supabase-preview:${id}`;
-  const cache = `atlas_agent_msgs_v1:admin:supabase-preview:${id}`;
-  localStorage.setItem('atlas_agent_active_thread:admin', id);
+  const key = scoped('pending', id);
+  const cache = scoped('messages', id);
+  localStorage.setItem(activeKey(), id);
   localStorage.setItem(key, marker);
   if (snapshot !== null) localStorage.setItem(cache, snapshot);
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Données serveur' }] }, meta: { storage: 'supabase-preview', version: '1' } } as any);
   const chat = vi.spyOn(api, 'assistChat');
   await render();
-  expect(host.textContent).toContain('Sauvegarde locale incomplète ou illisible');
+  expect(host.textContent).toContain('Sauvegarde locale incomplète, illisible');
   expect(localStorage.getItem(key)).toBe(marker);
   expect(localStorage.getItem(cache)).toBe(snapshot);
   const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
@@ -507,7 +510,7 @@ it('does not restore an old unscoped attachment draft belonging to an unknown ac
 it('updates preview thread metadata without overwriting the legacy history index', async () => {
   const legacy = JSON.stringify([{ id: 'legacy-thread', title: 'Ancienne discussion', updated: 1 }]);
   localStorage.setItem('atlas_agent_threads_v1:admin', legacy);
-  localStorage.setItem('atlas_agent_active_thread:admin', 'preview-thread');
+  localStorage.setItem(activeKey(), 'preview-thread');
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Bonjour' }] }, meta: { version: '1', storage: 'supabase-preview' } } as any);
   vi.mocked(api.listAgentThreads).mockResolvedValue({ data: [], meta: { storage: 'supabase-preview' } } as any);
   vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Salut', tool_trace: [] } } as any);
@@ -516,7 +519,7 @@ it('updates preview thread metadata without overwriting the legacy history index
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Nouvelle question'); input.dispatchEvent(new Event('input', { bubbles: true })); });
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Envoyer"]')!.click());
   expect(localStorage.getItem('atlas_agent_threads_v1:admin')).toBe(legacy);
-  expect(localStorage.getItem('atlas_agent_threads_v1:admin:supabase-preview')).toContain('preview-thread');
+  expect(localStorage.getItem(scoped('threads'))).toContain('preview-thread');
 });
 
 it('keeps an interrupted streamed answer visible but out of persisted conversation and blocks another send', async () => {
@@ -542,9 +545,9 @@ it('keeps an interrupted streamed answer visible but out of persisted conversati
 
 it('does not call the model or clear input when Supabase has a conflicting local snapshot', async () => {
   const id = 'blocked-thread';
-  localStorage.setItem('atlas_agent_active_thread:admin', id);
-  localStorage.setItem(`atlas_agent_msgs_v1:admin:supabase-preview:${id}`, JSON.stringify([{ role: 'user', text: 'Local' }]));
-  localStorage.setItem(`atlas_agent_pending_v1:admin:supabase-preview:${id}`, JSON.stringify({ known: true, version: '1' }));
+  localStorage.setItem(activeKey(), id);
+  localStorage.setItem(scoped('messages', id), JSON.stringify([{ role: 'user', text: 'Local' }]));
+  localStorage.setItem(scoped('pending', id), JSON.stringify({ known: true, version: '1' }));
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Remote' }] }, meta: { storage: 'supabase-preview', version: '2' } } as any);
   const chat = vi.spyOn(api, 'assistChat');
   await render();
@@ -592,7 +595,7 @@ it('ignores streamed events and a completed response after a same-user session c
 it('does not delete a selected conversation after the session changes before confirmation', async () => {
   localStorage.setItem('stock_auth_token', 'first');
   localStorage.setItem('atlas_agent_threads_v1:admin', JSON.stringify([{ id: 'thread-a', title: 'Factures', updated: 10 }]));
-  localStorage.setItem('atlas_agent_active_thread:admin', 'thread-a');
+  localStorage.setItem(activeKey(), 'thread-a');
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Factures', messages: [{ role: 'user', text: 'Factures' }] }, meta: { version: 'v1' } } as any);
   const remove = vi.spyOn(api, 'deleteAgentThread');
   await render(); await click('[aria-label="Agrandir le panneau"]');
@@ -600,4 +603,53 @@ it('does not delete a selected conversation after the session changes before con
   localStorage.setItem('stock_auth_token', 'second');
   await act(async () => document.querySelector<HTMLButtonElement>('.ac-confirm-ok')!.click());
   expect(remove).not.toHaveBeenCalled();
+});
+
+it('separates Supabase cache namespaces by exact username and API endpoint', () => {
+  const key = (user: string, base: string) => agentScopedCacheKey('messages', 'supabase', base, user, 'thread');
+  expect(key('a@b', 'https://one.example')).not.toBe(key('a_b', 'https://one.example'));
+  expect(key('a@b', 'https://one.example')).not.toBe(key('a@b', 'https://two.example'));
+  expect(key('a@b', 'https://one.example')).not.toContain('token');
+});
+
+it('preserves ambiguous old Supabase pending data without exposing or replaying it', async () => {
+  const id = 'legacy-pending'; const marker = `atlas_agent_pending_v1:admin:supabase-preview:${id}`;
+  const cache = `atlas_agent_msgs_v1:admin:supabase-preview:${id}`;
+  localStorage.setItem(activeKey(), id);
+  localStorage.setItem(marker, JSON.stringify({ known: true, version: '1' }));
+  localStorage.setItem(cache, JSON.stringify([{ role: 'user', text: 'Ancienne réponse privée' }]));
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Serveur' }] }, meta: { storage: 'supabase-preview', version: '1' } } as any);
+  const chat = vi.spyOn(api, 'assistChat');
+  await render();
+  expect(host.textContent).toContain('origine non vérifiable');
+  expect(host.textContent).not.toContain('Ancienne réponse privée');
+  expect(localStorage.getItem(cache)).toContain('Ancienne réponse privée');
+  expect(localStorage.getItem(marker)).not.toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')?.click());
+  expect(api.putAgentThread).not.toHaveBeenCalled(); expect(chat).not.toHaveBeenCalled();
+});
+
+it('does not display or publish a different exact account’s Supabase pending copy even when legacy usernames collide', async () => {
+  const id = 'shared-id', base = window.location.origin;
+  localStorage.setItem('stock_auth_user', 'a_b');
+  localStorage.setItem(activeKey('a_b'), id);
+  const other = agentScopedCacheKey('messages', 'supabase-preview', base, 'a@b', id);
+  const pending = agentScopedCacheKey('pending', 'supabase-preview', base, 'a@b', id);
+  const privateCopy = JSON.stringify([{ role: 'user', text: 'autre compte privé' }]);
+  localStorage.setItem(other, privateCopy); localStorage.setItem(pending, JSON.stringify({ known: true, version: '1' }));
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { storage: 'supabase-preview', version: null } } as any);
+  await render();
+  expect(host.textContent).not.toContain('autre compte privé');
+  expect(localStorage.getItem(other)).toBe(privateCopy); expect(localStorage.getItem(pending)).not.toBeNull();
+  expect(api.putAgentThread).not.toHaveBeenCalled();
+});
+
+it('starts with a new scoped active pointer without importing or deleting an ambiguous legacy pointer', async () => {
+  localStorage.setItem('atlas_agent_active_thread:admin', 'old-private-id');
+  localStorage.setItem('atlas_agent_active_thread', 'old-unscoped-id');
+  await render();
+  expect(vi.mocked(api.getAgentThread).mock.calls[0][0]).not.toBe('old-private-id');
+  expect(vi.mocked(api.getAgentThread).mock.calls[0][0]).not.toBe('old-unscoped-id');
+  expect(localStorage.getItem('atlas_agent_active_thread:admin')).toBe('old-private-id');
+  expect(localStorage.getItem('atlas_agent_active_thread')).toBe('old-unscoped-id');
 });
