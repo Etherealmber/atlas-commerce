@@ -90,3 +90,40 @@ it('runs both read-only probes concurrently for lower readiness latency', async 
   }
   expect(await running).toMatchObject({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass' });
 });
+
+it('checks one existing owner snapshot without returning its content or modifying storage', async () => {
+  const { probeExistingAgentKey } = await import('../lib/agentStorageProbe');
+  const { agentAccountId, putAgentDraft } = await import('../lib/agentSupabaseDraft');
+  let saved: any;
+  const fetcher = vi.fn(async (url: any, init: any) => {
+    const body = JSON.parse(init.body);
+    expect(body.p_account).toBe(await agentAccountId('alice'));
+    if (String(url).endsWith('atlas_agent_put')) { saved = body; return Response.json({ ok: true, version: '1' }); }
+    if (String(url).endsWith('atlas_agent_list')) return Response.json([{ id: 't1', encrypted_summary: saved.p_summary, updated_at: '2026-10-20T00:00:00Z' }]);
+    if (String(url).endsWith('atlas_agent_get')) return Response.json({ payload: saved.p_payload, version: '1' });
+    throw new Error('unexpected');
+  });
+  await putAgentDraft(env, 'alice', 't1', 'private plaintext', null, { title: 'Secret title', message_count: 1 }, fetcher as any);
+  fetcher.mockClear();
+  expect(await probeExistingAgentKey(env, 'alice', fetcher as any)).toBe('verified');
+  expect(fetcher.mock.calls).toHaveLength(2);
+  expect(fetcher.mock.calls.every(([url]) => !String(url).endsWith('atlas_agent_put'))).toBe(true);
+  expect(await probeExistingAgentKey({ ...env, AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(43))) }, 'alice', fetcher as any)).toBe('inconclusive');
+  expect(await probeExistingAgentKey(env, 'alice', (async () => Response.json([])) as any)).toBe('no_sample');
+});
+
+it('allows only authenticated owners to run the existing-key check and returns no private details', async () => {
+  const fetcher = vi.fn(async () => Response.json([])); vi.stubGlobal('fetch', fetcher);
+  let authenticated = false; let owner = false;
+  const app = new Hono<any>();
+  registerAssistRoutes(app, { authFailReason: async () => authenticated ? 'ok' : 'bad', clientIp: () => 'test', requireOwner: (c: any) => owner ? { ok: true, username: 'alice' } : { ok: false, response: c.json({ success: false }, 403) } } as any);
+  const req = (bindings: any = env) => app.request('/api/admin/agent-storage-key-check', { method: 'POST' }, bindings);
+  expect((await req()).status).toBe(401); authenticated = true;
+  expect((await req()).status).toBe(403); owner = true;
+  expect((await req({ ...env, ATLAS_DEMO: '1' })).status).toBe(403);
+  expect(fetcher).not.toHaveBeenCalled();
+  const result = await req(); const body = await result.json() as any;
+  expect(result.headers.get('cache-control')).toContain('no-store');
+  expect(body.data).toEqual({ result: 'no_sample', write_test_performed: false });
+  expect(JSON.stringify(body)).not.toContain('alice'); expect(JSON.stringify(body)).not.toContain(key);
+});

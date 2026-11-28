@@ -22,3 +22,15 @@ export async function probeAgentStorage(env: Env, fetcher: typeof fetch = fetch)
   if (list.value.length !== 0) return { key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'fail', list_error: 'invalid_response' };
   return { key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass' };
 }
+
+/** Optional owner-only check of one existing active conversation; never returns its content or ID. */
+export async function probeExistingAgentKey(env: Env, username: string, fetcher: typeof fetch = fetch): Promise<'verified' | 'no_sample' | 'inconclusive'> {
+  try {
+    if (!username) return 'inconclusive';
+    const rows = await listAgentDraft(env, username, fetcher);
+    if (!rows.length) return 'no_sample';
+    const snapshot = await getAgentDraft(env, username, rows[0].id, fetcher);
+    // A concurrent deletion/expiry is not evidence of a key mismatch.
+    return snapshot ? 'verified' : 'inconclusive';
+  } catch { return 'inconclusive'; }
+}

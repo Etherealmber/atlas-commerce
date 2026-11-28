@@ -5,6 +5,7 @@ export default function AgentStorageProbe() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
   const [mode, setMode] = useState('');
+  const [existingResult, setExistingResult] = useState('');
   const run = async () => {
     setBusy(true); setResult(''); setMode('');
     try {
@@ -34,5 +35,15 @@ export default function AgentStorageProbe() {
     } catch { setResult('Diagnostic indisponible. Vérifiez la connexion et vos droits.'); }
     finally { setBusy(false); }
   };
-  return <section><h2>Diagnostic du stockage Agent</h2><p>Teste la clé et une lecture Supabase sans écrire de conversation ni activer le stockage.</p><button type="button" disabled={busy} onClick={() => void run()}>{busy ? 'Vérification…' : 'Vérifier la connexion Agent'}</button>{mode && <p role="status">{mode}</p>}{result && <p role="status">{result}</p>}</section>;
+  const checkExisting = async () => {
+    setBusy(true); setExistingResult('');
+    try {
+      const { data } = await api.probeExistingAgentKey();
+      if (data?.result === 'verified') setExistingResult('Une conversation active de votre compte a pu être déchiffrée. Cela ne vérifie pas toutes les conversations ni les écritures.');
+      else if (data?.result === 'no_sample') setExistingResult('Aucune conversation active disponible pour vérifier une clé antérieure.');
+      else setExistingResult('Vérification non concluante : la connexion, la clé ou les données peuvent être en cause. Ne remplacez pas la clé.');
+    } catch { setExistingResult('Vérification indisponible. Aucun changement effectué.'); }
+    finally { setBusy(false); }
+  };
+  return <section><h2>Diagnostic du stockage Agent</h2><p>Teste la clé et une lecture Supabase sans écrire de conversation ni activer le stockage.</p><button type="button" disabled={busy} onClick={() => void run()}>{busy ? 'Vérification…' : 'Vérifier la connexion Agent'}</button><button type="button" disabled={busy} onClick={() => void checkExisting()}>Vérifier une conversation existante</button>{mode && <p role="status">{mode}</p>}{result && <p role="status">{result}</p>}{existingResult && <p role="status">{existingResult}</p>}</section>;
 }

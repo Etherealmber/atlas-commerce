@@ -70,3 +70,20 @@ it('shows the selected storage and missing contract attestation without claiming
     expect(host.textContent).toContain('ne vérifie pas les écritures');
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
+
+it.each([
+  ['verified', 'Une conversation active de votre compte a pu être déchiffrée'],
+  ['no_sample', 'Aucune conversation active disponible'],
+  ['inconclusive', 'Vérification non concluante'],
+] as const)('reports existing-key result without claiming full verification: %s', async (result, message) => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const probe = vi.spyOn(api, 'probeExistingAgentKey').mockResolvedValue({ data: { result, write_test_performed: false } });
+  try {
+    await act(async () => root.render(createElement(AgentStorageProbe)));
+    expect(probe).not.toHaveBeenCalled();
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Vérifier une conversation existante')!.click());
+    expect(probe).toHaveBeenCalledOnce(); expect(host.textContent).toContain(message);
+    expect(host.textContent).not.toContain('toutes les conversations sont vérifiées');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
