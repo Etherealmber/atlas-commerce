@@ -62,6 +62,8 @@ jobs:
           npx vitest run
           worker/__tests__/agent-history-capabilities.test.ts
           worker/__tests__/agent-storage-probe.test.ts
+          worker/__tests__/agent-readiness-check.test.ts
+          worker/__tests__/agent-transaction-probe.test.ts
           worker/__tests__/agent-cron-routing.test.ts
           worker/__tests__/agent-cleanup-end-to-end-draft.test.ts
           worker/__tests__/agent-supabase-adapter.test.ts
