@@ -110,8 +110,15 @@ export async function loadAgentKnowledge(db: D1Database, username: string, optio
     if ((result as { success?: boolean })?.success === false || !Array.isArray(result?.results)) throw new Error('Agent knowledge unavailable');
   }
   if (!options.forAdminSettings && gr.results.length > GUARDRAIL_MAX) throw new Error('Too many active Agent guardrails');
-  const toolPrefs: Record<string, 0 | 1> = {};
-  for (const r of (tp.results || []) as any[]) toolPrefs[String(r.tool)] = Number(r.enabled) ? 1 : 0;
+  // Treat malformed policy rows as unavailable, never as permission to run a
+  // tool. A null prototype also keeps special names from changing the map.
+  const toolPrefs: Record<string, 0 | 1> = Object.create(null);
+  for (const r of tp.results as any[]) {
+    if (!r || typeof r.tool !== 'string' || !r.tool || (r.enabled !== 0 && r.enabled !== 1) || Object.hasOwn(toolPrefs, r.tool)) {
+      throw new Error('Agent tool preferences unavailable');
+    }
+    toolPrefs[r.tool] = r.enabled;
+  }
   return {
     memory: (mem.results || []) as unknown as AgentMemoryRow[],
     context: String((ctx as any)?.text || ''),
@@ -136,11 +143,13 @@ export async function addMemory(db: D1Database, username: string, content: strin
 }
 
 export async function deleteMemory(db: D1Database, id: number, username: string, isAdmin: boolean): Promise<boolean> {
-  const row = await db.prepare(`SELECT username, scope FROM agent_memory WHERE id = ?`).bind(id).first() as any;
-  if (!row) return false;
-  if (!isAdmin && !(row.scope === 'user' && row.username === username)) return false;
-  await db.prepare(`DELETE FROM agent_memory WHERE id = ?`).bind(id).run();
-  return true;
+  // Authorization and deletion must be one statement: the row could change
+  // between a separate ownership check and DELETE.
+  const result = isAdmin
+    ? await db.prepare(`DELETE FROM agent_memory WHERE id = ?`).bind(id).run()
+    : await db.prepare(`DELETE FROM agent_memory WHERE id = ? AND scope = 'user' AND username = ?`).bind(id, username).run();
+  if ((result as { success?: boolean }).success === false) throw new Error('Agent memory deletion unavailable');
+  return (result.meta?.changes || 0) > 0;
 }
 
 export async function setContext(db: D1Database, text: string): Promise<void> {

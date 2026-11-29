@@ -1,13 +1,13 @@
 import { expect, it, vi, afterEach } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
-import { loadAgentKnowledge } from '../lib/agent-knowledge';
+import { deleteMemory, loadAgentKnowledge } from '../lib/agent-knowledge';
 import { registerAssistRoutes } from '../routes/assist';
 
 afterEach(()=>vi.unstubAllGlobals());
 function setup() {
   const sqlite = new DatabaseSync(':memory:');
-  const db:any={prepare(sql:string){let params:any[]=[];return {bind(...a:any[]){params=a;return this;},async first(){return sqlite.prepare(sql).get(...params)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...params)};},async run(){sqlite.prepare(sql).run(...params);return {success:true,meta:{changes:1}};}};},async batch(statements:any[]){return Promise.all(statements.map(s=>s.run()));}};
+  const db:any={prepare(sql:string){let params:any[]=[];return {bind(...a:any[]){params=a;return this;},async first(){return sqlite.prepare(sql).get(...params)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...params)};},async run(){const result=sqlite.prepare(sql).run(...params);return {success:true,meta:{changes:Number(result.changes)}};}};},async batch(statements:any[]){return Promise.all(statements.map(s=>s.run()));}};
   return {sqlite,db};
 }
 it('does not silently drop active guardrails behind inactive records or overflow', async()=>{
@@ -56,4 +56,30 @@ it('applies active guardrails to buffered special tasks and refuses them if know
   broken=true;const old=db.prepare;db.prepare=(sql:string)=>sql.includes('FROM agent_guardrails')?(()=>{throw Error('offline');})():old(sql);
   for(const body of [description,translation]){const res=await request(body);expect(res.status).toBe(503);expect(await res.json()).toMatchObject({code:'AGENT_KNOWLEDGE_UNAVAILABLE'});}
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('enforces memory ownership in the deletion statement',async()=>{
+  const {sqlite,db}=setup();
+  try {
+    await loadAgentKnowledge(db,'alice');
+    sqlite.exec("insert into agent_memory(username,scope,content) values('alice','user','private'),('alice','org','shared'),('bob','user','other')");
+    expect(await deleteMemory(db,1,'bob',false)).toBe(false);
+    expect(await deleteMemory(db,2,'alice',false)).toBe(false);
+    expect(await deleteMemory(db,3,'alice',false)).toBe(false);
+    expect(await deleteMemory(db,1,'alice',false)).toBe(true);
+    expect(await deleteMemory(db,2,'admin',true)).toBe(true);
+    expect(await deleteMemory(db,999,'admin',true)).toBe(false);
+    expect((sqlite.prepare('select count(*) n from agent_memory').get() as any).n).toBe(1);
+  } finally {sqlite.close();}
+});
+it('rejects malformed tool policy instead of accidentally enabling a tool',async()=>{
+  const {sqlite,db}=setup();
+  try {
+    await loadAgentKnowledge(db,'alice');
+    sqlite.exec("insert into agent_tool_prefs(tool,enabled) values('stock',2)");
+    await expect(loadAgentKnowledge(db,'alice')).rejects.toThrow('tool preferences unavailable');
+    sqlite.exec("update agent_tool_prefs set enabled=0; insert into agent_tool_prefs(tool,enabled) values('__proto__',0)");
+    const knowledge=await loadAgentKnowledge(db,'alice');
+    expect(knowledge.toolPrefs.stock).toBe(0);expect(knowledge.toolPrefs['__proto__']).toBe(0);
+  } finally {sqlite.close();}
 });
