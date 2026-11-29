@@ -24,6 +24,8 @@ export default {
       const read = await probeAgentStorage(env);
       report.key_self_test = read.key_self_test;
       report.read_rpc = read.read_rpc;
+      if (read.read_error) report.read_error = read.read_error;
+      if (read.list_error) report.list_error = read.list_error;
       report.list_rpc = read.list_rpc || 'not_checked';
       if (read.key_self_test !== 'pass' || read.read_rpc !== 'pass' || read.list_rpc !== 'pass') throw new Error('read_probe');
       const summary = { title: 'synthetic', message_count: 1 };
