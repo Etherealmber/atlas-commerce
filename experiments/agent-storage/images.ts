@@ -1,4 +1,5 @@
 /** Isolated prototype, used only by explicitly gated preview routes. */
+import { imageSize } from 'image-size';
 import { decryptAgentPayload, encryptAgentPayload } from './crypto';
 
 const MAX_IMAGE_BYTES = 1_000_000;
@@ -35,6 +36,14 @@ function checkDataUrl(dataUrl: string, verifySignature = false): void {
       : match[1] === 'image/webp' ? (bytes.length >= 12 && bytes.startsWith('RIFF') && bytes.slice(8, 12) === 'WEBP')
       : false;
     if (!valid) throw new Error('Invalid image signature');
+    // Header limits reduce exposure to decompression bombs but are not a full
+    // decoder: payloads can still be truncated, animated or otherwise unsafe.
+    const input = Uint8Array.from(bytes, c => c.charCodeAt(0));
+    try {
+      const info = imageSize(input);
+      const expected = match[1] === 'image/jpeg' ? 'jpg' : match[1].slice(6);
+      if (info.type !== expected || !info.width || !info.height || info.width > 4096 || info.height > 4096 || info.width * info.height > 4_000_000) throw new Error('dimensions');
+    } catch { throw new Error('Invalid image dimensions or header'); }
   }
 }
 

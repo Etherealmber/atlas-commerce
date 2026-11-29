@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
 import { deleteAgentImagesDraft, getAgentImageDraft, putAgentImageDraft } from '../../experiments/agent-storage/images';
 
 const account = 'a'.repeat(64); const other = 'b'.repeat(64);
@@ -79,13 +80,16 @@ it('rejects spoofed image signatures before reserving an upload or writing R2', 
   expect(guarded.begin).not.toHaveBeenCalled(); expect(mock.put).not.toHaveBeenCalled();
 });
 
-it('accepts correctly labelled allowed signatures as a first filter, without claiming full image parsing', async () => {
-  const { bucket } = fakeBucket();
-  const make = (mime: string, bytes: number[]) => `data:${mime};base64,${btoa(String.fromCharCode(...bytes))}`;
-  for (const [mime, bytes] of [
-    ['image/png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
-    ['image/jpeg', [0xff, 0xd8, 0xff]],
-    ['image/gif', [0x47, 0x49, 0x46, 0x38, 0x39, 0x61]],
-    ['image/webp', [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]],
-  ] as Array<[string, number[]]>) expect(await putAgentImageDraft(bucket, fence, key, account, 'thread', make(mime, bytes))).toMatch(/^[a-f0-9]{32}$/);
+it('checks dimensions and MIME headers before any intent or R2 write', async () => {
+  const { bucket, mock } = fakeBucket();
+  const guarded = { begin: vi.fn(async () => true), finish: vi.fn(async () => true) };
+  const tinyPng=Buffer.from(image.split(',')[1],'base64');
+  const huge=Buffer.from(tinyPng); huge.writeUInt32BE(5000,16); huge.writeUInt32BE(5000,20);
+  const url=(mime:string, bytes:Buffer) => `data:${mime};base64,${bytes.toString('base64')}`;
+  for (const value of [url('image/png',huge),url('image/png',tinyPng.subarray(0,8))]) await expect(putAgentImageDraft(bucket,guarded,key,account,'thread',value)).rejects.toThrow();
+  expect(guarded.begin).not.toHaveBeenCalled();expect(mock.put).not.toHaveBeenCalled();
+  for (const format of ['png','jpeg','gif','webp'] as const) {
+    const data=await sharp({create:{width:3,height:2,channels:3,background:'#369'}}).toFormat(format).toBuffer();
+    expect(await putAgentImageDraft(bucket,guarded,key,account,'thread',url(`image/${format}`,data))).toMatch(/^[a-f0-9]{32}$/);
+  }
 });
