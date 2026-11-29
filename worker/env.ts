@@ -9,6 +9,9 @@ export interface Env {
   /** Free-tier Durable Object for mobile pending counts */
   MOBILE_HUB?: DurableObjectNamespace;
   AGENT_QUOTA_HUB?: DurableObjectNamespace;
+  /** Stable 32-hex deployment namespace; required only for isolated quota preview. */
+  AGENT_QUOTA_NAMESPACE?: string;
+  AGENT_QUOTA_PREVIEW?: string;
   RESTORE_HUB?: DurableObjectNamespace;
   /** Atomic document number sequences */
   NUMBER_HUB?: DurableObjectNamespace;

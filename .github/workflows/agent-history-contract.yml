@@ -70,6 +70,8 @@ jobs:
           worker/__tests__/agent-quota-cutover-draft.test.ts
           worker/__tests__/agent-quota-status-draft.test.ts
           worker/__tests__/agent-quota-status-adapter.test.ts
+          worker/__tests__/agent-quota-preview-route.test.ts
+          worker/__tests__/agent-quota-preview-chat.test.ts
           worker/__tests__/agent-usage-summary-adapter.test.ts
           worker/__tests__/agent-usage-client-report.test.ts
           worker/__tests__/agent-policy-fail-closed.test.ts
