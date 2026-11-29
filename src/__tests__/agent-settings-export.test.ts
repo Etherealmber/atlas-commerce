@@ -138,3 +138,25 @@ it('does not offer legacy image download for Supabase conversations', async () =
     expect([...host.querySelectorAll('button')].some(b => b.textContent?.includes('JSON non chiffré'))).toBe(false);
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
+
+it('exports preview images only after every authenticated read and stable snapshot', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const id = 'a'.repeat(32);
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 't1', title: 'Preview' }], meta: { storage: 'supabase-preview' } } as any);
+  const messages = [{ role: 'user', text: 'Photo', image_refs: [id] }];
+  const get = vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages }, meta: { storage: 'supabase-preview', version: 'rev:1' } } as any);
+  const image = vi.spyOn(api, 'getAgentPreviewImage').mockResolvedValue({ data: { data_url: 'data:image/png;base64,aGVsbG8=' } });
+  const download = vi.spyOn(exporter, 'downloadPreviewAgentImageExport').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(createElement(AgentDataExport)));
+    await act(async () => host.querySelector('button')!.click());
+    const action = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('images référencées'))!;
+    await act(async () => action().click());
+    expect(get).toHaveBeenCalledTimes(3); expect(image).toHaveBeenCalledWith('t1', id);
+    expect(download).toHaveBeenCalledWith({ messages, images: [{ id, data_url: 'data:image/png;base64,aGVsbG8=' }] });
+    expect(host.textContent).toContain('gardez-la privée');
+    download.mockClear(); image.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => action().click()); expect(download).not.toHaveBeenCalled(); expect(host.textContent).toContain('offline');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});

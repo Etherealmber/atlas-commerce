@@ -36,3 +36,10 @@ it('does not produce a partial export on failed image, session change, or concur
   await expect(preparePreviewImageExport(session, 'thread', 'opaque:v1', [a, b], () => current)).rejects.toThrow('session a changé');
   expect(session.getAgentPreviewImage).toHaveBeenCalledTimes(1);
 });
+
+it('extracts bounded explicit image references without including internal fields', async () => {
+  const { collectPreviewImageReferences } = await import('../lib/agentPreviewImageExport');
+  expect(collectPreviewImageReferences([{ role: 'user', text: 'Question', image_refs: [a, b, a], internal: 'secret' }])).toEqual({ messages: [{ role: 'user', text: 'Question', image_refs: [a, b, a] }], ids: [a, b] });
+  expect(() => collectPreviewImageReferences([{ role: 'user', text: 'Question' }])).toThrow('Aucune image');
+  expect(() => collectPreviewImageReferences([{ role: 'user', text: 'Question', image_refs: ['../'] }])).toThrow('invalides');
+});

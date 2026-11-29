@@ -81,3 +81,13 @@ export function downloadLegacyAgentImageExport(messages: unknown[]): void {
     try { anchor.click(); } finally { anchor.remove(); }
   } finally { window.setTimeout(() => URL.revokeObjectURL(url), 60_000); }
 }
+
+/** Preview-only JSON download: plaintext; never claim a complete archive. */
+export function downloadPreviewAgentImageExport(payload: { messages: Array<{ role: 'user' | 'assistant'; text: string; image_refs?: string[] }>; images: Array<{ id: string; data_url: string }> }): void {
+  const body = JSON.stringify({ format: 'atlas-agent-preview-images-v1', notice: 'Fichier non chiffré : texte et images en clair. Copie partielle, sans autres données du compte ni modifications locales non synchronisées.', ...payload }, null, 2);
+  const url = URL.createObjectURL(new Blob([body], { type: 'application/json;charset=utf-8' }));
+  try {
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'atlas-agent-preview-images.json'; anchor.style.display = 'none'; document.body.appendChild(anchor);
+    try { anchor.click(); } finally { anchor.remove(); }
+  } finally { window.setTimeout(() => URL.revokeObjectURL(url), 60_000); }
+}
