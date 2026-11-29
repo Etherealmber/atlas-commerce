@@ -7,6 +7,7 @@ import type { Env } from '../env';
 import { planKnowledgeMigrationDraft, type KnowledgeSnapshotDraft } from '../lib/agentKnowledgeMigrationDraft';
 import { deleteKnowledgeDraft, importKnowledgeDraft } from '../lib/agentKnowledgeSupabaseDraft';
 import { readAgentKnowledgeSupabaseDraft } from '../lib/agentKnowledgeReadSupabaseDraft';
+import { importKnowledgePreview } from '../lib/agentKnowledgeImportPreview';
 
 it('reads paginated, encrypted and scoped migration data and refuses malformed or incomplete reads',async()=>{
  const db=new PGlite();
@@ -14,11 +15,12 @@ it('reads paginated, encrypted and scoped migration data and refuses malformed o
   await db.exec('create role anon; create role authenticated; create role service_role');
   await db.exec(readFileSync('supabase/agent-knowledge-draft.sql','utf8'));
   const env={SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',AGENT_HISTORY_ENCRYPTION_KEY:btoa(String.fromCharCode(...new Uint8Array(32).fill(42)))} as Env;
-  let pages=0,offline=false;
+  let pages=0,offline=false,puts=0,failAfter=Infinity;
   const fetcher:typeof fetch=async(url,init)=>{
    if(offline)throw Error('offline');
    const name=String(url).split('/').pop()!,b=JSON.parse(String(init?.body));
-   const args:Record<string,unknown[]>={atlas_agent_knowledge_put:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_ciphertext,b.p_version],atlas_agent_knowledge_page:[b.p_namespace,b.p_owner,b.p_kind,b.p_after,b.p_limit],atlas_agent_knowledge_delete:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_version]};
+   if(name==='atlas_agent_knowledge_put' && ++puts > failAfter) throw Error('interrupted');
+   const args:Record<string,unknown[]>={atlas_agent_knowledge_put:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_ciphertext,b.p_version],atlas_agent_knowledge_get:[b.p_namespace,b.p_owner,b.p_kind,b.p_id],atlas_agent_knowledge_page:[b.p_namespace,b.p_owner,b.p_kind,b.p_after,b.p_limit],atlas_agent_knowledge_delete:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_version]};
    if(!args[name])throw Error('unexpected RPC');if(name.endsWith('_page'))pages++;
    return Response.json((await db.query<any>(`select public.${name}(${args[name].map((_,i)=>`$${i+1}`).join(',')}) v`,args[name])).rows[0].v);
   };
@@ -27,7 +29,18 @@ it('reads paginated, encrypted and scoped migration data and refuses malformed o
    context:[{scope:'org',text:'context',updated_at:'date'}],guardrails:[{id:1,rule:'active',active:1,created_at:'date'},{id:2,rule:'inactive',active:0,created_at:'date'}],toolPrefs:[{tool:'stock',enabled:0,updated_at:'date'}],docs:[{id:1,name:'doc',content:'text',chars:4,created_at:'date'}],
   };
   const namespace='a'.repeat(32), plan=await planKnowledgeMigrationDraft(namespace,snapshot,{alice:'user:7',bob:'user:8'});
-  for(const item of plan) await importKnowledgeDraft(env,item.scope,item.kind,item.id,item.value,fetcher);
+  await expect(importKnowledgePreview(env,namespace,snapshot,{alice:'user:7',bob:'user:8'},fetcher)).rejects.toThrow('preview import unavailable');
+  const previewEnv={...env,ENVIRONMENT:'agent-storage-test',AGENT_STORAGE_PREVIEW:'1',AGENT_KNOWLEDGE_PREVIEW:'1'} as Env;
+  await expect(importKnowledgePreview({...previewEnv,ENVIRONMENT:'production'} as Env,namespace,snapshot,{alice:'user:7',bob:'user:8'},fetcher)).rejects.toThrow();
+  await expect(importKnowledgePreview({...previewEnv,ATLAS_DEMO:'1'} as Env,namespace,snapshot,{alice:'user:7',bob:'user:8'},fetcher)).rejects.toThrow();
+  failAfter=3;
+  await expect(importKnowledgePreview(previewEnv,'b'.repeat(32),snapshot,{alice:'user:7',bob:'user:8'},fetcher)).rejects.toThrow();
+  failAfter=Infinity;
+  expect(await importKnowledgePreview(previewEnv,'b'.repeat(32),snapshot,{alice:'user:7',bob:'user:8'},fetcher)).toEqual({items:plan.length,domains:15});
+  expect(await importKnowledgePreview(previewEnv,namespace,snapshot,{alice:'user:7',bob:'user:8'},fetcher)).toEqual({items:plan.length,domains:15});
+  expect(await importKnowledgePreview(previewEnv,namespace,snapshot,{alice:'user:7',bob:'user:8'},fetcher)).toEqual({items:plan.length,domains:15});
+  await expect(importKnowledgePreview(previewEnv,namespace,snapshot,{alice:'user:7',bob:'user:7'},fetcher)).rejects.toThrow();
+  pages=0;
   const result=await readAgentKnowledgeSupabaseDraft(env,`deployment:${namespace}`,'user:7',fetcher);
   expect(result.memory).toHaveLength(52);expect(result.memory[0]).toMatchObject({id:52,scope:'org'});expect(JSON.stringify(result)).not.toContain('other-private');
   expect(result.context).toBe('context');expect(result.guardrails.map(r=>r.rule)).toEqual(['active']);expect(result.toolPrefs.stock).toBe(0);expect(result.docs[0].name).toBe('doc');expect(pages).toBe(7);
@@ -49,6 +62,7 @@ it('reads paginated, encrypted and scoped migration data and refuses malformed o
   const scope={namespace:`deployment:${namespace}`,owner:'org'};
   await importKnowledgeDraft(env,scope,'tool_pref','f'.repeat(32),JSON.stringify({tool:'stock',enabled:1,updated_at:'date'}),fetcher);
   await expect(readAgentKnowledgeSupabaseDraft(env,scope.namespace,'user:7',fetcher)).rejects.toThrow();
+  await expect(importKnowledgePreview(previewEnv,namespace,snapshot,{alice:'user:7',bob:'user:8'},fetcher)).rejects.toThrow();
   await deleteKnowledgeDraft(env,scope,'tool_pref','f'.repeat(32),'1',fetcher);
   for(let i=0;i<40;i++) await importKnowledgeDraft(env,scope,'guardrail',(100+i).toString(16).padStart(32,'0'),JSON.stringify({id:100+i,rule:'active rule',active:1,created_at:'date'}),fetcher);
   await expect(readAgentKnowledgeSupabaseDraft(env,scope.namespace,'user:7',fetcher)).rejects.toThrow();
