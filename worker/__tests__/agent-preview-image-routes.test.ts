@@ -6,6 +6,7 @@ import { registerMailboxRoutes } from '../routes/mailbox';
 import { agentAccountId, agentCleanupQueueDraft, putAgentDraft } from '../lib/agentSupabaseDraft';
 import { runAgentCleanupDraft } from '../../experiments/agent-storage/cleanup';
 import { collectPreviewImageReferences, preparePreviewImageExport } from '../../src/lib/agentPreviewImageExport';
+import { uploadPreviewImageReferences } from '../../src/lib/agentPreviewImageUpload';
 
 afterEach(() => vi.unstubAllGlobals());
 it('encrypts preview images, restricts access to the account, and queues cleanup on deletion', async () => {
@@ -43,8 +44,15 @@ it('encrypts preview images, restricts access to the account, and queues cleanup
     const root = '/api/admin/agent/threads/thread'; const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=';
     const spoofed = await request('POST', `${root}/images`, 'alice', JSON.stringify({ data_url: 'data:image/png;base64,aGVsbG8=' }));
     expect(spoofed.status).toBe(400); expect(objects.size).toBe(0);
-    const uploaded = await request('POST', `${root}/images`, 'alice', JSON.stringify({ data_url: dataUrl }));
-    expect(uploaded.status).toBe(200); const imageId = (await uploaded.json() as any).data.id;
+    const uploadClient = {
+      getAgentThread: async () => await (await request('GET', root)).json() as any,
+      uploadAgentPreviewImage: async (_thread: string, value: string) => {
+        const result = await request('POST', `${root}/images`, 'alice', JSON.stringify({ data_url: value }));
+        if (!result.ok) throw new Error('upload failed');
+        return await result.json() as any;
+      },
+    };
+    const [imageId] = await uploadPreviewImageReferences(uploadClient, { storage: 'supabase-preview', image_api: 'experimental' }, 'thread', '1', [dataUrl], () => true);
     expect(imageId).toMatch(/^[a-f0-9]{32}$/); expect(objects.size).toBe(1);
     expect([...objects.values()][0]).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=');
     const read = await request('GET', `${root}/images/${imageId}`); expect((await read.json() as any).data.data_url).toBe(dataUrl);

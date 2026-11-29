@@ -494,6 +494,8 @@ export const api = {
   putAgentThread: (id: string, body: { title?: string; messages?: any[]; expected_version?: string | null; operation_id?: string }) =>
     request<{ data: { id: string; storage: string; version: string; operation_id?: string; current_version?: string; replayed?: boolean } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body), silent: true } as any),
   /** Isolated preview only; production image routes remain unavailable. */
+  uploadAgentPreviewImage: (threadId: string, dataUrl: string) =>
+    request<{ data: { id: string } }>(`/api/admin/agent/threads/${encodeURIComponent(threadId)}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }), silent: true }),
   getAgentPreviewImage: (threadId: string, imageId: string) =>
     request<{ data: { data_url: string } }>(`/api/admin/agent/threads/${encodeURIComponent(threadId)}/images/${encodeURIComponent(imageId)}`, { silent: true, cache: 'no-store' }),
   getAgentWriteReceipt: (id: string, operationId: string) =>
