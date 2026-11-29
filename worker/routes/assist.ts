@@ -46,6 +46,7 @@ import {
 } from '../lib/agent-knowledge';
 import { parseAgentDocumentsAsync, agentDocumentPromptSection } from '../lib/agent-docs';
 import { schemaOnceForDb } from '../lib/schema';
+import { useSupabaseAgentDocuments, readSupabaseAgentDocuments, addSupabaseAgentDocument, changeSupabaseAgentDocument } from '../lib/agentKnowledgeProduction';
 import { useSupabaseAgentMemory, listSupabaseAgentMemory, addSupabaseAgentMemory, deleteSupabaseAgentMemory, useSupabaseAgentSharedConfig, readSupabaseAgentSharedConfig, setSupabaseAgentSharedConfig } from '../lib/agentMemorySupabase';
 
 interface AssistRouteDeps {
@@ -69,7 +70,9 @@ class AgentKnowledgeUnavailable extends Error {}
 async function agentKnowledge(env: Env, username: string, role: string, forAdminSettings = false) {
   const supabase = useSupabaseAgentMemory(env);
   const sharedConfig = useSupabaseAgentSharedConfig(env);
-  const knowledge = await loadAgentKnowledge(env.DB, username, { forAdminSettings, excludeMemory: supabase, excludeSharedConfig: sharedConfig });
+  const documents = useSupabaseAgentDocuments(env);
+  const knowledge = await loadAgentKnowledge(env.DB, username, { forAdminSettings, excludeMemory: supabase, excludeSharedConfig: sharedConfig, excludeDocuments: documents });
+  if (documents) Object.assign(knowledge, await readSupabaseAgentDocuments(env, {username, role}, forAdminSettings));
   if (sharedConfig) Object.assign(knowledge, await readSupabaseAgentSharedConfig(env, {username, role}));
   if (supabase) knowledge.memory = await listSupabaseAgentMemory(env, {username, role});
   return knowledge;
@@ -766,10 +769,12 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     if (!gate.ok) return gate.response;
     const body = await c.req.json().catch(() => ({} as any));
     try {
-      const row = await addGuardrail(c.env.DB, String(body.rule || ''));
+      const session = sessionUserFromHeader(c.req.header('Authorization'));
+      const row = useSupabaseAgentDocuments(c.env) ? await addSupabaseAgentDocument(c.env, {username:String(session.username||'').toLowerCase(),role:session.role}, 'guardrail', {rule:String(body.rule||'')}) : await addGuardrail(c.env.DB, String(body.rule || ''));
       return c.json({ success: true, data: row });
-    } catch {
-      return c.json({ success: false, error: 'Règle vide.', code: 'GUARDRAIL_EMPTY' }, 400);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'GUARDRAIL_EMPTY') return c.json({ success: false, error: 'Règle vide.', code: 'GUARDRAIL_EMPTY' }, 400);
+      return c.json({success:false,code:'AGENT_KNOWLEDGE_UNAVAILABLE',error:'Connaissances Agent indisponibles.'},503);
     }
   });
   
@@ -778,7 +783,10 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     if (!gate.ok) return gate.response;
     const body = await c.req.json().catch(() => ({} as any));
     if (typeof body.active !== 'boolean') return c.json({ success: false, error: 'État invalide.', code: 'INVALID_ACTIVE' }, 400);
-    const ok = await setGuardrailActive(c.env.DB, Number(c.req.param('id')), body.active);
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
+    let ok:boolean;
+    try { ok = useSupabaseAgentDocuments(c.env) ? await changeSupabaseAgentDocument(c.env, {username:String(session.username||'').toLowerCase(),role:session.role}, 'guardrail', Number(c.req.param('id')), body.active) : await setGuardrailActive(c.env.DB, Number(c.req.param('id')), body.active); }
+    catch { return c.json({success:false,code:'AGENT_KNOWLEDGE_UNAVAILABLE',error:'Connaissances Agent indisponibles.'},503); }
     if (!ok) return c.json({ success: false, error: 'Règle introuvable.', code: 'NOT_FOUND' }, 404);
     return c.json({ success: true });
   });
@@ -786,7 +794,10 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   app.delete('/api/agent/knowledge/guardrails/:id', async (c) => {
     const gate = await requireOwnerOrAdmin(c);
     if (!gate.ok) return gate.response;
-    const ok = await deleteGuardrail(c.env.DB, Number(c.req.param('id')));
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
+    let ok:boolean;
+    try { ok = useSupabaseAgentDocuments(c.env) ? await changeSupabaseAgentDocument(c.env, {username:String(session.username||'').toLowerCase(),role:session.role}, 'guardrail', Number(c.req.param('id')), null) : await deleteGuardrail(c.env.DB, Number(c.req.param('id'))); }
+    catch { return c.json({success:false,code:'AGENT_KNOWLEDGE_UNAVAILABLE',error:'Connaissances Agent indisponibles.'},503); }
     if (!ok) return c.json({ success: false, error: 'Règle introuvable.', code: 'NOT_FOUND' }, 404);
     return c.json({ success: true });
   });
@@ -810,17 +821,23 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     if (!gate.ok) return gate.response;
     const body = await c.req.json().catch(() => ({} as any));
     try {
-      const row = await addDoc(c.env.DB, String(body.name || ''), String(body.content || ''));
+      const session = sessionUserFromHeader(c.req.header('Authorization'));
+      const row = useSupabaseAgentDocuments(c.env) ? await addSupabaseAgentDocument(c.env, {username:String(session.username||'').toLowerCase(),role:session.role}, 'doc', {name:String(body.name||''),content:String(body.content||'')}) : await addDoc(c.env.DB, String(body.name || ''), String(body.content || ''));
+      if (!('name' in row)) throw new Error('Invalid document');
       return c.json({ success: true, data: { id: row.id, name: row.name, chars: row.chars } });
-    } catch {
-      return c.json({ success: false, error: 'Contenu vide.', code: 'DOC_EMPTY' }, 400);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'DOC_EMPTY') return c.json({ success: false, error: 'Contenu vide.', code: 'DOC_EMPTY' }, 400);
+      return c.json({success:false,code:'AGENT_KNOWLEDGE_UNAVAILABLE',error:'Connaissances Agent indisponibles.'},503);
     }
   });
   
   app.delete('/api/agent/knowledge/docs/:id', async (c) => {
     const gate = await requireOwnerOrAdmin(c);
     if (!gate.ok) return gate.response;
-    const ok = await deleteDoc(c.env.DB, Number(c.req.param('id')));
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
+    let ok:boolean;
+    try { ok = useSupabaseAgentDocuments(c.env) ? await changeSupabaseAgentDocument(c.env, {username:String(session.username||'').toLowerCase(),role:session.role}, 'doc', Number(c.req.param('id')), null) : await deleteDoc(c.env.DB, Number(c.req.param('id'))); }
+    catch { return c.json({success:false,code:'AGENT_KNOWLEDGE_UNAVAILABLE',error:'Connaissances Agent indisponibles.'},503); }
     if (!ok) return c.json({ success: false, error: 'Document introuvable.', code: 'NOT_FOUND' }, 404);
     return c.json({ success: true });
   });
