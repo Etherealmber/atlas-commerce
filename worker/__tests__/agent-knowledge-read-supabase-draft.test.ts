@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { loadAgentKnowledge } from '../lib/agent-knowledge';
 import type { Env } from '../env';
 import { planKnowledgeMigrationDraft, type KnowledgeSnapshotDraft } from '../lib/agentKnowledgeMigrationDraft';
 import { importKnowledgeDraft } from '../lib/agentKnowledgeSupabaseDraft';
@@ -30,6 +32,20 @@ it('reads paginated, encrypted and scoped migration data and refuses malformed o
   expect(result.memory).toHaveLength(52);expect(result.memory[0]).toMatchObject({id:52,scope:'org'});expect(JSON.stringify(result)).not.toContain('other-private');
   expect(result.context).toBe('context');expect(result.guardrails.map(r=>r.rule)).toEqual(['active']);expect(result.toolPrefs.stock).toBe(0);expect(result.docs[0].name).toBe('doc');expect(pages).toBe(7);
   expect((await readAgentKnowledgeSupabaseDraft(env,`deployment:${namespace}`,'user:8',fetcher)).memory.map(r=>r.content)).toEqual(['other-private','shared']);
+  // Compare the imported projection with actual legacy D1 query semantics.
+  const sqlite=new DatabaseSync(':memory:');
+  try {
+   const d1:any={prepare(sql:string){let args:any[]=[];return {bind(...values:any[]){args=values;return this;},async run(){sqlite.prepare(sql).run(...args);return {success:true};},async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...args)};}};},async batch(statements:any[]){return Promise.all(statements.map(s=>s.run()));}};
+   await loadAgentKnowledge(d1,'alice');
+   for(const r of snapshot.memory)sqlite.prepare('insert into agent_memory(id,username,scope,content,created_at) values(?,?,?,?,?)').run(r.id,r.username,r.scope,r.content,r.created_at);
+   for(const r of snapshot.context)sqlite.prepare('insert into agent_context(scope,text,updated_at) values(?,?,?)').run(r.scope,r.text,r.updated_at);
+   for(const r of snapshot.guardrails)sqlite.prepare('insert into agent_guardrails(id,rule,active,created_at) values(?,?,?,?)').run(r.id,r.rule,r.active,r.created_at);
+   for(const r of snapshot.toolPrefs)sqlite.prepare('insert into agent_tool_prefs(tool,enabled,updated_at) values(?,?,?)').run(r.tool,r.enabled,r.updated_at);
+   for(const r of snapshot.docs)sqlite.prepare('insert into agent_docs(id,name,content,chars,created_at) values(?,?,?,?,?)').run(r.id,r.name,r.content,r.chars,r.created_at);
+   expect(result).toEqual(await loadAgentKnowledge(d1,'alice'));
+   expect(await readAgentKnowledgeSupabaseDraft(env,`deployment:${namespace}`,'user:8',fetcher)).toEqual(await loadAgentKnowledge(d1,'bob'));
+  } finally {sqlite.close();}
+
   const scope={namespace:`deployment:${namespace}`,owner:'org'};
   await importKnowledgeDraft(env,scope,'tool_pref','f'.repeat(32),JSON.stringify({tool:'stock',enabled:1,updated_at:'date'}),fetcher);
   await expect(readAgentKnowledgeSupabaseDraft(env,scope.namespace,'user:7',fetcher)).rejects.toThrow();
