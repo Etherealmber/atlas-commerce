@@ -26,7 +26,7 @@ it.each([{ ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1' }, { EN
       }
       provider(); return Response.json({ model: 'openai/gpt-oss-20b', choices: [{ message: { content: 'Réponse privée' } }], usage: { prompt_tokens: 20, completion_tokens: 10 } });
     }));
-    const d1: any = { prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }), first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }) };
+    const d1: any = { batch: async () => [], prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }), first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }) };
     const r2 = { get: vi.fn(), list: vi.fn(), put: vi.fn(), delete: vi.fn() };
     const env: any = { ...mode, SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))), GROQ_API_KEY: 'test', DB: d1, IMAGES: r2 };
     const app = new Hono<any>();

@@ -102,6 +102,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       GROQ_API_KEY: 'gsk-test',
       BACKUP_ENCRYPTION_KEY: 'secret-test-key',
       DB: {
+        batch: async () => [],
         prepare: () => ({
           bind: () => ({
             first: async () => null,
@@ -233,7 +234,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       get: async (key: string) => { const data = objects.get(key); return data ? { etag: Buffer.from(data).toString('base64'), arrayBuffer: async () => data.slice().buffer } : null; },
       put: async (key: string, value: Uint8Array) => { objects.set(key, value.slice()); return { key, etag: Buffer.from(value).toString('base64') }; },
     };
-    const db = new DemoD1(async () => ({ ok: true, result: { columns: [], rows: [], meta: {} } }), 'fp:1');
+    const db = new DemoD1(async (op, payload: any) => op === 'batch' ? ({ ok: true, results: payload.statements.map(() => ({ columns: [], rows: [], meta: {} })) }) : ({ ok: true, result: { columns: [], rows: [], meta: {} } }), 'fp:1');
     const demo: any = await buildDemoEnv({ JWT_SECRET: 'private-key', IMAGES: bucket } as any, db as any, 'fp:1');
     demo.GROQ_API_KEY = 'test-key';
     vi.stubGlobal('fetch', vi.fn(async () => new Response('data: {"choices":[{"delta":{"content":"Réponse démo"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })));
@@ -306,6 +307,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(run1.status).toBe(200);
     const j1 = (await run1.json()) as any;
     expect(j1.skipped).toBe(false);
+    expect(j1.message).not.toContain('conversations agent');
     const queriesOnFirstRun = d1Queries;
     expect(queriesOnFirstRun).toBeGreaterThan(0);
 

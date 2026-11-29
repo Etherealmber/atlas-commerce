@@ -25,6 +25,7 @@ type AgentKnowledge = {
   memory: AgentMemoryRow[];
   context: string;
   guardrails: AgentGuardrailRow[];
+  guardrailsTruncated?: boolean;
   toolPrefs: Record<string, 0 | 1>;
   docs: AgentDocRow[];
 };
@@ -87,7 +88,7 @@ async function ensureAgentKnowledgeTablesBody(db: D1Database): Promise<void> {
   ]);
 }
 
-export async function loadAgentKnowledge(db: D1Database, username: string): Promise<AgentKnowledge> {
+export async function loadAgentKnowledge(db: D1Database, username: string, options: { forAdminSettings?: boolean } = {}): Promise<AgentKnowledge> {
   await ensureAgentKnowledgeTables(db);
   const [mem, ctx, gr, tp, docs] = await Promise.all([
     db
@@ -97,16 +98,25 @@ export async function loadAgentKnowledge(db: D1Database, username: string): Prom
       .bind(username)
       .all(),
     db.prepare(`SELECT text FROM agent_context WHERE scope = 'org'`).first(),
-    db.prepare(`SELECT * FROM agent_guardrails ORDER BY id ASC LIMIT ${GUARDRAIL_MAX}`).all(),
+    db.prepare(options.forAdminSettings
+      ? 'SELECT * FROM agent_guardrails ORDER BY active DESC, id ASC LIMIT 201'
+      : `SELECT * FROM agent_guardrails WHERE active = 1 ORDER BY id ASC LIMIT ${GUARDRAIL_MAX + 1}`).all(),
     db.prepare(`SELECT tool, enabled FROM agent_tool_prefs`).all(),
     db.prepare(`SELECT id, name, content, chars, created_at FROM agent_docs ORDER BY id DESC LIMIT ${DOC_MAX}`).all(),
   ]);
+  // Never silently omit active safety rules or disabled tools when a read
+  // fails or when the supported guardrail bound is exceeded.
+  for (const result of [mem, gr, tp, docs]) {
+    if ((result as { success?: boolean })?.success === false || !Array.isArray(result?.results)) throw new Error('Agent knowledge unavailable');
+  }
+  if (!options.forAdminSettings && gr.results.length > GUARDRAIL_MAX) throw new Error('Too many active Agent guardrails');
   const toolPrefs: Record<string, 0 | 1> = {};
   for (const r of (tp.results || []) as any[]) toolPrefs[String(r.tool)] = Number(r.enabled) ? 1 : 0;
   return {
     memory: (mem.results || []) as unknown as AgentMemoryRow[],
     context: String((ctx as any)?.text || ''),
-    guardrails: ((gr.results || []) as unknown as AgentGuardrailRow[]).filter((g) => Number(g.active) === 1),
+    guardrails: options.forAdminSettings ? (gr.results as unknown as AgentGuardrailRow[]).slice(0, 200) : (gr.results as unknown as AgentGuardrailRow[]),
+    ...(options.forAdminSettings ? { guardrailsTruncated: gr.results.length > 200 } : {}),
     toolPrefs,
     docs: (docs.results || []) as unknown as AgentDocRow[],
   };

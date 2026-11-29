@@ -603,6 +603,7 @@ export const api = {
         memory: { id: number; username: string; scope: string; content: string; created_at: string }[];
         context: string;
         guardrails: { id: number; rule: string; active: number; created_at: string }[];
+        guardrailsTruncated: boolean;
         docs: { id: number; name: string; chars: number; created_at: string }[];
         tools: { name: string; description: string; enabled: boolean; allowedForRole: boolean }[];
       };

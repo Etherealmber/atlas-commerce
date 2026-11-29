@@ -6,6 +6,7 @@ type Knowledge = {
   memory: { id: number; username: string; scope: string; content: string; created_at: string }[];
   context: string;
   guardrails: { id: number; rule: string; active: number; created_at: string }[];
+  guardrailsTruncated: boolean;
   docs: { id: number; name: string; chars: number; created_at: string }[];
   tools: { name: string; description: string; enabled: boolean; allowedForRole: boolean }[];
 };
@@ -48,6 +49,7 @@ export default function AgentKnowledgePanel() {
         context: String(d.context ?? ''),
         memory: Array.isArray(d.memory) ? d.memory : [],
         guardrails: Array.isArray(d.guardrails) ? d.guardrails : [],
+        guardrailsTruncated: d.guardrailsTruncated === true,
         docs: Array.isArray(d.docs) ? d.docs : [],
         tools: Array.isArray(d.tools) ? d.tools : [],
       } : null);
@@ -182,6 +184,8 @@ export default function AgentKnowledgePanel() {
         <>
           <h3 style={{ fontSize: 13, margin: '18px 0 8px' }}>Garde-fous</h3>
           <p style={hint}>Règles absolues imposées à l’Agent (prioritaires sur tout le reste).</p>
+          {k.guardrailsTruncated && <p role="status">Seules les 200 premières règles sont affichées, actives en premier. Supprimez ou désactivez des règles pour afficher les suivantes.</p>}
+          {k.guardrails.filter(g => g.active === 1).length > 40 && <p role="alert">L’Agent ne peut pas discuter avec plus de 40 règles actives. Désactivez ou supprimez les règles en trop.</p>}
           {k.guardrails.map((g) => (
             <div key={g.id} style={row}>
               <input

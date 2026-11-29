@@ -491,13 +491,16 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
         method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'CF-Connecting-IP': IP },
         body: JSON.stringify({ message: 'propose stock change', response_language: 'en' }),
       }), env);
-      const result = path.endsWith('/stream')
-        ? parseEvents(await response.text()).find((e) => e.event === 'done')!.data
-        : (await response.json()).data;
-      expect(result.proposals).toEqual([]);
-      expect(result.tool_trace[0]).toMatchObject({ name: 'propose_inventory_adjustment', ok: false });
+      if (path.endsWith('/stream')) {
+        const events = parseEvents(await response.text());
+        expect(events.find(e => e.event === 'error')?.data.code).toBe('AGENT_KNOWLEDGE_UNAVAILABLE');
+        expect(events.some(e => e.event === 'done' || e.event === 'token')).toBe(false);
+      } else {
+        expect(response.status).toBe(503);
+        expect((await response.json() as any).code).toBe('AGENT_KNOWLEDGE_UNAVAILABLE');
+      }
     }
-    for (const body of groqBodies) expect(toolNames(body)).not.toContain('propose_inventory_adjustment');
+    expect(groqBodies).toHaveLength(0);
   });
 
   it('failed tools cannot contribute proposals', () => {

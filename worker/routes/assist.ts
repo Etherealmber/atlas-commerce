@@ -63,6 +63,13 @@ interface AssistRouteDeps {
   agentQuotaPreviewGuardFactory?: (env: Env, account: string) => AgentProviderRoundGuard;
 }
 
+class AgentKnowledgeUnavailable extends Error {}
+
+async function requiredAgentKnowledge(db: D1Database, username: string) {
+  try { return await loadAgentKnowledge(db, username); }
+  catch { throw new AgentKnowledgeUnavailable(); }
+}
+
 const AGENT_DAILY_LIMIT = 40000;
 const AGENT_WEEKLY_LIMIT = 200000;
 
@@ -677,7 +684,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const session = sessionUserFromHeader(c.req.header('Authorization'));
     const username = String(session.username || '').toLowerCase();
     const isAdmin = session.role === 'owner' || session.role === 'admin';
-    const k = await loadAgentKnowledge(c.env.DB, username);
+    const k = await loadAgentKnowledge(c.env.DB, username, { forAdminSettings: isAdmin });
     const meta = listAllToolsMeta();
     return c.json({
       success: true,
@@ -686,6 +693,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         memory: k.memory,
         context: k.context,
         guardrails: k.guardrails,
+        guardrailsTruncated: k.guardrailsTruncated === true,
         docs: k.docs.map((d) => ({ id: d.id, name: d.name, chars: d.chars, created_at: d.created_at })),
         tools: meta.map((t) => ({
           name: t.name,
@@ -1092,7 +1100,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   
     try {
       // v0.7.7 — savoir persistant (mémoire, contexte, garde-fous, RAG) injecté côté serveur
-      const knowledge = await loadAgentKnowledge(c.env.DB, username).catch(() => null);
+      const knowledge = await requiredAgentKnowledge(c.env.DB, username);
       const chatTools = agentChatTools(role, knowledge);
       const knowSection = knowledge ? knowledgePromptSections(knowledge, userMessage) : '';
       const system =
@@ -1154,6 +1162,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     } catch (error) {
       if (error instanceof AgentQuotaExceeded) return c.json({ success: false, code: 'AGENT_QUOTA', error: 'Quota Agent atteint.' }, 429);
       if (error instanceof AgentQuotaUnavailable) return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503);
+      if (error instanceof AgentKnowledgeUnavailable) return c.json({ success: false, code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' }, 503);
       await auditAssist(c.env, { username, role, message, tools: 'error', ok: false });
       return c.json({ success: false, error: tr(uiLang, 'agent_upstream'), code: 'assist_upstream' }, 502);
     }
@@ -1247,7 +1256,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         try {
           // v0.7.7 — même savoir persistant que le jumeau bufferisé
           phase = 'history';
-          const knowledge = await loadAgentKnowledge(c.env.DB, username).catch(() => null);
+          const knowledge = await requiredAgentKnowledge(c.env.DB, username);
           const chatTools = agentChatTools(role, knowledge);
           const knowSection = knowledge ? knowledgePromptSections(knowledge, userMessage) : '';
           const system =
@@ -1311,6 +1320,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           try { await auditAssist(c.env, { username, role, message, tools: 'error', ok: false }); } catch { /* */ }
           if (error instanceof AgentQuotaExceeded) send('error', { code: 'AGENT_QUOTA', error: 'Quota Agent atteint.' });
           else if (error instanceof AgentQuotaUnavailable) send('error', { code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' });
+          else if (error instanceof AgentKnowledgeUnavailable) send('error', { code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' });
           else send('error', { code: 'assist_upstream', error: tr(uiLang, 'agent_upstream') });
         } finally {
           try { controller.close(); } catch { /* already closed */ }
