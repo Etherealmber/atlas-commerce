@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { loadAgentKnowledge } from '../lib/agent-knowledge';
 import type { Env } from '../env';
 import { planKnowledgeMigrationDraft, type KnowledgeSnapshotDraft } from '../lib/agentKnowledgeMigrationDraft';
-import { importKnowledgeDraft } from '../lib/agentKnowledgeSupabaseDraft';
+import { deleteKnowledgeDraft, importKnowledgeDraft } from '../lib/agentKnowledgeSupabaseDraft';
 import { readAgentKnowledgeSupabaseDraft } from '../lib/agentKnowledgeReadSupabaseDraft';
 
 it('reads paginated, encrypted and scoped migration data and refuses malformed or incomplete reads',async()=>{
@@ -18,7 +18,7 @@ it('reads paginated, encrypted and scoped migration data and refuses malformed o
   const fetcher:typeof fetch=async(url,init)=>{
    if(offline)throw Error('offline');
    const name=String(url).split('/').pop()!,b=JSON.parse(String(init?.body));
-   const args:Record<string,unknown[]>={atlas_agent_knowledge_put:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_ciphertext,b.p_version],atlas_agent_knowledge_page:[b.p_namespace,b.p_owner,b.p_kind,b.p_after,b.p_limit]};
+   const args:Record<string,unknown[]>={atlas_agent_knowledge_put:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_ciphertext,b.p_version],atlas_agent_knowledge_page:[b.p_namespace,b.p_owner,b.p_kind,b.p_after,b.p_limit],atlas_agent_knowledge_delete:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_version]};
    if(!args[name])throw Error('unexpected RPC');if(name.endsWith('_page'))pages++;
    return Response.json((await db.query<any>(`select public.${name}(${args[name].map((_,i)=>`$${i+1}`).join(',')}) v`,args[name])).rows[0].v);
   };
@@ -48,6 +48,9 @@ it('reads paginated, encrypted and scoped migration data and refuses malformed o
 
   const scope={namespace:`deployment:${namespace}`,owner:'org'};
   await importKnowledgeDraft(env,scope,'tool_pref','f'.repeat(32),JSON.stringify({tool:'stock',enabled:1,updated_at:'date'}),fetcher);
+  await expect(readAgentKnowledgeSupabaseDraft(env,scope.namespace,'user:7',fetcher)).rejects.toThrow();
+  await deleteKnowledgeDraft(env,scope,'tool_pref','f'.repeat(32),'1',fetcher);
+  for(let i=0;i<40;i++) await importKnowledgeDraft(env,scope,'guardrail',(100+i).toString(16).padStart(32,'0'),JSON.stringify({id:100+i,rule:'active rule',active:1,created_at:'date'}),fetcher);
   await expect(readAgentKnowledgeSupabaseDraft(env,scope.namespace,'user:7',fetcher)).rejects.toThrow();
   await expect(readAgentKnowledgeSupabaseDraft(env,scope.namespace,'../other',fetcher)).rejects.toThrow();
   offline=true;await expect(readAgentKnowledgeSupabaseDraft(env,scope.namespace,'user:7',fetcher)).rejects.toThrow();
