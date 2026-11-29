@@ -16,14 +16,14 @@ it.skipIf(process.env.ATLAS_AGENT_LIVE_PROBE !== '1')('checks real Supabase synt
   const response = await worker.fetch(new Request('https://probe.invalid/probe', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }), env);
   const result: any = await response.json();
   // Fixed labels/status values only; never print requests, bodies or credentials.
-  const allowed = ['key_self_test', 'read_rpc', 'list_rpc', 'create', 'read_back', 'update_and_stale_cas', 'transcript_and_cas', 'synthetic_tombstone', 'failure', 'read_error', 'list_error'];
+  const allowed = ['key_self_test', 'read_rpc', 'list_rpc', 'create', 'read_back', 'update_and_stale_cas', 'concurrent_cas', 'transcript_and_cas', 'synthetic_tombstone', 'failure', 'read_error', 'list_error'];
   for (const name of allowed) {
     const value = result?.checks?.[name];
     if (typeof value === 'string' && /^[a-z_]{1,40}$/.test(value)) console.log(`probe ${name}: ${value}`);
   }
   const safeChecks = Object.fromEntries(allowed.map(name => [name, typeof result?.checks?.[name] === 'string' && /^[a-z_]{1,40}$/.test(result.checks[name]) ? result.checks[name] : 'not_reported']));
   expect(safeChecks.read_error).toBe('not_reported');
-  expect(safeChecks).toMatchObject({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', create: 'pass', read_back: 'pass', update_and_stale_cas: 'pass', transcript_and_cas: 'pass', synthetic_tombstone: 'pass' });
+  expect(safeChecks).toMatchObject({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', create: 'pass', read_back: 'pass', update_and_stale_cas: 'pass', concurrent_cas: 'pass', transcript_and_cas: 'pass', synthetic_tombstone: 'pass' });
   expect(response.status).toBe(200);
   expect(result.ok).toBe(true);
 }, 60000);

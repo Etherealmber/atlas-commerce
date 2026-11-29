@@ -17,7 +17,7 @@ it('checks encrypted create/read/update/CAS and tombstones only its synthetic th
     if (name === 'atlas_agent_put') {
       if (row && body.p_expected_version !== row.version) return Response.json({ ok: false, conflict: true });
       account = body.p_account; thread = body.p_thread;
-      row = { payload: body.p_payload, version: row ? '2' : '1' }; return Response.json({ ok: true, version: row.version });
+      row = { payload: body.p_payload, version: row ? String(Number(row.version) + 1) : '1' }; return Response.json({ ok: true, version: row.version });
     }
     if (name === 'atlas_agent_transcript_get') return Response.json(transcript);
     if (name === 'atlas_agent_transcript_put') {
@@ -29,7 +29,7 @@ it('checks encrypted create/read/update/CAS and tombstones only its synthetic th
   }); vi.stubGlobal('fetch', fetcher);
   const response = await worker.fetch(new Request('https://probe.invalid/probe', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }), env);
   const result = await response.json() as any;
-  expect(response.status).toBe(200); expect(result.ok).toBe(true); expect(result.checks.update_and_stale_cas).toBe('pass'); expect(result.checks.transcript_and_cas).toBe('pass'); expect(deleted).toBe(true);
+  expect(response.status).toBe(200); expect(result.ok).toBe(true); expect(result.checks.update_and_stale_cas).toBe('pass'); expect(result.checks.transcript_and_cas).toBe('pass'); expect(result.checks.concurrent_cas).toBe('pass'); expect(deleted).toBe(true);
   expect(JSON.stringify(result)).not.toContain(token); expect(JSON.stringify(result)).not.toContain('sb_secret_test');
   expect(fetcher.mock.calls.every(([, init]: any) => !String(init.body).includes('synthetic-first'))).toBe(true);
 });

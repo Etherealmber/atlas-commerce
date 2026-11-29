@@ -44,6 +44,17 @@ export default {
       const latest = await getAgentDraft(env, user, thread);
       if (!latest || latest.version !== second || latest.payload !== 'synthetic-second') throw new Error('cas_read_back');
       report.update_and_stale_cas = 'pass';
+      // Simultaneously race two independently encrypted writes against one
+      // revision. Exactly one must commit; never retry an ambiguous result.
+      const candidates = ['synthetic-race-a', 'synthetic-race-b'];
+      const outcomes = await Promise.allSettled(candidates.map(value => putAgentDraft(env, user, thread, value, second, summary)));
+      const winners = outcomes.map((outcome, i) => ({ outcome, value: candidates[i] })).filter(x => x.outcome.status === 'fulfilled');
+      const losers = outcomes.filter(outcome => outcome.status === 'rejected');
+      if (winners.length !== 1 || losers.length !== 1 || !(losers[0] as PromiseRejectedResult).reason || !((losers[0] as PromiseRejectedResult).reason instanceof AgentStorageConflict)) throw new Error('concurrent_cas');
+      const winner = winners[0];
+      const raced = await getAgentDraft(env, user, thread);
+      if (!raced || raced.version !== (winner.outcome as PromiseFulfilledResult<string>).value || raced.payload !== winner.value) throw new Error('concurrent_read_back');
+      report.concurrent_cas = 'pass';
       const transcriptVersion = await putAgentTranscriptDraft(env, user, thread, 'synthetic-context', null);
       const transcript = await getAgentTranscriptDraft(env, user, thread);
       if (!transcript || transcript.payload !== 'synthetic-context' || transcript.version !== transcriptVersion) throw new Error('transcript_read_back');
@@ -67,7 +78,7 @@ export default {
       }
       catch { report.synthetic_tombstone = 'failed'; }
     } else report.synthetic_tombstone = 'not_confirmed';
-    const ok = report.update_and_stale_cas === 'pass' && report.transcript_and_cas === 'pass' && report.synthetic_tombstone === 'pass';
+    const ok = report.update_and_stale_cas === 'pass' && report.concurrent_cas === 'pass' && report.transcript_and_cas === 'pass' && report.synthetic_tombstone === 'pass';
     return new Response(JSON.stringify({ ok, checks: report }), { status: ok ? 200 : 503, headers });
   },
 };
