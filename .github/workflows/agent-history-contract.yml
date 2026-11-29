@@ -104,6 +104,7 @@ jobs:
           src/__tests__/agent-workspace.test.ts
           src/__tests__/agent-settings-usage.test.ts
           src/__tests__/phone-agent-identity.test.ts
+          src/__tests__/agent-usage-preview.test.ts
           src/__tests__/phone-agent-topbar.test.ts
           src/__tests__/agent-phone-preview-sync.test.ts
           src/__tests__/agent-phone-pending.test.ts

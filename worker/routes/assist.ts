@@ -616,6 +616,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           blocked: !!row.blocked,
           userId,
           isAdmin,
+          ...(useAgentStoragePreview(c.env) && c.env.AGENT_QUOTA_PREVIEW === '1' ? { quotaPreview: true } : {}),
           dailyUsed: counters.dailyUsed,
           weeklyUsed: counters.weeklyUsed,
           dailyLimit: AGENT_DAILY_LIMIT,

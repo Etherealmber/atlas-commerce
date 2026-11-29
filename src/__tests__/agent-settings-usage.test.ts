@@ -40,3 +40,8 @@ it('discards delayed policy from an account that was switched', async () => {
   expect(host.textContent).toContain('88');expect(host.textContent).not.toContain('47');
   localStorage.removeItem('stock_auth_token');
 });
+it('only mounts experimental charts when the isolated server advertises them', async () => {
+  vi.spyOn(api,'getAgentPolicy').mockResolvedValue({data:{userId:47,quotaPreview:true,blocked:false,isAdmin:false,dailyUsed:0,dailyLimit:40000,weeklyUsed:0,weeklyLimit:200000}});
+  const preview=vi.spyOn(api,'getAgentQuotaPreview').mockRejectedValue(Error('unavailable'));
+  const host=await render();expect(preview).toHaveBeenCalledTimes(1);expect(host.textContent).toContain('aperçu expérimental');expect(host.textContent).toContain('Consommation personnelle indisponible');
+});

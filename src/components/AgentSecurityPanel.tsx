@@ -8,8 +8,9 @@ import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { getToken } from '../auth';
 import { getApiBase } from '../config';
+import AgentUsagePreview from './AgentUsagePreview';
 
-type Policy = { blocked: boolean; userId?: number | null; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
+type Policy = { blocked: boolean; userId?: number | null; quotaPreview?: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
 type OtpFlow = { kind: 'agent'; message: string; code?: string } | null;
 
 function fmtReset(iso?: string): string {
@@ -146,6 +147,8 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
             </div>
           )}
         </div>
+
+        {policy?.quotaPreview === true && <AgentUsagePreview isAdmin={policy.isAdmin} />}
 
         {isOwner && controls.length > 0 && (
           <div className="form-row">
