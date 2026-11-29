@@ -263,10 +263,25 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     const serializedPayload = JSON.stringify(payload);
     if (new TextEncoder().encode(serializedPayload).byteLength > 1_500_000) return c.json({ success: false, code: 'AGENT_THREAD_TOO_LARGE', error: 'Conversation trop volumineuse.' }, 413);
     if (useAgentSupabaseStorage(c.env)) {
-      // Attachments are not supported in snapshots; never silently persist or discard them.
+      // Inline attachments are not supported; preview image references are separately validated.
       if (!Object.prototype.hasOwnProperty.call(body, 'expected_version')) return c.json({ success: false, code: 'AGENT_VERSION_REQUIRED', error: 'Version requise.' }, 409);
       if (/data:(?:image\/|application\/pdf|text\/)/i.test(JSON.stringify(body.messages)) || body.messages.some((m: any) => m && typeof m === 'object' && ['images', 'documents', 'attachments'].some(key => m[key] != null && (!Array.isArray(m[key]) || m[key].length > 0))) || ['images', 'documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Images indisponibles dans cette conversation.' }, 422);
+      const refs = new Set<string>();
+      // References are a bounded isolated-preview experiment; production must
+      // reject them rather than persist data clients cannot read or export.
+      if (body.image_refs != null) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Références d’images invalides.' }, 422);
+      for (const message of body.messages) {
+        if (!message || typeof message !== 'object' || message.image_refs == null) continue;
+        if (!useAgentStoragePreview(c.env) || !Array.isArray(message.image_refs) || message.image_refs.length > 4 || !['user', 'assistant'].includes(message.role) || message.image_refs.some((ref: unknown) => typeof ref !== 'string' || !/^[a-f0-9]{32}$/.test(ref))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Références d’images invalides.' }, 422);
+        for (const ref of message.image_refs) refs.add(ref);
+        if (refs.size > 10) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Trop d’images.' }, 422);
+      }
       try {
+        if (refs.size) {
+          if (!c.env.IMAGES || !c.env.AGENT_HISTORY_ENCRYPTION_KEY || !await getAgentDraft(c.env, gate.username, id)) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Images indisponibles.' }, 422);
+          const account = await agentAccountId(gate.username);
+          for (const ref of refs) if (!await getAgentImageDraft(c.env.IMAGES, c.env.AGENT_HISTORY_ENCRYPTION_KEY, account, id, ref)) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Image introuvable.' }, 422);
+        }
         const summary = { title: payload.title, message_count: payload.messages.length };
         if (body.operation_id) {
           const receipt = await putAgentDraftWithReceipt(c.env, gate.username, id, serializedPayload, body.expected_version, summary, body.operation_id, payload.messages);
