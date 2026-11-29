@@ -35,6 +35,8 @@ it('compares all paginated encrypted records, including empty domains, and rejec
     await expect(verifyKnowledgeMigrationDraft(env,domains,expected.slice(1),fetcher)).rejects.toThrow('verification failed');
     await expect(verifyKnowledgeMigrationDraft(env,domains,[...expected,{...expected[0]}],fetcher)).rejects.toThrow('verification failed');
     await expect(verifyKnowledgeMigrationDraft(env,[],expected,fetcher)).rejects.toThrow('verification failed');
+    await expect(verifyKnowledgeMigrationDraft(env,[{scope:{namespace:undefined,owner:'org'},kind:'doc'}] as any,[],fetcher)).rejects.toThrow('verification failed');
+    await expect(verifyKnowledgeMigrationDraft(env,[domains[0],domains[0]],[],fetcher)).rejects.toThrow('verification failed');
     const wrong = expected.map((x,i)=>i ? x : {...x,value:'wrong'});
     await expect(verifyKnowledgeMigrationDraft(env,domains,wrong,fetcher)).rejects.toThrow('verification failed');
     await deleteKnowledgeDraft(env,scope,'doc',expected[0].id,'1',fetcher);

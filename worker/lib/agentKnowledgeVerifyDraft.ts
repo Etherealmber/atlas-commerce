@@ -21,12 +21,12 @@ export async function verifyKnowledgeMigrationDraft(env: Env, domains: Domain[],
   if (!Array.isArray(domains) || !Array.isArray(expected) || domains.length > MAX_DOMAINS || expected.length > MAX_ITEMS) fail();
   const byDomain = new Map<string, Map<string, string>>();
   for (const d of domains) {
-    if (!d?.scope || !/^[a-zA-Z0-9:_-]{1,128}$/.test(d.scope.namespace) || !/^[a-zA-Z0-9:_-]{1,128}$/.test(d.scope.owner) || !kinds.has(d.kind)) fail();
+    if (!d?.scope || typeof d.scope.namespace !== 'string' || typeof d.scope.owner !== 'string' || !/^[a-zA-Z0-9:_-]{1,128}$/.test(d.scope.namespace) || !/^[a-zA-Z0-9:_-]{1,128}$/.test(d.scope.owner) || !kinds.has(d.kind)) fail();
     const key = domainKey(d); if (byDomain.has(key)) fail(); byDomain.set(key, new Map());
   }
   let bytes = 0;
   for (const item of expected) {
-    if (!item?.scope || typeof item.value !== 'string' || !/^[a-f0-9]{32}$/.test(item.id)) fail();
+    if (!item?.scope || typeof item.value !== 'string' || typeof item.id !== 'string' || !/^[a-f0-9]{32}$/.test(item.id)) fail();
     const records = byDomain.get(domainKey(item)); if (!records || records.has(item.id)) fail();
     bytes += new TextEncoder().encode(item.value).length; if (bytes > MAX_BYTES) fail();
     records!.set(item.id, item.value);
