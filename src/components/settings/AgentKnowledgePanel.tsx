@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getToken } from '../../auth';
+import { getApiBase } from '../../config';
 import { api } from '../../api';
 
 type Knowledge = {
@@ -39,10 +41,16 @@ export default function AgentKnowledgePanel() {
   const [docName, setDocName] = useState('');
   const [docBody, setDocBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const loadGeneration = useRef(0);
+  const sessionGeneration = useRef(0);
 
   const reload = useCallback(async () => {
+    const generation = ++loadGeneration.current;
+    const token = getToken(), base = getApiBase();
+    const current = () => generation === loadGeneration.current && token === getToken() && base === getApiBase();
     try {
       const r = await api.getAgentKnowledge();
+      if (!current()) return;
       const d = (r as any)?.data;
       setK(d ? {
         isAdmin: !!d.isAdmin,
@@ -55,25 +63,36 @@ export default function AgentKnowledgePanel() {
       } : null);
       setCtx((prev) => prev ?? (r as any)?.data?.context ?? '');
     } catch {
-      setErr('Impossible de charger le savoir de l’Agent.');
+      if (current()) { setK(null); setCtx(null); setErr('Impossible de charger le savoir de l’Agent.'); }
     }
   }, []);
 
   useEffect(() => {
-    void reload();
+    const reset = () => {
+      sessionGeneration.current++; loadGeneration.current++;
+      setK(null); setCtx(null); setErr(''); setMem(''); setRule(''); setDocName(''); setDocBody(''); setBusy(false);
+      void reload();
+    };
+    reset();
+    window.addEventListener('storage', reset);
+    window.addEventListener('atlas-profile-changed', reset);
+    return () => { sessionGeneration.current++; loadGeneration.current++; window.removeEventListener('storage', reset); window.removeEventListener('atlas-profile-changed', reset); };
   }, [reload]);
 
   const run = async (fn: () => Promise<unknown>, okMsg?: string) => {
+    const generation = sessionGeneration.current, token = getToken(), base = getApiBase();
+    const current = () => generation === sessionGeneration.current && token === getToken() && base === getApiBase();
     setBusy(true);
     setErr('');
     try {
       await fn();
+      if (!current()) return;
       await reload();
-      if (okMsg) setErr('');
+      if (current() && okMsg) setErr('');
     } catch (e: any) {
-      setErr(String(e?.message || 'Action refusée.'));
+      if (current()) setErr(String(e?.message || 'Action refusée.'));
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 

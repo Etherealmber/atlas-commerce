@@ -19,3 +19,17 @@ it('shows inactive rules and explains overflow so administrators can recover cha
     await act(async()=>active.click());expect(set).toHaveBeenCalledWith(1,false);expect(get).toHaveBeenCalledTimes(2);
   } finally {await act(async()=>root.unmount());host.remove();vi.restoreAllMocks();}
 });
+
+it('clears private knowledge and fences delayed responses on an observed account switch', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
+  localStorage.setItem('stock_auth_token','first');
+  let resolve!:(value:any)=>void;
+  const get=vi.spyOn(api,'getAgentKnowledge').mockReturnValueOnce(new Promise(r=>{resolve=r;})).mockResolvedValueOnce({data:{isAdmin:false,memory:[],context:'new context',guardrails:[],guardrailsTruncated:false,docs:[],tools:[]}});
+  const host=document.createElement('div');document.body.appendChild(host);const root=createRoot(host);
+  try {
+    await act(async()=>root.render(createElement(AgentKnowledgePanel)));
+    await act(async()=>{localStorage.setItem('stock_auth_token','second');window.dispatchEvent(new Event('storage'));});
+    await act(async()=>resolve({data:{isAdmin:true,memory:[{id:1,username:'first',scope:'user',content:'private-old',created_at:'now'}],context:'old context',guardrails:[],docs:[],tools:[]}}));
+    expect(get).toHaveBeenCalledTimes(2);expect(host.textContent).not.toContain('private-old');expect(host.textContent).not.toContain('old context');
+  } finally {await act(async()=>root.unmount());host.remove();localStorage.clear();vi.restoreAllMocks();}
+});
