@@ -460,7 +460,22 @@ jobs:
           os.chmod(p+'/secrets.json',0o600)
           PYTHON
           if ! npx wrangler deploy --config "$temp/wrangler.json" --secrets-file "$temp/secrets.json" > "$temp/deploy.log" 2>&1; then
-            echo "::error::Temporary Worker deploy failed; check Cloudflare Worker permissions and workers.dev setup. A partially created Worker named $name may need manual removal."
+            # Publish only a fixed category, never the raw log (which may contain secrets).
+            if grep -qiE 'unknown argument|unknown arguments|unrecognized option|unexpected argument' "$temp/deploy.log"; then
+              echo '::error::Wrangler rejected a deployment argument.'
+            elif grep -qiE 'authentication error|invalid api token|unauthorized|not authorized|permission|code: (10000|10001)' "$temp/deploy.log"; then
+              echo '::error::Cloudflare rejected Worker deployment authentication or permissions.'
+            elif grep -qiE 'workers.dev|subdomain' "$temp/deploy.log"; then
+              echo '::error::Cloudflare workers.dev configuration blocked deployment.'
+            elif grep -qiE 'compatibility date|compatibility_date' "$temp/deploy.log"; then
+              echo '::error::Cloudflare rejected the Worker compatibility date.'
+            else
+              echo '::error::Temporary Worker deployment failed for an unclassified reason.'
+            fi
+            # Deployment may have partially created this uniquely named Worker.
+            if ! npx wrangler delete "$name" --config "$temp/wrangler.json" --force > "$temp/delete.log" 2>&1; then
+              echo "::warning::Could not confirm cleanup of temporary Worker $name; check Cloudflare."
+            fi
             exit 1
           fi
           deployed=1
