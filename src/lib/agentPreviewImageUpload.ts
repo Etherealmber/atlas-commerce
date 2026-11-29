@@ -7,14 +7,14 @@ type Client = {
 type Capability = { storage: string; image_api: string } | null | undefined;
 const THREAD = /^[a-zA-Z0-9._-]{1,80}$/;
 const IMAGE = /^[a-f0-9]{32}$/;
-const DATA = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/;
+const DATA = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
 
 /** Caller must serialize writes, create the parent first, and CAS-save the
  * returned refs in a snapshot. This function neither saves nor sends to AI. */
 export async function uploadPreviewImageReferences(client: Client, capability: Capability, threadId: string, expectedVersion: string, dataUrls: string[], sameSession: () => boolean): Promise<string[]> {
   if (capability?.storage !== 'supabase-preview' || capability.image_api !== 'experimental' || !THREAD.test(threadId) || threadId === '.' || threadId === '..' || typeof expectedVersion !== 'string' || !expectedVersion || expectedVersion.length > 128 || !Array.isArray(dataUrls) || !dataUrls.length || dataUrls.length > 4) throw new Error('Images de prévisualisation indisponibles.');
   // Reject malformed or oversized input before issuing any request. The server
-  // additionally checks signatures; neither check is a full image decoder.
+  // additionally decodes and re-encodes; this client check does not decode.
   for (const value of dataUrls) {
     const match = typeof value === 'string' ? DATA.exec(value) : null;
     if (!match || match[2].length > Math.ceil(1_000_000 / 3) * 4) throw new Error('Image invalide.');

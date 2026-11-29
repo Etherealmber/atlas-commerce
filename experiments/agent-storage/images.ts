@@ -1,6 +1,7 @@
 /** Isolated prototype, used only by explicitly gated preview routes. */
 import { imageSize } from 'image-size';
 import { decryptAgentPayload, encryptAgentPayload } from './crypto';
+import { normalizeAgentPreviewImage } from './imageCodec';
 
 const MAX_IMAGE_BYTES = 1_000_000;
 const MAX_IMAGE_BASE64 = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
@@ -61,9 +62,10 @@ type UploadFence = {
  */
 export async function putAgentImageDraft(bucket: Bucket, fence: UploadFence, key: string, account: string, thread: string, dataUrl: string): Promise<string> {
   validateAgentImageUpload(dataUrl);
+  const normalized = await normalizeAgentPreviewImage(dataUrl);
   const imageId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   const path = objectKey(account, thread, imageId);
-  const envelope = await encryptAgentPayload(key, `${account}:image:${imageId}`, thread, dataUrl);
+  const envelope = await encryptAgentPayload(key, `${account}:image:${imageId}`, thread, JSON.stringify({ version: 2, image: normalized }));
   if (!await fence.begin(account, thread, imageId)) throw new Error('Conversation unavailable');
   // An exception may have an unknown outcome. Do not clear the intent.
   const written = await bucket.put(path, envelope, { httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' } });
@@ -82,8 +84,17 @@ export async function getAgentImageDraft(bucket: Bucket, key: string, account: s
   // Refuse unexpected oversized objects before reading their body.
   if (object.size > 2_100_000) throw new Error('Invalid image envelope');
   const result = await decryptAgentPayload(key, `${account}:image:${imageId}`, thread, await object.text());
-  checkDataUrl(result);
-  return result;
+  // New authenticated envelopes contain only the server's re-encoded output.
+  // Older preview objects were only header-checked; decode them on read, never
+  // hand their original untrusted bytes to a browser or image model.
+  if (result.startsWith('{')) {
+    let data: any;
+    try { data = JSON.parse(result); } catch { throw new Error('Invalid image envelope'); }
+    if (data?.version !== 2 || typeof data.image !== 'string' || !data.image.startsWith('data:image/webp;base64,')) throw new Error('Invalid image envelope');
+    checkDataUrl(data.image);
+    return data.image;
+  }
+  return normalizeAgentPreviewImage(result);
 }
 
 /**

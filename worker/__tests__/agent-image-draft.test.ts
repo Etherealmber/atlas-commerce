@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import { deleteAgentImagesDraft, getAgentImageDraft, putAgentImageDraft } from '../../experiments/agent-storage/images';
+import { encryptAgentPayload } from '../../experiments/agent-storage/crypto';
 
 const account = 'a'.repeat(64); const other = 'b'.repeat(64);
 const key = btoa(String.fromCharCode(...new Uint8Array(32).fill(42)));
-const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=';
+const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADklEQVQImWMQkdP4D8IACV8CsyEAFtAAAAAASUVORK5CYII=';
 const fence = { begin: async () => true, finish: async () => true };
 function fakeBucket() {
   const objects = new Map<string, string>();
@@ -21,8 +22,10 @@ describe('isolated Agent image prototype', () => {
     const { bucket, objects } = fakeBucket();
     const id = await putAgentImageDraft(bucket, fence, key, account, 'thread', image);
     const path = `agent-images/v1/${account}/thread/${id}`;
-    expect(objects.get(path)).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=');
-    expect(await getAgentImageDraft(bucket, key, account, 'thread', id)).toBe(image);
+    expect(objects.get(path)).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADklEQVQImWMQkdP4D8IACV8CsyEAFtAAAAAASUVORK5CYII=');
+    const stored = await getAgentImageDraft(bucket, key, account, 'thread', id);
+    expect(stored).toMatch(/^data:image\/webp;base64,/);
+    expect(await sharp(Buffer.from(stored!.split(',')[1], 'base64')).metadata()).toMatchObject({format:'webp',width:2,height:1});
     const anotherId = 'f'.repeat(32);
     objects.set(`agent-images/v1/${other}/thread/${id}`, objects.get(path)!);
     objects.set(`agent-images/v1/${account}/other/${id}`, objects.get(path)!);
@@ -88,8 +91,18 @@ it('checks dimensions and MIME headers before any intent or R2 write', async () 
   const url=(mime:string, bytes:Buffer) => `data:${mime};base64,${bytes.toString('base64')}`;
   for (const value of [url('image/png',huge),url('image/png',tinyPng.subarray(0,8))]) await expect(putAgentImageDraft(bucket,guarded,key,account,'thread',value)).rejects.toThrow();
   expect(guarded.begin).not.toHaveBeenCalled();expect(mock.put).not.toHaveBeenCalled();
-  for (const format of ['png','jpeg','gif','webp'] as const) {
+  for (const format of ['png','jpeg','webp'] as const) {
     const data=await sharp({create:{width:3,height:2,channels:3,background:'#369'}}).toFormat(format).toBuffer();
     expect(await putAgentImageDraft(bucket,guarded,key,account,'thread',url(`image/${format}`,data))).toMatch(/^[a-f0-9]{32}$/);
   }
+});
+
+it('re-encodes legacy preview objects on read and never returns corrupt or animated legacy bytes', async () => {
+  const {bucket,objects}=fakeBucket();const id='c'.repeat(32),path=`agent-images/v1/${account}/thread/${id}`;
+  const store=async(value:string)=>objects.set(path,await encryptAgentPayload(key,`${account}:image:${id}`,'thread',value));
+  await store(image);
+  const sanitized=await getAgentImageDraft(bucket,key,account,'thread',id);expect(sanitized).toMatch(/^data:image\/webp;base64,/);expect(sanitized).not.toBe(image);
+  await store('data:image/png;base64,aGVsbG8=');await expect(getAgentImageDraft(bucket,key,account,'thread',id)).rejects.toThrow();
+  const gif=await sharp({create:{width:2,height:1,channels:3,background:'#eee'}}).gif().toBuffer();
+  await store(`data:image/gif;base64,${gif.toString('base64')}`);await expect(getAgentImageDraft(bucket,key,account,'thread',id)).rejects.toThrow();
 });

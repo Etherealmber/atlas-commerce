@@ -5,6 +5,7 @@
  */
 import type { Hono } from 'hono';
 import { getAgentImageDraft, putAgentImageDraft, validateAgentImageUpload } from '../../experiments/agent-storage/images';
+import { AgentImageInvalid } from '../../experiments/agent-storage/imageCodec';
 import { schemaOnceForDb } from '../lib/schema';
 import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, useAgentStoragePreview, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
 
@@ -321,7 +322,10 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
       const account = await agentAccountId(gate.username);
       const imageId = await putAgentImageDraft(c.env.IMAGES, agentUploadFenceDraft(c.env), c.env.AGENT_HISTORY_ENCRYPTION_KEY, account, id, dataUrl);
       return c.json({ success: true, data: { id: imageId } }, 200, { 'Cache-Control': 'private, no-store' });
-    } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Image indisponible.' }, 503); }
+    } catch (error) {
+      if (error instanceof AgentImageInvalid) return c.json({ success: false, error: 'Image invalide ou animée.' }, 400);
+      return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Image indisponible.' }, 503);
+    }
   });
 
   app.get('/api/admin/agent/threads/:id/images/:image', async (c) => {

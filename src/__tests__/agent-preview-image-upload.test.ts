@@ -18,7 +18,7 @@ it('fails closed on production, invalid input and missing or changed parent', as
   const api = client();
   for (const args of [
     [{ ...cap, storage: 'supabase' }, 'thread', 'v1', [image]], [cap, '../', 'v1', [image]], [cap, 'thread', '', [image]],
-    [cap, 'thread', 'v1', [image, 'bad']], [cap, 'thread', 'v1', Array(5).fill(image)], [cap, 'thread', 'v1', ['data:image/png;base64,AB==']],
+    [cap, 'thread', 'v1', [image, 'bad']], [cap, 'thread', 'v1', Array(5).fill(image)], [cap, 'thread', 'v1', ['data:image/png;base64,AB==']], [cap, 'thread', 'v1', ['data:image/gif;base64,R0lGODlh']],
   ] as Array<[typeof cap, string, string, string[]]>) await expect(uploadPreviewImageReferences(api, ...args, () => true)).rejects.toThrow();
   expect(api.getAgentThread).not.toHaveBeenCalled(); expect(api.uploadAgentPreviewImage).not.toHaveBeenCalled();
   api.getAgentThread.mockResolvedValueOnce({ meta: { ...snapshot.meta, empty: true } });
