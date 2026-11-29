@@ -418,10 +418,23 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            if [ -z "$CF_ZONE_ID" ]; then echo '::error::CLOUDFLARE_ACCOUNT_ID or CF_ZONE_ID is required.'; exit 1; fi
-            CLOUDFLARE_ACCOUNT_ID=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID" | jq -er '.result.account.id')
-            export CLOUDFLARE_ACCOUNT_ID
+            id=""
+            if [ -n "$CF_ZONE_ID" ]; then
+              id=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID" | jq -r '.result.account.id // empty' || true)
+            fi
+            if [ -z "$id" ]; then
+              # Account-scoped tokens may lack zone access, as in the D1 workflow.
+              ids=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" 'https://api.cloudflare.com/client/v4/accounts?per_page=5' | jq -r '[.result[]?.id] | if length == 1 then .[0] else empty end' || true)
+              id="$ids"
+            fi
+            if [ -z "$id" ]; then
+              echo '::error::Could not uniquely resolve the Cloudflare account. Configure CLOUDFLARE_ACCOUNT_ID or grant the existing token account read access.'
+              exit 1
+            fi
+            echo "::add-mask::$id"
+            export CLOUDFLARE_ACCOUNT_ID="$id"
           fi
+          echo 'Cloudflare account resolved; preparing isolated temporary Worker.'
           name="atlas-agent-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           temp=$(mktemp -d)
           deployed=0
