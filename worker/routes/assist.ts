@@ -548,10 +548,15 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const isAdmin = session.role === 'owner' || session.role === 'admin';
     const row = await getAgentControlRow(c.env.DB, username);
     const counters = await agentQuotaCounters(c.env, c.env.DB, username);
+    // Numeric D1 user ID is returned only when an actual account row exists.
+    // The configured owner may not have one; never invent an ID for it.
+    const identity = await c.env.DB.prepare('SELECT id FROM app_users WHERE username = ? AND active = 1').bind(username).first().catch(() => null) as { id?: unknown } | null;
+    const userId = typeof identity?.id === 'number' && Number.isSafeInteger(identity.id) && identity.id > 0 ? identity.id : null;
     return c.json({
       success: true,
       data: {
         blocked: !!row.blocked,
+        userId,
         isAdmin,
         dailyUsed: counters.dailyUsed,
         weeklyUsed: counters.weeklyUsed,

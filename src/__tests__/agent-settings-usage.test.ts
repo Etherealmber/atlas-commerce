@@ -1,0 +1,30 @@
+// @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, expect, it, vi } from 'vitest';
+import AgentSecurityPanel from '../components/AgentSecurityPanel';
+import { api } from '../api';
+let cleanup: (() => Promise<void>) | undefined;
+afterEach(async () => { await cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); });
+async function render() {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
+  await act(async () => root.render(createElement(AgentSecurityPanel, { isOwner: false, role: 'user' })));
+  return host;
+}
+it('shows the real account ID and quota progress in Agent settings', async () => {
+  vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { userId: 47, blocked: false, isAdmin: false, dailyUsed: 100, dailyLimit: 1000, weeklyUsed: 300, weeklyLimit: 4000 } });
+  const host = await render();
+  expect(host.textContent).toContain('Identifiant utilisateur'); expect(host.textContent).toContain('47');
+  expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(2);
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('100');
+});
+it('does not claim access is active if quota status fails', async () => {
+  vi.spyOn(api, 'getAgentPolicy').mockRejectedValue(new Error('offline'));
+  const host = await render(); expect(host.textContent).toContain('Statut indisponible'); expect(host.textContent).not.toContain('Actif');
+});
+it('does not represent exempt administrator counters as measured usage', async () => {
+  vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { blocked: false, isAdmin: true, dailyUsed: 0, dailyLimit: 1000, weeklyUsed: 0, weeklyLimit: 4000 } });
+  const host = await render(); expect(host.textContent).toContain('ne représentent pas leur consommation réelle');
+});

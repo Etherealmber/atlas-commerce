@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
 
-type Policy = { blocked: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
+type Policy = { blocked: boolean; userId?: number | null; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
 type OtpFlow = { kind: 'agent'; message: string; code?: string } | null;
 
 function fmtReset(iso?: string): string {
@@ -19,6 +19,7 @@ function fmtReset(iso?: string): string {
 
 export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role: string }) {
   const [policy, setPolicy] = useState<Policy | null>(null);
+  const [policyError, setPolicyError] = useState(false);
   const [controls, setControls] = useState<any[]>([]);
   // v0.7.7 — accès agent : popup dédié, même patron que « Appareils connectés »
   const [showAccess, setShowAccess] = useState(false);
@@ -28,6 +29,7 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
 
   const load = useCallback(async () => {
     try {
+      setPolicyError(false);
       const p = await api.getAgentPolicy();
       const d = p?.data as Partial<Policy> | undefined;
       if (d) {
@@ -41,7 +43,7 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
           weeklyLimit: Number(d.weeklyLimit) || 0,
         });
       }
-    } catch { /* */ }
+    } catch { setPolicy(null); setPolicyError(true); }
     if (isOwner) {
       try { const c = await api.getAgentControls(); setControls(Array.isArray(c?.data) ? c.data : []); } catch { /* */ }
     }
@@ -90,9 +92,13 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
         </p>
 
         <div className="form-row">
+          <label>Identifiant utilisateur</label>
+          <div>{policy?.userId != null ? <bdi>{policy.userId}</bdi> : 'Indisponible pour ce compte'}</div>
+        </div>
+        <div className="form-row">
           <label>Atlas Agent — statut</label>
           <div>
-            {policy?.blocked ? (
+            {!policy ? <strong>{policyError ? 'Statut indisponible' : 'Chargement…'}</strong> : policy.blocked ? (
               <strong style={{ color: 'var(--atlas-danger, #b91c1c)' }}>Accès suspendu (rétablissement par un administrateur)</strong>
             ) : (
               <strong>Actif</strong>
@@ -101,13 +107,14 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
           </div>
           {policy && !policy.blocked && (
             <div className="ac-quota">
+              {policy.isAdmin && <p>Les comptes administrateurs sont actuellement exemptés du comptage : ces valeurs ne représentent pas leur consommation réelle.</p>}
               <div className="ac-quota-row">
                 <div className="ac-quota-head">
                   <span>Quota quotidien{policy.isAdmin ? ' · admin illimité' : ''}</span>
                   <strong>{policy.dailyUsed.toLocaleString('fr-FR')} / {policy.dailyLimit.toLocaleString('fr-FR')} jetons</strong>
                 </div>
                 <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.dailyLimit} aria-valuenow={policy.dailyUsed}>
-                  <i className={!policy.isAdmin && policy.dailyUsed >= policy.dailyLimit ? 'full' : !policy.isAdmin && policy.dailyUsed > policy.dailyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${Math.min(100, Math.round((policy.dailyUsed / policy.dailyLimit) * 100))}%` }} />
+                  <i className={!policy.isAdmin && policy.dailyUsed >= policy.dailyLimit ? 'full' : !policy.isAdmin && policy.dailyUsed > policy.dailyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.dailyLimit > 0 ? Math.min(100, Math.round((policy.dailyUsed / policy.dailyLimit) * 100)) : 0}%` }} />
                 </div>
                 <span className="ac-quota-reset">Rafraîchit {fmtReset(policy.dailyResetsAt)} (minuit UTC), chaque jour à la même heure</span>
               </div>
@@ -117,7 +124,7 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
                   <strong>{policy.weeklyUsed.toLocaleString('fr-FR')} / {policy.weeklyLimit.toLocaleString('fr-FR')} jetons</strong>
                 </div>
                 <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.weeklyLimit} aria-valuenow={policy.weeklyUsed}>
-                  <i className={!policy.isAdmin && policy.weeklyUsed >= policy.weeklyLimit ? 'full' : !policy.isAdmin && policy.weeklyUsed > policy.weeklyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${Math.min(100, Math.round((policy.weeklyUsed / policy.weeklyLimit) * 100))}%` }} />
+                  <i className={!policy.isAdmin && policy.weeklyUsed >= policy.weeklyLimit ? 'full' : !policy.isAdmin && policy.weeklyUsed > policy.weeklyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.weeklyLimit > 0 ? Math.min(100, Math.round((policy.weeklyUsed / policy.weeklyLimit) * 100)) : 0}%` }} />
                 </div>
                 <span className="ac-quota-reset">Rafraîchit {fmtReset(policy.weeklyResetsAt)} (lundi 00:00 UTC), chaque semaine au même moment</span>
               </div>

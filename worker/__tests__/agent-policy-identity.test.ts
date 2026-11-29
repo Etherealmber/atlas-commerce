@@ -1,0 +1,20 @@
+import { expect, it } from 'vitest';
+import { Hono } from 'hono';
+import { registerAssistRoutes } from '../routes/assist';
+
+it('returns the authenticated account row ID, never a caller-supplied ID', async () => {
+  const seen: unknown[] = [];
+  const db = { prepare(sql: string) {
+    let args: unknown[] = [];
+    return { bind(...values: unknown[]) { args = values; return this; }, async run() { return {}; }, async first() {
+      if (sql.includes('SELECT id FROM app_users')) { seen.push(args[0]); return args[0] === 'alice' ? { id: 47 } : null; }
+      return null;
+    } };
+  } };
+  let user = 'alice';
+  const app = new Hono<any>(); registerAssistRoutes(app, { authFailReason: async () => 'ok', sessionUserFromHeader: () => ({ username: user, role: 'user' }), clientIp: () => 'test' } as any);
+  const get = async () => await (await app.request('/api/agent/policy?userId=999', { headers: { Authorization: 'Bearer test' } }, { DB: db })).json() as any;
+  expect((await get()).data.userId).toBe(47);
+  user = 'owner'; expect((await get()).data.userId).toBeNull();
+  expect(seen).toEqual(['alice', 'owner']);
+});
