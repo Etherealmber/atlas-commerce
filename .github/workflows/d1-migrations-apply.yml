@@ -441,8 +441,13 @@ jobs:
           deployed=0
           cleanup() {
             if [ "$deployed" = 1 ]; then
-              if ! npx wrangler delete "$name" --config "$temp/wrangler.json" --force; then
-                echo "::warning::Temporary Worker $name could not be removed; delete it manually in Cloudflare."
+              if ! npx wrangler delete "$name" --config "$temp/wrangler.json" --force > "$temp/delete.log" 2>&1; then
+                # Only this run's explicitly generated test name is eligible for fallback deletion.
+                if [[ "$name" =~ ^atlas-agent-test-[0-9]+-[0-9]+$ ]] && curl -fsS -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$name" -o "$temp/delete-api.json" && jq -e '.success == true' "$temp/delete-api.json" > /dev/null; then
+                  echo 'Temporary test Worker deleted through Cloudflare API.'
+                else
+                  echo "::warning::Temporary Worker $name could not be removed; delete it manually in Cloudflare."
+                fi
               fi
             fi
             rm -rf "$temp"
@@ -490,9 +495,11 @@ jobs:
           deployed=1
           url=$(grep -Eo "https://${name}\.[a-z0-9-]+\.workers\.dev" "$temp/deploy.log" | head -1 || true)
           if [ -z "$url" ]; then echo '::error::Temporary Worker URL not found; confirm workers.dev is enabled.'; exit 1; fi
-          if ! curl --fail-with-body --max-time 60 -sS -X POST -H "Authorization: Bearer $AGENT_PROBE_TOKEN" "$url/probe" > "$temp/result.json"; then
-            echo '::error::Synthetic Agent probe failed. No production deployment was performed.'
-            jq -c '{ok,checks}' "$temp/result.json" || true
+          if ! status=$(curl --fail-with-body --max-time 60 -sS -X POST -H "Authorization: Bearer $AGENT_PROBE_TOKEN" -o "$temp/result.json" -w '%{http_code}' "$url/probe"); then
+            if [[ "$status" =~ ^[0-9]{3}$ ]]; then echo "::error::Synthetic Agent probe failed with HTTP $status. No production deployment was performed."; else echo '::error::Synthetic Agent probe request failed.'; fi
+            # Only predefined categories are printed, never untrusted bodies or secrets.
+            detail=$(jq -r '[.checks? | to_entries[]? | select(.key | IN("key_self_test","read_rpc","read_error","list_rpc","list_error","create","read_back","update_and_stale_cas","synthetic_tombstone","failure")) | select(.value | IN("pass","fail","not_checked","not_confirmed","failed","configuration","access_denied","endpoint_unavailable","upstream","network","invalid_response","assertion_or_conflict")) | "\(.key)=\(.value)"] | join(", ")' "$temp/result.json" 2>/dev/null || true)
+            if [ -n "$detail" ]; then echo "::error::Synthetic check results: $detail"; fi
             exit 1
           fi
           jq -e '.ok == true and .checks.synthetic_tombstone == "pass"' "$temp/result.json" >/dev/null
