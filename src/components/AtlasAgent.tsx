@@ -1,3 +1,4 @@
+import { preparePreviewImageExport } from '../lib/agentPreviewImageExport';
 import { agentScopedActiveThreadKey, agentScopedCacheKey } from '../lib/agentCacheScope';
 import { failAgentReply, finishAgentReply } from '../lib/agentMessages';
 import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2 } from 'lucide-react';
@@ -77,6 +78,7 @@ type Msg = {
   failed?: boolean;
   prompt?: string;
   images?: string[];
+  image_refs?: string[];
   /** Session-only opaque object URLs for on-screen rendering (never persisted). */
   imageUrls?: string[];
   streaming?: boolean;
@@ -700,9 +702,12 @@ export default function AtlasAgent() {
   // attachment re-sends them to the model instead of answering blind.
   const lastFilesRef = useRef<{ name: string; type: string; data_url: string; preview_url?: string; text_excerpt?: string }[]>([]);
   const [lightbox, setLightbox] = useState<{ src: string; name?: string } | null>(null);
+  useEffect(() => { setLightbox(null); }, [threadId]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Do not expose a legacy cache before the server identifies the storage mode.
   const [msgs, setMsgs] = useState<Msg[]>([WELCOME]);
+  const [previewImages, setPreviewImages] = useState<{ thread: string; images: Record<string, string>; failed: boolean }>({ thread: '', images: {}, failed: false });
+  const previewRefsKey = JSON.stringify([...new Set(msgs.flatMap(m => Array.isArray(m.image_refs) ? m.image_refs : []))]);
   const [expandedTools, setExpandedTools] = useState<Record<number, boolean>>({});
   const [liveTools, setLiveTools] = useState<ToolTrace[]>([]);
   const [activeTool, setActiveTool] = useState('');
@@ -837,6 +842,22 @@ export default function AtlasAgent() {
     })();
     return () => { cancelled = true; if (syncRef.current === state) syncRef.current = null; };
   }, [threadId, open, reloadThread]);
+
+  // Decrypted preview objects are held only in component memory, never in the
+  // snapshot/local cache. Refetching is fenced by account, thread and version.
+  useEffect(() => {
+    let cancelled = false;
+    setPreviewImages({ thread: threadId, images: {}, failed: false });
+    const state = syncRef.current;
+    const refs: unknown = JSON.parse(previewRefsKey);
+    if (!open || loadingThread || !state || !state.ready || state.blocked || state.storage !== 'supabase-preview' || !state.version || !Array.isArray(refs) || !refs.length) return () => { cancelled = true; };
+    const version = state.version;
+    const current = () => !cancelled && syncRef.current === state && state.sameSession() && state.version === version;
+    void preparePreviewImageExport(api, threadId, version, refs, current).then(result => {
+      if (current()) setPreviewImages({ thread: threadId, images: Object.fromEntries(result.images.map(image => [image.id, image.data_url])), failed: false });
+    }).catch(() => { if (current()) setPreviewImages({ thread: threadId, images: {}, failed: true }); });
+    return () => { cancelled = true; };
+  }, [threadId, open, loadingThread, syncEpoch, previewRefsKey]);
 
   useEffect(() => {
     if (!open || loadingThread || !msgs.some(m => m.role === 'user')) return;
@@ -1685,6 +1706,12 @@ export default function AtlasAgent() {
                         onClick={() => setLightbox({ src: m.imageUrls?.[k] || sanitizeImageDataUrl(raw), name: `Pièce jointe ${k + 1}` })}
                       />
                     ))}
+                  </div>
+                ) : null}
+                {Array.isArray(m.image_refs) && m.image_refs.length > 0 && previewImages.thread === threadId ? (
+                  <div className="atlas-agent-msg-imgs">
+                    {m.image_refs.map((id, k) => previewImages.images[id] ? <img key={`${id}-${k}`} src={previewImages.images[id]} alt={`Image enregistrée ${k + 1}`} title="Ouvrir l’image" style={{ cursor: 'zoom-in' }} onClick={() => setLightbox({ src: previewImages.images[id], name: `Image enregistrée ${k + 1}` })} /> : null)}
+                    {previewImages.failed ? <span role="status">Images enregistrées indisponibles.</span> : null}
                   </div>
                 ) : null}
                 {m.streaming ? <span className="atlas-agent-caret">▍</span> : null}

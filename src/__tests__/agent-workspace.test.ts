@@ -702,3 +702,39 @@ it('ignores late desktop history listing after an observed account change away a
   expect(host.textContent).not.toContain('Late private title');
   expect(Object.values(localStorage).join(' ')).not.toContain('Late private title');
 });
+
+it('renders saved preview references without persisting decrypted image data or rewriting the snapshot', async () => {
+  const id = 'a'.repeat(32), dataUrl = 'data:image/png;base64,aGVsbG8=';
+  localStorage.setItem(activeKey(), 'image-thread');
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Image', messages: [{ role: 'user', text: 'Photo', image_refs: [id] }] }, meta: { storage: 'supabase-preview', version: 'v1' } } as any);
+  const image = vi.spyOn(api, 'getAgentPreviewImage').mockResolvedValue({ data: { data_url: dataUrl } });
+  await render();
+  expect(image).toHaveBeenCalledWith('image-thread', id);
+  expect(host.querySelector<HTMLImageElement>('img[alt="Image enregistrée 1"]')?.getAttribute('src')).toBe(dataUrl);
+  expect(Object.values(localStorage).some(value => String(value).includes(dataUrl))).toBe(false);
+  expect(api.putAgentThread).not.toHaveBeenCalled();
+});
+
+it('hides failed preview images and does not fetch image references in production storage', async () => {
+  const id = 'b'.repeat(32);
+  localStorage.setItem(activeKey(), 'image-thread');
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Photo', image_refs: [id] }] }, meta: { storage: 'supabase-preview', version: 'v1' } } as any);
+  const image = vi.spyOn(api, 'getAgentPreviewImage').mockRejectedValue(new Error('offline'));
+  await render(); expect(host.textContent).toContain('Images enregistrées indisponibles.');
+  await act(async () => root.unmount()); root = createRoot(host);
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'Photo', image_refs: [id] }] }, meta: { storage: 'supabase', version: 'v1' } } as any);
+  image.mockClear(); await render(); expect(image).not.toHaveBeenCalled();
+});
+
+it('does not display a delayed preview image after changing conversations', async () => {
+  const id = 'c'.repeat(32); let finish!: (result: any) => void;
+  localStorage.setItem(activeKey(), 'image-thread');
+  vi.mocked(api.getAgentThread).mockImplementation(async (thread: string) => thread === 'image-thread'
+    ? { data: { messages: [{ role: 'user', text: 'Photo', image_refs: [id] }] }, meta: { storage: 'supabase-preview', version: 'v1' } } as any
+    : { data: { messages: [] }, meta: { storage: 'supabase-preview', version: null, empty: true } } as any);
+  vi.spyOn(api, 'getAgentPreviewImage').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await render(); expect(finish).toBeTypeOf('function');
+  await click('[aria-label="Nouvelle conversation"]');
+  await act(async () => finish({ data: { data_url: 'data:image/png;base64,aGVsbG8=' } }));
+  expect(host.querySelector('img[alt="Image enregistrée 1"]')).toBeNull();
+});
