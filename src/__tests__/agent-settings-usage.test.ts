@@ -28,3 +28,15 @@ it('does not represent exempt administrator counters as measured usage', async (
   vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { blocked: false, isAdmin: true, dailyUsed: 0, dailyLimit: 1000, weeklyUsed: 0, weeklyLimit: 4000 } });
   const host = await render(); expect(host.textContent).toContain('ne représentent pas leur consommation réelle');
 });
+
+it('discards delayed policy from an account that was switched', async () => {
+  localStorage.setItem('stock_auth_token','first');
+  let resolve!: (value: any) => void;
+  vi.spyOn(api,'getAgentPolicy').mockReturnValueOnce(new Promise(r => { resolve=r; })).mockResolvedValueOnce({data:{userId:88,blocked:false,isAdmin:false,dailyUsed:0,dailyLimit:40000,weeklyUsed:0,weeklyLimit:200000}});
+  const host=await render();
+  await act(async () => {localStorage.setItem('stock_auth_token','second');window.dispatchEvent(new Event('storage'));});
+  expect(host.textContent).toContain('88');
+  await act(async () => resolve({data:{userId:47,blocked:false,isAdmin:false,dailyUsed:0,dailyLimit:40000,weeklyUsed:0,weeklyLimit:200000}}));
+  expect(host.textContent).toContain('88');expect(host.textContent).not.toContain('47');
+  localStorage.removeItem('stock_auth_token');
+});

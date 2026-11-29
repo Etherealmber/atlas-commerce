@@ -3,9 +3,11 @@
  * 2FA toggle (owner), agent governance (quota/blocks, admin restore),
  * OTP-gated privacy deletes (agent data / account), logged-in devices popup.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { getToken } from '../auth';
+import { getApiBase } from '../config';
 
 type Policy = { blocked: boolean; userId?: number | null; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
 type OtpFlow = { kind: 'agent'; message: string; code?: string } | null;
@@ -26,11 +28,17 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
   const [otp, setOtp] = useState<OtpFlow>(null);
   const [otpInput, setOtpInput] = useState('');
   const [busy, setBusy] = useState('');
+  const loadGeneration = useRef(0);
 
   const load = useCallback(async () => {
+    const generation = ++loadGeneration.current;
+    const token = getToken(); const origin = getApiBase();
+    const current = () => loadGeneration.current === generation && getToken() === token && getApiBase() === origin;
+    setPolicy(null); setControls([]);
     try {
       setPolicyError(false);
       const p = await api.getAgentPolicy();
+      if (!current()) return;
       const d = p?.data as Partial<Policy> | undefined;
       if (d) {
         setPolicy({
@@ -43,13 +51,19 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
           weeklyLimit: Number(d.weeklyLimit) || 0,
         });
       }
-    } catch { setPolicy(null); setPolicyError(true); }
-    if (isOwner) {
-      try { const c = await api.getAgentControls(); setControls(Array.isArray(c?.data) ? c.data : []); } catch { /* */ }
+    } catch { if (!current()) return; setPolicy(null); setPolicyError(true); }
+    if (isOwner && current()) {
+      try { const c = await api.getAgentControls(); if (current()) setControls(Array.isArray(c?.data) ? c.data : []); } catch { /* */ }
     }
   }, [isOwner]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    const refresh = () => { void load(); };
+    window.addEventListener('storage', refresh);
+    window.addEventListener('atlas-profile-changed', refresh);
+    return () => { loadGeneration.current++; window.removeEventListener('storage', refresh); window.removeEventListener('atlas-profile-changed', refresh); };
+  }, [load]);
 
   const startOtp = async (kind: 'agent') => {
     setBusy(kind);
