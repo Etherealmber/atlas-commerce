@@ -63,7 +63,7 @@ import { hasCredentialAttemptBudget } from './lib/credential-attempt-limits';
 import { cors } from 'hono/cors';
 import type { Env } from './env';
 import { doCacheGet, doCachePut, hasLiveCache, checkRefreshLimit, invalidateDashboardCache } from './lib/cache';
-import { keyFromCdnUrl, deleteR2Object } from './lib/r2';
+import { keyFromCdnUrl } from './lib/r2';
 import { rateLimit, isAllowedImageUrl, clientIpFromRequest } from './lib/security';
 import { shouldLogApiCall, geoFromCf, isIdleQrPoll } from './lib/apiLog';
 import { recordApiJournal } from './lib/journalSink';
@@ -1945,7 +1945,6 @@ registerCatalogRoutes(app, {
   productImageFailure,
   isAllowedImageUrl,
   keyFromCdnUrl,
-  deleteR2Object,
   normalizeProductImageReference,
   isNormalizedProductUrl,
   migrateProductImagePage,

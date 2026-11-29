@@ -9,9 +9,12 @@ on:
       - 'src/components/ProductArtwork.tsx'
       - 'src/__tests__/product-*.test.ts'
       - 'worker/routes/productsScan.ts'
+      - 'worker/routes/catalog.ts'
+      - 'worker/lib/delete-coord.ts'
       - 'worker/__tests__/inventory-actors.test.ts'
       - 'worker/lib/product-image*.ts'
       - 'worker/__tests__/product-images.test.ts'
+      - 'worker/__tests__/product-image-delete-retention.test.ts'
       - 'package*.json'
       - '.github/workflows/product-performance.yml'
   workflow_dispatch:
@@ -35,5 +38,6 @@ jobs:
           src/__tests__/product-cache-identity.test.ts
           src/__tests__/phone-refresh-api.test.ts
           worker/__tests__/product-images.test.ts
+          worker/__tests__/product-image-delete-retention.test.ts
           worker/__tests__/inventory-actors.test.ts
           worker/__tests__/products-light-fresh-db.test.ts
