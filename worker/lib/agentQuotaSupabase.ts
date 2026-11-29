@@ -18,7 +18,7 @@ export function quotaAccountForUserId(id: unknown): string {
 }
 
 type Fetcher = typeof fetch;
-async function rpc(env: Env, name: 'atlas_agent_quota_reserve' | 'atlas_agent_quota_settle_usage', body: object, fetcher: Fetcher): Promise<any> {
+async function rpc(env: Env, name: 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage', body: object, fetcher: Fetcher): Promise<any> {
   let config: ReturnType<typeof supabaseJournalConfig>;
   try { config = supabaseJournalConfig(env); } catch { throw new AgentQuotaUnavailable('configuration'); }
   const headers: Record<string, string> = { apikey: config.key, 'content-type': 'application/json' };
@@ -51,7 +51,7 @@ export async function withAgentQuotaReservation<T>(opts: {
 }): Promise<T> {
   if (!/^user:[1-9][0-9]*$/.test(opts.account) || !/^[a-f0-9]{32}$/.test(opts.operation) || !Number.isSafeInteger(opts.maximum) || opts.maximum < 1 || opts.maximum > 40000) throw new AgentQuotaUnavailable('configuration');
   const fetcher = opts.fetcher || fetch;
-  const reservation = await rpc(opts.env, 'atlas_agent_quota_reserve', { p_account: opts.account, p_operation: opts.operation, p_amount: opts.maximum }, fetcher);
+  const reservation = await rpc(opts.env, 'atlas_agent_quota_reserve_initialized', { p_account: opts.account, p_operation: opts.operation, p_amount: opts.maximum }, fetcher);
   if (reservation?.ok === false && reservation.quota_exceeded === true) throw new AgentQuotaExceeded();
   if (reservation?.ok !== true || typeof reservation.replayed !== 'boolean' || reservation.status !== 'reserved') throw new AgentQuotaUnavailable('invalid_response');
   if (reservation.replayed) throw new AgentQuotaUnavailable('replayed');
