@@ -55,3 +55,19 @@ export async function readKnowledgeSnapshotDraft(db: D1Database): Promise<Knowle
   }
   return output as KnowledgeSnapshotDraft;
 }
+
+/**
+ * Experimental preflight only: two identical inventories detect many edits
+ * that counts alone miss. This is NOT a snapshot or writer fence: a write can
+ * occur before, between, or after reads (including an ABA change). Never use
+ * equality as authorization to cut over or to skip stopping/draining writers.
+ * Both inventories contain plaintext and must not be logged or persisted.
+ */
+export async function readStableKnowledgeSnapshotDraft(db: D1Database): Promise<KnowledgeSnapshotDraft> {
+  const first = await readKnowledgeSnapshotDraft(db);
+  const second = await readKnowledgeSnapshotDraft(db);
+  // Each inventory is ordered by its source key and uses a fixed column list.
+  // Compare exact values, not hashes or counts, to avoid silently missing edits.
+  if (JSON.stringify(first) !== JSON.stringify(second)) invalid();
+  return second;
+}

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { readKnowledgeSnapshotDraft } from '../lib/agentKnowledgeSnapshotDraft';
+import { readKnowledgeSnapshotDraft, readStableKnowledgeSnapshotDraft } from '../lib/agentKnowledgeSnapshotDraft';
 import { planKnowledgeMigrationDraft } from '../lib/agentKnowledgeMigrationDraft';
 
 function setup() {
@@ -38,4 +38,22 @@ it('rejects missing tables, unpageable keys and count-changing source writes',as
   const altered={prepare(sql:string){const stmt=original(sql);if(sql.startsWith('SELECT count(*) AS n FROM agent_memory')){return {...stmt,first:async()=>({n:++calls===1?0:1})};}return stmt;}} as unknown as D1Database;
   await expect(readKnowledgeSnapshotDraft(altered)).rejects.toThrow('unavailable or changed');
  } finally {x.sqlite.close();}
+});
+
+it('detects same-count edits between inventories without claiming a writer fence', async () => {
+ const {sqlite,db}=setup();
+ try {
+  sqlite.exec("insert into agent_memory values(1,'alice','user','before','now')");
+  const original=db.prepare.bind(db); let docsCounts=0;
+  const changing={prepare(sql:string) {
+   const stmt=original(sql);
+   if(sql.startsWith('SELECT count(*) AS n FROM agent_docs')) {
+    return {...stmt,first:async()=>{ const result=await stmt.first(); if(++docsCounts===2) sqlite.exec("update agent_memory set content='after' where id=1"); return result; }};
+   }
+   return stmt;
+  }} as unknown as D1Database;
+  await expect(readStableKnowledgeSnapshotDraft(changing)).rejects.toThrow('unavailable or changed');
+  const stable=await readStableKnowledgeSnapshotDraft(db);
+  expect(stable.memory[0].content).toBe('after');
+ } finally {sqlite.close();}
 });
