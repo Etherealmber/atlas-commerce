@@ -66,6 +66,7 @@ jobs:
           worker/__tests__/agent-quota-reservations-draft.test.ts
           worker/__tests__/agent-quota-usage-atomic-draft.test.ts
           worker/__tests__/agent-quota-supabase.test.ts
+          worker/__tests__/agent-provider-quota-rounds.test.ts
           worker/__tests__/agent-quota-cutover-draft.test.ts
           worker/__tests__/agent-knowledge-supabase-draft.test.ts
           worker/__tests__/agent-knowledge-supabase-adapter.test.ts
