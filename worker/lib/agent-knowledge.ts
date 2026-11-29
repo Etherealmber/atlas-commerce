@@ -88,7 +88,7 @@ async function ensureAgentKnowledgeTablesBody(db: D1Database): Promise<void> {
   ]);
 }
 
-export async function loadAgentKnowledge(db: D1Database, username: string, options: { forAdminSettings?: boolean; excludeMemory?: boolean } = {}): Promise<AgentKnowledge> {
+export async function loadAgentKnowledge(db: D1Database, username: string, options: { forAdminSettings?: boolean; excludeMemory?: boolean; excludeSharedConfig?: boolean } = {}): Promise<AgentKnowledge> {
   await ensureAgentKnowledgeTables(db);
   const [mem, ctx, gr, tp, docs] = await Promise.all([
     options.excludeMemory ? Promise.resolve({success:true, results:[]}) : db
@@ -97,11 +97,11 @@ export async function loadAgentKnowledge(db: D1Database, username: string, optio
       )
       .bind(username)
       .all(),
-    db.prepare(`SELECT text FROM agent_context WHERE scope = 'org'`).first(),
+    options.excludeSharedConfig ? Promise.resolve(null) : db.prepare(`SELECT text FROM agent_context WHERE scope = 'org'`).first(),
     db.prepare(options.forAdminSettings
       ? 'SELECT * FROM agent_guardrails ORDER BY active DESC, id ASC LIMIT 201'
       : `SELECT * FROM agent_guardrails WHERE active = 1 ORDER BY id ASC LIMIT ${GUARDRAIL_MAX + 1}`).all(),
-    db.prepare(`SELECT tool, enabled FROM agent_tool_prefs`).all(),
+    options.excludeSharedConfig ? Promise.resolve({success:true, results:[]}) : db.prepare(`SELECT tool, enabled FROM agent_tool_prefs`).all(),
     db.prepare(`SELECT id, name, content, chars, created_at FROM agent_docs ORDER BY id DESC LIMIT ${DOC_MAX}`).all(),
   ]);
   // Never silently omit active safety rules or disabled tools when a read

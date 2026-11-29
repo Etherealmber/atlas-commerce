@@ -65,3 +65,48 @@ export async function deleteSupabaseAgentMemory(env:Env,session:Session,id:numbe
   }
   return false;
 }
+
+/** Fresh org context and tool restrictions; never fall back to legacy D1. */
+export function useSupabaseAgentSharedConfig(env:Env):boolean {
+  return env.ENVIRONMENT==='production' && env.ATLAS_DEMO!=='1' && env.AGENT_SHARED_CONFIG_STORAGE==='supabase';
+}
+async function configId(kind:'context'|'tool_pref',name:string):Promise<string> {
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(['atlas-agent-config-v1',kind,name])));
+  return Array.from(new Uint8Array(digest).slice(0,16),b=>b.toString(16).padStart(2,'0')).join('');
+}
+function parseConfig(value:string):any {
+  try {const parsed=JSON.parse(value);if(!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw Error();return parsed;}
+  catch {throw new AgentStorageUnavailable();}
+}
+export async function readSupabaseAgentSharedConfig(env:Env,session:Session,fetcher:typeof fetch=fetch):Promise<{context:string;toolPrefs:Record<string,0|1>}> {
+  const {org}=await scopes(env,session);
+  const contextId=await configId('context','org');
+  const contextRow=await getKnowledgeDraft(env,org,'context',contextId,fetcher);
+  const rows:Awaited<ReturnType<typeof pageKnowledgeDraft>>=[];
+  let cursor:string|null=null;
+  for (;;) {
+    const page=await pageKnowledgeDraft(env,org,'tool_pref',cursor,fetcher);
+    rows.push(...page);
+    if(rows.length>500) throw new AgentStorageUnavailable();
+    if(page.length<50) break;
+    cursor=page[page.length-1].id;
+  }
+  let context='';
+  if(contextRow) {const row=parseConfig(contextRow.value);if(row.scope!=='org'||typeof row.text!=='string'||row.text.length>4000) throw new AgentStorageUnavailable();context=row.text;}
+  const toolPrefs:Record<string,0|1>=Object.create(null);
+  for(const item of rows) {
+    const row=parseConfig(item.value);
+    if(typeof row.tool!=='string'||!row.tool||row.tool.length>80||(row.enabled!==0&&row.enabled!==1)||Object.hasOwn(toolPrefs,row.tool)||item.id!==await configId('tool_pref',row.tool)) throw new AgentStorageUnavailable();
+    toolPrefs[row.tool]=row.enabled;
+  }
+  return {context,toolPrefs};
+}
+export async function setSupabaseAgentSharedConfig(env:Env,session:Session,kind:'context'|'tool_pref',name:string,value:string|boolean,fetcher:typeof fetch=fetch):Promise<void> {
+  if(session.role!=='owner'&&session.role!=='admin') throw new AgentStorageUnavailable();
+  if(kind==='context' ? (name!=='org'||typeof value!=='string') : (!name||name.length>80||typeof value!=='boolean')) throw new AgentStorageUnavailable();
+  const {org}=await scopes(env,session),id=await configId(kind,name);
+  const existing=await getKnowledgeDraft(env,org,kind,id,fetcher);
+  const payload=kind==='context'?{scope:'org',text:(value as string).slice(0,4000)}:{tool:name,enabled:value?1:0};
+  // Read + CAS: concurrent edits conflict instead of overwriting each other.
+  await putKnowledgeDraft(env,org,kind,id,JSON.stringify(payload),existing?.version??null,fetcher);
+}

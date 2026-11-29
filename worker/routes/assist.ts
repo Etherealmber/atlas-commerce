@@ -46,7 +46,7 @@ import {
 } from '../lib/agent-knowledge';
 import { parseAgentDocumentsAsync, agentDocumentPromptSection } from '../lib/agent-docs';
 import { schemaOnceForDb } from '../lib/schema';
-import { useSupabaseAgentMemory, listSupabaseAgentMemory, addSupabaseAgentMemory, deleteSupabaseAgentMemory } from '../lib/agentMemorySupabase';
+import { useSupabaseAgentMemory, listSupabaseAgentMemory, addSupabaseAgentMemory, deleteSupabaseAgentMemory, useSupabaseAgentSharedConfig, readSupabaseAgentSharedConfig, setSupabaseAgentSharedConfig } from '../lib/agentMemorySupabase';
 
 interface AssistRouteDeps {
   authFailReason: (header: string | undefined, env: any, db: D1Database, ip: string, fp?: string) => Promise<string>;
@@ -68,7 +68,9 @@ class AgentKnowledgeUnavailable extends Error {}
 
 async function agentKnowledge(env: Env, username: string, role: string, forAdminSettings = false) {
   const supabase = useSupabaseAgentMemory(env);
-  const knowledge = await loadAgentKnowledge(env.DB, username, { forAdminSettings, excludeMemory: supabase });
+  const sharedConfig = useSupabaseAgentSharedConfig(env);
+  const knowledge = await loadAgentKnowledge(env.DB, username, { forAdminSettings, excludeMemory: supabase, excludeSharedConfig: sharedConfig });
+  if (sharedConfig) Object.assign(knowledge, await readSupabaseAgentSharedConfig(env, {username, role}));
   if (supabase) knowledge.memory = await listSupabaseAgentMemory(env, {username, role});
   return knowledge;
 }
@@ -752,7 +754,10 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const gate = await requireOwnerOrAdmin(c);
     if (!gate.ok) return gate.response;
     const body = await c.req.json().catch(() => ({} as any));
-    await setContext(c.env.DB, String(body.text || ''));
+    try {
+      if (useSupabaseAgentSharedConfig(c.env)) { const session = sessionUserFromHeader(c.req.header('Authorization')); await setSupabaseAgentSharedConfig(c.env, {username:String(session.username||'').toLowerCase(),role:session.role}, 'context', 'org', String(body.text || '')); }
+      else await setContext(c.env.DB, String(body.text || ''));
+    } catch { return c.json({success:false,code:'AGENT_KNOWLEDGE_UNAVAILABLE',error:'Connaissances Agent indisponibles.'},503); }
     return c.json({ success: true });
   });
   
@@ -793,7 +798,10 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const tool = String(body.tool || '').slice(0, 80);
     if (!listAllToolNames().includes(tool)) return c.json({ success: false, error: 'Outil inconnu.', code: 'TOOL_UNKNOWN' }, 400);
     if (typeof body.enabled !== 'boolean') return c.json({ success: false, error: 'État invalide.', code: 'INVALID_ENABLED' }, 400);
-    await setToolPref(c.env.DB, tool, body.enabled);
+    try {
+      if (useSupabaseAgentSharedConfig(c.env)) { const session = sessionUserFromHeader(c.req.header('Authorization')); await setSupabaseAgentSharedConfig(c.env, {username:String(session.username||'').toLowerCase(),role:session.role}, 'tool_pref', tool, body.enabled); }
+      else await setToolPref(c.env.DB, tool, body.enabled);
+    } catch { return c.json({success:false,code:'AGENT_KNOWLEDGE_UNAVAILABLE',error:'Connaissances Agent indisponibles.'},503); }
     return c.json({ success: true });
   });
   

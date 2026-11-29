@@ -13,6 +13,7 @@ export interface Env {
   AGENT_QUOTA_NAMESPACE?: string;
   /** Explicit fresh-start Supabase Agent memory selection; requires provisioned schema. */
   AGENT_MEMORY_STORAGE?: string;
+  AGENT_SHARED_CONFIG_STORAGE?: string;
   AGENT_QUOTA_PREVIEW?: string;
   RESTORE_HUB?: DurableObjectNamespace;
   /** Atomic document number sequences */
