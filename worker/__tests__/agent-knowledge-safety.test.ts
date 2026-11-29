@@ -37,3 +37,23 @@ it('refuses buffered and streaming general chat before provider dispatch when kn
   const stream=await (await request('/api/assist/chat/stream')).text();expect(stream).toContain('AGENT_KNOWLEDGE_UNAVAILABLE');expect(stream).not.toContain('event: done');expect(stream).not.toContain('event: token');
   expect(fetcher).not.toHaveBeenCalled();
 });
+it('applies active guardrails to buffered special tasks and refuses them if knowledge fails',async()=>{
+  const fetcher=vi.fn(async (_url:any,init:any)=>{
+    const body=JSON.parse(init.body);
+    const content=body.messages[0].content as string;
+    expect(content).toContain('follow safety rule');expect(content).not.toContain('private memory');
+    const reply=content.startsWith('Translate') ? JSON.stringify({fr:'Pièce',en:'Piece',ar:'قطعة'}) : 'Description correcte.';
+    return Response.json({model:'test',choices:[{message:{content:reply}}]});
+  });vi.stubGlobal('fetch',fetcher);
+  let broken=false;
+  const db:any={batch:async()=>{if(broken) throw Error('offline');return [];},prepare:(sql:string)=>({bind(){return this;},async run(){return {success:true};},async first(){return null;},async all(){return {success:true,results:sql.includes('FROM agent_guardrails')?[{id:1,rule:'follow safety rule',active:1,created_at:'now'}]:sql.includes('FROM agent_memory')?[{id:1,username:'admin',scope:'user',content:'private memory',created_at:'now'}]:[]};}})};
+  const app=new Hono<any>();registerAssistRoutes(app,{sessionUserFromHeader:()=>({username:'admin',role:'owner'}),authFailReason:async()=> 'ok',clientIp:()=> 'test',writeAudit:async()=>{}} as any);
+  const env={DB:db,GROQ_API_KEY:'test'};const request=(body:any)=>app.request('/api/assist/chat',{method:'POST',headers:{Authorization:'Bearer test','Content-Type':'application/json'},body:JSON.stringify(body)},env);
+  const description={task:'description',message:'product',product:{name:'test product'}};
+  const translation={task:'catalog_translation',message:JSON.stringify({name:'Piece',kind:'unit',language:'en'})};
+  expect((await request(description)).status).toBe(200);expect((await request(translation)).status).toBe(200);expect(fetcher).toHaveBeenCalledTimes(2);
+  // Fail an actual read after the schema has initialized.
+  broken=true;const old=db.prepare;db.prepare=(sql:string)=>sql.includes('FROM agent_guardrails')?(()=>{throw Error('offline');})():old(sql);
+  for(const body of [description,translation]){const res=await request(body);expect(res.status).toBe(503);expect(await res.json()).toMatchObject({code:'AGENT_KNOWLEDGE_UNAVAILABLE'});}
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});

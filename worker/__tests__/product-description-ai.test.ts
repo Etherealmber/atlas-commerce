@@ -74,6 +74,7 @@ describe('product description AI helpers & route behavior', () => {
       GROQ_API_KEY: 'gsk-test',
       JWT_SECRET: 'test-secret',
       DB: {
+        batch: async () => [],
         prepare: () => ({
           bind: () => ({
             first: async () => null,
