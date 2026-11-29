@@ -679,6 +679,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
    * Tout se pilote depuis Paramètres (ancre agent-knowledge). Lecture pour tout
    * compte connecté ; écriture org = owner/admin ; mémoire perso = chacun la sienne. */
   app.get('/api/agent/knowledge', async (c) => {
+    c.header('Cache-Control', 'no-store');
     const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
     if (reason !== 'ok') return c.json({ success: false, error: 'Session invalide', code: 'UNAUTHORIZED' }, 401);
     const session = sessionUserFromHeader(c.req.header('Authorization'));
@@ -759,7 +760,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const gate = await requireOwnerOrAdmin(c);
     if (!gate.ok) return gate.response;
     const body = await c.req.json().catch(() => ({} as any));
-    const ok = await setGuardrailActive(c.env.DB, Number(c.req.param('id')), !!body.active);
+    if (typeof body.active !== 'boolean') return c.json({ success: false, error: 'État invalide.', code: 'INVALID_ACTIVE' }, 400);
+    const ok = await setGuardrailActive(c.env.DB, Number(c.req.param('id')), body.active);
     if (!ok) return c.json({ success: false, error: 'Règle introuvable.', code: 'NOT_FOUND' }, 404);
     return c.json({ success: true });
   });
@@ -778,7 +780,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const body = await c.req.json().catch(() => ({} as any));
     const tool = String(body.tool || '').slice(0, 80);
     if (!listAllToolNames().includes(tool)) return c.json({ success: false, error: 'Outil inconnu.', code: 'TOOL_UNKNOWN' }, 400);
-    await setToolPref(c.env.DB, tool, !!body.enabled);
+    if (typeof body.enabled !== 'boolean') return c.json({ success: false, error: 'État invalide.', code: 'INVALID_ENABLED' }, 400);
+    await setToolPref(c.env.DB, tool, body.enabled);
     return c.json({ success: true });
   });
   

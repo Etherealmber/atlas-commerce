@@ -83,3 +83,25 @@ it('rejects malformed tool policy instead of accidentally enabling a tool',async
     expect(knowledge.toolPrefs.stock).toBe(0);expect(knowledge.toolPrefs['__proto__']).toBe(0);
   } finally {sqlite.close();}
 });
+it('validates production policy switches and prevents caching personal knowledge',async()=>{
+  const {sqlite,db}=setup();
+  try {
+    await loadAgentKnowledge(db,'alice');
+    sqlite.exec("insert into agent_guardrails(id,rule,active) values(1,'rule',0)");
+    const app=new Hono<any>();
+    registerAssistRoutes(app,{sessionUserFromHeader:()=>({username:'alice',role:'admin'}),authFailReason:async()=> 'ok',clientIp:()=> 'test',requireOwnerOrAdmin:async()=>({ok:true})} as any);
+    const env={DB:db};
+    const request=(path:string,body:unknown)=>app.request(path,{method:'PUT',headers:{Authorization:'Bearer test','Content-Type':'application/json'},body:JSON.stringify(body)},env);
+    for(const active of ['false',0,null,undefined]) {
+      const res=await request('/api/agent/knowledge/guardrails/1',{active});expect(res.status).toBe(400);
+    }
+    expect((sqlite.prepare('select active from agent_guardrails where id=1').get() as any).active).toBe(0);
+    expect((await request('/api/agent/knowledge/guardrails/1',{active:true})).status).toBe(200);
+    const knowledge=await app.request('/api/agent/knowledge',{headers:{Authorization:'Bearer test'}},env);
+    expect(knowledge.headers.get('Cache-Control')).toBe('no-store');
+    const json:any=await knowledge.json();const tool=json.data.tools[0].name;
+    expect((await request('/api/agent/knowledge/tools',{tool,enabled:false})).status).toBe(200);
+    for(const enabled of ['false',1,null,undefined]) expect((await request('/api/agent/knowledge/tools',{tool,enabled})).status).toBe(400);
+    expect((sqlite.prepare('select enabled from agent_tool_prefs where tool=?').get(tool) as any).enabled).toBe(0);
+  } finally {sqlite.close();}
+});
