@@ -86,9 +86,23 @@ describe('inventory actor responses', () => {
     sqlite.prepare('UPDATE products SET image_url = ? WHERE sku = ?').run(inlineImage, 'PIC-1');
     const large: any = await (await call('/api/products?fields=mobile&q=PIC-1', stock)).json();
     expect(large.data[0]).toMatchObject({ image_url: null, image_inline_large: 1 });
+    const desktop: any = await (await call('/api/products?fields=desktop&q=PIC-1', stock)).json();
+    expect(desktop.data[0]).toMatchObject({ image_url: null, image_inline_large: 1, sku: 'PIC-1' });
+    expect(desktop.data[0]).not.toHaveProperty('price');
     const detail: any = await (await call(`/api/products/${large.data[0].id}`, stock)).json();
     expect(detail.data.image_url).toBe(inlineImage);
     expect(detail.data).not.toHaveProperty('price');
+  });
+  it('explicit product refresh bypasses server cache while preserving stock-role redaction', async () => {
+    const stock = await token('alice', 'stock');
+    const warmed: any = await (await call('/api/products?fields=mobile&limit=123', stock)).json();
+    expect(warmed.data).toBeInstanceOf(Array);
+    const cached: any = await (await call('/api/products?fields=mobile&limit=123', stock)).json();
+    expect(cached.meta.cache).toBe('hit');
+    sqlite.exec("INSERT INTO products (name,sku,price) VALUES ('Fresh result','FRESH-BYPASS',123)");
+    const fresh: any = await (await call('/api/products?fields=mobile&limit=123&fresh=1', stock)).json();
+    const found = fresh.data.find((p: any) => p.sku === 'FRESH-BYPASS');
+    expect(found).toBeTruthy(); expect(found).not.toHaveProperty('price');
   });
   it('preserves role-based price redaction on a cached mobile product list', async () => {
     const owner = await token('admin', 'owner'), stock = await token('alice', 'stock');

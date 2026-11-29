@@ -194,7 +194,7 @@ export default function Products() {
     if (soft) setRefreshing(true);
     else setLoading(true);
     void api.getStockLocations().then(locRes => setStockLocations(locRes?.data || [])).catch(() => {});
-    api.getProducts({ limit: 200, ...(soft ? { fresh: true } : {}) })
+    api.getProducts({ limit: 200, fields: 'desktop', ...(soft ? { fresh: true } : {}) })
       .then(prodRes => {
         setList(prodRes.data || []);
         // Placements load on demand via loadPlacements() — avoids N+1 on list

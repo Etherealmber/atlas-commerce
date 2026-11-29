@@ -8,6 +8,8 @@ on:
       - 'src/pages/ProductHistory.tsx'
       - 'src/components/ProductArtwork.tsx'
       - 'src/__tests__/product-*.test.ts'
+      - 'worker/routes/productsScan.ts'
+      - 'worker/__tests__/inventory-actors.test.ts'
       - 'worker/lib/product-image*.ts'
       - 'worker/__tests__/product-images.test.ts'
       - 'package*.json'
@@ -33,3 +35,5 @@ jobs:
           src/__tests__/product-cache-identity.test.ts
           src/__tests__/phone-refresh-api.test.ts
           worker/__tests__/product-images.test.ts
+          worker/__tests__/inventory-actors.test.ts
+          worker/__tests__/products-light-fresh-db.test.ts

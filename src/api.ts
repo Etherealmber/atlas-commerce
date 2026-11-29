@@ -668,6 +668,7 @@ export const api = {
     if (params?.include_variants) qs.set('include_variants', '1');
     if (params?.fields) qs.set('fields', params.fields);
     if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.fresh) qs.set('fresh', '1');
     const q = qs.toString();
     if (params?.fresh) invalidateGetCache('GET:/api/products');
     return request<{ data: any[] }>(`/api/products${q ? `?${q}` : ''}`, params?.fields === 'mobile' || params?.fresh ? { cache: 'no-store' } : undefined);
