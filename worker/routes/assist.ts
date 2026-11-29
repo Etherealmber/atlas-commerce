@@ -1,6 +1,6 @@
 import { probeAgentStorage, probeExistingAgentKey } from '../lib/agentStorageProbe';
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
-import { AgentQuotaExceeded, AgentQuotaUnavailable, readAgentQuotaStatus, readAgentUsageSummary } from '../lib/agentQuotaSupabase';
+import { AgentQuotaExceeded, AgentQuotaUnavailable, readAgentAdminUsageSummary, readAgentQuotaStatus, readAgentUsageSummary } from '../lib/agentQuotaSupabase';
 import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentScheduledCleanup, useAgentReceiptsPreview, useAgentStoragePreview } from '../lib/agentSupabaseDraft';
 import type { Hono } from 'hono';
 import type { Env } from '../env';
@@ -566,6 +566,23 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       return c.json({ success: true, data: { userId: identity.userId, status, usage } }, 200, { 'Cache-Control': 'no-store' });
     } catch {
       return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE' }, 503, { 'Cache-Control': 'no-store' });
+    }
+  });
+
+  // Isolated reporting experiment; never trust a requested namespace or role.
+  app.get('/api/agent/quota-preview/admin-usage', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    if (!useAgentStoragePreview(c.env) || c.env.AGENT_QUOTA_PREVIEW !== '1') return c.json({ success: false, code: 'NOT_FOUND' }, 404);
+    try {
+      const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
+      if (reason !== 'ok') return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
+      const session = sessionUserFromHeader(c.req.header('Authorization'));
+      if (session.role !== 'owner' && session.role !== 'admin') return c.json({ success: false, code: 'FORBIDDEN' }, 403);
+      await resolveAgentQuotaIdentity(c.env, session);
+      const usage = await readAgentAdminUsageSummary(c.env, String(c.env.AGENT_QUOTA_NAMESPACE || ''));
+      return c.json({ success: true, data: { usage } });
+    } catch {
+      return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE' }, 503);
     }
   });
 

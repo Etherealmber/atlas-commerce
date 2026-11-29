@@ -58,6 +58,31 @@ begin
   ) grouped;
   return result;
 end $$;
+-- Isolated administrator report: trusted Worker must verify the caller's
+-- current admin/owner role and supply its own deployment namespace. A 121st
+-- group signals overflow; callers must not display an incomplete report.
+create or replace function public.atlas_agent_usage_admin_summary(p_namespace text)
+returns jsonb language plpgsql security definer set search_path = pg_catalog as $$
+declare result jsonb; prefix text;
+begin
+  if p_namespace is null or p_namespace !~ '^[a-f0-9]{32}$' then raise exception 'invalid namespace'; end if;
+  prefix := 'deployment:' || p_namespace || ':';
+  select coalesce(jsonb_agg(jsonb_build_object('account',account, 'day',day, 'model',model, 'calls',calls,
+    'input_tokens',input_tokens, 'output_tokens',output_tokens, 'cached_tokens',cached_tokens,
+    'cached_unknown_calls',cached_unknown_calls) order by day desc,account,model),'[]'::jsonb) into result
+  from (
+    select substr(account_id,length(prefix)+1) as account,(occurred_at at time zone 'UTC')::date as day,model,count(*) as calls,
+      sum(input_tokens) as input_tokens,sum(output_tokens) as output_tokens,sum(cached_tokens) as cached_tokens,
+      count(*) filter (where cached_tokens is null) as cached_unknown_calls
+    from public.atlas_agent_usage_events
+    where left(account_id,length(prefix))=prefix and substr(account_id,length(prefix)+1) ~ '^(owner|user:[1-9][0-9]*)$'
+      and occurred_at >= now() - interval '30 days'
+    group by 1,2,3 order by 2 desc,1,3 limit 121
+  ) grouped;
+  return result;
+end $$;
+revoke all on function public.atlas_agent_usage_admin_summary(text) from public, anon, authenticated;
+grant execute on function public.atlas_agent_usage_admin_summary(text) to service_role;
 revoke all on function public.atlas_agent_usage_record(text,text,text,integer,integer,integer) from public, anon, authenticated, service_role;
 revoke all on function public.atlas_agent_usage_summary(text) from public, anon, authenticated;
 -- Internal only: the atomic quota settlement wrapper records provider usage.

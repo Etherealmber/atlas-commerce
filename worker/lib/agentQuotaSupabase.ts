@@ -18,7 +18,7 @@ export function quotaAccountForUserId(id: unknown): string {
 }
 
 type Fetcher = typeof fetch;
-async function rpc(env: Env, name: 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage' | 'atlas_agent_quota_status' | 'atlas_agent_usage_summary', body: object, fetcher: Fetcher): Promise<any> {
+async function rpc(env: Env, name: 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage' | 'atlas_agent_quota_status' | 'atlas_agent_usage_summary' | 'atlas_agent_usage_admin_summary', body: object, fetcher: Fetcher): Promise<any> {
   let config: ReturnType<typeof supabaseJournalConfig>;
   try { config = supabaseJournalConfig(env); } catch { throw new AgentQuotaUnavailable('configuration'); }
   const headers: Record<string, string> = { apikey: config.key, 'content-type': 'application/json' };
@@ -89,6 +89,11 @@ export async function readAgentUsageSummary(env: Env, account: string, fetcher: 
   if (!/^(?:deployment:[a-f0-9]{32}:)?(?:user:[1-9][0-9]*|owner)$/.test(account)) throw new AgentQuotaUnavailable('configuration');
   const rows = await rpc(env, 'atlas_agent_usage_summary', { p_account: account }, fetcher);
   if (!Array.isArray(rows) || rows.length > 120) throw new AgentQuotaUnavailable('invalid_response');
+  return validateUsageRows(rows);
+}
+
+
+function validateUsageRows(rows: any[]): AgentUsageSummaryRow[] {
   return rows.map(row => {
     const n = [row?.calls, row?.input_tokens, row?.output_tokens, row?.cached_unknown_calls];
     if (!row || typeof row.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.day) || !Number.isFinite(Date.parse(row.day)) ||
@@ -97,4 +102,13 @@ export async function readAgentUsageSummary(env: Env, account: string, fetcher: 
       (row.cached_tokens !== null && (!Number.isSafeInteger(row.cached_tokens) || row.cached_tokens < 0 || row.cached_tokens > row.input_tokens))) throw new AgentQuotaUnavailable('invalid_response');
     return {day:row.day, model:row.model, calls:row.calls, inputTokens:row.input_tokens, outputTokens:row.output_tokens, cachedTokens:row.cached_tokens, cachedUnknownCalls:row.cached_unknown_calls};
   });
+}
+
+/** Preview administrator report; caller must authenticate and authorize first. */
+export async function readAgentAdminUsageSummary(env: Env, namespace: string, fetcher: typeof fetch = fetch): Promise<Array<AgentUsageSummaryRow & { account: string }>> {
+  if (!/^[a-f0-9]{32}$/.test(namespace)) throw new AgentQuotaUnavailable('configuration');
+  const rows = await rpc(env, 'atlas_agent_usage_admin_summary', { p_namespace: namespace }, fetcher);
+  if (!Array.isArray(rows) || rows.length > 120 || rows.some(row => typeof row?.account !== 'string' || !/^(?:owner|user:[1-9][0-9]*)$/.test(row.account) || row.account.length > 32)) throw new AgentQuotaUnavailable('invalid_response');
+  const parsed = validateUsageRows(rows);
+  return parsed.map((row, index) => ({ ...row, account: rows[index].account }));
 }
