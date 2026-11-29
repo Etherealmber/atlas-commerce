@@ -92,8 +92,9 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
         </p>
 
         <div className="form-row">
-          <label>Identifiant utilisateur</label>
+          <label>Identifiant utilisateur (D1)</label>
           <div>{policy?.userId != null ? <bdi>{policy.userId}</bdi> : 'Indisponible pour ce compte'}</div>
+          <small className="muted">Identifiant du compte Atlas, distinct d’un UID Supabase Auth.</small>
         </div>
         <div className="form-row">
           <label>Atlas Agent — statut</label>

@@ -13,8 +13,16 @@ it('returns the authenticated account row ID, never a caller-supplied ID', async
   } };
   let user = 'alice';
   const app = new Hono<any>(); registerAssistRoutes(app, { authFailReason: async () => 'ok', sessionUserFromHeader: () => ({ username: user, role: 'user' }), clientIp: () => 'test' } as any);
-  const get = async () => await (await app.request('/api/agent/policy?userId=999', { headers: { Authorization: 'Bearer test' } }, { DB: db })).json() as any;
+  const get = async () => { const res=await app.request('/api/agent/policy?userId=999', { headers: { Authorization: 'Bearer test' } }, { DB: db }); expect(res.headers.get('cache-control')).toBe('no-store'); return await res.json() as any; };
   expect((await get()).data.userId).toBe(47);
   user = 'owner'; expect((await get()).data.userId).toBeNull();
   expect(seen).toEqual(['alice', 'owner']);
+});
+
+
+it('does not cache and fails closed when policy storage is unavailable', async () => {
+  const db={prepare(){return {run:async()=>{throw Error('offline');}}}};
+  const app=new Hono<any>(); registerAssistRoutes(app,{authFailReason:async()=> 'ok',sessionUserFromHeader:()=>({username:'alice',role:'user'}),clientIp:()=> 'test'} as any);
+  const res=await app.request('/api/agent/policy',{headers:{Authorization:'Bearer test'}},{DB:db});
+  expect(res.status).toBe(503);expect(res.headers.get('cache-control')).toBe('no-store');expect(await res.json()).toMatchObject({code:'AGENT_POLICY_UNAVAILABLE'});
 });
