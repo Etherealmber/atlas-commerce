@@ -79,6 +79,7 @@ jobs:
           worker/__tests__/agent-knowledge-safety.test.ts
           worker/__tests__/agent-knowledge-supabase-draft.test.ts
           worker/__tests__/agent-knowledge-supabase-adapter.test.ts
+          worker/__tests__/agent-knowledge-read-supabase-draft.test.ts
           worker/__tests__/agent-knowledge-import-draft.test.ts
           worker/__tests__/agent-knowledge-migration-plan.test.ts
           worker/__tests__/agent-knowledge-snapshot-draft.test.ts
