@@ -38,7 +38,9 @@ begin
   return jsonb_build_object('ok', true, 'replayed', true);
 end $$;
 
--- Last 30 UTC days, bounded to 120 models; nullable cached usage means unknown.
+-- Rolling last 30 days, grouped by UTC date and model. Fetch one extra
+-- group so the Worker can reject incomplete reports rather than hiding rows.
+-- Nullable cached usage and cached_unknown_calls preserve missing metrics.
 create or replace function public.atlas_agent_usage_summary(p_account text)
 returns jsonb language plpgsql security definer set search_path = pg_catalog as $$
 declare result jsonb;
@@ -52,12 +54,12 @@ begin
       sum(input_tokens) as input_tokens, sum(output_tokens) as output_tokens,
       sum(cached_tokens) as cached_tokens, count(*) filter (where cached_tokens is null) as cached_unknown_calls
     from public.atlas_agent_usage_events where account_id = p_account and occurred_at >= now() - interval '30 days'
-    group by 1, 2 order by 1 desc, 2 limit 120
+    group by 1, 2 order by 1 desc, 2 limit 121
   ) grouped;
   return result;
 end $$;
-revoke all on function public.atlas_agent_usage_record(text,text,text,integer,integer,integer) from public, anon, authenticated;
+revoke all on function public.atlas_agent_usage_record(text,text,text,integer,integer,integer) from public, anon, authenticated, service_role;
 revoke all on function public.atlas_agent_usage_summary(text) from public, anon, authenticated;
-grant execute on function public.atlas_agent_usage_record(text,text,text,integer,integer,integer) to service_role;
+-- Internal only: the atomic quota settlement wrapper records provider usage.
 grant execute on function public.atlas_agent_usage_summary(text) to service_role;
 commit;

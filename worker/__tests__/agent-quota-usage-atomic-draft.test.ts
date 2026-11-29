@@ -16,7 +16,9 @@ it('settles quota and records provider usage in one transaction', async () => {
     await expect(settle(id, 'model', 20, 7, 21)).rejects.toThrow();
     const before = await db.query<any>('select status from public.atlas_agent_quota_reservations where operation_id=$1', [id]);
     expect(before.rows[0].status).toBe('reserved');
+    await db.exec(readFileSync('supabase/agent-usage-draft.sql', 'utf8'));
     await db.exec('set role service_role');
+    await expect(db.query('select public.atlas_agent_usage_record($1,$2,$3,$4,$5,$6)',[account,id,'model',20,7,null])).rejects.toThrow(/permission denied/i);
     expect(await settle(id, 'model', 20, 7, null)).toEqual({ ok: true, replayed: false });
     await db.exec('reset role');
     expect(await settle(id, 'model', 20, 7, null)).toEqual({ ok: true, replayed: true });
