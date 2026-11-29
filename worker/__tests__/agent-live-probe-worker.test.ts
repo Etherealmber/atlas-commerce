@@ -9,7 +9,7 @@ it('denies unauthenticated requests without contacting Supabase', async () => {
   expect(response.status).toBe(404); expect(fetcher).not.toHaveBeenCalled();
 });
 it('checks encrypted create/read/update/CAS and tombstones only its synthetic thread', async () => {
-  let row: any = null; let account = ''; let thread = ''; let deleted = false;
+  let row: any = null; let transcript: any = null; let account = ''; let thread = ''; let deleted = false;
   const fetcher = vi.fn(async (url: any, opts: any) => {
     const name = String(url).split('/').pop(); const body = JSON.parse(opts.body);
     if (name === 'atlas_agent_list') return Response.json([]);
@@ -19,12 +19,17 @@ it('checks encrypted create/read/update/CAS and tombstones only its synthetic th
       account = body.p_account; thread = body.p_thread;
       row = { payload: body.p_payload, version: row ? '2' : '1' }; return Response.json({ ok: true, version: row.version });
     }
-    if (name === 'atlas_agent_tombstone') { expect(body.p_account).toBe(account); expect(body.p_thread).toBe(thread); row = null; deleted = true; return Response.json({ ok: true }); }
+    if (name === 'atlas_agent_transcript_get') return Response.json(transcript);
+    if (name === 'atlas_agent_transcript_put') {
+      if (!row || transcript) return Response.json({ ok: false, conflict: true });
+      transcript = { payload: body.p_payload, version: '1' }; return Response.json({ ok: true, version: '1' });
+    }
+    if (name === 'atlas_agent_tombstone') { expect(body.p_account).toBe(account); expect(body.p_thread).toBe(thread); row = null; transcript = null; deleted = true; return Response.json({ ok: true }); }
     throw new Error('unexpected');
   }); vi.stubGlobal('fetch', fetcher);
   const response = await worker.fetch(new Request('https://probe.invalid/probe', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }), env);
   const result = await response.json() as any;
-  expect(response.status).toBe(200); expect(result.ok).toBe(true); expect(result.checks.update_and_stale_cas).toBe('pass'); expect(deleted).toBe(true);
+  expect(response.status).toBe(200); expect(result.ok).toBe(true); expect(result.checks.update_and_stale_cas).toBe('pass'); expect(result.checks.transcript_and_cas).toBe('pass'); expect(deleted).toBe(true);
   expect(JSON.stringify(result)).not.toContain(token); expect(JSON.stringify(result)).not.toContain('sb_secret_test');
   expect(fetcher.mock.calls.every(([, init]: any) => !String(init.body).includes('synthetic-first'))).toBe(true);
 });

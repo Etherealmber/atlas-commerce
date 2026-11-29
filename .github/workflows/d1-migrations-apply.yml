@@ -507,12 +507,12 @@ jobs:
             if [[ "$status" =~ ^[0-9]{3}$ ]]; then echo "::error::Synthetic Agent probe failed with HTTP $status. No production deployment was performed."; else echo '::error::Synthetic Agent probe request failed.'; fi
             if grep -qi '^content-type: application/json' "$temp/headers.txt" 2>/dev/null; then echo '::error::Response was JSON (possibly the probe Worker).'; else echo '::error::Response was not JSON (possibly workers.dev routing).'; fi
             # Only predefined categories are printed, never untrusted bodies or secrets.
-            detail=$(jq -r '[.checks? | to_entries[]? | select(.key | IN("key_self_test","read_rpc","read_error","list_rpc","list_error","create","read_back","update_and_stale_cas","synthetic_tombstone","failure")) | select(.value | IN("pass","fail","not_checked","not_confirmed","failed","configuration","access_denied","endpoint_unavailable","upstream","network","invalid_response","assertion_or_conflict")) | "\(.key)=\(.value)"] | join(", ")' "$temp/result.json" 2>/dev/null || true)
+            detail=$(jq -r '[.checks? | to_entries[]? | select(.key | IN("key_self_test","read_rpc","read_error","list_rpc","list_error","create","read_back","update_and_stale_cas","transcript_and_cas","synthetic_tombstone","failure")) | select(.value | IN("pass","fail","not_checked","not_confirmed","failed","configuration","access_denied","endpoint_unavailable","upstream","network","invalid_response","assertion_or_conflict")) | "\(.key)=\(.value)"] | join(", ")' "$temp/result.json" 2>/dev/null || true)
             if [ -n "$detail" ]; then echo "::error::Synthetic check results: $detail"; fi
             exit 1
           fi
           jq -e '.ok == true and .checks.synthetic_tombstone == "pass"' "$temp/result.json" >/dev/null
-          echo 'Synthetic Worker/PostgREST key self-test, get/list, encrypted create/read/update and stale CAS passed; synthetic thread tombstoned.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Synthetic Worker/PostgREST key self-test, get/list, encrypted snapshots and transcripts, stale CAS and tombstone fencing passed; synthetic thread tombstoned.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Temporary key only: existing production key compatibility, full app routes, Android and R2 were not checked.' >> "$GITHUB_STEP_SUMMARY"
 
   agent-direct-probe:
