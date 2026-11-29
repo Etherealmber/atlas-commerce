@@ -48,6 +48,7 @@ describe('product history', () => {
     await renderHistory();
     expect(host.textContent).toContain('Historique du produit'); expect(host.textContent).toContain('Marbre'); expect(host.textContent).toContain('Créé par alice'); expect(host.textContent).toContain('Qté 3 · 5 → 8');
     expect(host.querySelector('img')?.getAttribute('src')).toContain('/cdn/stone.webp');
+    expect(host.querySelector('img')?.getAttribute('loading')).toBe('eager');
     expect(host.querySelector('.product-history-top')).toBeNull();
     expect(host.querySelector('h1')?.classList.contains('sr-only')).toBe(true);
     expect(host.querySelector('[aria-label="Modifier la photo du produit"] svg')).not.toBeNull();
@@ -137,4 +138,15 @@ it('does not offer a next page for exactly 25 movements', async () => {
   await renderHistory();
   expect(host.querySelectorAll('.product-history-movement')).toHaveLength(25);
   expect(host.querySelector('[aria-label="Pagination des mouvements"]')).toBeNull();
+});
+
+it('shows product details while the movement request is still loading', async () => {
+  let finish!: (result: any) => void;
+  vi.spyOn(api, 'getProduct').mockResolvedValue({ data: product });
+  vi.spyOn(api, 'getProductMovements').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await renderHistory();
+  expect(host.textContent).toContain('Marbre');
+  expect(host.querySelector('[aria-label="Chargement des mouvements"]')).not.toBeNull();
+  await act(async () => finish({ data: [] }));
+  expect(host.textContent).toContain('Aucun mouvement enregistré');
 });

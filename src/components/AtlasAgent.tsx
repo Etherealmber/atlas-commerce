@@ -1700,6 +1700,7 @@ export default function AtlasAgent() {
                       <img
                         key={k}
                         src={m.imageUrls?.[k] || sanitizeImageDataUrl(raw)}
+                        loading="lazy" decoding="async"
                         alt={`Pièce jointe ${k + 1}`}
                         title="Ouvrir l’image"
                         style={{ cursor: 'zoom-in' }}
@@ -1710,7 +1711,7 @@ export default function AtlasAgent() {
                 ) : null}
                 {Array.isArray(m.image_refs) && m.image_refs.length > 0 && previewImages.thread === threadId ? (
                   <div className="atlas-agent-msg-imgs">
-                    {m.image_refs.map((id, k) => previewImages.images[id] ? <img key={`${id}-${k}`} src={previewImages.images[id]} alt={`Image enregistrée ${k + 1}`} title="Ouvrir l’image" style={{ cursor: 'zoom-in' }} onClick={() => setLightbox({ src: previewImages.images[id], name: `Image enregistrée ${k + 1}` })} /> : null)}
+                    {m.image_refs.map((id, k) => previewImages.images[id] ? <img key={`${id}-${k}`} src={previewImages.images[id]} loading="lazy" decoding="async" alt={`Image enregistrée ${k + 1}`} title="Ouvrir l’image" style={{ cursor: 'zoom-in' }} onClick={() => setLightbox({ src: previewImages.images[id], name: `Image enregistrée ${k + 1}` })} /> : null)}
                     {previewImages.failed ? <span role="status">Images enregistrées indisponibles.</span> : null}
                   </div>
                 ) : null}

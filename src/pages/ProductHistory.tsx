@@ -124,14 +124,19 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
   const load = useCallback(async () => {
     const current = ++generation.current; const movementCurrent = ++movementGeneration.current; setLoading(true); setLoadingMore(false); setImageBusy(false); setImageMessage(''); setProduct(null); setRows([]); setPage(0); setError(''); setProductError(''); setHasMore(false);
     if (!valid) { setLoading(false); setProductError('Produit introuvable.'); return; }
-    const [prod, movements] = await Promise.allSettled([api.getProduct(productId), api.getProductMovements(productId, PAGE_SIZE + 1, { full: true })]);
-    if (generation.current !== current) return;
-    if (prod.status === 'fulfilled' && prod.value.data) setProduct(prod.value.data); else setProductError('Impossible de charger ce produit.');
-    if (movementGeneration.current === movementCurrent) {
-      if (movements.status === 'fulfilled' && Array.isArray(movements.value.data)) { setRows(movements.value.data.slice(0, PAGE_SIZE)); setHasMore(movements.value.data.length > PAGE_SIZE); }
+    // Render the product as soon as its response arrives; a slow history query
+    // must not keep the whole card behind the loading skeleton.
+    const productRequest = api.getProduct(productId).then(prod => {
+      if (generation.current !== current) return;
+      if (prod.data) setProduct(prod.data); else setProductError('Impossible de charger ce produit.');
+    }).catch(() => { if (generation.current === current) setProductError('Impossible de charger ce produit.'); });
+    const movementRequest = api.getProductMovements(productId, PAGE_SIZE + 1, { full: true }).then(movements => {
+      if (generation.current !== current || movementGeneration.current !== movementCurrent) return;
+      if (Array.isArray(movements.data)) { setRows(movements.data.slice(0, PAGE_SIZE)); setHasMore(movements.data.length > PAGE_SIZE); }
       else setError('Impossible de charger les mouvements. Réessayez.');
-      setLoading(false);
-    }
+    }).catch(() => { if (generation.current === current && movementGeneration.current === movementCurrent) setError('Impossible de charger les mouvements. Réessayez.'); })
+      .finally(() => { if (generation.current === current && movementGeneration.current === movementCurrent) setLoading(false); });
+    await Promise.all([productRequest, movementRequest]);
   }, [productId, valid]);
   useEffect(() => { void load(); return () => { generation.current++; movementGeneration.current++; }; }, [load]);
   const refreshMovements = async () => {
@@ -315,8 +320,8 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
   return <div className={`product-history${mobile ? ' product-history--phone' : ''}`}>
     {!mobile && <h1 className="sr-only">Historique du produit</h1>}
     {productError && <div className="product-history-card" role="alert">{productError} {valid && <button type="button" onClick={() => void load()}>Réessayer</button>}</div>}
-    {loading && !product && !productError && <ProductHeroSkeleton withActions={!mobile && canSell()} />}
-    {product && <section className="product-history-card"><div className="product-history-header"><div className="product-history-hero"><div className="product-history-photo">{productImageUrl(product.image_url) ? <button type="button" className="product-history-photo-zoom" aria-label="Agrandir la photo du produit" title="Agrandir la photo" onClick={() => setLightboxOpen(true)}><ProductArtwork url={product.image_url} alt={product.name || ''} /><span className="product-history-photo-zoom-badge" aria-hidden="true"><Maximize2 size={12} strokeWidth={2.3} /></span></button> : <ProductArtwork url={product.image_url} />}{canSell() && <><input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={changePhoto} /><button type="button" className="secondary product-history-photo-action" aria-label="Modifier la photo du produit" title="Modifier la photo du produit" disabled={imageBusy} onClick={() => imageInput.current?.click()}><Camera size={16} /></button></>}</div><div><span className="product-history-tag">Fiche produit</span><h2 translate="no" dir="auto">{product.name}</h2><p>{[product.sku, product.barcode, product.category].filter(Boolean).join(' · ') || 'Sans référence'}</p></div></div>
+    {!product && !productError && <ProductHeroSkeleton withActions={!mobile && canSell()} />}
+    {product && <section className="product-history-card"><div className="product-history-header"><div className="product-history-hero"><div className="product-history-photo">{productImageUrl(product.image_url) ? <button type="button" className="product-history-photo-zoom" aria-label="Agrandir la photo du produit" title="Agrandir la photo" onClick={() => setLightboxOpen(true)}><ProductArtwork url={product.image_url} alt={product.name || ''} priority /><span className="product-history-photo-zoom-badge" aria-hidden="true"><Maximize2 size={12} strokeWidth={2.3} /></span></button> : <ProductArtwork url={product.image_url} />}{canSell() && <><input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={changePhoto} /><button type="button" className="secondary product-history-photo-action" aria-label="Modifier la photo du produit" title="Modifier la photo du produit" disabled={imageBusy} onClick={() => imageInput.current?.click()}><Camera size={16} /></button></>}</div><div><span className="product-history-tag">Fiche produit</span><h2 translate="no" dir="auto">{product.name}</h2><p>{[product.sku, product.barcode, product.category].filter(Boolean).join(' · ') || 'Sans référence'}</p></div></div>
 
       </div>
       <p className="product-history-actors"><span>Créé par</span> {hasActor(product.created_by) ? <bdi translate="no">{actor(product.created_by, 'Auteur inconnu')}</bdi> : <span>Auteur inconnu</span>}{product.approved_by && <> · Approuvé par {product.approved_by}</>}</p>

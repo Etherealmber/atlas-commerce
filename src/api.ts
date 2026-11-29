@@ -38,17 +38,23 @@ const GET_CACHE_TTL: Record<string, number> = {
 export function peekCachedSettings(): { data: any } | undefined {
   const token = getToken();
   if (!token) return undefined;
-  return peekFreshGet(`GET:/api/settings:session:${token}`);
+  return peekFreshGet(cacheKey('/api/settings', token));
 }
 
 export function peekCachedQuotes(): { data: any[] } | undefined {
   const token = getToken();
-  return token ? peekFreshGet(`GET:/api/invoices?status=quote:session:${token}`) : undefined;
+  return token ? peekFreshGet(cacheKey('/api/invoices?status=quote', token)) : undefined;
+}
+
+function cacheKey(path: string, token: string | null): string {
+  return `GET:${path}:session:${token || ''}:base:${getApiBase()}:lang:${getLang()}`;
 }
 
 function cacheTtlForPath(path: string): number {
   if (path === '/api/invoices?status=quote') return 10_000;
   const base = path.split('?')[0];
+  // Short in-memory cache only: stock may change on other devices.
+  if (base === '/api/products' || /^\/api\/products\/\d+$/.test(base)) return 5_000;
   return GET_CACHE_TTL[base] ?? 0;
 }
 
@@ -315,11 +321,12 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
     if (options?.cache === 'no-store') return requestRaw<T>(path, options);
     const ttl = cacheTtlForPath(path);
     // A cached or in-flight response belongs to the exact authenticated session.
-    return dedupedGet(`GET:${path}:session:${getToken() || ''}`, () => requestRaw<T>(path, options), ttl);
+    return dedupedGet(cacheKey(path, getToken()), () => requestRaw<T>(path, options), ttl);
   }
   const result = await requestRaw<T>(path, options);
   // Invalidate list/reference caches after writes
-  if (path.includes('/products')) invalidateGetCache('GET:/api/products');
+  // Stock and sales endpoints also change derived product quantities.
+  if (/\/(products|stock|inventory|invoices|bills|receipts|mobile-actions|adjust-stock|cycle-count|transfer|import)(?:\/|\?|$)/.test(path)) invalidateGetCache('GET:/api/products');
   if (path.includes('/categories')) invalidateGetCache('GET:/api/categories');
   if (path.includes('/units')) invalidateGetCache('GET:/api/units');
   if (path.includes('/settings')) invalidateGetCache('GET:/api/settings');
@@ -653,7 +660,7 @@ export const api = {
   getSettings: () => request<{ data: any }>('/api/settings'),
   updateSettings: (body: any) => request('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
 
-  getProducts: (params?: { q?: string; category?: string; parent_id?: number; include_variants?: boolean; fields?: 'mobile' | 'light' | string; limit?: number }) => {
+  getProducts: (params?: { q?: string; category?: string; parent_id?: number; include_variants?: boolean; fields?: 'mobile' | 'light' | string; limit?: number; fresh?: boolean }) => {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.category) qs.set('category', params.category);
@@ -662,7 +669,8 @@ export const api = {
     if (params?.fields) qs.set('fields', params.fields);
     if (params?.limit) qs.set('limit', String(params.limit));
     const q = qs.toString();
-    return request<{ data: any[] }>(`/api/products${q ? `?${q}` : ''}`, params?.fields === 'mobile' ? { cache: 'no-store' } : undefined);
+    if (params?.fresh) invalidateGetCache('GET:/api/products');
+    return request<{ data: any[] }>(`/api/products${q ? `?${q}` : ''}`, params?.fields === 'mobile' || params?.fresh ? { cache: 'no-store' } : undefined);
   },
   getProduct: (id: number) => request<{ data: any }>(`/api/products/${id}`),
   createProduct: (body: any) => request('/api/products', { method: 'POST', body: JSON.stringify(body) }),
