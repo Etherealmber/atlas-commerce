@@ -14,7 +14,8 @@ create table if not exists public.atlas_agent_knowledge_items (
   updated_at timestamptz not null default now(),
   primary key(namespace, owner_id, item_id)
 );
-create index if not exists atlas_agent_knowledge_items_list on public.atlas_agent_knowledge_items(namespace,owner_id,kind,updated_at desc,item_id);
+-- The cursor is item_id, so index that exact order rather than updated_at.
+create index if not exists atlas_agent_knowledge_items_cursor on public.atlas_agent_knowledge_items(namespace,owner_id,kind,item_id collate "C") where deleted_at is null;
 alter table public.atlas_agent_knowledge_items enable row level security;
 revoke all on table public.atlas_agent_knowledge_items from public, anon, authenticated, service_role;
 
@@ -26,8 +27,23 @@ begin
   if p_namespace is null or length(p_namespace) not between 1 and 128 or p_owner is null or length(p_owner) not between 1 and 128
     or p_kind not in ('memory','context','guardrail','tool_pref','doc') or p_kind is null
     or (p_after is not null and p_after !~ '^[a-f0-9]{32}$') or p_limit is null or p_limit not between 1 and 50 then raise exception 'invalid page'; end if;
-  select coalesce(jsonb_agg(jsonb_build_object('id',item_id,'ciphertext',ciphertext,'version',revision::text,'created_at',created_at,'updated_at',updated_at) order by item_id), '[]'::jsonb) into result
-    from (select * from public.atlas_agent_knowledge_items where namespace=p_namespace and owner_id=p_owner and kind=p_kind and deleted_at is null and (p_after is null or item_id>p_after) order by item_id limit p_limit) rows;
+  select coalesce(jsonb_agg(jsonb_build_object('id',item_id,'ciphertext',ciphertext,'version',revision::text,'created_at',created_at,'updated_at',updated_at) order by item_id collate "C"), '[]'::jsonb) into result
+    from (select * from public.atlas_agent_knowledge_items where namespace=p_namespace and owner_id=p_owner and kind=p_kind and deleted_at is null and (p_after is null or item_id collate "C">p_after collate "C") order by item_id collate "C" limit p_limit) rows;
+  return result;
+end $$;
+
+-- Exact lookup for reconciliation after an ambiguous create. Tombstones remain
+-- hidden and still prevent creation; callers must not interpret absence as safe
+-- to overwrite or retry a provider-independent migration blindly.
+create or replace function public.atlas_agent_knowledge_get(p_namespace text,p_owner text,p_kind text,p_id text)
+returns jsonb language plpgsql security definer set search_path=pg_catalog as $$
+declare result jsonb;
+begin
+  if p_namespace is null or length(p_namespace) not between 1 and 128 or p_owner is null or length(p_owner) not between 1 and 128
+    or p_kind is null or p_kind not in ('memory','context','guardrail','tool_pref','doc')
+    or p_id is null or p_id !~ '^[a-f0-9]{32}$' then raise exception 'invalid item'; end if;
+  select jsonb_build_object('id',item_id,'ciphertext',ciphertext,'version',revision::text) into result
+    from public.atlas_agent_knowledge_items where namespace=p_namespace and owner_id=p_owner and kind=p_kind and item_id=p_id and deleted_at is null;
   return result;
 end $$;
 
@@ -64,9 +80,11 @@ begin
   if removed=0 then return jsonb_build_object('ok',false,'conflict',true); end if;
   return jsonb_build_object('ok',true);
 end $$;
+revoke all on function public.atlas_agent_knowledge_get(text,text,text,text) from public,anon,authenticated;
 revoke all on function public.atlas_agent_knowledge_page(text,text,text,text,integer) from public,anon,authenticated;
 revoke all on function public.atlas_agent_knowledge_put(text,text,text,text,text,text) from public,anon,authenticated;
 revoke all on function public.atlas_agent_knowledge_delete(text,text,text,text,text) from public,anon,authenticated;
+grant execute on function public.atlas_agent_knowledge_get(text,text,text,text) to service_role;
 grant execute on function public.atlas_agent_knowledge_page(text,text,text,text,integer) to service_role;
 grant execute on function public.atlas_agent_knowledge_put(text,text,text,text,text,text) to service_role;
 grant execute on function public.atlas_agent_knowledge_delete(text,text,text,text,text) to service_role;

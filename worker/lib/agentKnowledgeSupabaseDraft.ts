@@ -14,7 +14,7 @@ function checkScope(scope: Scope, kind: KnowledgeKind): void {
 function validId(id: unknown): id is string { return typeof id === 'string' && /^[a-f0-9]{32}$/.test(id); }
 function validVersion(version: unknown): version is string { return typeof version === 'string' && /^[1-9][0-9]{0,19}$/.test(version); }
 function context(scope: Scope, kind: KnowledgeKind): string { return JSON.stringify(['agent-knowledge-v1', scope.namespace, scope.owner, kind]); }
-async function rpc(env: Env, name: 'atlas_agent_knowledge_page' | 'atlas_agent_knowledge_put' | 'atlas_agent_knowledge_delete', body: object, fetcher: typeof fetch): Promise<any> {
+async function rpc(env: Env, name: 'atlas_agent_knowledge_get' | 'atlas_agent_knowledge_page' | 'atlas_agent_knowledge_put' | 'atlas_agent_knowledge_delete', body: object, fetcher: typeof fetch): Promise<any> {
   let config: ReturnType<typeof supabaseJournalConfig>;
   try { config = supabaseJournalConfig(env); } catch { throw new AgentStorageUnavailable('configuration'); }
   const headers: Record<string, string> = { apikey: config.key, 'content-type': 'application/json' };
@@ -41,7 +41,7 @@ export async function putKnowledgeDraft(env: Env, scope: Scope, kind: KnowledgeK
 export async function pageKnowledgeDraft(env: Env, scope: Scope, kind: KnowledgeKind, after: string | null = null, fetcher: typeof fetch = fetch): Promise<RecordValue[]> {
   checkScope(scope, kind); if (after !== null && !validId(after)) throw new AgentStorageUnavailable();
   const rows = await rpc(env, 'atlas_agent_knowledge_page', { p_namespace: scope.namespace, p_owner: scope.owner, p_kind: kind, p_after: after, p_limit: 50 }, fetcher);
-  if (!Array.isArray(rows) || rows.length > 50 || rows.some(row => !validId(row?.id) || !validVersion(row?.version) || typeof row?.ciphertext !== 'string' || row.ciphertext.length > 250000)) throw new AgentStorageUnavailable();
+  if (!Array.isArray(rows) || rows.length > 50 || rows.some((row, index) => !validId(row?.id) || !validVersion(row?.version) || typeof row?.ciphertext !== 'string' || row.ciphertext.length > 250000 || (index === 0 ? after !== null && row.id <= after : row.id <= rows[index - 1].id))) throw new AgentStorageUnavailable();
   try { return await Promise.all(rows.map(async row => ({ id: row.id, version: row.version, value: await decryptAgentPayload(keyFor(env), context(scope, kind), row.id, row.ciphertext) }))); }
   catch { throw new AgentStorageUnavailable(); }
 }
@@ -50,4 +50,32 @@ export async function deleteKnowledgeDraft(env: Env, scope: Scope, kind: Knowled
   const result = await rpc(env, 'atlas_agent_knowledge_delete', { p_namespace: scope.namespace, p_owner: scope.owner, p_id: id, p_kind: kind, p_version: version }, fetcher);
   if (result?.ok === false && result.conflict === true) throw new AgentStorageConflict();
   if (result?.ok !== true) throw new AgentStorageUnavailable();
+}
+
+/** Exact lookup is used only with a trusted scope and ID; a tombstone is absent. */
+export async function getKnowledgeDraft(env: Env, scope: Scope, kind: KnowledgeKind, id: string, fetcher: typeof fetch = fetch): Promise<RecordValue | null> {
+  checkScope(scope, kind); if (!validId(id)) throw new AgentStorageUnavailable();
+  const row = await rpc(env, 'atlas_agent_knowledge_get', { p_namespace: scope.namespace, p_owner: scope.owner, p_kind: kind, p_id: id }, fetcher);
+  if (row === null) return null;
+  if (row?.id !== id || !validVersion(row?.version) || typeof row?.ciphertext !== 'string' || row.ciphertext.length > 250000) throw new AgentStorageUnavailable();
+  try { return { id, version: row.version, value: await decryptAgentPayload(keyFor(env), context(scope, kind), id, row.ciphertext) }; }
+  catch { throw new AgentStorageUnavailable(); }
+}
+
+/**
+ * Experimental create-only import reconciliation. Never overwrites or revives a
+ * record. Same-content reconciliation is safe only for a deterministic ID and
+ * a fully fenced, authoritative source snapshot. No migration uses this yet.
+ */
+export async function importKnowledgeDraft(env: Env, scope: Scope, kind: KnowledgeKind, id: string, value: string, fetcher: typeof fetch = fetch): Promise<string> {
+  try { return await putKnowledgeDraft(env, scope, kind, id, value, null, fetcher); }
+  catch (error) {
+    if (!(error instanceof AgentStorageConflict) && !(error instanceof AgentStorageUnavailable)) throw error;
+    // Unknown outcomes and conflicts are reconciled by reading, never by
+    // overwriting. An absent/tombstoned item is not proof a retry is safe.
+    const existing = await getKnowledgeDraft(env, scope, kind, id, fetcher);
+    if (existing && existing.value === value) return existing.version;
+    if (existing) throw new AgentStorageConflict();
+    throw error;
+  }
 }

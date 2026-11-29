@@ -77,6 +77,8 @@ jobs:
           worker/__tests__/agent-policy-fail-closed.test.ts
           worker/__tests__/agent-knowledge-supabase-draft.test.ts
           worker/__tests__/agent-knowledge-supabase-adapter.test.ts
+          worker/__tests__/agent-knowledge-import-draft.test.ts
+          worker/__tests__/agent-knowledge-migration-plan.test.ts
           worker/__tests__/agent-storage-probe.test.ts
           worker/__tests__/agent-live-probe-worker.test.ts
           worker/__tests__/agent-readiness-check.test.ts
@@ -99,6 +101,7 @@ jobs:
           worker/__tests__/agent-storage-security-integration.test.ts
           src/__tests__/agent-workspace.test.ts
           src/__tests__/agent-settings-usage.test.ts
+          src/__tests__/phone-agent-identity.test.ts
           src/__tests__/phone-agent-topbar.test.ts
           src/__tests__/agent-phone-preview-sync.test.ts
           src/__tests__/agent-phone-pending.test.ts
