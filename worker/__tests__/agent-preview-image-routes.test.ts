@@ -40,11 +40,13 @@ it('encrypts preview images, restricts access to the account, and queues cleanup
     await putAgentDraft(env, 'alice', 'thread', JSON.stringify({ title: 'test', messages: [] }), null, { title: 'test', message_count: 0 });
     const app = new Hono<any>(); registerMailboxRoutes(app, { sessionUserFromHeader: (header: string) => ({ username: header.slice(7), role: 'user' }) } as any);
     const request = (method: string, path: string, user = 'alice', body?: string, runtime = env) => app.request(path, { method, headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' }, ...(body !== undefined ? { body } : {}) }, runtime);
-    const root = '/api/admin/agent/threads/thread'; const dataUrl = 'data:image/png;base64,aGVsbG8=';
+    const root = '/api/admin/agent/threads/thread'; const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=';
+    const spoofed = await request('POST', `${root}/images`, 'alice', JSON.stringify({ data_url: 'data:image/png;base64,aGVsbG8=' }));
+    expect(spoofed.status).toBe(400); expect(objects.size).toBe(0);
     const uploaded = await request('POST', `${root}/images`, 'alice', JSON.stringify({ data_url: dataUrl }));
     expect(uploaded.status).toBe(200); const imageId = (await uploaded.json() as any).data.id;
     expect(imageId).toMatch(/^[a-f0-9]{32}$/); expect(objects.size).toBe(1);
-    expect([...objects.values()][0]).not.toContain('aGVsbG8=');
+    expect([...objects.values()][0]).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=');
     const read = await request('GET', `${root}/images/${imageId}`); expect((await read.json() as any).data.data_url).toBe(dataUrl);
     expect(read.headers.get('cache-control')).toContain('no-store');
     expect((await request('GET', `${root}/images/${imageId}`, 'bob')).status).toBe(404);
@@ -54,7 +56,7 @@ it('encrypts preview images, restricts access to the account, and queues cleanup
     });
     const exportCopy = await preparePreviewImageExport(exportClient('alice'), 'thread', '1', [imageId], () => true);
     expect(exportCopy.images).toEqual([{ id: imageId, data_url: dataUrl }]);
-    expect([...objects.values()][0]).not.toContain('aGVsbG8='); // the export does not replace the encrypted object
+    expect([...objects.values()][0]).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII='); // the export does not replace the encrypted object
     await expect(preparePreviewImageExport(exportClient('bob'), 'thread', '1', [imageId], () => true)).rejects.toThrow();
 
     expect((await request('POST', `${root}/images`, 'alice', JSON.stringify({ data_url: 'data:text/html;base64,YQ==' }))).status).toBe(400);
@@ -96,7 +98,7 @@ it('never acknowledges cleanup when an uncertain R2 upload can appear after dele
     await putAgentDraft(env, 'alice', 'thread', JSON.stringify({ title: 'test', messages: [] }), null, { title: 'test', message_count: 0 });
     const app = new Hono<any>(); registerMailboxRoutes(app, { sessionUserFromHeader: () => ({ username: 'alice', role: 'user' }) } as any);
     const root = '/api/admin/agent/threads/thread';
-    const upload = await app.request(`${root}/images`, { method: 'POST', headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' }, body: JSON.stringify({ data_url: 'data:image/png;base64,aGVsbG8=' }) }, env);
+    const upload = await app.request(`${root}/images`, { method: 'POST', headers: { Authorization: 'Bearer alice', 'Content-Type': 'application/json' }, body: JSON.stringify({ data_url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=' }) }, env);
     expect(upload.status).toBe(503); expect(late).toBeDefined();
     await app.request(root, { method: 'DELETE', headers: { Authorization: 'Bearer alice' } }, env);
     expect((await runAgentCleanupDraft(agentCleanupQueueDraft(env), bucket)).pending).toBe(1);

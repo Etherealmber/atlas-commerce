@@ -18,7 +18,7 @@ function objectKey(account: string, thread: string, imageId: string): string {
   if (!IMAGE.test(imageId)) throw new Error('Invalid image id');
   return prefix(account, thread) + imageId;
 }
-function checkDataUrl(dataUrl: string): void {
+function checkDataUrl(dataUrl: string, verifySignature = false): void {
   // Validate before decoding to keep hostile input bounded. Re-encoding rejects
   // non-canonical or malformed padding that some base64 decoders tolerate.
   const match = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]*={0,2})$/.exec(dataUrl);
@@ -26,7 +26,20 @@ function checkDataUrl(dataUrl: string): void {
   let bytes: string;
   try { bytes = atob(match[2]); } catch { throw new Error('Invalid image'); }
   if (bytes.length > MAX_IMAGE_BYTES || btoa(bytes) !== match[2]) throw new Error('Invalid image');
+  if (verifySignature) {
+    // A signature is a first filter, not proof of a complete or safe image.
+    const starts = (prefix: number[]) => prefix.every((n, i) => bytes.charCodeAt(i) === n);
+    const valid = match[1] === 'image/png' ? starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+      : match[1] === 'image/jpeg' ? starts([0xff, 0xd8, 0xff])
+      : match[1] === 'image/gif' ? (bytes.startsWith('GIF87a') || bytes.startsWith('GIF89a'))
+      : match[1] === 'image/webp' ? (bytes.length >= 12 && bytes.startsWith('RIFF') && bytes.slice(8, 12) === 'WEBP')
+      : false;
+    if (!valid) throw new Error('Invalid image signature');
+  }
 }
+
+/** Validate untrusted uploads before any storage or upload intent is created. */
+export function validateAgentImageUpload(dataUrl: string): void { checkDataUrl(dataUrl, true); }
 
 type UploadFence = {
   begin(account: string, thread: string, imageId: string): Promise<boolean>;
@@ -38,7 +51,7 @@ type UploadFence = {
  * until a safe recovery protocol resolves them. This trades liveness for safety.
  */
 export async function putAgentImageDraft(bucket: Bucket, fence: UploadFence, key: string, account: string, thread: string, dataUrl: string): Promise<string> {
-  checkDataUrl(dataUrl);
+  validateAgentImageUpload(dataUrl);
   const imageId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   const path = objectKey(account, thread, imageId);
   const envelope = await encryptAgentPayload(key, `${account}:image:${imageId}`, thread, dataUrl);

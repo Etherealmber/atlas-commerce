@@ -3,7 +3,7 @@ import { deleteAgentImagesDraft, getAgentImageDraft, putAgentImageDraft } from '
 
 const account = 'a'.repeat(64); const other = 'b'.repeat(64);
 const key = btoa(String.fromCharCode(...new Uint8Array(32).fill(42)));
-const image = 'data:image/png;base64,aGVsbG8=';
+const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=';
 const fence = { begin: async () => true, finish: async () => true };
 function fakeBucket() {
   const objects = new Map<string, string>();
@@ -20,7 +20,7 @@ describe('isolated Agent image prototype', () => {
     const { bucket, objects } = fakeBucket();
     const id = await putAgentImageDraft(bucket, fence, key, account, 'thread', image);
     const path = `agent-images/v1/${account}/thread/${id}`;
-    expect(objects.get(path)).not.toContain('aGVsbG8=');
+    expect(objects.get(path)).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJ90AAAAASUVORK5CYII=');
     expect(await getAgentImageDraft(bucket, key, account, 'thread', id)).toBe(image);
     const anotherId = 'f'.repeat(32);
     objects.set(`agent-images/v1/${other}/thread/${id}`, objects.get(path)!);
@@ -64,4 +64,28 @@ it('fences upload against deletion and retains uncertain writes', async () => {
   const puts = mock.put.mock.calls.length;
   await expect(putAgentImageDraft(bucket, denied, key, account, 'thread', image)).rejects.toThrow();
   expect(mock.put).toHaveBeenCalledTimes(puts);
+});
+
+it('rejects spoofed image signatures before reserving an upload or writing R2', async () => {
+  const { bucket, mock } = fakeBucket();
+  const guarded = { begin: vi.fn(async () => true), finish: vi.fn(async () => true) };
+  const bad = [
+    'data:image/png;base64,aGVsbG8=',
+    'data:image/jpeg;base64,R0lGODlh',
+    'data:image/gif;base64,/9j/',
+    'data:image/webp;base64,UklGRgAAAAA=',
+  ];
+  for (const value of bad) await expect(putAgentImageDraft(bucket, guarded, key, account, 'thread', value)).rejects.toThrow('signature');
+  expect(guarded.begin).not.toHaveBeenCalled(); expect(mock.put).not.toHaveBeenCalled();
+});
+
+it('accepts correctly labelled allowed signatures as a first filter, without claiming full image parsing', async () => {
+  const { bucket } = fakeBucket();
+  const make = (mime: string, bytes: number[]) => `data:${mime};base64,${btoa(String.fromCharCode(...bytes))}`;
+  for (const [mime, bytes] of [
+    ['image/png', [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+    ['image/jpeg', [0xff, 0xd8, 0xff]],
+    ['image/gif', [0x47, 0x49, 0x46, 0x38, 0x39, 0x61]],
+    ['image/webp', [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]],
+  ] as Array<[string, number[]]>) expect(await putAgentImageDraft(bucket, fence, key, account, 'thread', make(mime, bytes))).toMatch(/^[a-f0-9]{32}$/);
 });

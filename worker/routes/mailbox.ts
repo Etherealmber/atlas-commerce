@@ -4,7 +4,7 @@
  * Helpers: ensureMailSchema, R2 body crypto, Resend sync
  */
 import type { Hono } from 'hono';
-import { getAgentImageDraft, putAgentImageDraft } from '../../experiments/agent-storage/images';
+import { getAgentImageDraft, putAgentImageDraft, validateAgentImageUpload } from '../../experiments/agent-storage/images';
 import { schemaOnceForDb } from '../lib/schema';
 import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, useAgentStoragePreview, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
 
@@ -301,6 +301,7 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     if (!parsed.ok) return parsed.tooLarge ? c.json({ success: false, error: 'Image trop volumineuse.' }, 413) : c.json({ success: false, error: 'Image invalide.' }, 400);
     const dataUrl: unknown = parsed.value.data_url;
     if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(dataUrl)) return c.json({ success: false, error: 'Image invalide.' }, 400);
+    try { validateAgentImageUpload(dataUrl); } catch { return c.json({ success: false, error: 'Image invalide.' }, 400); }
     try {
       const account = await agentAccountId(gate.username);
       const imageId = await putAgentImageDraft(c.env.IMAGES, agentUploadFenceDraft(c.env), c.env.AGENT_HISTORY_ENCRYPTION_KEY, account, id, dataUrl);
