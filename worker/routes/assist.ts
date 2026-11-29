@@ -46,6 +46,7 @@ import {
 } from '../lib/agent-knowledge';
 import { parseAgentDocumentsAsync, agentDocumentPromptSection } from '../lib/agent-docs';
 import { schemaOnceForDb } from '../lib/schema';
+import { useSupabaseAgentMemory, listSupabaseAgentMemory, addSupabaseAgentMemory, deleteSupabaseAgentMemory } from '../lib/agentMemorySupabase';
 
 interface AssistRouteDeps {
   authFailReason: (header: string | undefined, env: any, db: D1Database, ip: string, fp?: string) => Promise<string>;
@@ -65,8 +66,14 @@ interface AssistRouteDeps {
 
 class AgentKnowledgeUnavailable extends Error {}
 
-async function requiredAgentKnowledge(db: D1Database, username: string) {
-  try { return await loadAgentKnowledge(db, username); }
+async function agentKnowledge(env: Env, username: string, role: string, forAdminSettings = false) {
+  const supabase = useSupabaseAgentMemory(env);
+  const knowledge = await loadAgentKnowledge(env.DB, username, { forAdminSettings, excludeMemory: supabase });
+  if (supabase) knowledge.memory = await listSupabaseAgentMemory(env, {username, role});
+  return knowledge;
+}
+async function requiredAgentKnowledge(env: Env, username: string, role: string) {
+  try { return await agentKnowledge(env, username, role); }
   catch { throw new AgentKnowledgeUnavailable(); }
 }
 
@@ -518,14 +525,14 @@ function agentKnowledgeExecutor(c: any, username: string, role: string, tools: R
     if (!allowed.has(name)) return { ok: false, error: 'Outil non autorisé ou désactivé.' };
     if (name === 'save_memory') {
       try {
-        const row = await addMemory(c.env.DB, username, String(args.content || ''), 'user');
+        const row = await (useSupabaseAgentMemory(c.env) ? addSupabaseAgentMemory(c.env, {username,role}, String(args.content || ''), 'user') : addMemory(c.env.DB, username, String(args.content || ''), 'user'));
         return { ok: true, data: { saved: row.id, content: row.content } };
       } catch (e: any) {
         return { ok: false, error: String(e?.message || e).slice(0, 160) };
       }
     }
     if (name === 'recall_memory') {
-      const k2 = await loadAgentKnowledge(c.env.DB, username);
+      const k2 = await agentKnowledge(c.env, username, role);
       const q = String(args.query || '').toLowerCase();
       const words = q.split(/\s+/).filter((w) => w.length > 2);
       const hits = k2.memory
@@ -538,7 +545,7 @@ function agentKnowledgeExecutor(c: any, username: string, role: string, tools: R
       return { ok: true, data: { memories: hits } };
     }
     if (name === 'search_knowledge') {
-      const k3 = await loadAgentKnowledge(c.env.DB, username);
+      const k3 = await agentKnowledge(c.env, username, role);
       return { ok: true, data: { hits: retrieveKnowledge(k3.docs, String(args.query || ''), 3) } };
     }
     return runAssistTool(c.env, name, args, role);
@@ -685,7 +692,9 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const session = sessionUserFromHeader(c.req.header('Authorization'));
     const username = String(session.username || '').toLowerCase();
     const isAdmin = session.role === 'owner' || session.role === 'admin';
-    const k = await loadAgentKnowledge(c.env.DB, username, { forAdminSettings: isAdmin });
+    let k: Awaited<ReturnType<typeof agentKnowledge>>;
+    try { k = await agentKnowledge(c.env, username, session.role, isAdmin); }
+    catch { return c.json({ success: false, code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' }, 503); }
     const meta = listAllToolsMeta();
     return c.json({
       success: true,
@@ -715,11 +724,12 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const body = await c.req.json().catch(() => ({} as any));
     const scope = String(body.scope || 'user') === 'org' && isAdmin ? 'org' : 'user';
     try {
-      const row = await addMemory(c.env.DB, username, String(body.content || ''), scope);
-      await writeAudit(c.env.DB, { username, role: session.role, action: 'agent.memory_add', entity: 'atlas_agent', detail: row.content.slice(0, 80), ip: clientIp(c) });
+      const row = await (useSupabaseAgentMemory(c.env) ? addSupabaseAgentMemory(c.env, {username,role:session.role}, String(body.content || ''), scope) : addMemory(c.env.DB, username, String(body.content || ''), scope));
+      await writeAudit(c.env.DB, { username, role: session.role, action: 'agent.memory_add', entity: 'atlas_agent', detail: String(row.id), ip: clientIp(c) });
       return c.json({ success: true, data: row });
-    } catch {
-      return c.json({ success: false, error: 'Souvenir vide ou trop long.', code: 'MEMORY_EMPTY' }, 400);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'MEMORY_EMPTY') return c.json({ success: false, error: 'Souvenir vide ou trop long.', code: 'MEMORY_EMPTY' }, 400);
+      return c.json({ success: false, code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' }, 503);
     }
   });
   
@@ -730,7 +740,9 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const username = String(session.username || '').toLowerCase();
     const isAdmin = session.role === 'owner' || session.role === 'admin';
     const id = Number(c.req.param('id'));
-    const ok = await deleteMemory(c.env.DB, id, username, isAdmin);
+    let ok: boolean;
+    try { ok = await (useSupabaseAgentMemory(c.env) ? deleteSupabaseAgentMemory(c.env, {username,role:session.role}, id) : deleteMemory(c.env.DB, id, username, isAdmin)); }
+    catch { return c.json({ success: false, code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' }, 503); }
     if (!ok) return c.json({ success: false, error: 'Souvenir introuvable ou non autorisé.', code: 'NOT_FOUND' }, 404);
     await writeAudit(c.env.DB, { username, role: session.role, action: 'agent.memory_delete', entity: 'atlas_agent', detail: String(id), ip: clientIp(c) });
     return c.json({ success: true });
@@ -1015,7 +1027,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       }
       let phase: 'provider' | 'parse' | 'audit' = 'provider';
       try {
-        const knowledge = await requiredAgentKnowledge(c.env.DB, username);
+        const knowledge = await requiredAgentKnowledge(c.env, username, role);
         const rules = knowledgePromptSections({ ...knowledge, context: '', memory: [], docs: [] }, '');
         const out = await groqChat({
           apiKey: groqKey, model,
@@ -1061,7 +1073,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         );
       }
       try {
-        const knowledge = await requiredAgentKnowledge(c.env.DB, username);
+        const knowledge = await requiredAgentKnowledge(c.env, username, role);
         const rules = knowledgePromptSections({ ...knowledge, context: '', memory: [], docs: [] }, '');
         const outDesc = await groqChat({
           apiKey: groqKey,
@@ -1109,7 +1121,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   
     try {
       // v0.7.7 — savoir persistant (mémoire, contexte, garde-fous, RAG) injecté côté serveur
-      const knowledge = await requiredAgentKnowledge(c.env.DB, username);
+      const knowledge = await requiredAgentKnowledge(c.env, username, role);
       const chatTools = agentChatTools(role, knowledge);
       const knowSection = knowledge ? knowledgePromptSections(knowledge, userMessage) : '';
       const system =
@@ -1265,7 +1277,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         try {
           // v0.7.7 — même savoir persistant que le jumeau bufferisé
           phase = 'history';
-          const knowledge = await requiredAgentKnowledge(c.env.DB, username);
+          const knowledge = await requiredAgentKnowledge(c.env, username, role);
           const chatTools = agentChatTools(role, knowledge);
           const knowSection = knowledge ? knowledgePromptSections(knowledge, userMessage) : '';
           const system =

@@ -88,10 +88,10 @@ async function ensureAgentKnowledgeTablesBody(db: D1Database): Promise<void> {
   ]);
 }
 
-export async function loadAgentKnowledge(db: D1Database, username: string, options: { forAdminSettings?: boolean } = {}): Promise<AgentKnowledge> {
+export async function loadAgentKnowledge(db: D1Database, username: string, options: { forAdminSettings?: boolean; excludeMemory?: boolean } = {}): Promise<AgentKnowledge> {
   await ensureAgentKnowledgeTables(db);
   const [mem, ctx, gr, tp, docs] = await Promise.all([
-    db
+    options.excludeMemory ? Promise.resolve({success:true, results:[]}) : db
       .prepare(
         `SELECT * FROM agent_memory WHERE scope = 'org' OR username = ? ORDER BY id DESC LIMIT ${MEMORY_MAX}`,
       )

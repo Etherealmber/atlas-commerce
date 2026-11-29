@@ -9,8 +9,10 @@ export interface Env {
   /** Free-tier Durable Object for mobile pending counts */
   MOBILE_HUB?: DurableObjectNamespace;
   AGENT_QUOTA_HUB?: DurableObjectNamespace;
-  /** Stable 32-hex deployment namespace; required only for isolated quota preview. */
+  /** Stable 32-hex deployment namespace for Agent quota preview and Supabase memory. */
   AGENT_QUOTA_NAMESPACE?: string;
+  /** Explicit fresh-start Supabase Agent memory selection; requires provisioned schema. */
+  AGENT_MEMORY_STORAGE?: string;
   AGENT_QUOTA_PREVIEW?: string;
   RESTORE_HUB?: DurableObjectNamespace;
   /** Atomic document number sequences */
