@@ -64,6 +64,7 @@ jobs:
           worker/__tests__/agent-policy-identity.test.ts
           worker/__tests__/agent-usage-supabase-draft.test.ts
           worker/__tests__/agent-quota-reservations-draft.test.ts
+          worker/__tests__/agent-quota-usage-atomic-draft.test.ts
           worker/__tests__/agent-storage-probe.test.ts
           worker/__tests__/agent-live-probe-worker.test.ts
           worker/__tests__/agent-readiness-check.test.ts
