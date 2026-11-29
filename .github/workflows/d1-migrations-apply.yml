@@ -460,7 +460,15 @@ jobs:
           with open(p+'/secrets.json','w') as f: json.dump({'SUPABASE_JOURNAL_URL':os.environ['AGENT_TEST_SUPABASE_URL'],'SUPABASE_JOURNAL_SECRET_KEY':os.environ['AGENT_TEST_SUPABASE_SECRET_KEY'],'AGENT_HISTORY_ENCRYPTION_KEY':os.environ['AGENT_TEMP_ENCRYPTION_KEY'],'AGENT_PROBE_TOKEN':os.environ['AGENT_PROBE_TOKEN']},f)
           os.chmod(p+'/secrets.json',0o600)
           PYTHON
+          if ! npx wrangler deploy --config "$temp/wrangler.json" --secrets-file "$temp/secrets.json" --dry-run > "$temp/dryrun.log" 2>&1; then
+            echo '::error::Temporary Worker failed to build in dry-run; no upload was attempted.'
+            exit 1
+          fi
+          echo 'Temporary Worker dry-run build succeeded.'
           if ! npx wrangler deploy --config "$temp/wrangler.json" --secrets-file "$temp/secrets.json" > "$temp/deploy.log" 2>&1; then
+            # Fixed numeric Cloudflare codes only; do not reveal the deployment log.
+            codes=$(grep -Eio '\[code: *[0-9]+\]' "$temp/deploy.log" | grep -Eo '[0-9]+' | sort -u | head -5 | tr '\n' ' ' || true)
+            if [ -n "$codes" ]; then echo "::notice::Cloudflare error codes: $codes"; fi
             # Publish only a fixed category, never the raw log (which may contain secrets).
             if grep -qiE 'unknown argument|unknown arguments|unrecognized option|unexpected argument' "$temp/deploy.log"; then
               echo '::error::Wrangler rejected a deployment argument.'
