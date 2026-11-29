@@ -16,7 +16,9 @@ it('settles quota and records provider usage in one transaction', async () => {
     await expect(settle(id, 'model', 20, 7, 21)).rejects.toThrow();
     const before = await db.query<any>('select status from public.atlas_agent_quota_reservations where operation_id=$1', [id]);
     expect(before.rows[0].status).toBe('reserved');
+    await db.exec('set role service_role');
     expect(await settle(id, 'model', 20, 7, null)).toEqual({ ok: true, replayed: false });
+    await db.exec('reset role');
     expect(await settle(id, 'model', 20, 7, null)).toEqual({ ok: true, replayed: true });
     await expect(settle(id, 'other-model', 20, 7, null)).rejects.toThrow();
     const result = await db.query<any>("select used::int, reserved::int from public.atlas_agent_quota_periods where account_id=$1 and kind='day'", [account]);

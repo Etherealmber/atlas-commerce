@@ -75,8 +75,10 @@ begin
   update public.atlas_agent_quota_reservations set status = 'settled', actual = p_actual where account_id = p_account and operation_id = p_operation;
   return jsonb_build_object('ok', true, 'replayed', false);
 end $$;
-revoke all on function public.atlas_agent_quota_reserve(text,text,integer) from public, anon, authenticated;
-revoke all on function public.atlas_agent_quota_settle(text,text,integer) from public, anon, authenticated;
-grant execute on function public.atlas_agent_quota_reserve(text,text,integer) to service_role;
-grant execute on function public.atlas_agent_quota_settle(text,text,integer) to service_role;
+revoke all on function public.atlas_agent_quota_reserve(text,text,integer) from public, anon, authenticated, service_role;
+revoke all on function public.atlas_agent_quota_settle(text,text,integer) from public, anon, authenticated, service_role;
+-- Internal primitives are called only by security-definer guarded wrappers.
+-- Never re-grant them on reapplication: doing so bypasses initialization or
+-- atomic usage recording. Applying this draft alone intentionally provides
+-- no service-role reservation/settlement entry points.
 commit;

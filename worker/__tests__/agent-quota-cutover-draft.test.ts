@@ -21,7 +21,14 @@ it('initializes frozen legacy counters once and refuses uninitialized reservatio
     expect(await reserve(1000)).toMatchObject({ok:true});
     const rows = (await db.query<any>("select kind,used::int,reserved::int from public.atlas_agent_quota_periods where account_id='user:42' order by kind")).rows;
     expect(rows).toEqual([{kind:'day',used:39000,reserved:1000},{kind:'week',used:190000,reserved:1000}]);
-    const grants = (await db.query<any>("select has_function_privilege('service_role','public.atlas_agent_quota_reserve(text,text,integer)','execute') as old, has_function_privilege('service_role','public.atlas_agent_quota_reserve_initialized(text,text,integer)','execute') as guarded, has_function_privilege('authenticated','public.atlas_agent_quota_initialize(text,date,date,bigint,bigint)','execute') as client")).rows[0];
-    expect(grants).toEqual({old:false,guarded:true,client:false});
+    // Reapplying an older draft must not reopen the uninitialized entry point.
+    await db.exec(readFileSync('supabase/agent-quota-reservations-draft.sql', 'utf8'));
+    const grants = (await db.query<any>("select has_function_privilege('service_role','public.atlas_agent_quota_reserve(text,text,integer)','execute') as old, has_function_privilege('service_role','public.atlas_agent_quota_settle(text,text,integer)','execute') as direct_settle, has_function_privilege('service_role','public.atlas_agent_quota_reserve_initialized(text,text,integer)','execute') as guarded, has_function_privilege('authenticated','public.atlas_agent_quota_initialize(text,date,date,bigint,bigint)','execute') as client")).rows[0];
+    expect(grants).toEqual({old:false,direct_settle:false,guarded:true,client:false});
+    await db.exec('set role service_role');
+    expect((await db.query<any>('select public.atlas_agent_quota_reserve_initialized($1,$2,1) v',['new:user','f'.repeat(32)])).rows[0].v).toMatchObject({ok:false,not_initialized:true});
+    await expect(db.query('select public.atlas_agent_quota_reserve($1,$2,1)',['new:user','f'.repeat(32)])).rejects.toThrow(/permission denied/i);
+    await expect(db.query('select public.atlas_agent_quota_settle($1,$2,0)',['user:42','a'.repeat(32)])).rejects.toThrow(/permission denied/i);
+    await db.exec('reset role');
   } finally { await db.close(); }
 });

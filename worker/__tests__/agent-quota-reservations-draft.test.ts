@@ -31,6 +31,6 @@ it('reserves both UTC windows, enforces both limits, and never releases unknown 
     expect(attempts.filter(r => r.ok)).toHaveLength(1);
     expect(attempts.filter(r => r.quota_exceeded)).toHaveLength(1);
     const grants = await db.query<any>("select has_table_privilege('service_role','public.atlas_agent_quota_reservations','select') as direct, has_function_privilege('anon','public.atlas_agent_quota_reserve(text,text,integer)','execute') as anon, has_function_privilege('service_role','public.atlas_agent_quota_reserve(text,text,integer)','execute') as service");
-    expect(grants.rows[0]).toEqual({ direct: false, anon: false, service: true });
+    expect(grants.rows[0]).toEqual({ direct: false, anon: false, service: false });
   } finally { await db.close(); }
 });
