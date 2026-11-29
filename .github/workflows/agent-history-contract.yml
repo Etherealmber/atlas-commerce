@@ -81,6 +81,7 @@ jobs:
           worker/__tests__/agent-knowledge-import-draft.test.ts
           worker/__tests__/agent-knowledge-migration-plan.test.ts
           worker/__tests__/agent-knowledge-snapshot-draft.test.ts
+          worker/__tests__/agent-knowledge-verify-draft.test.ts
           worker/__tests__/agent-storage-probe.test.ts
           worker/__tests__/agent-live-probe-worker.test.ts
           worker/__tests__/agent-readiness-check.test.ts
