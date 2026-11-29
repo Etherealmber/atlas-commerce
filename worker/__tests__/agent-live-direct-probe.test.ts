@@ -21,6 +21,8 @@ it.skipIf(process.env.ATLAS_AGENT_LIVE_PROBE !== '1')('checks real Supabase synt
     const value = result?.checks?.[name];
     if (typeof value === 'string' && /^[a-z_]{1,40}$/.test(value)) console.log(`probe ${name}: ${value}`);
   }
+  const safeChecks = Object.fromEntries(allowed.map(name => [name, typeof result?.checks?.[name] === 'string' && /^[a-z_]{1,40}$/.test(result.checks[name]) ? result.checks[name] : 'not_reported']));
+  expect(safeChecks).toMatchObject({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', create: 'pass', read_back: 'pass', update_and_stale_cas: 'pass', synthetic_tombstone: 'pass' });
   expect(response.status).toBe(200);
   expect(result.ok).toBe(true);
 }, 60000);
