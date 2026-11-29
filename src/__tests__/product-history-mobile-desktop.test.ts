@@ -44,7 +44,7 @@ describe('product artwork', () => {
 describe('product history', () => {
   it('shows real product data and pages through full movement history', async () => {
     vi.spyOn(api, 'getProduct').mockResolvedValue({ data: product });
-    const getMovements = vi.spyOn(api, 'getProductMovements').mockResolvedValueOnce({ data: movements }).mockResolvedValueOnce({ data: [{ id: 999, type: 'sale', quantity: 1, previous_quantity: 8, new_quantity: 7 }] });
+    const getMovements = vi.spyOn(api, 'getProductMovements').mockResolvedValueOnce({ data: movements.slice(0, 26) }).mockResolvedValueOnce({ data: [{ id: 999, type: 'sale', quantity: 1, previous_quantity: 8, new_quantity: 7 }] }).mockResolvedValueOnce({ data: movements.slice(0, 26) });
     await renderHistory();
     expect(host.textContent).toContain('Historique du produit'); expect(host.textContent).toContain('Marbre'); expect(host.textContent).toContain('Créé par alice'); expect(host.textContent).toContain('Qté 3 · 5 → 8');
     expect(host.querySelector('img')?.getAttribute('src')).toContain('/cdn/stone.webp');
@@ -56,8 +56,14 @@ describe('product history', () => {
     expect(host.querySelector('.product-history-action-stock svg')).not.toBeNull();
     expect(host.querySelector('.product-history-action-edit svg')).not.toBeNull();
     expect(host.textContent).not.toContain('Approuvé par');
-    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Charger la suite')!.click());
-    expect(getMovements).toHaveBeenLastCalledWith(7, 40, { full: true, offset: 40 }); expect(host.textContent).toContain('Vente'); expect(host.textContent).not.toContain('Charger la suite');
+    expect(host.querySelectorAll('.product-history-movement')).toHaveLength(25);
+    expect(host.querySelector('.product-history-footer .product-history-actions')).not.toBeNull();
+    expect(host.querySelector('.product-history-section-head .product-history-refresh')).not.toBeNull();
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Suivant')!.click());
+    expect(getMovements).toHaveBeenLastCalledWith(7, 26, { full: true, offset: 25 }); expect(host.textContent).toContain('Vente'); expect(host.textContent).toContain('Page 2');
+    expect(host.querySelectorAll('.product-history-movement')).toHaveLength(1);
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Précédent')!.click());
+    expect(getMovements).toHaveBeenLastCalledWith(7, 26, { full: true, offset: 0 }); expect(host.querySelectorAll('.product-history-movement')).toHaveLength(25);
   });
   it('refreshes movements without refetching or clearing the product', async () => {
     const getProduct = vi.spyOn(api, 'getProduct').mockResolvedValue({ data: product });
@@ -123,4 +129,12 @@ it('adjusts stock and edits product details in-place using FormWizard without na
   await act(async () => saveBtn.click());
   expect(updateProduct).toHaveBeenCalledWith(7, expect.objectContaining({ name: 'Marbre', sku: 'MAR-7' }));
   expect(getProduct).toHaveBeenCalledTimes(3);
+});
+
+it('does not offer a next page for exactly 25 movements', async () => {
+  vi.spyOn(api, 'getProduct').mockResolvedValue({ data: product });
+  vi.spyOn(api, 'getProductMovements').mockResolvedValue({ data: movements.slice(0, 25) });
+  await renderHistory();
+  expect(host.querySelectorAll('.product-history-movement')).toHaveLength(25);
+  expect(host.querySelector('[aria-label="Pagination des mouvements"]')).toBeNull();
 });

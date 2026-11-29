@@ -138,3 +138,13 @@ html[data-theme="dark"] body .product-history-chips .product-history-stock--out 
 .product-history-header > .product-history-hero { min-width: 0; flex: 1; }
 .product-history-header > .product-history-actions { justify-content: flex-end; margin: 0; }
 @media (max-width: 800px) { .product-history-header { flex-wrap: wrap; } .product-history-header > .product-history-hero { flex-basis: 100%; } .product-history-header > .product-history-actions { margin-inline-start: auto; } }
+/* Keep actions beside the stock/price chips and refresh at the far edge. */
+.product-history-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.product-history-footer .product-history-actions { margin: 0 0 0 auto; justify-content: flex-end; }
+.product-history-chips .product-history-stock > span { padding: 0; background: transparent; color: inherit; }
+.product-history .product-history-section-head h2 { flex: 0 1 auto; }
+.product-history .product-history-section-head .product-history-tag { margin-inline-start: auto; }
+.product-history .product-history-section-head h2 + .product-history-refresh { margin-inline-start: auto; }
+.product-history-pagination { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--border, #e2e8f0); padding-top: 12px; }
+.product-history-pagination span { font-size: 13px; color: var(--muted, #64748b); }
+@media (max-width: 600px) { .product-history-footer .product-history-actions { margin-inline-start: 0; justify-content: flex-start; } }
