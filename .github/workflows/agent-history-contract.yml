@@ -68,6 +68,11 @@ jobs:
           worker/__tests__/agent-quota-supabase.test.ts
           worker/__tests__/agent-provider-quota-rounds.test.ts
           worker/__tests__/agent-quota-cutover-draft.test.ts
+          worker/__tests__/agent-quota-status-draft.test.ts
+          worker/__tests__/agent-quota-status-adapter.test.ts
+          worker/__tests__/agent-usage-summary-adapter.test.ts
+          worker/__tests__/agent-usage-client-report.test.ts
+          worker/__tests__/agent-policy-fail-closed.test.ts
           worker/__tests__/agent-knowledge-supabase-draft.test.ts
           worker/__tests__/agent-knowledge-supabase-adapter.test.ts
           worker/__tests__/agent-storage-probe.test.ts

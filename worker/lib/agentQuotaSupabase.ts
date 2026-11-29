@@ -18,7 +18,7 @@ export function quotaAccountForUserId(id: unknown): string {
 }
 
 type Fetcher = typeof fetch;
-async function rpc(env: Env, name: 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage', body: object, fetcher: Fetcher): Promise<any> {
+async function rpc(env: Env, name: 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage' | 'atlas_agent_quota_status' | 'atlas_agent_usage_summary', body: object, fetcher: Fetcher): Promise<any> {
   let config: ReturnType<typeof supabaseJournalConfig>;
   try { config = supabaseJournalConfig(env); } catch { throw new AgentQuotaUnavailable('configuration'); }
   const headers: Record<string, string> = { apikey: config.key, 'content-type': 'application/json' };
@@ -49,7 +49,7 @@ export async function withAgentQuotaReservation<T>(opts: {
   dispatch: () => Promise<{ value: T; usage: ProviderUsage }>;
   fetcher?: Fetcher;
 }): Promise<T> {
-  if (!/^user:[1-9][0-9]*$/.test(opts.account) || !/^[a-f0-9]{32}$/.test(opts.operation) || !Number.isSafeInteger(opts.maximum) || opts.maximum < 1 || opts.maximum > 40000) throw new AgentQuotaUnavailable('configuration');
+  if (!/^(?:deployment:[a-f0-9]{32}:)?(?:user:[1-9][0-9]*|owner)$/.test(opts.account) || !/^[a-f0-9]{32}$/.test(opts.operation) || !Number.isSafeInteger(opts.maximum) || opts.maximum < 1 || opts.maximum > 40000) throw new AgentQuotaUnavailable('configuration');
   const fetcher = opts.fetcher || fetch;
   const reservation = await rpc(opts.env, 'atlas_agent_quota_reserve_initialized', { p_account: opts.account, p_operation: opts.operation, p_amount: opts.maximum }, fetcher);
   if (reservation?.ok === false && reservation.quota_exceeded === true) throw new AgentQuotaExceeded();
@@ -63,4 +63,38 @@ export async function withAgentQuotaReservation<T>(opts: {
   const settled = await rpc(opts.env, 'atlas_agent_quota_settle_usage', { p_account: opts.account, p_operation: opts.operation, p_model: model, p_input: input, p_output: output, p_cached: cached }, fetcher);
   if (settled?.ok !== true || typeof settled.replayed !== 'boolean') throw new AgentQuotaUnavailable('settlement');
   return result.value;
+}
+
+/** Read-only draft, not connected to policy routes. Holds are distinct from known usage. */
+export async function readAgentQuotaStatus(env: Env, account: string, fetcher: typeof fetch = fetch): Promise<{ dailyUsed: number; dailyReserved: number; weeklyUsed: number; weeklyReserved: number; dailyResetsAt: string; weeklyResetsAt: string }> {
+  if (!/^(?:deployment:[a-f0-9]{32}:)?(?:user:[1-9][0-9]*|owner)$/.test(account)) throw new AgentQuotaUnavailable('configuration');
+  const value = await rpc(env, 'atlas_agent_quota_status', { p_account: account }, fetcher);
+  const nums = [value?.daily_used, value?.daily_reserved, value?.weekly_used, value?.weekly_reserved];
+  if (value?.ok !== true || value.daily_limit !== 40000 || value.weekly_limit !== 200000 || nums.some(n => !Number.isSafeInteger(n) || n < 0) ||
+    typeof value.daily_resets_at !== 'string' || !Number.isFinite(Date.parse(value.daily_resets_at)) ||
+    typeof value.weekly_resets_at !== 'string' || !Number.isFinite(Date.parse(value.weekly_resets_at))) throw new AgentQuotaUnavailable('invalid_response');
+  return { dailyUsed: nums[0], dailyReserved: nums[1], weeklyUsed: nums[2], weeklyReserved: nums[3], dailyResetsAt: value.daily_resets_at, weeklyResetsAt: value.weekly_resets_at };
+}
+
+/** Derive only after authenticating the session and verifying the owner or active D1 row. */
+export function quotaAccountForVerifiedIdentity(namespace: string, identity: { kind: 'owner' } | { kind: 'user'; id: number }): string {
+  if (!/^[a-f0-9]{32}$/.test(namespace) || !identity || (identity.kind !== 'owner' && identity.kind !== 'user')) throw new AgentQuotaUnavailable('configuration');
+  const suffix = identity.kind === 'owner' ? 'owner' : quotaAccountForUserId(identity.id);
+  return `deployment:${namespace}:${suffix}`;
+}
+
+export type AgentUsageSummaryRow = { day: string; model: string; calls: number; inputTokens: number; outputTokens: number; cachedTokens: number | null; cachedUnknownCalls: number };
+/** Draft personal usage read. Unknown cached usage remains null rather than zero. */
+export async function readAgentUsageSummary(env: Env, account: string, fetcher: typeof fetch = fetch): Promise<AgentUsageSummaryRow[]> {
+  if (!/^(?:deployment:[a-f0-9]{32}:)?(?:user:[1-9][0-9]*|owner)$/.test(account)) throw new AgentQuotaUnavailable('configuration');
+  const rows = await rpc(env, 'atlas_agent_usage_summary', { p_account: account }, fetcher);
+  if (!Array.isArray(rows) || rows.length > 120) throw new AgentQuotaUnavailable('invalid_response');
+  return rows.map(row => {
+    const n = [row?.calls, row?.input_tokens, row?.output_tokens, row?.cached_unknown_calls];
+    if (!row || typeof row.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.day) || !Number.isFinite(Date.parse(row.day)) ||
+      typeof row.model !== 'string' || !row.model || row.model.length > 120 || n.some(x => !Number.isSafeInteger(x) || x < 0) ||
+      row.calls < 1 || row.cached_unknown_calls > row.calls ||
+      (row.cached_tokens !== null && (!Number.isSafeInteger(row.cached_tokens) || row.cached_tokens < 0 || row.cached_tokens > row.input_tokens))) throw new AgentQuotaUnavailable('invalid_response');
+    return {day:row.day, model:row.model, calls:row.calls, inputTokens:row.input_tokens, outputTokens:row.output_tokens, cachedTokens:row.cached_tokens, cachedUnknownCalls:row.cached_unknown_calls};
+  });
 }

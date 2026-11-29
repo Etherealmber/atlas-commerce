@@ -142,23 +142,32 @@ function agentQuotaStub(env: Env, username: string) {
   const id = env.AGENT_QUOTA_HUB.idFromName('agent-quota:' + username);
   return env.AGENT_QUOTA_HUB.get(id);
 }
+function validQuotaCounter(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
 async function agentQuotaCounters(env: Env, db: D1Database, username: string) {
   const stub = agentQuotaStub(env, username);
   if (!stub) {
     const row = await getAgentControlRow(db, username);
+    if (!validQuotaCounter(row.daily_tokens) || !validQuotaCounter(row.weekly_tokens)) throw new Error('Invalid quota counters');
     return { dailyUsed: row.daily_tokens, weeklyUsed: row.weekly_tokens };
   }
   const res = await stub.fetch('http://atlas-quota/');
+  if (!res.ok) throw new Error('Quota object unavailable');
   const j = (await res.json()) as any;
-  let { dailyUsed, weeklyUsed, initialized } = j.data || { dailyUsed: 0, weeklyUsed: 0, initialized: false };
-  if (!initialized) {
+  if (!j?.data || typeof j.data.initialized !== 'boolean' || !validQuotaCounter(j.data.dailyUsed) || !validQuotaCounter(j.data.weeklyUsed)) throw new Error('Invalid quota object');
+  let { dailyUsed, weeklyUsed } = j.data;
+  if (!j.data.initialized) {
     const row = await getAgentControlRow(db, username);
+    if (!validQuotaCounter(row.daily_tokens) || !validQuotaCounter(row.weekly_tokens)) throw new Error('Invalid quota seed');
     const seed = await stub.fetch('http://atlas-quota/seed', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ daily: row.daily_tokens, dailyDate: row.daily_date, weekly: row.weekly_tokens, weeklyStart: row.weekly_start }),
     });
+    if (!seed.ok) throw new Error('Quota seed unavailable');
     const j2 = (await seed.json()) as any;
+    if (!j2?.data || j2.data.initialized !== true || !validQuotaCounter(j2.data.dailyUsed) || !validQuotaCounter(j2.data.weeklyUsed)) throw new Error('Invalid quota seed result');
     dailyUsed = j2.data.dailyUsed; weeklyUsed = j2.data.weeklyUsed;
     await logAgentUsage(db, username, 'seed', 0, dailyUsed, weeklyUsed);
   }
@@ -196,7 +205,7 @@ async function agentQuotaAdd(env: Env, db: D1Database, username: string, tokens:
  * product rule); counters come from the durable quota object (D1 mirror as
  * fallback) exactly like GET /api/agent/policy.
  */
-async function agentAccessVerdict(
+export async function agentAccessVerdict(
   env: Env,
   db: D1Database,
   username: string,
@@ -216,7 +225,7 @@ async function agentAccessVerdict(
         },
       };
     }
-  } catch { /* controls table may lag — fail open ONLY for the blocked flag */ }
+  } catch { return { ok: false, status: 503, payload: { success: false, code: 'AGENT_POLICY_UNAVAILABLE', error: 'Contrôle Agent indisponible. Réessayez plus tard.' } }; }
   if (role === 'owner' || role === 'admin') return { ok: true };
   try {
     const counters = await agentQuotaCounters(env, db, uname);
@@ -237,7 +246,7 @@ async function agentAccessVerdict(
         },
       };
     }
-  } catch { /* quota infrastructure down — do not lock users out */ }
+  } catch { return { ok: false, status: 503, payload: { success: false, code: 'AGENT_POLICY_UNAVAILABLE', error: 'Quota Agent indisponible. Réessayez plus tard.' } }; }
   return { ok: true };
 }
 
@@ -574,10 +583,10 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const session = sessionUserFromHeader(c.req.header('Authorization'));
     const username = String(session.username || '').toLowerCase();
     if (session.role === 'owner' || session.role === 'admin') return c.json({ success: true, data: { unlimited: true } });
-    const body = await c.req.json().catch(() => ({}));
-    const tokens = Math.max(0, Math.min(200000, Number(body.tokens) || 0));
-    const counters = await agentQuotaAdd(c.env, c.env.DB, username, tokens);
-    return c.json({ success: true, data: { dailyUsed: counters.dailyUsed, weeklyUsed: counters.weeklyUsed, dailyLimit: AGENT_DAILY_LIMIT, weeklyLimit: AGENT_WEEKLY_LIMIT, dailyResetsAt: nextUtcMidnight(), weeklyResetsAt: nextMondayUtc() } });
+    // Compatibility endpoint: provider calls are charged by the server. Never
+    // trust a caller-reported count or double-charge a newer client's request.
+    const counters = await agentQuotaCounters(c.env, c.env.DB, username);
+    return c.json({ success: true, data: { dailyUsed: counters.dailyUsed, weeklyUsed: counters.weeklyUsed, dailyLimit: AGENT_DAILY_LIMIT, weeklyLimit: AGENT_WEEKLY_LIMIT, dailyResetsAt: nextUtcMidnight(), weeklyResetsAt: nextMondayUtc(), reportedUsageIgnored: true } });
   });
   
   app.get('/api/admin/agent-usage-log', async (c) => {
