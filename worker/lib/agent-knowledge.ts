@@ -89,7 +89,9 @@ async function ensureAgentKnowledgeTablesBody(db: D1Database): Promise<void> {
 }
 
 export async function loadAgentKnowledge(db: D1Database, username: string, options: { forAdminSettings?: boolean; excludeMemory?: boolean; excludeSharedConfig?: boolean; excludeDocuments?: boolean } = {}): Promise<AgentKnowledge> {
-  await ensureAgentKnowledgeTables(db);
+  // With every knowledge domain selected in Supabase, do not create or read
+  // the legacy D1 tables. Authentication still uses the active D1 user row.
+  if (!(options.excludeMemory && options.excludeSharedConfig && options.excludeDocuments)) await ensureAgentKnowledgeTables(db);
   const [mem, ctx, gr, tp, docs] = await Promise.all([
     options.excludeMemory ? Promise.resolve({success:true, results:[]}) : db
       .prepare(

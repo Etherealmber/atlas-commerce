@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { Hono } from 'hono';
 import { registerAssistRoutes } from '../routes/assist';
 import { addSupabaseAgentDocument, readSupabaseAgentDocuments } from '../lib/agentKnowledgeProduction';
+import { loadAgentKnowledge } from '../lib/agent-knowledge';
 
 it('uses fresh encrypted Supabase memory in production routes without importing D1 memory',async()=>{
  const pg=new PGlite(), sqlite=new DatabaseSync(':memory:');
@@ -12,7 +13,8 @@ it('uses fresh encrypted Supabase memory in production routes without importing 
   await pg.exec('create role anon; create role authenticated; create role service_role');
   await pg.exec(readFileSync('supabase/agent-knowledge-draft.sql','utf8'));
   sqlite.exec("create table app_users(id integer primary key, username text, role text, active integer);insert into app_users values(1,'alice','admin',1),(2,'bob','user',1)");
-  const d1:any={prepare(sql:string){let args:any[]=[];return {bind(...v:any[]){args=v;return this;},async run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}};},async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...args)};}};},async batch(stmts:any[]){return Promise.all(stmts.map(s=>s.run()));}};
+  let denyLegacy=false;
+  const d1:any={prepare(sql:string){if(denyLegacy && /agent_(memory|context|guardrails|tool_prefs|docs)/.test(sql)) throw Error('legacy knowledge access');let args:any[]=[];return {bind(...v:any[]){args=v;return this;},async run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}};},async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...args)};}};},async batch(stmts:any[]){return Promise.all(stmts.map(s=>s.run()));}};
   let offline=false;const providerBodies:any[]=[];
   vi.stubGlobal('fetch',async(url:unknown,init:any)=>{
    if(offline) throw Error('offline');
@@ -27,7 +29,8 @@ it('uses fresh encrypted Supabase memory in production routes without importing 
   const app=new Hono<any>();registerAssistRoutes(app,{authFailReason:async()=> 'ok',sessionUserFromHeader:()=>session,clientIp:()=> 'test',requireOwnerOrAdmin:async(c:any)=>session.role==='admin'?{ok:true}:{ok:false,response:c.json({success:false},403)},writeAudit:async()=>{}} as any);
   const env:any={ENVIRONMENT:'production',AGENT_MEMORY_STORAGE:'supabase',AGENT_SHARED_CONFIG_STORAGE:'supabase',AGENT_DOCUMENTS_STORAGE:'supabase',GROQ_API_KEY:'test',AGENT_QUOTA_NAMESPACE:'a'.repeat(32),SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',AGENT_HISTORY_ENCRYPTION_KEY:btoa(String.fromCharCode(...new Uint8Array(32).fill(42))),DB:d1};
   const req=(path:string,method='GET',body?:unknown)=>app.request(path,{method,headers:{Authorization:'Bearer test','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})},env);
-  // Initial read creates legacy tables; old memory is retained but not read.
+  // Seed legacy tables, then assert the selected production path never touches them.
+  await loadAgentKnowledge(d1,'alice');denyLegacy=true;
   expect((await req('/api/agent/knowledge')).status).toBe(200);
   sqlite.exec("insert into agent_memory(username,scope,content) values('alice','user','legacy')");
   sqlite.exec("insert into agent_context(scope,text) values('org','legacy context'); insert into agent_tool_prefs(tool,enabled) values('get_dashboard_snapshot',1); insert into agent_guardrails(rule,active) values('old rule',1); insert into agent_docs(name,content,chars) values('old doc','legacy',6)");
@@ -72,4 +75,13 @@ it('uses fresh encrypted Supabase memory in production routes without importing 
   expect((await req('/api/agent/knowledge')).status).toBe(503);
   expect((await req('/api/agent/knowledge/memory','POST',{content:'x'})).status).toBe(503);
  } finally {vi.unstubAllGlobals();sqlite.close();await pg.close();}
+});
+
+it('selects fresh Supabase knowledge only in the production configuration',async()=>{
+ const ts=await import('typescript');
+ const config=ts.parseConfigFileTextToJson('wrangler.jsonc',readFileSync('wrangler.jsonc','utf8'));
+ expect(config.error).toBeUndefined();
+ expect(config.config.vars).toMatchObject({ENVIRONMENT:'production',AGENT_MEMORY_STORAGE:'supabase',AGENT_SHARED_CONFIG_STORAGE:'supabase',AGENT_DOCUMENTS_STORAGE:'supabase'});
+ expect(config.config.vars.AGENT_QUOTA_NAMESPACE).toMatch(/^[a-f0-9]{32}$/);
+ expect(config.config.vars.AGENT_QUOTA_PREVIEW).not.toBe('1');
 });

@@ -95,6 +95,13 @@
     // Agent conversations and transcripts use Supabase only; missing credentials fail closed.
     // Existing R2 history is not imported or deleted. Agent encryption key is a Worker secret.
     "AGENT_HISTORY_STORAGE": "supabase",
+    // Fresh-start Agent knowledge: provision and verify the Supabase RPCs and
+    // encryption key before deployment. No legacy D1 knowledge is imported.
+    // This namespace is persistent identity, not a secret: do not regenerate it.
+    "AGENT_QUOTA_NAMESPACE": "dbb399e7750403ee844d1be072a09d40",
+    "AGENT_MEMORY_STORAGE": "supabase",
+    "AGENT_SHARED_CONFIG_STORAGE": "supabase",
+    "AGENT_DOCUMENTS_STORAGE": "supabase",
     // On deployment, expire inactive Agent conversations and process their image cleanup queue.
     "AGENT_CLEANUP_ENABLED": "1",
     // Journal events use the encrypted Durable Object outbox → Supabase only.

@@ -8,9 +8,12 @@ it('reports missing and installed objects without changing the schema or reveali
     await db.exec('create role anon; create role authenticated; create role service_role;');
     const sql = readFileSync('supabase/agent-readiness-check.sql', 'utf8');
     const empty = await db.query<any>(sql);
-    expect(empty.rows).toHaveLength(15); expect(empty.rows.every(r => !r.present)).toBe(true);
+    expect(empty.rows).toHaveLength(20); expect(empty.rows.every(r => !r.present)).toBe(true);
     await db.exec(readFileSync('supabase/agent-preparation.sql', 'utf8'));
     await db.exec(readFileSync('supabase/agent-rpc-draft.sql', 'utf8'));
+    const partial = await db.query<any>(sql);
+    expect(partial.rows.filter(r => r.name.startsWith('knowledge_')).every(r => !r.present)).toBe(true);
+    await db.exec(readFileSync('supabase/agent-knowledge-draft.sql', 'utf8'));
     const ready = await db.query<any>(sql);
     for (const row of ready.rows) {
       expect(row).toMatchObject({ present: true, anon_allowed: false, authenticated_allowed: false });
