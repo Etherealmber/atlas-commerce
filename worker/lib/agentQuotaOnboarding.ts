@@ -5,7 +5,10 @@ import type { Env } from '../env';
 import { provisionNewAgentQuota } from './agentQuotaSupabase';
 
 export function useAgentQuotaOnboarding(env:Env):boolean {
-  return env.ENVIRONMENT==='production' && env.ATLAS_DEMO!=='1' && env.AGENT_QUOTA_PROVISIONING==='supabase';
+  // Selecting production enforcement must never silently create unprovisioned
+  // active users just because the separate onboarding flag was omitted.
+  return env.ENVIRONMENT==='production' && env.ATLAS_DEMO!=='1' &&
+    (env.AGENT_QUOTA_PROVISIONING==='supabase' || env.AGENT_QUOTA_STORAGE==='supabase');
 }
 export async function ensureQuotaOnboardingTable(db:D1Database):Promise<void> {
   await db.prepare(`CREATE TABLE IF NOT EXISTS agent_quota_onboarding (

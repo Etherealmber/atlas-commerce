@@ -29,6 +29,12 @@ it('provisions new non-admin accounts before activation and recovers ambiguous f
   lost=false;expect((await req(`/api/admin/users/${bob.id}/agent-quota-retry`,{})).status).toBe(200);
   expect((sqlite.prepare('select active from app_users where id=?').get(bob.id) as any).active).toBe(1);
   expect((sqlite.prepare('select count(*) n from agent_quota_onboarding where user_id=?').get(bob.id) as any).n).toBe(0);
+  // Selecting the production quota path alone must still provision new users
+  // and fence admin-to-limited transitions, even without the onboarding flag.
+  env.AGENT_QUOTA_PROVISIONING='off';env.AGENT_QUOTA_STORAGE='supabase';
+  expect((await req('/api/admin/users',{username:'diane',password:'123456',role:'user'})).status).toBe(200);
+  const diane:any=sqlite.prepare('select id,active from app_users where username=?').get('diane');expect(diane.active).toBe(1);
+  expect((await pg.query<any>('select count(*)::int n from public.atlas_agent_quota_initializations where account_id=$1',[`deployment:${env.AGENT_QUOTA_NAMESPACE}:user:${diane.id}`])).rows[0].n).toBe(1);
   const before=calls;expect((await req('/api/admin/users',{username:'admin2',password:'123456',role:'admin'})).status).toBe(200);
   expect(calls).toBe(before);const admin:any=sqlite.prepare('select id,active from app_users where username=?').get('admin2');expect(admin.active).toBe(1);
   expect((await req(`/api/admin/users/${admin.id}`,{role:'user'},'PUT')).status).toBe(409);
