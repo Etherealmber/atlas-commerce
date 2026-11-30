@@ -217,3 +217,47 @@ jobs:
       - name: ALLaM 4096 context not reported
         if: steps.inventory.outputs.allam == 'not-reported'
         run: echo 'Do not rely on the old model card.'
+
+  groq-capabilities:
+    name: Optional ALLaM capability probe (not a quota certification)
+    if: github.event_name == 'workflow_dispatch' && inputs.groq_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe synthetic tools and images
+        id: probe
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const out = (k,v) => fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+          (async () => {
+            if (!process.env.GROQ_API_KEY) { out('tools','error');out('images','error');return; }
+            const base = {model:'allam-2-7b',max_tokens:64,temperature:0};
+            async function probe(name,payload,valid) {
+              try {
+                const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{
+                  method:'POST',headers:{Authorization:`Bearer ${process.env.GROQ_API_KEY}`,'Content-Type':'application/json'},
+                  body:JSON.stringify({...base,...payload}),signal:AbortSignal.timeout(30000),
+                });
+                if(!r.ok){out(name,'unsupported-or-error');return;}
+                const b=await r.json();out(name,valid(b)?'passed':'unexpected');
+              } catch { out(name,'error'); }
+            }
+            await probe('tools',{messages:[{role:'user',content:'Call the lookup function.'}],tools:[{type:'function',function:{name:'lookup',description:'Look up an item',parameters:{type:'object',properties:{},additionalProperties:false}}}],tool_choice:{type:'function',function:{name:'lookup'}}},b=>!!b.choices?.[0]?.message?.tool_calls?.length && Number.isSafeInteger(b.usage?.prompt_tokens) && Number.isSafeInteger(b.usage?.completion_tokens));
+            await probe('images',{messages:[{role:'user',content:[{type:'text',text:'What is in this image?'},{type:'image_url',image_url:{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}}]}]},b=>!!b.choices?.[0]?.message?.content && Number.isSafeInteger(b.usage?.prompt_tokens) && Number.isSafeInteger(b.usage?.completion_tokens));
+          })();
+          NODE
+      - name: ALLaM tool-call probe passed
+        if: steps.probe.outputs.tools == 'passed'
+        run: echo 'Synthetic tool call returned; this is not full application certification.'
+      - name: ALLaM tool-call probe did not pass
+        if: steps.probe.outputs.tools != 'passed'
+        run: echo 'Tool calling is unavailable or unverified.'
+      - name: ALLaM image probe passed
+        if: steps.probe.outputs.images == 'passed'
+        run: echo 'Synthetic image returned; this is not full application certification.'
+      - name: ALLaM image probe did not pass
+        if: steps.probe.outputs.images != 'passed'
+        run: echo 'Image input is unavailable or unverified.'
