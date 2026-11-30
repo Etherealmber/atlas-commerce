@@ -33,7 +33,8 @@ it('uses server-derived quota reservation on isolated buffered and streaming cha
    if(b.stream) return new Response('data: '+JSON.stringify({model:'test-model',choices:[{delta:{content:'streamed'},finish_reason:'stop'}],usage})+'\n\ndata: [DONE]\n\n');
    return Response.json({model:'test-model',usage,choices:[{message:{content:'buffered'}}]});
   });vi.stubGlobal('fetch',fetcher);
-  const d1:any={batch:async()=>[],prepare:()=>({bind:()=>({first:async()=>null,run:async()=>({success:true}),all:async()=>({results:[]})}),first:async()=>null,run:async()=>({success:true}),all:async()=>({results:[]})})};
+  const control={blocked:0,daily_tokens:0,weekly_tokens:0};
+  const d1:any={batch:async()=>[],prepare:(sql:string)=>({bind:()=>({first:async()=>sql.includes('FROM agent_controls')?control:null,run:async()=>({success:true}),all:async()=>({results:[]})}),first:async()=>null,run:async()=>({success:true}),all:async()=>({results:[]})})};
   const env:any={ENVIRONMENT:'agent-storage-test',AGENT_STORAGE_PREVIEW:'1',AGENT_QUOTA_PREVIEW:'1',AGENT_QUOTA_NAMESPACE:namespace,ADMIN_USERNAME:'admin',SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',AGENT_HISTORY_ENCRYPTION_KEY:btoa(String.fromCharCode(...new Uint8Array(32).fill(42))),GROQ_API_KEY:'test',DB:d1};
   await putAgentDraft(env,'admin','t1',JSON.stringify({title:'test',messages:[]}),null,{title:'test',message_count:0});
   let valid=true; let session={username:'admin',role:'owner'};
@@ -54,7 +55,7 @@ it('uses server-derived quota reservation on isolated buffered and streaming cha
   await pg.query("select public.atlas_agent_quota_initialize($1,(now() at time zone 'UTC')::date,date_trunc('week',now() at time zone 'UTC')::date,0,0)",[userAccount]);
   const legacyCalls:string[]=[];
   env.AGENT_QUOTA_HUB={idFromName:(name:string)=>name,get:()=>({fetch:async (url:string)=>{legacyCalls.push(url);return Response.json({data:{initialized:true,dailyUsed:0,weeklyUsed:0}});}})};
-  env.DB={batch:async()=>[],prepare:(sql:string)=>({bind:()=>({first:async()=>sql.includes('FROM app_users')?{id:7,role:'user'}:null,run:async()=>({success:true}),all:async()=>({results:[]})}),first:async()=>null,run:async()=>({success:true}),all:async()=>({results:[]})})};
+  env.DB={batch:async()=>[],prepare:(sql:string)=>({bind:()=>({first:async()=>sql.includes('FROM app_users')?{id:7,role:'user'}:sql.includes('FROM agent_controls')?control:null,run:async()=>({success:true}),all:async()=>({results:[]})}),first:async()=>null,run:async()=>({success:true}),all:async()=>({results:[]})})};
   await putAgentDraft(env,'alice','t1',JSON.stringify({title:'test',messages:[]}),null,{title:'test',message_count:0});
   session={username:'alice',role:'user'};
   expect((await req('/api/assist/chat')).status).toBe(200);

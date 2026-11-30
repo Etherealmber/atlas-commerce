@@ -29,7 +29,7 @@ it('uses Supabase transcripts for buffered and streaming turns in isolated previ
       if (body.stream) return new Response('data: {"choices":[{"delta":{"content":"Stream reply"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
       return Response.json({ model: 'openai/gpt-oss-20b', choices: [{ message: { content: 'Buffered reply' } }], usage: { prompt_tokens: 20, completion_tokens: 10 } });
     }));
-    const d1: any = { batch: async () => [], prepare: () => ({ bind: () => ({ first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }), first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }) };
+    const d1: any = { batch: async () => [], prepare: (sql:string) => ({ bind: () => ({ first: async () => sql.includes('FROM agent_controls') ? {blocked:0,daily_tokens:0,weekly_tokens:0} : null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }), first: async () => null, all: async () => ({ results: [] }), run: async () => ({ success: true }) }) };
     const r2 = { get: vi.fn(), list: vi.fn(), put: vi.fn() };
     const env: any = { ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1', SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))), GROQ_API_KEY: 'test', DB: d1, IMAGES: r2 };
     const app = new Hono<any>();

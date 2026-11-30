@@ -75,9 +75,9 @@ describe('product description AI helpers & route behavior', () => {
       JWT_SECRET: 'test-secret',
       DB: {
         batch: async () => [],
-        prepare: () => ({
+        prepare: (sql: string) => ({
           bind: () => ({
-            first: async () => null,
+            first: async () => sql.includes('FROM agent_controls') ? {blocked:0,daily_tokens:0,weekly_tokens:0} : null,
             all: async () => ({ results: [] }),
             run: async () => ({ success: true }),
           }),

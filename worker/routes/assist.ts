@@ -102,22 +102,32 @@ function agentWeekStart(): string {
   d.setUTCDate(d.getUTCDate() - day);
   return d.toISOString().slice(0, 10);
 }
-async function getAgentControlRow(db: D1Database, username: string) {
+export async function getAgentControlRow(db: D1Database, username: string) {
   await ensureAgentControls(db);
   const today = new Date().toISOString().slice(0, 10);
   const week = agentWeekStart();
-  const existing = await db.prepare(`SELECT * FROM agent_controls WHERE username = ?`).bind(username).first() as any;
+  let existing = await db.prepare(`SELECT * FROM agent_controls WHERE username = ?`).bind(username).first() as any;
   if (!existing) {
-    await db.prepare(`INSERT INTO agent_controls (username, blocked, daily_tokens, daily_date, weekly_tokens, weekly_start) VALUES (?, 0, 0, ?, 0, ?)`).bind(username, today, week).run();
-    return { username, blocked: 0, daily_tokens: 0, daily_date: today, weekly_tokens: 0, weekly_start: week };
+    // Several first requests for a newly created user can arrive together.
+    // Never fail a request on a concurrent insert or assume our insert won:
+    // reread the actual row so a concurrent block or charge is not ignored.
+    await db.prepare(`INSERT OR IGNORE INTO agent_controls (username, blocked, daily_tokens, daily_date, weekly_tokens, weekly_start) VALUES (?, 0, 0, ?, 0, ?)`).bind(username, today, week).run();
+    existing = await db.prepare(`SELECT * FROM agent_controls WHERE username = ?`).bind(username).first() as any;
+    if (!existing) throw new Error('Agent controls unavailable');
   }
-  let { daily_tokens, daily_date, weekly_tokens, weekly_start } = existing;
-  if (daily_date !== today) { daily_tokens = 0; daily_date = today; }
-  if (weekly_start !== week) { weekly_tokens = 0; weekly_start = week; }
-  if (daily_tokens !== existing.daily_tokens || weekly_tokens !== existing.weekly_tokens) {
-    await db.prepare(`UPDATE agent_controls SET daily_tokens = ?, daily_date = ?, weekly_tokens = ?, weekly_start = ?, updated_at = datetime('now') WHERE username = ?`).bind(daily_tokens, daily_date, weekly_tokens, weekly_start, username).run();
+  if (existing.daily_date !== today || existing.weekly_start !== week) {
+    // Re-evaluate both periods in SQLite at update time. A stale reader must
+    // never overwrite a concurrent request's already-reset or charged values.
+    await db.prepare(`UPDATE agent_controls SET
+      daily_tokens = CASE WHEN daily_date <> date('now') THEN 0 ELSE daily_tokens END,
+      daily_date = date('now'),
+      weekly_tokens = CASE WHEN weekly_start <> date('now','weekday 0','-6 days') THEN 0 ELSE weekly_tokens END,
+      weekly_start = date('now','weekday 0','-6 days'), updated_at = datetime('now')
+      WHERE username = ? AND (daily_date <> date('now') OR weekly_start <> date('now','weekday 0','-6 days'))`).bind(username).run();
+    existing = await db.prepare(`SELECT * FROM agent_controls WHERE username = ?`).bind(username).first() as any;
+    if (!existing) throw new Error('Agent controls unavailable');
   }
-  return { ...existing, daily_tokens, daily_date, weekly_tokens, weekly_start };
+  return existing;
 }
 
 
@@ -197,22 +207,31 @@ async function agentQuotaCounters(env: Env, db: D1Database, username: string) {
   }
   return { dailyUsed, weeklyUsed };
 }
-async function agentQuotaAdd(env: Env, db: D1Database, username: string, tokens: number) {
+export async function agentQuotaAdd(env: Env, db: D1Database, username: string, tokens: number) {
+  if (!validQuotaCounter(tokens) || tokens === 0) throw new Error('Invalid quota charge');
   const stub = agentQuotaStub(env, username);
   if (!stub) {
-    const row = await getAgentControlRow(db, username);
-    const daily = row.daily_tokens + tokens;
-    const weekly = row.weekly_tokens + tokens;
-    await db.prepare(`UPDATE agent_controls SET daily_tokens = ?, weekly_tokens = ?, updated_at = datetime('now') WHERE username = ?`).bind(daily, weekly, username).run();
-    await logAgentUsage(db, username, 'add', tokens, daily, weekly);
-    return { dailyUsed: daily, weeklyUsed: weekly };
+    await getAgentControlRow(db, username);
+    // Atomic increments avoid losing concurrent charges. SQLite computes UTC
+    // period boundaries in the same statement as the update.
+    const row = await db.prepare(`UPDATE agent_controls SET
+      daily_tokens = CASE WHEN daily_date = date('now') THEN daily_tokens + ? ELSE ? END,
+      daily_date = date('now'),
+      weekly_tokens = CASE WHEN weekly_start = date('now','weekday 0','-6 days') THEN weekly_tokens + ? ELSE ? END,
+      weekly_start = date('now','weekday 0','-6 days'), updated_at = datetime('now')
+      WHERE username = ? RETURNING daily_tokens, weekly_tokens`).bind(tokens,tokens,tokens,tokens,username).first() as any;
+    if (!row || !validQuotaCounter(row.daily_tokens) || !validQuotaCounter(row.weekly_tokens)) throw new Error('Invalid quota charge result');
+    await logAgentUsage(db, username, 'add', tokens, row.daily_tokens, row.weekly_tokens);
+    return { dailyUsed: row.daily_tokens, weeklyUsed: row.weekly_tokens };
   }
   const res = await stub.fetch('http://atlas-quota/add', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tokens }),
   });
+  if (!res.ok) throw new Error('Quota charge unavailable');
   const j = (await res.json()) as any;
+  if (!j?.data || !validQuotaCounter(j.data.dailyUsed) || !validQuotaCounter(j.data.weeklyUsed)) throw new Error('Invalid quota charge result');
   await logAgentUsage(db, username, 'add', tokens, j.data.dailyUsed, j.data.weeklyUsed);
   // best-effort mirror into D1 for admin tooling
   try {

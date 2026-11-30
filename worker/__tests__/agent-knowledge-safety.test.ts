@@ -30,7 +30,7 @@ it('does not silently drop active guardrails behind inactive records or overflow
 });
 it('refuses buffered and streaming general chat before provider dispatch when knowledge is unavailable',async()=>{
   const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
-  const db:any={prepare:()=>({bind(){return this;},async run(){return {success:true};},async first(){return null;},async all(){return {success:true,results:[]};}}),async batch(){throw Error('offline');}};
+  const db:any={prepare:(sql:string)=>({bind(){return this;},async run(){return {success:true};},async first(){return sql.includes('FROM agent_controls')?{blocked:0,daily_tokens:0,weekly_tokens:0}:null;},async all(){return {success:true,results:[]};}}),async batch(){throw Error('offline');}};
   const app=new Hono<any>();registerAssistRoutes(app,{sessionUserFromHeader:()=>({username:'admin',role:'owner'}),authFailReason:async()=> 'ok',clientIp:()=> 'test',writeAudit:async()=>{}} as any);
   const env={DB:db,GROQ_API_KEY:'test'};const request=(path:string)=>app.request(path,{method:'POST',headers:{Authorization:'Bearer test','Content-Type':'application/json'},body:JSON.stringify({message:'hello'})},env);
   const buffered=await request('/api/assist/chat');expect(buffered.status).toBe(503);expect(await buffered.json()).toMatchObject({code:'AGENT_KNOWLEDGE_UNAVAILABLE'});
@@ -46,7 +46,7 @@ it('applies active guardrails to buffered special tasks and refuses them if know
     return Response.json({model:'test',choices:[{message:{content:reply}}]});
   });vi.stubGlobal('fetch',fetcher);
   let broken=false;
-  const db:any={batch:async()=>{if(broken) throw Error('offline');return [];},prepare:(sql:string)=>({bind(){return this;},async run(){return {success:true};},async first(){return null;},async all(){return {success:true,results:sql.includes('FROM agent_guardrails')?[{id:1,rule:'follow safety rule',active:1,created_at:'now'}]:sql.includes('FROM agent_memory')?[{id:1,username:'admin',scope:'user',content:'private memory',created_at:'now'}]:[]};}})};
+  const db:any={batch:async()=>{if(broken) throw Error('offline');return [];},prepare:(sql:string)=>({bind(){return this;},async run(){return {success:true};},async first(){return sql.includes('FROM agent_controls')?{blocked:0,daily_tokens:0,weekly_tokens:0}:null;},async all(){return {success:true,results:sql.includes('FROM agent_guardrails')?[{id:1,rule:'follow safety rule',active:1,created_at:'now'}]:sql.includes('FROM agent_memory')?[{id:1,username:'admin',scope:'user',content:'private memory',created_at:'now'}]:[]};}})};
   const app=new Hono<any>();registerAssistRoutes(app,{sessionUserFromHeader:()=>({username:'admin',role:'owner'}),authFailReason:async()=> 'ok',clientIp:()=> 'test',writeAudit:async()=>{}} as any);
   const env={DB:db,GROQ_API_KEY:'test'};const request=(body:any)=>app.request('/api/assist/chat',{method:'POST',headers:{Authorization:'Bearer test','Content-Type':'application/json'},body:JSON.stringify(body)},env);
   const description={task:'description',message:'product',product:{name:'test product'}};
