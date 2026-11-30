@@ -1,7 +1,7 @@
 name: Agent history contract
 
-# Isolated PGlite, mocked Worker and browser tests only. No credentials, remote
-# databases, production writes, migrations or deployment are used by this job.
+# The contract job uses PGlite and fakes without credentials or production writes.
+# A separate, explicitly requested manual job makes one small live Groq call.
 on:
   pull_request:
     paths:
@@ -37,6 +37,11 @@ on:
       - 'package-lock.json'
       - '.github/workflows/agent-history-contract.yml'
   workflow_dispatch:
+    inputs:
+      groq_smoke:
+        description: 'Run one small live Groq smoke request (not a quota-bound certification)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -125,3 +130,34 @@ jobs:
           src/__tests__/agent-preview-image-export.test.ts
           src/__tests__/agent-preview-image-upload.test.ts
           src/__tests__/agent-storage-probe-ui.test.ts
+
+  groq-smoke:
+    name: Optional live Groq smoke (not quota certification)
+    if: github.event_name == 'workflow_dispatch' && inputs.groq_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Send a short synthetic request
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          node <<'NODE'
+          (async () => {
+            const key = process.env.GROQ_API_KEY;
+            if (!key) { console.error('Groq secret is not configured'); process.exitCode = 1; return; }
+            try {
+              const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ model: 'llama-3.1-8b-instant', messages: [{role:'user',content:'Reply with the word hello.'}], max_tokens: 32, temperature: 0 }),
+                signal: AbortSignal.timeout(30000),
+              });
+              if (!response.ok) { console.error(`Groq returned HTTP ${response.status}`); process.exitCode = 1; return; }
+              const body = await response.json();
+              const u = body.usage;
+              if (!body.choices?.[0]?.message?.content || !Number.isSafeInteger(u?.prompt_tokens) || !Number.isSafeInteger(u?.completion_tokens) || u.prompt_tokens < 0 || u.completion_tokens < 0) {
+                console.error('Groq response did not contain valid text and usage'); process.exitCode = 1; return;
+              }
+              console.log(`Synthetic call succeeded; input=${u.prompt_tokens}, output=${u.completion_tokens}. This is not a provider-bound guarantee.`);
+            } catch { console.error('Groq request failed or timed out'); process.exitCode = 1; }
+          })();
+          NODE

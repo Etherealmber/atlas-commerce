@@ -1,10 +1,12 @@
 /** Product identity + version — all releases are beta until stable. */
 export const APP_NAME = 'Atlas Commerce';
 export const APP_TAGLINE = 'Stock · Caisse · Facturation';
-export const APP_VERSION = '0.9.4-beta';
+export const APP_VERSION = '0.9.5-beta';
 /* v0.7 — date toujours à jour (demande user) : date du jour UTC. */
 export const APP_BUILD_DATE = '2026-11-27';
 export const APP_CHANNEL = 'beta' as const;
+/** Planned publication, not an assertion that this release has shipped. */
+export const PLANNED_RELEASE_DATE = '2026-12-01';
 
 export const APP_CREATOR = 'etherealmber';
 export const APP_CREATOR_NAME = 'Etherealmber';
