@@ -183,8 +183,13 @@ app.delete('/api/admin/users/:id', async (c) => {
   if (!row) return c.json({ success: false, error: 'Utilisateur introuvable' }, 404);
   const uname = String(row.username || '').trim().toLowerCase();
   await ensureQuotaOnboardingTable(c.env.DB);
-  await c.env.DB.prepare(`DELETE FROM agent_quota_onboarding WHERE user_id=?`).bind(id).run();
-  await c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id).run();
+  // Never remove the recovery marker unless account deletion also commits.
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id),
+      c.env.DB.prepare(`DELETE FROM agent_quota_onboarding WHERE user_id=?`).bind(id),
+    ]);
+  } catch { return c.json({success:false,code:'USER_DELETE_UNAVAILABLE'},503); }
   if (uname) {
     try { await c.env.DB.prepare(`DELETE FROM trusted_devices WHERE lower(username) = ?`).bind(uname).run(); } catch { /* */ }
     try { await c.env.DB.prepare(`DELETE FROM webauthn_credentials WHERE lower(username) = ?`).bind(uname).run(); } catch { /* */ }
@@ -217,6 +222,11 @@ app.put('/api/admin/users/:id', async (c) => {
   let role = row.role;
   if (body.role && ['admin', 'secretaire', 'stock', 'user'].includes(String(body.role))) {
     role = String(body.role);
+  }
+  // A previously exempt admin is not a proven fresh account. Do not silently
+  // seed zero or enable a limited role before a reviewed transition exists.
+  if (useAgentQuotaOnboarding(c.env) && row.role === 'admin' && role !== 'admin') {
+    return c.json({success:false,code:'AGENT_QUOTA_ROLE_TRANSITION_UNAVAILABLE'},409);
   }
   const active = body.active === false || body.active === 0 ? 0 : 1;
   let email = String(row.email || '');
