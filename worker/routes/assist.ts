@@ -24,6 +24,7 @@ import {
   groqChat,
   groqChatStreamWithTools,
   groqChatWithTools,
+  DEFAULT_AGENT_MODEL,
   proposalsFromToolTrace,
   type AgentToolTrace,
   type AgentToolResult,
@@ -1037,6 +1038,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     }
     const message = String(body.message || body.prompt || '').trim().slice(0, c.env.ATLAS_DEMO === '1' ? 1000 : 2500);
     // v232 — attached images travel to the vision model as data-URL parts
+    if (Array.isArray(body.images) && body.images.length > 3) return c.json({ success: false, code: 'AGENT_IMAGE_LIMIT', error: 'Trois images maximum par demande.' }, 400);
     const images = Array.isArray(body.images)
       ? body.images.filter((x: any) => typeof x === 'string' && x.startsWith('data:image/')).slice(0, 4).map((x: string) => x.slice(0, 3_500_000))
       : [];
@@ -1080,7 +1082,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const tz = String(body.timezone || body.tz || 'Africa/Casablanca').slice(0, 64);
     const source = String(body.source || body.client || c.req.header('x-atlas-client') || 'web').slice(0, 32);
     const sourceRefined = source;
-    const model = String(body.model || (c.env as any).GROQ_MODEL || 'openai/gpt-oss-20b').slice(0, 80);
+    const model = DEFAULT_AGENT_MODEL;
 
     if (task === 'catalog_translation') {
       let input: any;
@@ -1199,7 +1201,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       const outGq = images.length
         ? await groqChat({
             apiKey: groqKey,
-            model: '',
+            model: DEFAULT_AGENT_MODEL,
             system,
             message: finalMessage,
             maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200,
@@ -1286,6 +1288,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const message = String(body.message || body.prompt || '').trim().slice(0, c.env.ATLAS_DEMO === '1' ? 1000 : 2500);
     const userMessage = String(body.user_message || body.userMessage || '').trim().slice(0, 2500) || message;
     if (!message) return c.json({ success: false, error: tr(uiLang, 'message_empty') }, 400);
+    if (Array.isArray(body.images) && body.images.length > 3) return c.json({ success: false, code: 'AGENT_IMAGE_LIMIT', error: 'Trois images maximum par demande.' }, 400);
     const images = Array.isArray(body.images)
       ? body.images.filter((x: any) => typeof x === 'string' && x.startsWith('data:image/')).slice(0, 4).map((x: string) => x.slice(0, 3_500_000))
       : [];
@@ -1303,7 +1306,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   
     const tz = String(body.timezone || body.tz || 'Africa/Casablanca').slice(0, 64);
     const source = String(body.source || body.client || c.req.header('x-atlas-client') || 'web').slice(0, 32);
-    const model = String(body.model || (c.env as any).GROQ_MODEL || 'openai/gpt-oss-20b').slice(0, 80);
+    const model = DEFAULT_AGENT_MODEL;
     const rawThreadId = body?.thread_id ?? body?.threadId;
     if (useAgentSupabaseStorage(c.env) && (typeof rawThreadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(rawThreadId) || rawThreadId === '.' || rawThreadId === '..')) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Conversation valide requise.' }, 400);
     const threadId = String(rawThreadId || 'live').slice(0, 80);
@@ -1357,7 +1360,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           phase = 'provider';
           if (images.length) {
             // Buffered vision fallback — the whole reply arrives as one token event.
-            const out = await groqChat({ apiKey: groqKey, model: '', system, message: finalMessage, maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200, images, roundGuard });
+            const out = await groqChat({ apiKey: groqKey, model: DEFAULT_AGENT_MODEL, system, message: finalMessage, maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200, images, roundGuard });
             reply = scrubVendorNames(String(out.reply || '').trim());
             usedModel = out.model;
             usage = out.usage;
@@ -1555,7 +1558,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   app.get('/api/assist/status', async (c) => {
     const provider = 'groq';
     const groqKey = String((c.env as any).GROQ_API_KEY || '').trim();
-    const model = String((c.env as any).GROQ_MODEL || 'openai/gpt-oss-20b');
+    const model = DEFAULT_AGENT_MODEL;
     const configured = !!groqKey;
     let historyReady = false;
     if (useAgentSupabaseStorage(c.env) && c.env.AGENT_HISTORY_CONTRACT_VERIFIED === '1') {

@@ -1,3 +1,4 @@
+import ModelComingSoon from '../components/ui/ModelComingSoon';
 /**
  * Phone-limited experience (APK + mobile browser).
  * Floor operator: scan, stock check, request product, see own sends.
@@ -1948,6 +1949,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
           onChange={(e) => { const field = e.currentTarget; field.style.height = 'auto'; field.style.height = `${Math.min(120, field.scrollHeight)}px`; setInput(field.value); }}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
         />
+        <ModelComingSoon />
         <button
           type="submit"
           className="theme-toggle ph-agent-send"

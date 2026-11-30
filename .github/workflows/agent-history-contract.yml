@@ -78,6 +78,7 @@ jobs:
           worker/__tests__/agent-quota-preview-route.test.ts
           worker/__tests__/agent-quota-preview-chat.test.ts
           worker/__tests__/agent-quota-production-routing.test.ts
+          worker/__tests__/agent-qwen-default.test.ts
           worker/__tests__/agent-usage-summary-adapter.test.ts
           worker/__tests__/agent-admin-usage-preview.test.ts
           worker/__tests__/agent-usage-client-report.test.ts
@@ -120,6 +121,7 @@ jobs:
           worker/__tests__/agent-storage-security-integration.test.ts
           src/__tests__/agent-workspace.test.ts
           src/__tests__/agent-settings-usage.test.ts
+          src/__tests__/agent-model-coming-soon.test.ts
           src/__tests__/agent-knowledge-guardrails.test.ts
           src/__tests__/phone-agent-identity.test.ts
           src/__tests__/agent-usage-preview.test.ts
@@ -278,3 +280,55 @@ jobs:
       - name: Capability requests were rate limited
         if: steps.probe.outputs.tools == 'http-429' || steps.probe.outputs.auto == 'http-429' || steps.probe.outputs.images == 'http-429'
         run: echo 'At least one synthetic capability request was rate limited.'
+
+  qwen-capabilities:
+    name: Optional live Qwen text, tools and image probe
+    if: github.event_name == 'workflow_dispatch' && inputs.groq_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe Qwen with synthetic data
+        id: probe
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          node <<'NODE'
+          const fs=require('fs');
+          const out=(k,v)=>fs.appendFileSync(process.env.GITHUB_OUTPUT,`${k}=${v}\n`);
+          (async()=>{
+            const key=process.env.GROQ_API_KEY;
+            async function run(name,payload,valid){
+              if(!key){out(name,'error');return;}
+              try {
+                const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:'qwen/qwen3.8-27b',max_completion_tokens:256,temperature:0,...payload}),signal:AbortSignal.timeout(30000)});
+                if(!r.ok){out(name,`http-${r.status}`);return;}
+                const b=await r.json();out(name,valid(b)?'passed':'unexpected');
+              } catch {out(name,'error');}
+            }
+            const usage=b=>Number.isSafeInteger(b.usage?.prompt_tokens)&&Number.isSafeInteger(b.usage?.completion_tokens);
+            await run('text',{messages:[{role:'user',content:'Reply hello.'}]},b=>!!b.choices?.[0]?.message?.content&&usage(b));
+            await run('tools',{messages:[{role:'user',content:'Call the lookup function.'}],tools:[{type:'function',function:{name:'lookup',description:'Look up an item',parameters:{type:'object',properties:{},additionalProperties:false}}}],tool_choice:{type:'function',function:{name:'lookup'}}},b=>!!b.choices?.[0]?.message?.tool_calls?.length&&usage(b));
+            await run('image',{messages:[{role:'user',content:[{type:'text',text:'Describe the image.'},{type:'image_url',image_url:{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}}]}]},b=>!!b.choices?.[0]?.message?.content&&usage(b));
+          })();
+          NODE
+      - name: Qwen text passed
+        if: steps.probe.outputs.text == 'passed'
+        run: echo 'Synthetic text returned with usage.'
+      - name: Qwen text did not pass
+        if: steps.probe.outputs.text != 'passed'
+        run: echo 'Synthetic text was unavailable or unexpected.'
+      - name: Qwen tools passed
+        if: steps.probe.outputs.tools == 'passed'
+        run: echo 'Synthetic tool invocation returned with usage.'
+      - name: Qwen tools did not pass
+        if: steps.probe.outputs.tools != 'passed'
+        run: echo 'Synthetic tool invocation was unavailable or unexpected.'
+      - name: Qwen image passed
+        if: steps.probe.outputs.image == 'passed'
+        run: echo 'Synthetic image response returned with usage.'
+      - name: Qwen image did not pass
+        if: steps.probe.outputs.image != 'passed'
+        run: echo 'Synthetic image response was unavailable or unexpected.'
+      - name: Qwen access or model unavailable
+        if: steps.probe.outputs.text == 'http-401' || steps.probe.outputs.text == 'http-403' || steps.probe.outputs.text == 'http-404'
+        run: echo 'Check provider account model availability without exposing credentials.'

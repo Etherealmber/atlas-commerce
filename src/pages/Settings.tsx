@@ -3299,7 +3299,7 @@ if (needsCompanySettings && loading && !settings) return (
               <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
                 Secret requis: <code>GROQ_API_KEY</code> {assistMeta.groqConfigured ? '✓ configuré' : '✗ manquant'}
                 <span className="muted" style={{ display: 'block', marginTop: 6, fontSize: '0.8rem' }}>
-                  Optionnel: <code>GROQ_MODEL</code> (défaut llama-3.1-8b-instant). Conversations chiffrées sur R2 (ACH2).
+                  Modèle Agent : Qwen. Le choix d’autres modèles sera proposé ultérieurement.
                 </span>
               </p>
             </div>
