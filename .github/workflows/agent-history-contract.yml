@@ -72,6 +72,7 @@ jobs:
           worker/__tests__/agent-quota-status-adapter.test.ts
           worker/__tests__/agent-quota-preview-route.test.ts
           worker/__tests__/agent-quota-preview-chat.test.ts
+          worker/__tests__/agent-quota-production-routing.test.ts
           worker/__tests__/agent-usage-summary-adapter.test.ts
           worker/__tests__/agent-admin-usage-preview.test.ts
           worker/__tests__/agent-usage-client-report.test.ts

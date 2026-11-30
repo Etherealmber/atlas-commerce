@@ -1,5 +1,6 @@
 import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '../lib/agentStorageProbe';
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
+import { useProductionAgentQuota, productionAgentQuotaStatus, productionAgentQuotaGuard } from '../lib/agentQuotaProduction';
 import { AgentQuotaExceeded, AgentQuotaUnavailable, readAgentAdminUsageSummary, readAgentQuotaStatus, readAgentUsageSummary } from '../lib/agentQuotaSupabase';
 import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentScheduledCleanup, useAgentReceiptsPreview, useAgentStoragePreview } from '../lib/agentSupabaseDraft';
 import type { Hono } from 'hono';
@@ -269,9 +270,17 @@ export async function agentAccessVerdict(
       };
     }
   } catch { return { ok: false, status: 503, payload: { success: false, code: 'AGENT_POLICY_UNAVAILABLE', error: 'Contrôle Agent indisponible. Réessayez plus tard.' } }; }
-  if (role === 'owner' || role === 'admin') return { ok: true };
+  if (role === 'owner' || role === 'admin') {
+    if (useProductionAgentQuota(env)) {
+      try { await resolveAgentQuotaIdentity(env,{username:uname,role}); }
+      catch { return {ok:false,status:503,payload:{success:false,code:'AGENT_POLICY_UNAVAILABLE',error:'Contrôle Agent indisponible.'}}; }
+    }
+    return { ok: true };
+  }
   try {
-    const counters = await agentQuotaCounters(env, db, uname);
+    const counters = useProductionAgentQuota(env)
+      ? await productionAgentQuotaStatus(env,{username:uname,role}).then(s=>({dailyUsed:s.dailyCommitted,weeklyUsed:s.weeklyCommitted}))
+      : await agentQuotaCounters(env, db, uname);
     if (counters.dailyUsed >= AGENT_DAILY_LIMIT || counters.weeklyUsed >= AGENT_WEEKLY_LIMIT) {
       return {
         ok: false,
@@ -625,6 +634,12 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   });
 
   async function previewRoundGuard(c: any, session: any): Promise<AgentProviderRoundGuard | undefined> {
+    if (useProductionAgentQuota(c.env)) {
+      // Check the current active account and role, including for exemptions.
+      const identity = await resolveAgentQuotaIdentity(c.env, session);
+      if (session.role === 'owner' || session.role === 'admin') return undefined;
+      return productionAgentQuotaGuard(c.env, identity.account);
+    }
     if (!useAgentStoragePreview(c.env) || c.env.AGENT_QUOTA_PREVIEW !== '1') return undefined;
     const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
     if (reason !== 'ok' || !deps.agentQuotaPreviewGuardFactory) throw new Error('quota preview unavailable');
@@ -643,7 +658,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       const username = String(session.username || '').toLowerCase();
       const isAdmin = session.role === 'owner' || session.role === 'admin';
       const row = await getAgentControlRow(c.env.DB, username);
-      const counters = await agentQuotaCounters(c.env, c.env.DB, username);
+      const quotaStatus = useProductionAgentQuota(c.env) && !isAdmin ? await productionAgentQuotaStatus(c.env,{username,role:session.role}) : null;
+      const counters = quotaStatus ? {dailyUsed:quotaStatus.dailyUsed,weeklyUsed:quotaStatus.weeklyUsed} : await agentQuotaCounters(c.env, c.env.DB, username);
       // Numeric D1 user ID is returned only when an actual account row exists.
       // The configured owner may not have one; never invent an ID for it.
       const identity = await c.env.DB.prepare('SELECT id FROM app_users WHERE username = ? AND active = 1').bind(username).first().catch(() => null) as { id?: unknown } | null;
@@ -657,6 +673,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           ...(useAgentStoragePreview(c.env) && c.env.AGENT_QUOTA_PREVIEW === '1' ? { quotaPreview: true } : {}),
           dailyUsed: counters.dailyUsed,
           weeklyUsed: counters.weeklyUsed,
+          ...(quotaStatus ? {dailyReserved:quotaStatus.dailyReserved,weeklyReserved:quotaStatus.weeklyReserved} : {}),
           dailyLimit: AGENT_DAILY_LIMIT,
           weeklyLimit: AGENT_WEEKLY_LIMIT,
           dailyResetsAt: nextUtcMidnight(),
@@ -676,8 +693,11 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     if (session.role === 'owner' || session.role === 'admin') return c.json({ success: true, data: { unlimited: true } });
     // Compatibility endpoint: provider calls are charged by the server. Never
     // trust a caller-reported count or double-charge a newer client's request.
-    const counters = await agentQuotaCounters(c.env, c.env.DB, username);
-    return c.json({ success: true, data: { dailyUsed: counters.dailyUsed, weeklyUsed: counters.weeklyUsed, dailyLimit: AGENT_DAILY_LIMIT, weeklyLimit: AGENT_WEEKLY_LIMIT, dailyResetsAt: nextUtcMidnight(), weeklyResetsAt: nextMondayUtc(), reportedUsageIgnored: true } });
+    try {
+      const status = useProductionAgentQuota(c.env) ? await productionAgentQuotaStatus(c.env,{username,role:session.role}) : null;
+      const counters = status ? {dailyUsed:status.dailyUsed,weeklyUsed:status.weeklyUsed} : await agentQuotaCounters(c.env, c.env.DB, username);
+      return c.json({ success: true, data: { dailyUsed: counters.dailyUsed, weeklyUsed: counters.weeklyUsed, ...(status ? {dailyReserved:status.dailyReserved,weeklyReserved:status.weeklyReserved} : {}), dailyLimit: AGENT_DAILY_LIMIT, weeklyLimit: AGENT_WEEKLY_LIMIT, dailyResetsAt: status?.dailyResetsAt ?? nextUtcMidnight(), weeklyResetsAt: status?.weeklyResetsAt ?? nextMondayUtc(), reportedUsageIgnored: true } });
+    } catch { return c.json({success:false,code:'AGENT_QUOTA_UNAVAILABLE'},503); }
   });
   
   app.get('/api/admin/agent-usage-log', async (c) => {
