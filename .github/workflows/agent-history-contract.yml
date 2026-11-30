@@ -87,6 +87,7 @@ jobs:
           worker/__tests__/agent-new-user-controls.test.ts
           worker/__tests__/agent-quota-provisioning.test.ts
           worker/__tests__/agent-quota-existing-users.test.ts
+          worker/__tests__/agent-quota-install-candidate.test.ts
           worker/__tests__/agent-quota-onboarding-production.test.ts
           worker/__tests__/agent-memory-production.test.ts
           worker/__tests__/agent-knowledge-supabase-draft.test.ts
@@ -161,3 +162,51 @@ jobs:
             } catch { console.error('Groq request failed or timed out'); process.exitCode = 1; }
           })();
           NODE
+
+  groq-model-inventory:
+    name: Optional Groq model inventory (not quota certification)
+    if: github.event_name == 'workflow_dispatch' && inputs.groq_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Query provider model metadata without logging credentials
+        id: inventory
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const out = (k, v) => fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
+          (async () => {
+            if (!process.env.GROQ_API_KEY) { out('result', 'missing-secret'); return; }
+            try {
+              const r = await fetch('https://api.groq.com/openai/v1/models', {
+                headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` }, signal: AbortSignal.timeout(30000),
+              });
+              if (r.status === 401 || r.status === 403) { out('result', 'unauthorized'); return; }
+              if (!r.ok) { out('result', 'http-error'); return; }
+              const body = await r.json();
+              if (!Array.isArray(body.data)) { out('result', 'invalid-response'); return; }
+              const small = body.data.filter(m => m.active === true && Number.isSafeInteger(m.context_window) && m.context_window > 0 && m.context_window <= 40000);
+              out('result', small.length ? 'small-context-reported' : 'no-small-context-reported');
+              // Only provider metadata; this does not certify usage accounting,
+              // modalities, tools, or immunity to a future provider change.
+              console.log(`Active small-context models reported: ${small.map(m => `${String(m.id).replace(/[^a-zA-Z0-9_./-]/g,'')}:${m.context_window}`).join(', ') || 'none'}`);
+            } catch { out('result', 'network-error'); }
+          })();
+          NODE
+      - name: Missing Groq secret
+        if: steps.inventory.outputs.result == 'missing-secret'
+        run: exit 1
+      - name: Groq rejected credentials
+        if: steps.inventory.outputs.result == 'unauthorized'
+        run: exit 1
+      - name: Groq inventory network or response error
+        if: contains(fromJSON('["http-error","invalid-response","network-error"]'), steps.inventory.outputs.result)
+        run: exit 1
+      - name: No small-context models reported
+        if: steps.inventory.outputs.result == 'no-small-context-reported'
+        run: echo 'No active model reported with context at or below 40000.'
+      - name: Small-context model reported - review required
+        if: steps.inventory.outputs.result == 'small-context-reported'
+        run: echo 'Reported context alone is not certification or approval for use.'
