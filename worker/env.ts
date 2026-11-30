@@ -18,6 +18,7 @@ export interface Env {
   AGENT_QUOTA_PREVIEW?: string;
   /** Supabase quota mode is fail-closed until provider bounds and cutover are verified. */
   AGENT_QUOTA_STORAGE?: string;
+  AGENT_QUOTA_EXISTING_USERS?: string;
   /** Disabled until strict Supabase quota enforcement and cutover are ready. */
   AGENT_QUOTA_PROVISIONING?: string;
   RESTORE_HUB?: DurableObjectNamespace;

@@ -3,7 +3,7 @@
  * the 40,000-token daily limit, so the certification table is intentionally
  * empty. Enabling this mode currently blocks non-admin provider calls. */
 import type { Env } from '../env';
-import { AgentQuotaUnavailable, readAgentQuotaStatus } from './agentQuotaSupabase';
+import { AgentQuotaUnavailable, provisionExistingAgentQuota, readAgentQuotaStatus } from './agentQuotaSupabase';
 import { resolveAgentQuotaIdentity } from './agentQuotaIdentity';
 import { createAgentQuotaRoundGuard } from './agentQuotaRoundGuard';
 
@@ -12,6 +12,11 @@ export function useProductionAgentQuota(env:Env):boolean {
 }
 export async function productionAgentQuotaStatus(env:Env,session:{username:string;role:string}) {
   const identity=await resolveAgentQuotaIdentity(env,session);
+  // Explicit cutover-only option. The setting is not a writer fence; enabling
+  // it safely requires old deployments to have been fenced and drained first.
+  if(env.AGENT_QUOTA_EXISTING_USERS==='conservative' && identity.userId !== null) {
+    await provisionExistingAgentQuota(env,identity.userId);
+  }
   const status=await readAgentQuotaStatus(env,identity.account);
   const dailyCommitted=status.dailyUsed+status.dailyReserved,weeklyCommitted=status.weeklyUsed+status.weeklyReserved;
   if(!Number.isSafeInteger(dailyCommitted)||!Number.isSafeInteger(weeklyCommitted)) throw new AgentQuotaUnavailable('invalid_response');

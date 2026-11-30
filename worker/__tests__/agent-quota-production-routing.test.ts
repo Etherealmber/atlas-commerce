@@ -11,7 +11,9 @@ it('uses verified per-user Supabase status and fails closed without a certified 
   let providerCalls=0,statusCalls=0,dailyUsed=10,dailyReserved=20,offline=false;
   vi.stubGlobal('fetch',async(url:any,init:any)=>{
    if(String(url).includes('/rest/v1/rpc/')) {
-    statusCalls++;expect(String(url)).toContain('atlas_agent_quota_status');expect(JSON.parse(init.body).p_account).toBe(`deployment:${'a'.repeat(32)}:user:7`);
+    expect(JSON.parse(init.body).p_account).toBe(`deployment:${'a'.repeat(32)}:user:7`);
+    if(String(url).includes('atlas_agent_quota_ensure_existing')) return offline ? new Response('unavailable',{status:503}) : Response.json({ok:true,created:false});
+    statusCalls++;expect(String(url)).toContain('atlas_agent_quota_status');
     if(offline) return new Response('unavailable',{status:503});
     return Response.json({ok:true,daily_used:dailyUsed,daily_reserved:dailyReserved,weekly_used:30,weekly_reserved:dailyReserved,daily_limit:40000,weekly_limit:200000,daily_resets_at:'2026-12-02T00:00:00Z',weekly_resets_at:'2026-12-07T00:00:00Z'});
    }
@@ -19,7 +21,7 @@ it('uses verified per-user Supabase status and fails closed without a certified 
   });
   let session={username:'alice',role:'user'};
   const app=new Hono<any>();registerAssistRoutes(app,{authFailReason:async()=> 'ok',sessionUserFromHeader:()=>session,clientIp:()=> 'test',writeAudit:async()=>{}} as any);
-  const env:any={ADMIN_USERNAME:'owner',ENVIRONMENT:'production',AGENT_QUOTA_STORAGE:'supabase',AGENT_QUOTA_NAMESPACE:'a'.repeat(32),SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',DB:db,GROQ_API_KEY:'test'};
+  const env:any={ADMIN_USERNAME:'owner',ENVIRONMENT:'production',AGENT_QUOTA_STORAGE:'supabase',AGENT_QUOTA_EXISTING_USERS:'conservative',AGENT_QUOTA_NAMESPACE:'a'.repeat(32),SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',DB:db,GROQ_API_KEY:'test'};
   const req=(path:string,method='GET',body?:unknown)=>app.request(path,{method,headers:{Authorization:'Bearer test','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})},env);
   const policy=await req('/api/agent/policy');expect(policy.headers.get('Cache-Control')).toBe('no-store');
   expect(await policy.json()).toMatchObject({data:{userId:7,dailyUsed:10,dailyReserved:20,weeklyUsed:30,weeklyReserved:20,isAdmin:false}});

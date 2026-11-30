@@ -18,7 +18,7 @@ export function quotaAccountForUserId(id: unknown): string {
 }
 
 type Fetcher = typeof fetch;
-async function rpc(env: Env, name: 'atlas_agent_quota_ensure_new' | 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage' | 'atlas_agent_quota_status' | 'atlas_agent_usage_summary' | 'atlas_agent_usage_admin_summary', body: object, fetcher: Fetcher): Promise<any> {
+async function rpc(env: Env, name: 'atlas_agent_quota_ensure_new' | 'atlas_agent_quota_ensure_existing' | 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage' | 'atlas_agent_quota_status' | 'atlas_agent_usage_summary' | 'atlas_agent_usage_admin_summary', body: object, fetcher: Fetcher): Promise<any> {
   let config: ReturnType<typeof supabaseJournalConfig>;
   try { config = supabaseJournalConfig(env); } catch { throw new AgentQuotaUnavailable('configuration'); }
   const headers: Record<string, string> = { apikey: config.key, 'content-type': 'application/json' };
@@ -37,6 +37,14 @@ export async function provisionNewAgentQuota(env:Env, userId:number, fetcher:Fet
   const namespace=String(env.AGENT_QUOTA_NAMESPACE||'');
   const account=quotaAccountForVerifiedIdentity(namespace,{kind:'user',id:userId});
   const result=await rpc(env,'atlas_agent_quota_ensure_new',{p_account:account},fetcher);
+  if(result?.ok!==true || typeof result.created!=='boolean') throw new AgentQuotaUnavailable('invalid_response');
+}
+
+/** Only for a verified active account after a fenced, drained cutover. Never
+ * resets an initialized account; unknown prior usage starts at both limits. */
+export async function provisionExistingAgentQuota(env:Env, userId:number, fetcher:Fetcher=fetch):Promise<void> {
+  const account=quotaAccountForVerifiedIdentity(String(env.AGENT_QUOTA_NAMESPACE||''),{kind:'user',id:userId});
+  const result=await rpc(env,'atlas_agent_quota_ensure_existing',{p_account:account},fetcher);
   if(result?.ok!==true || typeof result.created!=='boolean') throw new AgentQuotaUnavailable('invalid_response');
 }
 

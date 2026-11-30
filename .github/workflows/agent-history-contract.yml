@@ -81,6 +81,7 @@ jobs:
           worker/__tests__/agent-knowledge-install.test.ts
           worker/__tests__/agent-new-user-controls.test.ts
           worker/__tests__/agent-quota-provisioning.test.ts
+          worker/__tests__/agent-quota-existing-users.test.ts
           worker/__tests__/agent-quota-onboarding-production.test.ts
           worker/__tests__/agent-memory-production.test.ts
           worker/__tests__/agent-knowledge-supabase-draft.test.ts
