@@ -308,7 +308,7 @@ jobs:
             const usage=b=>Number.isSafeInteger(b.usage?.prompt_tokens)&&Number.isSafeInteger(b.usage?.completion_tokens);
             await run('text',{messages:[{role:'user',content:'Reply hello.'}]},b=>!!b.choices?.[0]?.message?.content&&usage(b));
             await run('tools',{messages:[{role:'user',content:'Call the lookup function.'}],tools:[{type:'function',function:{name:'lookup',description:'Look up an item',parameters:{type:'object',properties:{},additionalProperties:false}}}],tool_choice:{type:'function',function:{name:'lookup'}}},b=>!!b.choices?.[0]?.message?.tool_calls?.length&&usage(b));
-            await run('image',{messages:[{role:'user',content:[{type:'text',text:'Describe the image.'},{type:'image_url',image_url:{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}}]}]},b=>!!b.choices?.[0]?.message?.content&&usage(b));
+            await run('image',{messages:[{role:'user',content:[{type:'text',text:'Describe the image.'},{type:'image_url',image_url:{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAb0lEQVR4nO3PAQkAAAyEwO9feoshgnABdLep8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3I8QUNyPEFDcjxBQ3IPanc8OLDQitxAAAAAElFTkSuQmCC'}}]}]},b=>!!b.choices?.[0]?.message?.content&&usage(b));
           })();
           NODE
       - name: Qwen text passed
@@ -332,3 +332,13 @@ jobs:
       - name: Qwen access or model unavailable
         if: steps.probe.outputs.text == 'http-401' || steps.probe.outputs.text == 'http-403' || steps.probe.outputs.text == 'http-404'
         run: echo 'Check provider account model availability without exposing credentials.'
+
+      - name: Qwen image HTTP 400
+        if: steps.probe.outputs.image == 'http-400'
+        run: echo 'Provider rejected the image request.'
+      - name: Qwen image HTTP 429
+        if: steps.probe.outputs.image == 'http-429'
+        run: echo 'Provider rate limited the image request.'
+      - name: Qwen image succeeded but response incomplete
+        if: steps.probe.outputs.image == 'unexpected'
+        run: echo 'Response lacked text or usage.'
