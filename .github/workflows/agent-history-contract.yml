@@ -189,6 +189,7 @@ jobs:
               if (!Array.isArray(body.data)) { out('result', 'invalid-response'); return; }
               const small = body.data.filter(m => m.active === true && Number.isSafeInteger(m.context_window) && m.context_window > 0 && m.context_window <= 40000);
               out('result', small.length ? 'small-context-reported' : 'no-small-context-reported');
+              out('allam', small.some(m => m.id === 'allam-2-7b' && m.context_window <= 4096) ? 'reported' : 'not-reported');
               // Only provider metadata; this does not certify usage accounting,
               // modalities, tools, or immunity to a future provider change.
               console.log(`Active small-context models reported: ${small.map(m => `${String(m.id).replace(/[^a-zA-Z0-9_./-]/g,'')}:${m.context_window}`).join(', ') || 'none'}`);
@@ -210,3 +211,9 @@ jobs:
       - name: Small-context model reported - review required
         if: steps.inventory.outputs.result == 'small-context-reported'
         run: echo 'Reported context alone is not certification or approval for use.'
+      - name: ALLaM 4096 context reported - capability review required
+        if: steps.inventory.outputs.allam == 'reported'
+        run: echo 'Model listing is not proof of support for Atlas tools, images, or bound stability.'
+      - name: ALLaM 4096 context not reported
+        if: steps.inventory.outputs.allam == 'not-reported'
+        run: echo 'Do not rely on the old model card.'
