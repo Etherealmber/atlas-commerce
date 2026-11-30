@@ -18,7 +18,7 @@ export function quotaAccountForUserId(id: unknown): string {
 }
 
 type Fetcher = typeof fetch;
-async function rpc(env: Env, name: 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage' | 'atlas_agent_quota_status' | 'atlas_agent_usage_summary' | 'atlas_agent_usage_admin_summary', body: object, fetcher: Fetcher): Promise<any> {
+async function rpc(env: Env, name: 'atlas_agent_quota_ensure_new' | 'atlas_agent_quota_reserve_initialized' | 'atlas_agent_quota_settle_usage' | 'atlas_agent_quota_status' | 'atlas_agent_usage_summary' | 'atlas_agent_usage_admin_summary', body: object, fetcher: Fetcher): Promise<any> {
   let config: ReturnType<typeof supabaseJournalConfig>;
   try { config = supabaseJournalConfig(env); } catch { throw new AgentQuotaUnavailable('configuration'); }
   const headers: Record<string, string> = { apikey: config.key, 'content-type': 'application/json' };
@@ -29,6 +29,15 @@ async function rpc(env: Env, name: 'atlas_agent_quota_reserve_initialized' | 'at
   } catch { throw new AgentQuotaUnavailable('network'); }
   if (!res.ok) throw new AgentQuotaUnavailable('upstream');
   try { return await res.json(); } catch { throw new AgentQuotaUnavailable('invalid_response'); }
+}
+
+/** Provision only an account proven newly created and inactive by the caller.
+ * The RPC is replay-safe and never resets existing counters. */
+export async function provisionNewAgentQuota(env:Env, userId:number, fetcher:Fetcher=fetch):Promise<void> {
+  const namespace=String(env.AGENT_QUOTA_NAMESPACE||'');
+  const account=quotaAccountForVerifiedIdentity(namespace,{kind:'user',id:userId});
+  const result=await rpc(env,'atlas_agent_quota_ensure_new',{p_account:account},fetcher);
+  if(result?.ok!==true || typeof result.created!=='boolean') throw new AgentQuotaUnavailable('invalid_response');
 }
 
 export type ProviderUsage = { model: string; input: number; output: number; cached: number | null };

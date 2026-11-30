@@ -16,6 +16,8 @@ export interface Env {
   AGENT_SHARED_CONFIG_STORAGE?: string;
   AGENT_DOCUMENTS_STORAGE?: string;
   AGENT_QUOTA_PREVIEW?: string;
+  /** Disabled until strict Supabase quota enforcement and cutover are ready. */
+  AGENT_QUOTA_PROVISIONING?: string;
   RESTORE_HUB?: DurableObjectNamespace;
   /** Atomic document number sequences */
   NUMBER_HUB?: DurableObjectNamespace;

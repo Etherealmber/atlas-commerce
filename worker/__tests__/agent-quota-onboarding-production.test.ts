@@ -1,0 +1,37 @@
+import { expect,it,vi } from 'vitest';
+import { Hono } from 'hono';
+import { DatabaseSync } from 'node:sqlite';
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync } from 'node:fs';
+import { registerUsersAdminRoutes } from '../routes/usersAdmin';
+
+it('provisions new non-admin accounts before activation and recovers ambiguous failures',async()=>{
+ const pg=new PGlite(),sqlite=new DatabaseSync(':memory:');
+ try {
+  await pg.exec('create role anon;create role authenticated;create role service_role');
+  for(const file of ['agent-quota-reservations-draft.sql','agent-quota-cutover-draft.sql','agent-quota-provisioning-draft.sql']) await pg.exec(readFileSync(`supabase/${file}`,'utf8'));
+  sqlite.exec("create table app_users(id integer primary key autoincrement,username text unique,password_hash text,password_salt text,role text,display_name text,created_by text,email text,active integer default 1)");
+  const db:any={prepare(sql:string){let args:any[]=[];return {bind(...v:any[]){args=v;return this;},async run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}};},async first(){return sqlite.prepare(sql).get(...args)||null;}};},async batch(stmts:any[]){sqlite.exec('begin');try{const results=[];for(const s of stmts)results.push(await s.run());sqlite.exec('commit');return results;}catch(e){sqlite.exec('rollback');throw e;}}};
+  let offline=false,lost=false,calls=0;
+  vi.stubGlobal('fetch',async(_url:any,init:any)=>{calls++;if(offline)throw Error('offline');const value=(await pg.query<any>('select public.atlas_agent_quota_ensure_new($1) v',[JSON.parse(init.body).p_account])).rows[0].v;if(lost) throw Error('response lost');return Response.json(value);});
+  let owner=true;const app=new Hono<any>();registerUsersAdminRoutes(app as any,{requireOwner:(c:any)=>owner?({ok:true,username:'owner'}):({ok:false,response:c.json({success:false},403)}),checkConfirmPassword:async()=>({ok:true}),getOwnerUsername:()=> 'owner',normalizePassword:(x:string)=>x,ensureSecurityTables:async()=>{},randomChallenge:()=> 'salt-salt-salt-salt',hashUserPassword:async()=> 'hash',writeAudit:async()=>{}} as any);
+  const env:any={ENVIRONMENT:'production',AGENT_QUOTA_PROVISIONING:'supabase',AGENT_QUOTA_NAMESPACE:'a'.repeat(32),SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',DB:db};
+  const req=(path:string,body:any,method='POST')=>app.request(path,{method,headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify(body)},env);
+  expect((await req('/api/admin/users',{username:'alice',password:'123456',role:'user'})).status).toBe(200);
+  const alice:any=sqlite.prepare('select id,active from app_users where username=?').get('alice');expect(alice.active).toBe(1);
+  expect((await pg.query<any>('select count(*)::int n from public.atlas_agent_quota_initializations')).rows[0].n).toBe(1);
+  lost=true;const failed=await req('/api/admin/users',{username:'bob',password:'123456',role:'stock'});expect(failed.status).toBe(503);
+  const bob:any=sqlite.prepare('select id,active from app_users where username=?').get('bob');expect(bob.active).toBe(0);
+  expect((sqlite.prepare('select count(*) n from agent_quota_onboarding where user_id=?').get(bob.id) as any).n).toBe(1);
+  env.AGENT_QUOTA_PROVISIONING='off';expect((await req(`/api/admin/users/${bob.id}`,{active:true},'PUT')).status).toBe(409);env.AGENT_QUOTA_PROVISIONING='supabase';
+  owner=false;expect((await req(`/api/admin/users/${bob.id}/agent-quota-retry`,{})).status).toBe(403);owner=true;
+  lost=false;expect((await req(`/api/admin/users/${bob.id}/agent-quota-retry`,{})).status).toBe(200);
+  expect((sqlite.prepare('select active from app_users where id=?').get(bob.id) as any).active).toBe(1);
+  expect((sqlite.prepare('select count(*) n from agent_quota_onboarding where user_id=?').get(bob.id) as any).n).toBe(0);
+  const before=calls;expect((await req('/api/admin/users',{username:'admin2',password:'123456',role:'admin'})).status).toBe(200);
+  expect(calls).toBe(before);expect((sqlite.prepare('select active from app_users where username=?').get('admin2') as any).active).toBe(1);
+  offline=true;expect((await req('/api/admin/users',{username:'carol',password:'123456',role:'user'})).status).toBe(503);
+  const carol:any=sqlite.prepare('select id,active from app_users where username=?').get('carol');expect(carol.active).toBe(0);
+  expect((await req(`/api/admin/users/${carol.id}/agent-quota-retry`,{})).status).toBe(503);
+ } finally {vi.unstubAllGlobals();sqlite.close();await pg.close();}
+});
