@@ -127,3 +127,23 @@ it('allows only authenticated owners to run the existing-key check and returns n
   expect(body.data).toEqual({ result: 'no_sample', write_test_performed: false });
   expect(JSON.stringify(body)).not.toContain('alice'); expect(JSON.stringify(body)).not.toContain(key);
 });
+
+it('probes knowledge RPC reads without writing, credentials or data exposure', async () => {
+  const {probeAgentKnowledge}=await import('../lib/agentStorageProbe');
+  const fetcher=vi.fn(async (url:string,init:any)=>{
+    const body=JSON.parse(init.body);expect(body.p_namespace).toMatch(/^probe:[a-f0-9]{32}$/);
+    if(url.endsWith('atlas_agent_knowledge_get')) return Response.json(null);
+    expect(url.endsWith('atlas_agent_knowledge_page')).toBe(true);return Response.json([]);
+  });
+  const bindings={...env,AGENT_QUOTA_NAMESPACE:'a'.repeat(32)};
+  expect(await probeAgentKnowledge(bindings,fetcher as any)).toEqual({result:'pass'});
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(await probeAgentKnowledge({...bindings,AGENT_QUOTA_NAMESPACE:'bad'},fetcher as any)).toEqual({result:'fail',reason:'configuration'});
+  expect(await probeAgentKnowledge(bindings,(async()=>new Response('private failure',{status:403})) as any)).toEqual({result:'fail',reason:'access_denied'});
+  vi.stubGlobal('fetch',fetcher);
+  let allowed=false; const app=new Hono<any>();registerAssistRoutes(app,{authFailReason:async()=> 'ok',clientIp:()=> 'test',requireOwner:(c:any)=>allowed?{ok:true}:{ok:false,response:c.json({success:false},403)}} as any);
+  expect((await app.request('/api/admin/agent-knowledge-probe',{method:'POST'},bindings)).status).toBe(403);
+  allowed=true; const res=await app.request('/api/admin/agent-knowledge-probe',{method:'POST'},bindings), body:any=await res.json();
+  expect(res.headers.get('cache-control')).toContain('no-store');expect(body.data).toEqual({result:'pass',write_test_performed:false,production_readiness_proven:false});
+  expect(JSON.stringify(body)).not.toContain('sb_secret_test');expect(JSON.stringify(body)).not.toContain(key);
+});

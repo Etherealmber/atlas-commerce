@@ -34,3 +34,21 @@ export async function probeExistingAgentKey(env: Env, username: string, fetcher:
     return snapshot ? 'verified' : 'inconclusive';
   } catch { return 'inconclusive'; }
 }
+
+/** Read-only knowledge RPC probe with a random empty scope. Does not verify
+ * write grants, key continuity, live policies, or deployment readiness. */
+export async function probeAgentKnowledge(env: Env, fetcher: typeof fetch = fetch): Promise<{ result:'pass'|'fail'; reason?: AgentStorageFailure }> {
+  if (!/^[a-f0-9]{32}$/.test(String(env.AGENT_QUOTA_NAMESPACE||''))) return {result:'fail',reason:'configuration'};
+  const key=String(env.AGENT_HISTORY_ENCRYPTION_KEY||'');
+  try {
+    const ciphertext=await encryptAgentPayload(key,'atlas-knowledge-probe','probe','test');
+    if(await decryptAgentPayload(key,'atlas-knowledge-probe','probe',ciphertext)!=='test') throw new Error();
+  } catch { return {result:'fail',reason:'configuration'}; }
+  const {getKnowledgeDraft,pageKnowledgeDraft}=await import('./agentKnowledgeSupabaseDraft');
+  const scope={namespace:`probe:${crypto.randomUUID().replaceAll('-','')}`,owner:'org'};
+  try {
+    const [item,page]=await Promise.all([getKnowledgeDraft(env,scope,'context','0'.repeat(32),fetcher),pageKnowledgeDraft(env,scope,'guardrail',null,fetcher)]);
+    if(item!==null || page.length!==0) throw new AgentStorageUnavailable('invalid_response');
+    return {result:'pass'};
+  } catch (e) {return {result:'fail',reason:e instanceof AgentStorageUnavailable?e.reason:'invalid_response'};}
+}

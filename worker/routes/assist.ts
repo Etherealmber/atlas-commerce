@@ -1,4 +1,4 @@
-import { probeAgentStorage, probeExistingAgentKey } from '../lib/agentStorageProbe';
+import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '../lib/agentStorageProbe';
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
 import { AgentQuotaExceeded, AgentQuotaUnavailable, readAgentAdminUsageSummary, readAgentQuotaStatus, readAgentUsageSummary } from '../lib/agentQuotaSupabase';
 import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentScheduledCleanup, useAgentReceiptsPreview, useAgentStoragePreview } from '../lib/agentSupabaseDraft';
@@ -1561,6 +1561,17 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       storage_mode_changed: false,
       write_test_performed: false,
     } }, 200, { 'Cache-Control': 'private, no-store' });
+  });
+
+  /** Owner-only read probe, never writes or exposes knowledge contents. */
+  app.post('/api/admin/agent-knowledge-probe', async (c) => {
+    const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
+    if (reason !== 'ok') return c.json({success:false,error:'Session invalide'},401,{'Cache-Control':'private, no-store'});
+    const gate = requireOwner(c);
+    if (!gate.ok) return gate.response;
+    if (c.env.ATLAS_DEMO === '1') return c.json({success:false,error:'Diagnostic indisponible en démo.'},403,{'Cache-Control':'private, no-store'});
+    const result = await probeAgentKnowledge(c.env);
+    return c.json({success:true,data:{...result,write_test_performed:false,production_readiness_proven:false}},200,{'Cache-Control':'private, no-store'});
   });
 
   /** Optional read-only check against one active conversation of the authenticated owner. */
