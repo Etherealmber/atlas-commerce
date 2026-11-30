@@ -241,11 +241,12 @@ jobs:
                   method:'POST',headers:{Authorization:`Bearer ${process.env.GROQ_API_KEY}`,'Content-Type':'application/json'},
                   body:JSON.stringify({...base,...payload}),signal:AbortSignal.timeout(30000),
                 });
-                if(!r.ok){out(name,'unsupported-or-error');return;}
+                if(!r.ok){out(name,`http-${r.status}`);return;}
                 const b=await r.json();out(name,valid(b)?'passed':'unexpected');
               } catch { out(name,'error'); }
             }
             await probe('tools',{messages:[{role:'user',content:'Call the lookup function.'}],tools:[{type:'function',function:{name:'lookup',description:'Look up an item',parameters:{type:'object',properties:{},additionalProperties:false}}}],tool_choice:{type:'function',function:{name:'lookup'}}},b=>!!b.choices?.[0]?.message?.tool_calls?.length && Number.isSafeInteger(b.usage?.prompt_tokens) && Number.isSafeInteger(b.usage?.completion_tokens));
+            await probe('auto',{messages:[{role:'user',content:'Call the lookup function.'}],tools:[{type:'function',function:{name:'lookup',description:'Look up an item',parameters:{type:'object',properties:{},additionalProperties:false}}}],tool_choice:'auto'},b=>!!b.choices?.[0]?.message?.tool_calls?.length && Number.isSafeInteger(b.usage?.prompt_tokens) && Number.isSafeInteger(b.usage?.completion_tokens));
             await probe('images',{messages:[{role:'user',content:[{type:'text',text:'What is in this image?'},{type:'image_url',image_url:{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}}]}]},b=>!!b.choices?.[0]?.message?.content && Number.isSafeInteger(b.usage?.prompt_tokens) && Number.isSafeInteger(b.usage?.completion_tokens));
           })();
           NODE
@@ -261,3 +262,19 @@ jobs:
       - name: ALLaM image probe did not pass
         if: steps.probe.outputs.images != 'passed'
         run: echo 'Image input is unavailable or unverified.'
+
+      - name: Tool forced request rejected HTTP 400
+        if: steps.probe.outputs.tools == 'http-400'
+        run: echo 'Provider rejected the synthetic forced tool request.'
+      - name: Tool auto request passed
+        if: steps.probe.outputs.auto == 'passed'
+        run: echo 'Synthetic automatic tool invocation returned.'
+      - name: Tool auto request rejected HTTP 400
+        if: steps.probe.outputs.auto == 'http-400'
+        run: echo 'Provider rejected the synthetic automatic tool request.'
+      - name: Image request rejected HTTP 400
+        if: steps.probe.outputs.images == 'http-400'
+        run: echo 'Provider rejected the synthetic image request.'
+      - name: Capability requests were rate limited
+        if: steps.probe.outputs.tools == 'http-429' || steps.probe.outputs.auto == 'http-429' || steps.probe.outputs.images == 'http-429'
+        run: echo 'At least one synthetic capability request was rate limited.'

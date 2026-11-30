@@ -9,8 +9,9 @@ import { api } from '../api';
 import { getToken } from '../auth';
 import { getApiBase } from '../config';
 import AgentUsagePreview from './AgentUsagePreview';
+import { quotaCommitted } from '../lib/agentQuota';
 
-type Policy = { blocked: boolean; userId?: number | null; quotaPreview?: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
+type Policy = { blocked: boolean; userId?: number | null; quotaPreview?: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyReserved?: number; weeklyReserved?: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
 type OtpFlow = { kind: 'agent'; message: string; code?: string } | null;
 
 function fmtReset(iso?: string): string {
@@ -48,6 +49,8 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
           isAdmin: !!d.isAdmin,
           dailyUsed: Number(d.dailyUsed) || 0,
           weeklyUsed: Number(d.weeklyUsed) || 0,
+          dailyReserved: Number(d.dailyReserved) || 0,
+          weeklyReserved: Number(d.weeklyReserved) || 0,
           dailyLimit: Number(d.dailyLimit) || 0,
           weeklyLimit: Number(d.weeklyLimit) || 0,
         });
@@ -88,7 +91,6 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
         if (k.startsWith('atlas_agent_')) localStorage.removeItem(k);
       }
       setOtp(null);
-      setPolicy((p) => (p ? { ...p, dailyUsed: 0, weeklyUsed: 0 } : p));
       void load();
     } catch (e: any) {
       setOtp({ ...otp, message: e?.message || 'Code refusé.' });
@@ -123,26 +125,27 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
           </div>
           {policy && !policy.blocked && (
             <div className="ac-quota">
+              {!policy.isAdmin && ((policy.dailyReserved ?? 0) > 0 || (policy.weeklyReserved ?? 0) > 0) && <p>Des jetons réservés peuvent rester indisponibles après le changement de cycle jusqu’à leur réconciliation.</p>}
               {policy.isAdmin && <p>Les comptes administrateurs sont actuellement exemptés du comptage : ces valeurs ne représentent pas leur consommation réelle.</p>}
               <div className="ac-quota-row">
                 <div className="ac-quota-head">
                   <span>Quota quotidien{policy.isAdmin ? ' · admin illimité' : ''}</span>
-                  <strong>{policy.dailyUsed.toLocaleString('fr-FR')} / {policy.dailyLimit.toLocaleString('fr-FR')} jetons</strong>
+                  <strong>{policy.dailyUsed.toLocaleString('fr-FR')} utilisés + {(policy.dailyReserved ?? 0).toLocaleString('fr-FR')} réservés / {policy.dailyLimit.toLocaleString('fr-FR')} jetons</strong>
                 </div>
-                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.dailyLimit} aria-valuenow={policy.dailyUsed}>
-                  <i className={!policy.isAdmin && policy.dailyUsed >= policy.dailyLimit ? 'full' : !policy.isAdmin && policy.dailyUsed > policy.dailyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.dailyLimit > 0 ? Math.min(100, Math.round((policy.dailyUsed / policy.dailyLimit) * 100)) : 0}%` }} />
+                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.dailyLimit} aria-valuenow={Math.min(policy.dailyLimit, quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0))}>
+                  <i className={!policy.isAdmin && quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) >= policy.dailyLimit ? 'full' : !policy.isAdmin && quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) > policy.dailyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.dailyLimit > 0 ? Math.min(100, Math.round((quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) / policy.dailyLimit) * 100)) : 0}%` }} />
                 </div>
-                <span className="ac-quota-reset">Rafraîchit {fmtReset(policy.dailyResetsAt)} (minuit UTC), chaque jour à la même heure</span>
+                <span className="ac-quota-reset">Changement de cycle {fmtReset(policy.dailyResetsAt)} (minuit UTC)</span>
               </div>
               <div className="ac-quota-row">
                 <div className="ac-quota-head">
                   <span>Quota hebdomadaire{policy.isAdmin ? ' · admin illimité' : ''}</span>
-                  <strong>{policy.weeklyUsed.toLocaleString('fr-FR')} / {policy.weeklyLimit.toLocaleString('fr-FR')} jetons</strong>
+                  <strong>{policy.weeklyUsed.toLocaleString('fr-FR')} utilisés + {(policy.weeklyReserved ?? 0).toLocaleString('fr-FR')} réservés / {policy.weeklyLimit.toLocaleString('fr-FR')} jetons</strong>
                 </div>
-                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.weeklyLimit} aria-valuenow={policy.weeklyUsed}>
-                  <i className={!policy.isAdmin && policy.weeklyUsed >= policy.weeklyLimit ? 'full' : !policy.isAdmin && policy.weeklyUsed > policy.weeklyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.weeklyLimit > 0 ? Math.min(100, Math.round((policy.weeklyUsed / policy.weeklyLimit) * 100)) : 0}%` }} />
+                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.weeklyLimit} aria-valuenow={Math.min(policy.weeklyLimit, quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0))}>
+                  <i className={!policy.isAdmin && quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) >= policy.weeklyLimit ? 'full' : !policy.isAdmin && quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) > policy.weeklyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.weeklyLimit > 0 ? Math.min(100, Math.round((quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) / policy.weeklyLimit) * 100)) : 0}%` }} />
                 </div>
-                <span className="ac-quota-reset">Rafraîchit {fmtReset(policy.weeklyResetsAt)} (lundi 00:00 UTC), chaque semaine au même moment</span>
+                <span className="ac-quota-reset">Changement de cycle {fmtReset(policy.weeklyResetsAt)} (lundi 00:00 UTC)</span>
               </div>
             </div>
           )}

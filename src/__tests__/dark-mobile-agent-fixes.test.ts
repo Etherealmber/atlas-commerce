@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { normalizeAgentPolicy, quotaPercent, quotaReached } from '../lib/agentQuota';
+import { normalizeAgentPolicy, quotaPercent, quotaReached, quotaCommitted } from '../lib/agentQuota';
 import { normalizeLinkedDevices } from '../mobile/PhoneDeviceScan';
 
 describe('Atlas Agent quota never shows NaN', () => {
@@ -63,4 +63,13 @@ describe('Balance reconcile head', () => {
     expect(app).not.toMatch(/^html body \.balance-reconcile-head \{/m);
     expect(app).toContain('html:not([data-theme="dark"]) body .balance-reconcile-head {');
   });
+});
+
+it('counts held quota separately and includes it in admission displays', () => {
+  const p = normalizeAgentPolicy({dailyUsed: 39950, dailyReserved: 50, weeklyUsed: 15, weeklyReserved: 25, dailyLimit: 40000, weeklyLimit: 200000})!;
+  expect(p.dailyUsed).toBe(39950);
+  expect(p.dailyReserved).toBe(50);
+  expect(quotaReached(quotaCommitted(p.dailyUsed,p.dailyReserved),p.dailyLimit)).toBe(true);
+  expect(quotaCommitted(p.weeklyUsed,p.weeklyReserved)).toBe(40);
+  expect(normalizeAgentPolicy({dailyUsed: 2})?.dailyReserved).toBe(0);
 });

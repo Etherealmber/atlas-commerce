@@ -1922,7 +1922,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
       </PhoneDialog>}
       {dialog === 'quota' && <PhoneDialog titleId="ph-agent-quota-title" onClose={() => setDialog(null)}>
         <h2 id="ph-agent-quota-title">Quota IA</h2>{policyStatus && <p role="status">{policyStatus}</p>}
-        {!policyStatus && policy && (policy.blocked ? <p>Accès à l’Agent bloqué.</p> : policy.isAdmin ? <p>Compte administrateur : quota non limité.</p> : <><p>Jour : {policy.dailyUsed} / {policy.dailyLimit} jetons</p><p>Semaine : {policy.weeklyUsed} / {policy.weeklyLimit} jetons</p></>)}
+        {!policyStatus && policy && (policy.blocked ? <p>Accès à l’Agent bloqué.</p> : policy.isAdmin ? <p>Compte administrateur : quota non limité.</p> : <><p>Jour : {policy.dailyUsed} utilisés + {policy.dailyReserved ?? 0} réservés / {policy.dailyLimit} jetons</p><p>Semaine : {policy.weeklyUsed} utilisés + {policy.weeklyReserved ?? 0} réservés / {policy.weeklyLimit} jetons</p></>)}
         <button type="button" className="ph-btn" onClick={() => setDialog(null)}>Fermer</button>
       </PhoneDialog>}
       {showLatest && msgs.length > 0 && <button type="button" className="theme-toggle ph-agent-latest" aria-label="Aller aux derniers messages" onClick={() => { const el = listRef.current; followMessages.current = true; setShowLatest(false); if (el) { el.dataset.phoneProgrammaticScroll = 'true'; el.scrollTop = el.scrollHeight; window.setTimeout(() => { delete el.dataset.phoneProgrammaticScroll; }, 150); } }}><ChevronDown size={20} /></button>}

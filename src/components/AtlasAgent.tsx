@@ -28,7 +28,7 @@ import { isStockRole, canOfficeWork, canSell } from '../auth';
 import { setDensity, type Density } from '../lib/density';
 import { uiToast } from './AppDialogs';
 import { setAgentDraft } from '../lib/agentDraft';
-import { normalizeAgentPolicy, quotaPercent, quotaReached, type AgentPolicy } from '../lib/agentQuota';
+import { normalizeAgentPolicy, quotaCommitted, quotaPercent, quotaReached, type AgentPolicy } from '../lib/agentQuota';
 
 
 function IconCopy({ size = 14 }: { size?: number }) {
@@ -1247,12 +1247,12 @@ export default function AtlasAgent() {
         setMsgs((m) => [...m, { role: 'assistant', text: "⛔ Accès à Atlas Agent suspendu pour votre compte (abus ou injection de prompt détecté). Contactez un administrateur pour le rétablir." }]);
         return;
       }
-      if (agentPolicy && !agentPolicy.isAdmin && quotaReached(agentPolicy.dailyUsed, agentPolicy.dailyLimit)) {
-        setMsgs((m) => [...m, { role: 'assistant', text: `📉 Quota quotidien de jetons atteint. Il se rafraîchira ${fmtReset(agentPolicy.dailyResetsAt)} (minuit UTC) — chaque jour à la même heure. Les administrateurs ne sont pas limités.` }]);
+      if (agentPolicy && !agentPolicy.isAdmin && quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit)) {
+        setMsgs((m) => [...m, { role: 'assistant', text: `📉 Quota quotidien atteint ou réservé. Le cycle change ${fmtReset(agentPolicy.dailyResetsAt)} ; les réservations non résolues peuvent rester bloquées après cette date. Les administrateurs ne sont pas limités.` }]);
         return;
       }
-      if (agentPolicy && !agentPolicy.isAdmin && quotaReached(agentPolicy.weeklyUsed, agentPolicy.weeklyLimit)) {
-        setMsgs((m) => [...m, { role: 'assistant', text: `📉 Quota hebdomadaire de jetons atteint. Il se rafraîchira ${fmtReset(agentPolicy.weeklyResetsAt)} (lundi 00:00 UTC) — chaque semaine au même moment. Les administrateurs ne sont pas limités.` }]);
+      if (agentPolicy && !agentPolicy.isAdmin && quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)) {
+        setMsgs((m) => [...m, { role: 'assistant', text: `📉 Quota hebdomadaire atteint ou réservé. Le cycle change ${fmtReset(agentPolicy.weeklyResetsAt)} ; les réservations non résolues peuvent rester bloquées après cette date. Les administrateurs ne sont pas limités.` }]);
         return;
       }
       /* Prompt-injection tripwire: jailbreak patterns lock agent access until an admin restores it */
@@ -2064,17 +2064,17 @@ export default function AtlasAgent() {
               </span>
             </div>
           )}
-          {agentPolicy && !agentPolicy.isAdmin && !agentPolicy.blocked && (quotaPercent(agentPolicy.dailyUsed, agentPolicy.dailyLimit) !== null || quotaPercent(agentPolicy.weeklyUsed, agentPolicy.weeklyLimit) !== null) && (
+          {agentPolicy && !agentPolicy.isAdmin && !agentPolicy.blocked && (quotaPercent(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) !== null || quotaPercent(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit) !== null) && (
             <div
               className="atlas-agent-quota"
-              title={`Jetons utilisés (jour / semaine) — rafraîchit ${fmtReset(agentPolicy.dailyResetsAt)} / ${fmtReset(agentPolicy.weeklyResetsAt)}`}
+              title={`Jetons utilisés et réservés (jour / semaine) — changement de cycle ${fmtReset(agentPolicy.dailyResetsAt)} / ${fmtReset(agentPolicy.weeklyResetsAt)}`}
             >
               {[
-                quotaPercent(agentPolicy.dailyUsed, agentPolicy.dailyLimit) !== null ? `${quotaPercent(agentPolicy.dailyUsed, agentPolicy.dailyLimit)}% du quota jour` : '',
-                quotaPercent(agentPolicy.weeklyUsed, agentPolicy.weeklyLimit) !== null ? `${quotaPercent(agentPolicy.weeklyUsed, agentPolicy.weeklyLimit)}% semaine` : '',
+                quotaPercent(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) !== null ? `${quotaPercent(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit)}% du quota jour` : '',
+                quotaPercent(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit) !== null ? `${quotaPercent(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)}% semaine` : '',
               ].filter(Boolean).join(' · ')}
-              {quotaReached(agentPolicy.dailyUsed, agentPolicy.dailyLimit) || quotaReached(agentPolicy.weeklyUsed, agentPolicy.weeklyLimit)
-                ? ` — rafraîchit ${fmtReset(quotaReached(agentPolicy.dailyUsed, agentPolicy.dailyLimit) ? agentPolicy.dailyResetsAt : agentPolicy.weeklyResetsAt)}`
+              {quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)
+                ? ` — changement de cycle ${fmtReset(quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) ? agentPolicy.dailyResetsAt : agentPolicy.weeklyResetsAt)}`
                 : ''}
             </div>
           )}

@@ -45,3 +45,10 @@ it('only mounts experimental charts when the isolated server advertises them', a
   const preview=vi.spyOn(api,'getAgentQuotaPreview').mockRejectedValue(Error('unavailable'));
   const host=await render();expect(preview).toHaveBeenCalledTimes(1);expect(host.textContent).toContain('aperçu expérimental');expect(host.textContent).toContain('Consommation personnelle indisponible');
 });
+it('shows reserved tokens separately and includes them in accessible quota progress', async () => {
+  vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({data:{blocked:false,isAdmin:false,dailyUsed:90,dailyReserved:10,dailyLimit:100,weeklyUsed:60,weeklyReserved:30,weeklyLimit:100}});
+  const host=await render();
+  expect(host.textContent).toContain('90 utilisés + 10 réservés');
+  expect(host.textContent).toContain('peuvent rester indisponibles');
+  expect([...host.querySelectorAll('[role="progressbar"]')].map(e=>e.getAttribute('aria-valuenow'))).toEqual(['100','90']);
+});
