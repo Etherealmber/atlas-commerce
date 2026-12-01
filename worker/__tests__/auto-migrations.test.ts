@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ensureAutoSqlMigrations, requiresAutoSqlMigrations } from '../lib/autoMigrations';
 import { registerDbRoot } from '../lib/schema';
@@ -40,6 +39,11 @@ function makeTestD1() {
       };
       return stmt;
     },
+  };
+  db.batch = async (stmts: any[]) => {
+    sqlite.exec('BEGIN');
+    try { const results = []; for (const stmt of stmts) results.push(await stmt.run()); sqlite.exec('COMMIT'); return results; }
+    catch (error) { sqlite.exec('ROLLBACK'); throw error; }
   };
   return { db, sqlite, statements, errors };
 }
@@ -86,7 +90,7 @@ describe('ensureAutoSqlMigrations (0013–0020 auto-applied at runtime)', () => 
   it('auto-upgrades legacy 0013 offline_idempotency and stock_location_revisions (TEXT -> INTEGER) preserving data', async () => {
     const { db, sqlite, errors } = makeTestD1();
     try {
-      sqlite.exec(readFileSync('migrations/0013_offline_operations.sql', 'utf8'));
+      sqlite.exec(`CREATE TABLE offline_idempotency (key TEXT PRIMARY KEY, device_id TEXT NOT NULL, op TEXT NOT NULL, request_hash TEXT NOT NULL, status INTEGER NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL); CREATE TABLE stock_location_revisions(product_id TEXT NOT NULL, location_id TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL, PRIMARY KEY(product_id,location_id));`);
       sqlite.exec(`
         INSERT INTO offline_idempotency (key, device_id, op, request_hash, status, response, created_at)
         VALUES ('k-1', 'dev-a', 'receive', 'h1', 200, '{"ok":true}', '2026-10-20T00:00:00Z');
