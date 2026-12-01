@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
+import sharp from 'sharp';
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 import { putAgentDraft } from '../lib/agentSupabaseDraft';
@@ -49,10 +50,17 @@ it('uses Supabase transcripts for buffered and streaming turns in isolated previ
     const stream = await request('/api/assist/chat/stream', { message: 'Deuxième', thread_id: 't1' });
     expect(await stream.text()).toContain('event: done');
     expect(prompts[1]).toContain('Buffered reply');
+    const png = await sharp({create:{width:4,height:4,channels:3,background:'#c43'}}).png().toBuffer();
+    for (const path of ['/api/assist/chat', '/api/assist/chat/stream']) {
+      const imageTurn = await request(path, { message: 'Que montre cette image ?', thread_id: 't1', images: [`data:image/png;base64,${png.toString('base64')}`] });
+      expect(imageTurn.status).toBe(200);
+      if (path.endsWith('/stream')) expect(await imageTurn.text()).toContain('event: done');
+      expect(prompts.at(-1)).toContain('data:image/webp;base64,');
+    }
     rejectWrite = true;
     const conflict = await request('/api/assist/chat/stream', { message: 'Conflit', thread_id: 't1' });
     const output = await conflict.text(); expect(output).toContain('event: error'); expect(output).not.toContain('event: done');
-    expect((await request('/api/assist/chat', { message: 'image', thread_id: 't1', images: ['data:image/png;base64,AAA='] })).status).toBe(422);
+    expect((await request('/api/assist/chat', { message: 'image', thread_id: 't1', images: ['data:image/png;base64,AAA='] })).status).toBe(400);
     const legacy = await app.request('/api/assist/transcripts', { headers: { Authorization: 'Bearer token' } }, env);
     expect(legacy.status).toBe(503);
     const wipe = await request('/api/settings/agent-data/delete', { otp: '000000' }); expect(wipe.status).toBe(503);

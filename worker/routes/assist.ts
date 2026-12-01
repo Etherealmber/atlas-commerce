@@ -1031,7 +1031,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   
     let body: any = {};
     try { body = await c.req.json(); } catch { body = {}; }
-    if (useAgentSupabaseStorage(c.env) && ['images', 'documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) {
+    if (useAgentSupabaseStorage(c.env) && ['documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) {
       return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Pièces jointes indisponibles pour ce mode de stockage.' }, 422);
     }
     if (c.env.ATLAS_DEMO === '1' && ((Array.isArray(body.images) && body.images.length) || (Array.isArray(body.documents) && body.documents.length))) {
@@ -1279,7 +1279,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     }
     let body: any = {};
     try { body = await c.req.json(); } catch { body = {}; }
-    if (useAgentSupabaseStorage(c.env) && ['images', 'documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) {
+    if (useAgentSupabaseStorage(c.env) && ['documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) {
       return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Pièces jointes indisponibles pour ce mode de stockage.' }, 422);
     }
     if (c.env.ATLAS_DEMO === '1' && ((Array.isArray(body.images) && body.images.length) || (Array.isArray(body.documents) && body.documents.length))) {

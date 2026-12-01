@@ -1,3 +1,4 @@
+import { agentSnapshotImages } from '../lib/agentSnapshotImages';
 import { preparePreviewImageExport } from '../lib/agentPreviewImageExport';
 import { agentScopedActiveThreadKey, agentScopedCacheKey } from '../lib/agentCacheScope';
 import { failAgentReply, finishAgentReply } from '../lib/agentMessages';
@@ -214,10 +215,10 @@ function loadThreads(storage = 'r2'): ThreadMeta[] {
 }
 
 
-function threadSnapshot(messages: Msg[]): Msg[] {
+function threadSnapshot(messages: Msg[], storage = 'r2'): Msg[] {
   return messages.filter(m => !m.streaming && !m.partial).map(m => {
     const { imageUrls, ...rest } = m;
-    const images = Array.isArray(rest.images) ? rest.images.map(sanitizeImageDataUrl).filter(Boolean).slice(0, 4) : undefined;
+    const images = agentSnapshotImages(rest.images, storage, sanitizeImageDataUrl);
     return { ...rest, ...(images?.length ? { images } : { images: undefined }) };
   });
 }
@@ -864,7 +865,7 @@ export default function AtlasAgent() {
     const state = syncRef.current;
     if (!state || state.id !== threadId || !state.sameSession() || !state.ready || !state.storage) return;
     if (state.blocked && state.failure === 'recovery') { setSyncStatus('recovery'); return; }
-    const snapshot = threadSnapshot(msgs);
+    const snapshot = threadSnapshot(msgs, state.storage);
     const serialized = JSON.stringify(snapshot);
     if (state.ready && serialized === state.baseline) return;
     const localSaved = saveMsgs(threadId, snapshot, state.storage);
@@ -887,7 +888,7 @@ export default function AtlasAgent() {
         if (res?.data?.storage !== state.storage || typeof res.data.version !== 'string' || !res.data.version || (state.storage !== 'r2' && res.data.version.length > 128)) throw new Error('No matching storage acknowledgement');
         state.version = res.data.version; state.baseline = serialized;
         const latest = loadMsgs(threadId, state.storage);
-        if (JSON.stringify(threadSnapshot(latest)) === serialized) { localStorage.removeItem(pendingStorageKey); if (syncRef.current === state) setSyncStatus('saved'); }
+        if (JSON.stringify(threadSnapshot(latest, state.storage)) === serialized) { localStorage.removeItem(pendingStorageKey); if (syncRef.current === state) setSyncStatus('saved'); }
         else { localStorage.setItem(pendingStorageKey, JSON.stringify({ known: true, version: state.version })); if (syncRef.current === state) setSyncStatus('pending'); }
       }).catch((err: any) => {
         if (syncRef.current !== state || !state.sameSession()) return;
@@ -1169,14 +1170,12 @@ export default function AtlasAgent() {
       const t = (f.type || '').toLowerCase();
       const n = f.name.toLowerCase();
       if (t.startsWith('image/')) return true;
-      if (t.includes('pdf') || n.endsWith('.pdf')) return true;
-      if (n.endsWith('.doc') || n.endsWith('.docx') || n.endsWith('.odt') || n.endsWith('.txt')) return true;
-      if (n.endsWith('.csv') || n.endsWith('.xlsx') || n.endsWith('.xls')) return true;
+      if (t.startsWith('text/') || /\.(txt|md|csv|json|xml|yml|yaml|log)$/.test(n)) return true;
       return false;
     };
     for (const f of files) {
       if (!allowed(f)) {
-        try { uiToast(`Fichier refusé (images / documents uniquement) : ${f.name}`, 'error'); } catch { /* */ }
+        try { uiToast(`Format non pris en charge (images et fichiers texte uniquement) : ${f.name}`, 'error'); } catch { /* */ }
         continue;
       }
       if (f.size > 4_000_000) {
@@ -1223,6 +1222,14 @@ export default function AtlasAgent() {
     }
   }, [msgs]);
 
+  useEffect(() => {
+    if (!open || !agentPolicy || agentPolicy.isAdmin || (!quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) && !quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) return;
+    let active = true;
+    const sameSession = captureBoundSession();
+    const timer = window.setInterval(() => { void api.getAgentPolicy().then((res: any) => { if (active && sameSession() && res?.data) setAgentPolicy(normalizeAgentPolicy(res.data)); }).catch(() => {}); }, 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [open, agentPolicy]);
+
   const send = useCallback(
     async (raw?: string, isRetry = false, retryAtIndex?: number) => {
       const q = (raw ?? input).trim();
@@ -1240,7 +1247,7 @@ export default function AtlasAgent() {
       if (currentStorage.blocked) { setSyncStatus(currentStorage.failure); return; }
       if (currentStorage.inFlight) { setSyncStatus('saving'); return; }
       if (currentStorage.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving')) return;
-      if (currentStorage.storage !== 'r2' && files.length) { uiToast('Les pièces jointes ne sont pas encore disponibles pour cette conversation Supabase.', 'error'); return; }
+      if (files.filter(f => (f.type || '').startsWith('image/')).length > 3) { uiToast('Trois images maximum par message.', 'error'); return; }
       conversationRevision.current += 1;
       /* v225 security: blocked users and exhausted quotas cannot talk to the agent */
       if (agentPolicy?.blocked) {
@@ -2078,7 +2085,9 @@ export default function AtlasAgent() {
                 : ''}
             </div>
           )}
-          {!agentPolicy?.blocked && (
+          {syncRef.current?.storage !== 'r2' && <div className="atlas-agent-quota" role="note">Images et fichiers texte temporaires : ils sont envoyés à l’agent mais ne sont pas conservés dans la conversation. Après actualisation, veuillez les joindre à nouveau.</div>}
+          {agentPolicy && !agentPolicy.isAdmin && !agentPolicy.blocked && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)) && <div className="atlas-agent-lock" role="status">Quota atteint ou réservé. Revenez après le changement de cycle indiqué ci-dessus ; une réservation non résolue peut prolonger le blocage.</div>}
+          {!agentPolicy?.blocked && !(agentPolicy && !agentPolicy.isAdmin && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) && (
           <PromptBar
             key={threadId}
             placeholder="Écrire un message…"
@@ -2112,7 +2121,7 @@ export default function AtlasAgent() {
             onSend={(text) => {
               const current = syncRef.current;
               if (!current?.ready || !current.sameSession() || current.blocked || current.inFlight || msgs.some(m => m.partial) || (current.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))) return false;
-              if (current.storage !== 'r2' && attachments.length) { uiToast('Les pièces jointes ne sont pas encore disponibles pour cette conversation Supabase.', 'error'); return false; }
+              if (attachments.filter(a => (a.type || '').startsWith('image/')).length > 3) { uiToast('Trois images maximum par message.', 'error'); return false; }
               setInput(text);
               void send(text);
               return true;
