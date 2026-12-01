@@ -87,3 +87,19 @@ it.each([
     expect(host.textContent).not.toContain('toutes les conversations sont vérifiées');
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
+
+it('reports only a fixed failure category, without secret or response data', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const reporter = await import('../lib/crashReporter');
+  const report = vi.spyOn(reporter, 'reportCrash').mockImplementation(() => {});
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  vi.spyOn(api, 'probeAgentStorage').mockResolvedValue({ data: { key_self_test: 'fail', key_error: 'missing', read_rpc: 'not_checked', storage_mode_changed: false, write_test_performed: false } });
+  try {
+    await act(async () => root.render(createElement(AgentStorageProbe)));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('AGENT_HISTORY_ENCRYPTION_KEY est absente');
+    expect(host.textContent).toContain('lectures Supabase n’ont pas été testées');
+    expect(report).toHaveBeenCalledOnce();
+    expect((report.mock.calls[0][0] as Error).message).toBe('Agent storage diagnostic: missing');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});

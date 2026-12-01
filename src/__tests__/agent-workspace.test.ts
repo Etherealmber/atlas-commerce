@@ -383,27 +383,24 @@ it('persists new preview replies in a separate local namespace', async () => {
   } finally { vi.useRealTimers(); }
 });
 
-it('keeps the open Agent and its conversation when navigating to Settings', async () => {
+it('hides Agent on settings, about and whats-new without losing the conversation or dock state', async () => {
   const { useNavigate } = await import('react-router-dom');
-  function NavigateToSettings() { const navigate = useNavigate(); return createElement('button', { onClick: () => navigate('/settings') }, 'Settings'); }
+  function Navigation() {
+    const navigate = useNavigate();
+    return createElement('div', null, ...['/settings', '/settings/profile', '/about', '/whats-new', '/dashboard'].map(path => createElement('button', { key: path, onClick: () => navigate(path) }, path)));
+  }
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Discussion', messages: [{ role: 'user', text: 'Question' }, { role: 'assistant', text: 'Réponse persistante' }] }, meta: { version: 'v1' } } as any);
-  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/dashboard'] }, createElement(NavigateToSettings), createElement(AtlasAgent))));
-  expect(host.textContent).toContain('Réponse persistante');
-  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Settings')!.click());
-  expect(host.querySelector('.atlas-agent-panel.open')).not.toBeNull();
-  expect(host.textContent).toContain('Réponse persistante');
-  expect(document.documentElement.classList.contains('atlas-agent-docked')).toBe(true);
-});
-
-it('releases the dock space on routes where Agent is hidden and restores it on return', async () => {
-  const { useNavigate } = await import('react-router-dom');
-  function Navigation() { const navigate = useNavigate(); return createElement('div', null, createElement('button', { onClick: () => navigate('/privacy') }, 'Privacy'), createElement('button', { onClick: () => navigate('/settings') }, 'Settings')); }
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/dashboard'] }, createElement(Navigation), createElement(AtlasAgent))));
-  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Privacy')!.click());
-  expect(host.querySelector('.atlas-agent-panel')).toBeNull();
-  expect(document.documentElement.classList.contains('atlas-agent-docked')).toBe(false);
-  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Settings')!.click());
+  expect(host.textContent).toContain('Réponse persistante');
+  for (const path of ['/settings', '/settings/profile', '/about', '/whats-new']) {
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === path)!.click());
+    expect(host.querySelector('.atlas-agent-panel')).toBeNull();
+    expect(host.textContent).not.toContain('Réponse persistante');
+    expect(document.documentElement.classList.contains('atlas-agent-docked')).toBe(false);
+  }
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === '/dashboard')!.click());
   expect(host.querySelector('.atlas-agent-panel.open')).not.toBeNull();
+  expect(host.textContent).toContain('Réponse persistante');
   expect(document.documentElement.classList.contains('atlas-agent-docked')).toBe(true);
 });
 

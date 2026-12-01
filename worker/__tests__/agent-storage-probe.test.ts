@@ -14,7 +14,7 @@ it('self-tests the key and performs only an isolated read-only RPC', async () =>
   }) as any;
   expect(await probeAgentStorage(env, fetcher)).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass' });
   expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(await probeAgentStorage({ ...env, AGENT_HISTORY_ENCRYPTION_KEY: 'invalid' }, fetcher)).toEqual({ key_self_test: 'fail', read_rpc: 'not_checked' });
+  expect(await probeAgentStorage({ ...env, AGENT_HISTORY_ENCRYPTION_KEY: 'invalid' }, fetcher)).toEqual({ key_self_test: 'fail', key_error: 'invalid_format', read_rpc: 'not_checked' });
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(await probeAgentStorage(env, (async () => new Response('secret upstream error', { status: 500 })) as any)).toEqual({ key_self_test: 'pass', read_rpc: 'fail', read_error: 'upstream' });
 });
@@ -146,4 +146,11 @@ it('probes knowledge RPC reads without writing, credentials or data exposure', a
   allowed=true; const res=await app.request('/api/admin/agent-knowledge-probe',{method:'POST'},bindings), body:any=await res.json();
   expect(res.headers.get('cache-control')).toContain('no-store');expect(body.data).toEqual({result:'pass',write_test_performed:false,production_readiness_proven:false});
   expect(JSON.stringify(body)).not.toContain('sb_secret_test');expect(JSON.stringify(body)).not.toContain(key);
+});
+
+it('distinguishes a missing key from malformed configuration without exposing it', async () => {
+  const fetcher = vi.fn();
+  expect(await probeAgentStorage({ ...env, AGENT_HISTORY_ENCRYPTION_KEY: '' }, fetcher as any)).toEqual({ key_self_test: 'fail', key_error: 'missing', read_rpc: 'not_checked' });
+  expect(await probeAgentStorage({ ...env, AGENT_HISTORY_ENCRYPTION_KEY: 'not-a-secret-key' }, fetcher as any)).toEqual({ key_self_test: 'fail', key_error: 'invalid_format', read_rpc: 'not_checked' });
+  expect(fetcher).not.toHaveBeenCalled();
 });

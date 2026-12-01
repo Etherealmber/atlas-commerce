@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../../api';
+import { reportCrash } from '../../lib/crashReporter';
 
 export default function AgentStorageProbe() {
   const [busy, setBusy] = useState(false);
@@ -10,6 +11,10 @@ export default function AgentStorageProbe() {
     setBusy(true); setResult(''); setMode('');
     try {
       const { data } = await api.probeAgentStorage();
+      // Only fixed categories are reported; never send server responses, keys or conversation data.
+      const known = ['missing', 'invalid_format', 'crypto_unavailable', 'configuration', 'access_denied', 'endpoint_unavailable', 'upstream', 'network', 'invalid_response'];
+      const failure = data?.key_self_test === 'fail' ? data.key_error || 'key_self_test' : data?.read_rpc === 'fail' ? data.read_error : data?.list_rpc === 'fail' ? data.list_error : undefined;
+      if (failure && (known.includes(failure) || failure === 'key_self_test')) reportCrash(new Error(`Agent storage diagnostic: ${failure}`), { route: '/settings' });
       if (data?.selected_storage === 'r2') setMode('Stockage Agent sélectionné : R2. Le diagnostic ne change pas ce choix.');
       else if (data?.selected_storage === 'supabase' || data?.selected_storage === 'supabase-preview') {
         const label = data.selected_storage === 'supabase' ? 'Supabase' : 'Supabase (aperçu isolé)';
@@ -19,7 +24,10 @@ export default function AgentStorageProbe() {
       if (data?.key_self_test === 'pass' && data.read_rpc === 'pass' && data.list_rpc === 'pass') setResult('Clé : autotest réussi. Lecture et liste RPC : réussies. Cela ne vérifie pas les écritures, les images ou une clé antérieure.');
       else if (data?.key_self_test === 'pass' && data.read_rpc === 'pass' && data.list_rpc === 'fail') setResult('Clé et lecture RPC : réussies. Liste RPC indisponible ; vérifiez le projet et les permissions serveur. Aucune écriture n’a été testée.');
       else if (data?.key_self_test === 'pass' && data.read_rpc === 'pass') setResult('Clé : autotest réussi. Lecture RPC : réussie ; liste non vérifiée. Cela ne vérifie pas les écritures, les images ou une clé antérieure.');
-      else if (data?.key_self_test === 'fail') setResult('Autotest de la clé impossible. Vérifiez la configuration serveur sans remplacer une clé existante.');
+      else if (data?.key_self_test === 'fail') {
+        const reason = data.key_error === 'missing' ? 'La variable serveur AGENT_HISTORY_ENCRYPTION_KEY est absente.' : data.key_error === 'invalid_format' ? 'La clé serveur ne respecte pas le format attendu (32 octets aléatoires encodés en Base64).' : data.key_error === 'crypto_unavailable' ? 'Le test cryptographique serveur a échoué.' : 'La cause précise n’est pas disponible sur ce serveur.';
+        setResult(`Autotest de la clé impossible. ${reason} Les lectures Supabase n’ont pas été testées. Ne remplacez jamais une clé existante sans vérifier la récupération des données.`);
+      }
       else if (data?.key_self_test === 'pass') {
         const details: Record<string, string> = {
           configuration: 'Configuration Supabase serveur absente ou invalide.',

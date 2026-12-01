@@ -3,12 +3,17 @@ import { decryptAgentPayload, encryptAgentPayload } from '../../experiments/agen
 import { AgentStorageUnavailable, getAgentDraft, listAgentDraft, type AgentStorageFailure } from './agentSupabaseDraft';
 
 /** No persistent writes, no actual account identifiers, no returned secrets. */
-export async function probeAgentStorage(env: Env, fetcher: typeof fetch = fetch): Promise<{ key_self_test: 'pass' | 'fail'; read_rpc: 'pass' | 'fail' | 'not_checked'; read_error?: AgentStorageFailure; list_rpc?: 'pass' | 'fail'; list_error?: AgentStorageFailure }> {
+export async function probeAgentStorage(env: Env, fetcher: typeof fetch = fetch): Promise<{ key_self_test: 'pass' | 'fail'; read_rpc: 'pass' | 'fail' | 'not_checked'; read_error?: AgentStorageFailure; key_error?: 'missing' | 'invalid_format' | 'crypto_unavailable'; list_rpc?: 'pass' | 'fail'; list_error?: AgentStorageFailure }> {
   const key = String(env.AGENT_HISTORY_ENCRYPTION_KEY || '');
+  if (!key) return { key_self_test: 'fail', key_error: 'missing', read_rpc: 'not_checked' };
+  try {
+    const decoded = atob(key);
+    if (decoded.length !== 32 || btoa(decoded) !== key) throw new Error();
+  } catch { return { key_self_test: 'fail', key_error: 'invalid_format', read_rpc: 'not_checked' }; }
   try {
     const cipher = await encryptAgentPayload(key, 'atlas-probe', 'probe', 'atlas-test');
     if (await decryptAgentPayload(key, 'atlas-probe', 'probe', cipher) !== 'atlas-test') throw new Error('encryption');
-  } catch { return { key_self_test: 'fail', read_rpc: 'not_checked' }; }
+  } catch { return { key_self_test: 'fail', key_error: 'crypto_unavailable', read_rpc: 'not_checked' }; }
   // Both calls are bounded and read-only. Run them together so a healthy
   // status check does not pay two sequential network round trips.
   const probeAccount = `atlas-probe-${crypto.randomUUID()}`;
