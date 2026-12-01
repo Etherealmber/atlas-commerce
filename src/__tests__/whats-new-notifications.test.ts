@@ -105,21 +105,23 @@ describe('published release notification state', () => {
 });
 
 describe('release page and popup content', () => {
-  it('shows 0.9.4 first while retaining prior releases', async () => {
+  it('shows the planned 0.9.5 preview before published releases', async () => {
     await render(createElement(WhatsNew), '/whats-new');
     const releases = host.querySelectorAll('.wn-release');
-    expect(releases[0].textContent).toContain('0.9.4');
-    expect(releases[0].textContent).toContain('27 novembre 2026');
-    expect(releases[1].textContent).toContain('0.9.3');
-    expect(releases[1].textContent).toContain('Navigation entre les pages réécrite');
-    expect(releases[2].textContent).toContain('0.9.2');
-    expect(releases[2].textContent).toContain('Interfaces de chargement harmonisées');
-    expect(releases[3].textContent).toContain('0.9.1');
-    expect(releases[3].textContent).toContain('Connexion desktop expérimentale');
-    expect(releases[4].textContent).toContain('0.9.0');
-    expect(releases[4].textContent).toContain('Cookies et données locales');
-    expect(releases[5].textContent).toContain('0.8.9');
-    expect(releases[5].textContent).toContain('API de suivi');
+    expect(releases[0].textContent).toContain('0.9.5');
+    expect(releases[0].textContent).toContain('À venir');
+    expect(releases[1].textContent).toContain('0.9.4');
+    expect(releases[1].textContent).toContain('27 novembre 2026');
+    expect(releases[2].textContent).toContain('0.9.3');
+    expect(releases[2].textContent).toContain('Navigation entre les pages réécrite');
+    expect(releases[3].textContent).toContain('0.9.2');
+    expect(releases[3].textContent).toContain('Interfaces de chargement harmonisées');
+    expect(releases[4].textContent).toContain('0.9.1');
+    expect(releases[4].textContent).toContain('Connexion desktop expérimentale');
+    expect(releases[5].textContent).toContain('0.9.0');
+    expect(releases[5].textContent).toContain('Cookies et données locales');
+    expect(releases[6].textContent).toContain('0.8.9');
+    expect(releases[6].textContent).toContain('API de suivi');
     expect(localStorage.getItem(SEEN)).toBe('0.9.4');
   });
   it('pairs popup title, date and bullets with the published release', async () => {

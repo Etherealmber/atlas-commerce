@@ -1509,7 +1509,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version}{rel.version === UPCOMING_RELEASE_095.version ? ' — à venir' : ''} <span className="wn-ver-date">— {rel.date}</span>
+              {rel.version}{rel.version === UPCOMING_RELEASE_095.version && <> — <span>À venir</span></>} <span className="wn-ver-date">— {rel.date}</span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];
