@@ -780,3 +780,63 @@ it('scrolls only the conversation when replies arrive, never ancestor containers
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   expect(conversation.parentElement?.querySelector('.atlas-agent-foot')).not.toBeNull();
 });
+
+it('restores a scoped unsent text and image after remount, then clears them on logout', async () => {
+  const { clearToken } = await import('../auth');
+  localStorage.setItem('stock_auth_token', 'session-one'); localStorage.setItem('stock_auth_user', 'alice');
+  localStorage.setItem(activeKey('alice'), 'draft-thread');
+  vi.stubGlobal('FileReader', class { result = 'data:image/png;base64,aGVsbG8='; onload: (() => void) | null = null; readAsDataURL() { this.onload?.(); } });
+  vi.stubGlobal('Image', class { naturalWidth = 1; naturalHeight = 1; onload: (() => void) | null = null; set src(_value: string) { this.onload?.(); } });
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo');
+  await render();
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Texte privé'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  const picker = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(picker, 'files', { configurable: true, value: [new File(['x'], 'photo.png', { type: 'image/png' })] });
+  await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+  await act(async () => root.unmount()); root = createRoot(host);
+  await render();
+  expect(host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Texte privé');
+  expect(host.querySelector('[aria-label="Retirer photo.png"]')).not.toBeNull();
+  expect(Object.values(localStorage).join(' ')).not.toContain('data:image/png');
+  clearToken();
+  expect(Object.keys(sessionStorage).some(key => key.startsWith('atlas-agent-composer-v1:'))).toBe(false);
+  vi.unstubAllGlobals();
+});
+
+it('adds a quoted reply to the composer and sends it as context', async () => {
+  vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages: [{ role: 'assistant', text: 'Voici les factures.' }] }, meta: { storage: 'supabase-preview', version: '1' } } as any);
+  const chat = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Voici le détail.' } } as any);
+  await render();
+  await click('[aria-label="Répondre à ce message"]');
+  expect(host.querySelector('.atlas-agent-reply-preview')?.textContent).toContain('Voici les factures.');
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Explique'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await click('button.prompt-bar__send');
+  expect(chat.mock.calls[0]?.[0]).toContain('Voici les factures.');
+  expect(host.querySelector('.atlas-agent-msg.user .atlas-agent-reply-quote')?.textContent).toContain('Voici les factures.');
+  expect(host.querySelector('.atlas-agent-reply-preview')).toBeNull();
+});
+
+it('retries a failed image turn with the same in-memory image rather than a text-only request', async () => {
+  localStorage.setItem(activeKey(), 'retry-image');
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase-preview', image_api: 'unavailable' } } } as any);
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { storage: 'supabase-preview', version: 'v1' } } as any);
+  vi.mocked(api.putAgentThread).mockResolvedValue({ data: { storage: 'supabase-preview', version: 'v2' } } as any);
+  const chat = vi.spyOn(api, 'assistChat').mockRejectedValueOnce(new Error('Image invalide')).mockResolvedValueOnce({ data: { reply: 'Image analysée', tool_trace: [] } } as any);
+  vi.stubGlobal('FileReader', class { result = 'data:image/png;base64,aGVsbG8='; onload: (() => void) | null = null; readAsDataURL() { this.onload?.(); } });
+  vi.stubGlobal('Image', class { naturalWidth = 1; naturalHeight = 1; onload: (() => void) | null = null; set src(_value: string) { this.onload?.(); } });
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo');
+  await render();
+  const picker = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(picker, 'files', { configurable: true, value: [new File(['x'], 'photo.png', { type: 'image/png' })] });
+  await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+  await click('.atlas-agent-welcome-cards button');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)); });
+  const retry = host.querySelector<HTMLButtonElement>('.atlas-agent-msg-actions--assistant [title="Réessayer"]');
+  expect(retry).not.toBeNull();
+  await act(async () => retry!.click());
+  expect(chat).toHaveBeenCalledTimes(2);
+  expect(chat.mock.calls[1]?.[1]?.images).toEqual(['data:image/png;base64,aGVsbG8=']);
+  vi.unstubAllGlobals();
+});

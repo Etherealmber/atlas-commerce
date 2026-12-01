@@ -257,3 +257,16 @@ html body aside.atlas-agent-panel .atlas-agent-main > .atlas-agent-body {
   flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain;
 }
 html body aside.atlas-agent-panel .atlas-agent-main > .atlas-agent-foot { flex: 0 0 auto; }
+
+/* Compact attachment controls and an unobtrusive quoted-message preview. */
+html body aside.atlas-agent-panel .prompt-bar__chip[data-img] { padding: 4px; gap: 4px; height: auto; border: 1px solid var(--agent-line); background: var(--agent-surface); }
+html body aside.atlas-agent-panel .prompt-bar__chip-thumb { width: 42px; height: 42px; border-radius: 8px; object-fit: contain; }
+html body aside.atlas-agent-panel .prompt-bar__chip :is(.prompt-bar__chip-edit, .prompt-bar__chip-x) { width: 28px; height: 28px; border-radius: 8px; color: var(--agent-ink) !important; }
+html body aside.atlas-agent-panel .prompt-bar__chip :is(.prompt-bar__chip-edit, .prompt-bar__chip-x):focus-visible { outline: 2px solid #6687dd; outline-offset: 2px; }
+html body aside.atlas-agent-panel .atlas-agent-reply-preview,
+html body aside.atlas-agent-panel .atlas-agent-reply-quote { display: flex; gap: 10px; min-width: 0; margin: 0 0 8px; padding: 8px 10px; border-inline-start: 3px solid #6687dd; border-radius: 8px; background: var(--agent-surface); color: var(--agent-ink); font-size: 12px; }
+html body aside.atlas-agent-panel .atlas-agent-reply-preview > span { display: grid; gap: 3px; min-width: 0; flex: 1; }
+html body aside.atlas-agent-panel :is(.atlas-agent-reply-preview, .atlas-agent-reply-quote) span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html body aside.atlas-agent-panel .atlas-agent-reply-quote { flex-direction: column; gap: 3px; }
+html body aside.atlas-agent-panel .atlas-agent-reply-preview button { flex: none; cursor: pointer; }
+html body aside.atlas-agent-panel .atlas-agent-draft-warning { margin: 0 0 8px; color: var(--agent-ink); font-size: 12px; }
