@@ -111,3 +111,12 @@ it('keeps the hero phone zoom fitted to its image instead of stretched by old in
   expect(css).toMatch(/\.hm-showcase \.hm-phone-shot \{[^}]*bottom:\s*auto;[^}]*height:\s*auto/s);
   expect(css).toMatch(/\.hm-phone-shot img \{[^}]*height:\s*auto/s);
 });
+
+it('centers the home receipt and caption while preserving the overlap and dark language contrast', () => {
+  const receiptCss = readFileSync('src/components/download-receipt.css', 'utf8');
+  const darkCss = readFileSync('src/styles/dark-force.css', 'utf8');
+  expect(receiptCss).toMatch(/\.home-landing \.hm-hero-split\s*\{[^}]*align-items:\s*center;[^}]*margin-inline:\s*auto/s);
+  expect(receiptCss).toMatch(/\.home-landing \.hm-hero-split > \.atlas-download-receipt\s*\{[^}]*margin-top:\s*0/s);
+  expect(receiptCss).toMatch(/\.home-landing \.hm-shot-caption\s*\{[^}]*text-align:\s*center/s);
+  expect(darkCss).toMatch(/public-lang-btn[^{}]*\.public-lang-code\s*\{[^}]*-webkit-text-fill-color:\s*#e4e4e7/s);
+});

@@ -8154,3 +8154,12 @@ html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row.is-current:
 html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-native { color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; }
 html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-label { color: #c4c4ca !important; -webkit-text-fill-color: #c4c4ca !important; }
 html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-check { background: #d4d4d8; color: #18181b !important; -webkit-text-fill-color: #18181b !important; }
+
+/* Public language control: global dark text-fill rules must not dim its code. */
+html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:not(#lang-contrast-a):not(#lang-contrast-b):not(#lang-contrast-c),
+html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:not(#lang-contrast-a):not(#lang-contrast-b):not(#lang-contrast-c) .public-lang-code {
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:not(#lang-contrast-a):not(#lang-contrast-b):not(#lang-contrast-c) svg { color: #e4e4e7 !important; stroke: currentColor !important; }
+html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:focus-visible { outline: 2px solid #d4d4d8 !important; outline-offset: 2px; }

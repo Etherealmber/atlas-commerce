@@ -109,3 +109,25 @@ html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone { inset-
 html[data-theme="dark"] body .atlas-download-receipt-logo { color: #e4e4e7; }
 html[data-theme] body .atlas-download-receipt .public-download-split { background: var(--receipt-button) !important; box-shadow: none !important; }
 html[data-theme] body .atlas-download-receipt .public-download-split :is(.public-download-main, .public-download-toggle) { color: var(--receipt-button-text) !important; -webkit-text-fill-color: var(--receipt-button-text) !important; }
+
+/* Center the landing composition as a single unit, rather than letting the
+   ticket's fixed top margin push it below the preview. Keep the overlap. */
+html body .home-landing .hm-hero-split {
+  align-items: center;
+  max-width: 1320px;
+  margin-inline: auto;
+}
+html body .home-landing .hm-hero-split > .atlas-download-receipt {
+  align-self: center;
+  margin-top: 0;
+}
+html body .home-landing .hm-shot-caption {
+  max-width: 1320px;
+  margin-inline: auto;
+  text-align: center;
+}
+@media (max-width: 850px) {
+  html body .home-landing .hm-hero-split { align-items: center; }
+  html body .home-landing .hm-hero-split > .atlas-download-receipt { max-width: 440px; }
+  html body .home-landing .hm-shot-caption { text-align: center; }
+}
