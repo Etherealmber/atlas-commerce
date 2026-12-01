@@ -57,8 +57,7 @@ export class DemoHub {
 
   constructor(
     private readonly state: DurableObjectState,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    _env: unknown,
+    private readonly env: { IMAGES?: R2Bucket },
   ) {}
 
   private async loadMeta(): Promise<DemoMeta | null> {
@@ -124,6 +123,19 @@ export class DemoHub {
       return this.json({ ok: true });
     }
 
+    // A dedicated cron-only object incrementally removes old R2 demo objects
+    // written before demo storage moved into the expiring SQLite sandbox.
+    if (request.method === 'POST' && path.endsWith('/legacy-r2-cleanup')) {
+      if (!this.env.IMAGES) return this.json({ ok: false }, 503);
+      const cursor = await this.state.storage.get<string>('legacy-r2-cursor');
+      const page = await this.env.IMAGES.list({ prefix: 'demo/', limit: 500, ...(cursor ? { cursor } : {}) });
+      const keys = page.objects.filter(o => /^demo\/[a-f0-9]{16,64}:\d+\//.test(o.key) && o.uploaded && o.uploaded.getTime() < now - 2 * DEMO_SESSION_MS).map(o => o.key);
+      if (keys.length) await this.env.IMAGES.delete(keys);
+      if (page.truncated && page.cursor) await this.state.storage.put('legacy-r2-cursor', page.cursor);
+      else await this.state.storage.delete('legacy-r2-cursor');
+      return this.json({ ok: true, deleted: keys.length, truncated: page.truncated });
+    }
+
     if (request.method === 'POST' && path.endsWith('/ip-quota')) {
       // Separate instance per network (demo-ip:<hash>): caps new sandboxes/day.
       const body = (await request.json().catch(() => ({}))) as { max?: number };
@@ -145,6 +157,11 @@ export class DemoHub {
       const meta = await this.loadMeta();
       if (!meta || meta.wiped || now >= meta.expires_at) return this.json({ ok: false, expired: true }, 410);
       const body = (await request.json().catch(() => ({}))) as any;
+      // Recheck after consuming the body; a delayed request must never write
+      // into an expired or later generation's sandbox.
+      const current = await this.loadMeta();
+      const generation = request.headers.get('X-Demo-Generation');
+      if (!current || current.wiped || Date.now() >= current.expires_at || (generation !== null && Number(generation) !== current.gen)) return this.json({ ok: false, expired: true }, 410);
       const backend = durableSqlBackend(this.state);
       try {
         if (path.endsWith('/query')) {

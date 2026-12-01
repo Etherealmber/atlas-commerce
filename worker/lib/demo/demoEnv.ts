@@ -10,6 +10,7 @@
 import type { Env } from '../../env';
 import { DEMO_PASSWORD, DEMO_USERNAME } from './policy';
 import { isDemoD1 } from './demoD1';
+import { demoBucket } from './demoBucket';
 
 /** Non-secret `vars` copied as-is (see wrangler.jsonc). */
 const SAFE_VARS = [
@@ -99,13 +100,13 @@ export async function buildDemoEnv(env: Env, db: D1Database, sandboxKey: string)
     const ns = (env as any)[hub];
     if (ns) demo[hub] = namespacedDurableObjects(ns, `demo:${sandboxKey}:`);
   }
-  if (env.IMAGES) demo.IMAGES = prefixedBucket(env.IMAGES, `demo/${sandboxKey}/`);
+  demo.IMAGES = demoBucket(db);
   // The sandbox owner logs in with test / test. The session-signing secret is
   // derived from the real one so demo tokens can never validate in production.
   demo.ADMIN_USERNAME = DEMO_USERNAME;
   demo.ADMIN_PASSWORD = DEMO_PASSWORD;
   demo.JWT_SECRET = await sha256Hex(`atlas-demo-session|${env.JWT_SECRET || env.ADMIN_PASSWORD || 'local'}`);
-  // A demo still persists encrypted, sandbox-prefixed agent transcripts. It
+  // Demo agent transcripts are encrypted and stored inside the expiring sandbox. It
   // must not reuse production chat/backup secrets, nor a public fallback key.
   const master = String(env.JWT_SECRET || env.ADMIN_PASSWORD || '').trim();
   if (master) demo.AGENT_CHAT_SECRET = await sha256Hex(`atlas-demo-agent-chat|${master}|${sandboxKey}`);

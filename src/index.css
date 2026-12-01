@@ -12,7 +12,7 @@
   --indigo-mid: #2a2a2e;
   --zellij: #0a0a0a;
   --zellij-soft: rgba(15, 23, 42, 0.08);
-  --terracotta: #c45c26;
+  --terracotta: #52525b;
   --saffron: #d4a017;
   --muted: #6b7280;
   --line: #ddd2c0;
@@ -4878,7 +4878,7 @@ html.theme-dark .settings-topbar {
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: #c45c26;
+  background: #52525b;
   color: #fff;
   font-size: 11px;
   font-weight: 700;
@@ -4888,7 +4888,7 @@ html.theme-dark .settings-topbar {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #c45c26;
+  background: #52525b;
   flex-shrink: 0;
   box-shadow: 0 0 0 2px #fff;
 }

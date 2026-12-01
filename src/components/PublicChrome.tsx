@@ -90,7 +90,7 @@ function useChromeColors() {
         ghostBg: 'rgba(255,255,255,.03)', ghostBorder: 'rgba(63,63,70,.95)', ghostInk: '#e4e4e7',
         hover: 'rgba(255,255,255,.08)',
         menuBg: '#18181b', menuBorder: '#27272a', menuShadow: '0 20px 48px rgba(0,0,0,.55)',
-        cta: '#c45c26',
+        cta: '#52525b',
       }
     : {
         dark: false,
@@ -100,7 +100,7 @@ function useChromeColors() {
         ghostBg: '#ffffff', ghostBorder: '#e4e4e7', ghostInk: '#27272a',
         hover: '#f4f4f5',
         menuBg: '#ffffff', menuBorder: '#e4e4e7', menuShadow: '0 20px 48px rgba(0,0,0,.14)',
-        cta: '#b4531f',
+        cta: '#52525b',
       };
 }
 
@@ -608,7 +608,7 @@ export function PublicDownloadCta({ prefer, full = true }: { prefer?: Platform; 
       style={{
         position: 'relative', display: 'inline-flex', alignItems: 'stretch',
         background: c.cta, borderRadius: 999, overflow: 'visible',
-        boxShadow: '0 14px 34px rgba(196,92,38,.35)',
+        boxShadow: '0 14px 34px rgba(0,0,0,.20)',
       }}
     >
       <button

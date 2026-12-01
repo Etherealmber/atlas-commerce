@@ -22,7 +22,7 @@ import { getCachedFingerprint } from '../fingerprint';
 
 type Status = 'detect' | 'verifying' | 'ok' | 'error';
 
-const ORANGE = '#c45c26'; /* terracotta Atlas */
+const ORANGE = '#52525b'; /* neutral Atlas accent */
 const SALMON = '#d4a017'; /* saffron Atlas */
 const CANVAS = '#09090b'; /* zinc-950 — thème serveur */
 const CARD = '#18181b'; /* zinc-900 */

@@ -144,17 +144,17 @@ async function callHub(stub: DurableObjectStub, path: string, body?: unknown): P
  * its own stub in async-local storage, while the proxy object itself is
  * shared per sandbox generation so per-DB memo caches (schema checks…) work.
  */
-const requestStub = new AsyncLocalStorage<DurableObjectStub>();
+const requestStub = new AsyncLocalStorage<{ stub: DurableObjectStub; gen: number }>();
 const transport: DemoTransport = (op, payload) => {
-  const stub = requestStub.getStore();
-  if (!stub) return Promise.resolve({ ok: false, error: 'Sandbox indisponible (contexte de requête manquant)' });
-  return callHub(stub, `/${op}`, payload);
+  const scope = requestStub.getStore();
+  if (!scope) return Promise.resolve({ ok: false, error: 'Sandbox indisponible (contexte de requête manquant)' });
+  return scope.stub.fetch(`https://demo-hub/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Demo-Generation': String(scope.gen) }, body: JSON.stringify(payload) }).then(res => res.json());
 };
 
 function withSandboxStub<T>(env: Env, claims: DemoClaims, fn: () => T): T | null {
   const stub = hubStub(env, `demo:${claims.fp}`);
   if (!stub) return null;
-  return requestStub.run(stub, fn);
+  return requestStub.run({ stub, gen: claims.gen }, fn);
 }
 
 const demoDbs = new Map<string, DemoD1>();

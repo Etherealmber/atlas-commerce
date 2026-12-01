@@ -2,6 +2,7 @@ import { getCachedFingerprint } from './fingerprint';
 import { getApiBase } from './config';
 import { invalidateGetCache } from './lib/perf';
 import { clearDemoSession, isDemoToken } from './lib/demoSession';
+import { clearDemoAgentCache } from './lib/demoAgentCache';
 
 const TOKEN_KEY = 'stock_auth_token';
 const SESSION_IP_KEY = 'stock_session_ip';
@@ -60,6 +61,8 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string, ip?: string, username?: string, role?: string) {
+  const previous = getToken();
+  if (previous !== token) clearDemoAgentCache(previous);
   localStorage.setItem(TOKEN_KEY, token);
   if (ip) localStorage.setItem(SESSION_IP_KEY, ip);
   if (username) localStorage.setItem(USER_KEY, username);
@@ -201,6 +204,7 @@ export function getDisplayInitials(): string {
 }
 
 export function clearToken() {
+  clearDemoAgentCache(getToken());
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(SESSION_IP_KEY);
   localStorage.removeItem(ROLE_KEY);

@@ -94,6 +94,7 @@ function fakeState() {
       },
       async get<T>(k: string) { return kv.get(k) as T | undefined; },
       async put(k: string, v: unknown) { kv.set(k, structuredClone(v)); },
+      async delete(k: string) { return kv.delete(k); },
       async deleteAll() { kv.clear(); alarm = null; db.close(); db = new DatabaseSync(':memory:'); },
       async setAlarm(t: number) { alarm = t; },
     },
@@ -547,4 +548,86 @@ it('reports network demo quota separately with its UTC reset time', async () => 
   const body: any = await response!.json();
   expect(body).toMatchObject({ code: 'DEMO_QUOTA', quota_scope: 'network_new_session', retry_at: expect.any(Number) });
   expect(new Date(body.retry_at).getUTCHours()).toBe(0);
+});
+
+it('keeps demo objects isolated, conditional and erased with the sandbox', async () => {
+  const { demoBucket } = await import('../lib/demo/demoBucket');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const t = Date.UTC(2026, 9, 20);
+  vi.setSystemTime(t);
+  const a = fakeState(), b = fakeState();
+  const hubA = new DemoHub(a.state, {}), hubB = new DemoHub(b.state, {});
+  await openSession(hubA); await openSession(hubB);
+  const bucketA = demoBucket(new DemoD1(hubTransport(hubA), 'a') as unknown as D1Database);
+  const bucketB = demoBucket(new DemoD1(hubTransport(hubB), 'b') as unknown as D1Database);
+  const first = await bucketA.put('agent/test/thread', 'private', { onlyIf: new Headers({ 'If-None-Match': '*' }) });
+  expect(first?.etag).toBeTruthy();
+  expect(await bucketB.get('agent/test/thread')).toBeNull();
+  expect(await (await bucketA.get('agent/test/thread'))?.text()).toBe('private');
+  expect(await bucketA.put('agent/test/thread', 'overwrite', { onlyIf: new Headers({ 'If-None-Match': '*' }) })).toBeNull();
+  expect(await bucketA.put('agent/test/thread', 'overwrite', { onlyIf: { etagMatches: 'wrong' } })).toBeNull();
+  expect(await bucketA.put('agent/test/thread', 'next', { onlyIf: { etagMatches: first!.etag } })).toBeTruthy();
+  expect((await bucketA.list({ prefix: 'agent/' })).objects).toHaveLength(1);
+  vi.setSystemTime(t + DEMO_SESSION_MS + 1);
+  await expect(bucketA.put('late', 'write')).rejects.toBeInstanceOf(DemoExpiredError);
+  await hubA.alarm();
+  expect(a.tables()).not.toContain('demo_objects');
+});
+
+it('sweeps only old, well-formed legacy demo R2 objects and retries failed pages', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const now = Date.UTC(2026, 9, 20); vi.setSystemTime(now);
+  const valid = `demo/${'a'.repeat(32)}:1/agent/test/one.agent`;
+  const recent = `demo/${'b'.repeat(32)}:1/agent/test/two.agent`;
+  const deleted: string[] = [];
+  let fails = true;
+  const bucket = {
+    list: async () => ({ objects: [
+      { key: valid, uploaded: new Date(now - 3 * DEMO_SESSION_MS) },
+      { key: recent, uploaded: new Date(now - 1000) },
+      { key: 'demo/not-a-sandbox/private', uploaded: new Date(0) },
+      { key: 'agent/prod', uploaded: new Date(0) },
+    ], truncated: false }),
+    delete: async (keys: string[]) => { if (fails) throw new Error('offline'); deleted.push(...keys); },
+  } as unknown as R2Bucket;
+  const hub = new DemoHub(fakeState().state, { IMAGES: bucket });
+  const run = () => hub.fetch(new Request('https://demo/legacy-r2-cleanup', { method: 'POST' }));
+  await expect(run()).rejects.toThrow('offline');
+  fails = false;
+  expect((await run()).ok).toBe(true);
+  expect(deleted).toEqual([valid]);
+});
+
+it('rejects stale generation writes even after a new sandbox starts', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const start = Date.UTC(2026, 9, 20); vi.setSystemTime(start);
+  const hub = new DemoHub(fakeState().state, {});
+  await openSession(hub);
+  vi.setSystemTime(start + DEMO_WINDOW_MS + 1);
+  await openSession(hub);
+  const response = await hub.fetch(new Request('https://demo/query', { method: 'POST', headers: { 'X-Demo-Generation': '1' }, body: JSON.stringify({ sql: 'CREATE TABLE stale (v TEXT)' }) }));
+  expect(response.status).toBe(410);
+});
+
+it('streams Groq demo replies into encrypted expiring sandbox storage', async () => {
+  const { Hono } = await import('hono');
+  const { registerAssistRoutes } = await import('../routes/assist');
+  const fake = fakeState();
+  const hub = new DemoHub(fake.state, {});
+  await openSession(hub);
+  const db = new DemoD1(hubTransport(hub), 'fp:1');
+  const demo: any = await buildDemoEnv({ JWT_SECRET: 'private-key' } as any, db as any, 'fp:1');
+  demo.GROQ_API_KEY = 'test-key';
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('data: {"choices":[{"delta":{"content":"Réponse démo"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })));
+  const app = new Hono<any>();
+  registerAssistRoutes(app, { sessionUserFromHeader: () => ({ username: 'test', role: 'owner' }), clientIp: () => '127.0.0.1', writeAudit: async () => {} } as any);
+  const response = await app.request('/api/assist/chat/stream', { method: 'POST', headers: { Authorization: 'Bearer token', 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'test', user_message: 'test', thread_id: 'demo' }) }, demo);
+  const events = await response.text();
+  expect(events).toContain('event: done');
+  expect(events).toContain('Réponse démo');
+  const stored = await demo.IMAGES.get('agent-chats/v2/test/demo.conv');
+  const bytes = new Uint8Array(await stored.arrayBuffer());
+  expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('ACH2');
+  expect(new TextDecoder().decode(bytes)).not.toContain('Réponse démo');
+  vi.unstubAllGlobals();
 });

@@ -291,7 +291,7 @@ html body .ac-products .pc-card button.pc-zoom:not(#pc-a) svg { width: 15px !imp
   background: #94a3b8;
 }
 .ac-products .pc-stock--ok::before { background: #16a34a; }
-.ac-products .pc-stock--low::before { background: #ea580c; }
+.ac-products .pc-stock--low::before { background: #71717a; }
 .ac-products .pc-stock--out::before { background: #dc2626; }
 html[data-theme="dark"] .ac-products .pc-stock { background: rgba(24, 24, 27, 0.92); color: #f4f4f5; box-shadow: none; }
 
@@ -330,7 +330,7 @@ html body .ac-products a.pc-body:not(#pc-a) {
 .ac-products .pc-qty { font-size: 12.5px; font-weight: 700; color: var(--pc-muted); }
 .ac-products .pc-qty--low { color: #c2410c; }
 .ac-products .pc-qty--out { color: #dc2626; }
-html[data-theme="dark"] .ac-products .pc-qty--low { color: #fdba74; }
+html[data-theme="dark"] .ac-products .pc-qty--low { color: #d4d4d8; }
 html[data-theme="dark"] .ac-products .pc-qty--out { color: #fca5a5; }
 
 .ac-products .pc-actions {

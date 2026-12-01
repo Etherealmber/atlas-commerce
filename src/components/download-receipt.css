@@ -1,19 +1,19 @@
 /* Receipt-inspired hero. All data and actions come from the actual page. */
 html body .atlas-download-receipt {
-  --receipt-bg: #fffdf9; --receipt-head: #f2ece3; --receipt-ink: #24201e;
-  --receipt-muted: #635b54; --receipt-border: #d5c9bc; --receipt-logo: #e9ded1;
-  --receipt-link: #8b3818; --receipt-button: #24201e; --receipt-button-text: #fff;
+  --receipt-bg: #f4f4f5; --receipt-head: #e4e4e7; --receipt-ink: #27272a;
+  --receipt-muted: #52525b; --receipt-border: #c4c4ca; --receipt-logo: #d4d4d8;
+  --receipt-link: #3f3f46; --receipt-button: #52525b; --receipt-button-text: #f4f4f5;
   min-width: 0; width: 100%; max-width: 440px; overflow: visible; position: relative;
   color: var(--receipt-ink); background: var(--receipt-bg); border: 1px solid var(--receipt-border);
   border-radius: 14px; box-shadow: 0 26px 65px #12142035, 0 4px 14px #12142020; text-align: start;
 }
 html[data-theme="dark"] body .atlas-download-receipt {
-  --receipt-bg: #171b22; --receipt-head: #f1f3f5; --receipt-ink: #f8fafc;
-  --receipt-muted: #bdc6d1; --receipt-border: #59616d; --receipt-logo: #e4e7ec;
-  --receipt-link: #d5e1f1; --receipt-button: #f1f3f5; --receipt-button-text: #171b22;
+  --receipt-bg: #18181b; --receipt-head: #303034; --receipt-ink: #e4e4e7;
+  --receipt-muted: #bcbcc4; --receipt-border: #595960; --receipt-logo: #45454c;
+  --receipt-link: #d4d4d8; --receipt-button: #a1a1aa; --receipt-button-text: #18181b;
 }
 html body .atlas-download-receipt-head { display: flex; align-items: center; gap: 12px; padding: 15px 18px; background: var(--receipt-head); color: #171b22; border-radius: 13px 13px 0 0; }
-html body .atlas-download-receipt-logo { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 12px; background: var(--receipt-logo); color: #b4531f; }
+html body .atlas-download-receipt-logo { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 12px; background: var(--receipt-logo); color: #52525b; }
 html body .atlas-download-receipt-head > div { display: grid; gap: 3px; min-width: 0; }
 html body .atlas-download-receipt-head strong { font-size: 14px; line-height: 1.2; color: #171b22; }
 html body .atlas-download-receipt-head div span { color: #555d68; font-size: 11px; }
@@ -30,7 +30,7 @@ html[data-theme] body .atlas-download-receipt-content :is(.hm-hero-note a, .hm-h
 html body .atlas-download-receipt-content .hm-cta { justify-content: flex-start; }
 html body .atlas-download-receipt-content .dl-ctas { align-items: stretch; }
 html[data-theme] body .home-landing .atlas-download-receipt .hm-start { background: var(--receipt-button) !important; color: var(--receipt-button-text) !important; -webkit-text-fill-color: var(--receipt-button-text) !important; }
-html[data-theme] body .download-landing .atlas-download-receipt .dl-cta-main:not(.dl-cta-wait) { background: #b94d1c !important; color: #fff !important; -webkit-text-fill-color: #fff !important; }
+html[data-theme] body .download-landing .atlas-download-receipt .dl-cta-main:not(.dl-cta-wait) { background: var(--receipt-button) !important; color: var(--receipt-button-text) !important; -webkit-text-fill-color: var(--receipt-button-text) !important; }
 html[data-theme] body .download-landing .atlas-download-receipt .dl-cta-wait { background: var(--receipt-border) !important; color: var(--receipt-ink) !important; -webkit-text-fill-color: var(--receipt-ink) !important; }
 html[data-theme] body .download-landing .atlas-download-receipt .dl-cta-ghost { border-color: var(--receipt-border) !important; }
 html[data-theme] body .download-landing .atlas-download-receipt-content .dl-ed-platforms { background: var(--receipt-bg); border-color: var(--receipt-border); }
@@ -69,12 +69,12 @@ html body .home-landing .hm-shot-caption { text-align: end; }
 @media (prefers-reduced-motion: reduce) {
   html body :is(.home-landing .hm-hero-split, .download-landing .dl-ed-hero-grid) > .atlas-download-receipt { transform: none; }
 }
-/* The pale receipt header remains readable even under global dark-theme text rules. */
-html[data-theme="dark"] body .atlas-download-receipt-head strong { color: #171b22 !important; -webkit-text-fill-color: #171b22 !important; }
+/* Dark header text must override global dark-theme rules. */
+html[data-theme="dark"] body .atlas-download-receipt-head strong { color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; }
 html[data-theme="dark"] body .atlas-download-receipt-head div span,
-html[data-theme="dark"] body .atlas-download-receipt-number { color: #555d68 !important; -webkit-text-fill-color: #555d68 !important; }
+html[data-theme="dark"] body .atlas-download-receipt-number { color: #bcbcc4 !important; -webkit-text-fill-color: #bcbcc4 !important; }
 html body :is(.home-landing, .download-landing) button.atlas-screenshot-zoom { display: block; position: relative; min-width: 0; width: 100%; padding: 0 !important; border: 0 !important; border-radius: 12px; background: transparent !important; box-shadow: none !important; cursor: zoom-in; }
-html body :is(.home-landing, .download-landing) button.atlas-screenshot-zoom:focus-visible { outline: 3px solid #d16b35; outline-offset: 4px; }
+html body :is(.home-landing, .download-landing) button.atlas-screenshot-zoom:focus-visible { outline: 3px solid #a1a1aa; outline-offset: 4px; }
 html body .download-landing .dl-ed-visual-inner { position: relative; }
 html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom { width: min(30%, 240px); }
 html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom img { width: 100%; height: auto; }
@@ -105,3 +105,7 @@ html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone { inset-
   @media (max-width: 850px) { @keyframes atlas-receipt-arrive { from { opacity: .65; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } } }
 }
 @media (prefers-reduced-motion: reduce) { html body :is(.home-landing .hm-hero-split, .download-landing .dl-ed-hero-grid) > .atlas-download-receipt { animation: none; } }
+
+html[data-theme="dark"] body .atlas-download-receipt-logo { color: #e4e4e7; }
+html[data-theme] body .atlas-download-receipt .public-download-split { background: var(--receipt-button) !important; box-shadow: none !important; }
+html[data-theme] body .atlas-download-receipt .public-download-split :is(.public-download-main, .public-download-toggle) { color: var(--receipt-button-text) !important; -webkit-text-fill-color: var(--receipt-button-text) !important; }

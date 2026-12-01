@@ -2,6 +2,7 @@ import { agentSnapshotImages } from '../lib/agentSnapshotImages';
 import { preparePreviewImageExport } from '../lib/agentPreviewImageExport';
 import { uploadPreviewImageReferences } from '../lib/agentPreviewImageUpload';
 import { agentScopedActiveThreadKey, agentScopedCacheKey } from '../lib/agentCacheScope';
+import { demoAgentPrefix } from '../lib/demoAgentCache';
 import { failAgentReply, finishAgentReply } from '../lib/agentMessages';
 import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2 } from 'lucide-react';
 /**
@@ -107,11 +108,13 @@ function captureAgentSession() {
   return () => getUsername() === user && getToken() === token && getApiBase() === base;
 }
 function scopedKey(kind: 'messages' | 'pending' | 'threads', storage: string, id = ''): string | null {
+  const demo = demoAgentPrefix(getToken());
+  if (demo) return `${demo}${kind}:${encodeURIComponent(id)}`;
   if (storage !== 'supabase' && storage !== 'supabase-preview') return null;
   return agentScopedCacheKey(kind, storage, getApiBase() || window.location.origin, getUsername(), id);
 }
 function threadsKey(storage = 'r2'): string { return scopedKey('threads', storage) || `${THREADS_KEY}:${scopeUser()}`; }
-function activeThreadKey(): string { return agentScopedActiveThreadKey(getApiBase() || window.location.origin, getUsername()); }
+function activeThreadKey(): string { return demoAgentPrefix(getToken()) ? `${demoAgentPrefix(getToken())}active` : agentScopedActiveThreadKey(getApiBase() || window.location.origin, getUsername()); }
 
 function pageMeta(pathname: string): { title: string; hint: string; path: string } {
   if (pathname === '/agent')
@@ -669,7 +672,7 @@ export default function AtlasAgent() {
   const [syncEpoch, setSyncEpoch] = useState(0);
   const syncRef = useRef<{ id: string; user: string; sameSession: () => boolean; ready: boolean; version: string | null; baseline: string; inFlight: boolean; blocked: boolean; storage: string; failure: 'conflict' | 'offline' | 'recovery' | 'too-large' } | null>(null);
   const [reloadThread, setReloadThread] = useState(0);
-  const displayIdentity = useRef({ user: getUsername(), base: getApiBase() });
+  const displayIdentity = useRef({ user: getUsername(), base: getApiBase(), demo: demoAgentPrefix(getToken()) });
   const [identityInvalid, setIdentityInvalid] = useState(false);
   const identityInvalidRef = useRef(false);
   const captureBoundSession = () => {
@@ -678,7 +681,7 @@ export default function AtlasAgent() {
   };
   useEffect(() => {
     const verify = () => {
-      if (getUsername() !== displayIdentity.current.user || getApiBase() !== displayIdentity.current.base) {
+      if (getUsername() !== displayIdentity.current.user || getApiBase() !== displayIdentity.current.base || demoAgentPrefix(getToken()) !== displayIdentity.current.demo) {
         // Keep unsynced state in memory but hide it from the new account.
         identityInvalidRef.current = true;
         abortRef.current?.abort();
@@ -2068,7 +2071,7 @@ export default function AtlasAgent() {
                     boxShadow: '0 24px 60px rgba(0,0,0,.35)', textAlign: 'center',
                   }}
                 >
-                  <div style={{ width: 46, height: 46, margin: '0 auto 12px', borderRadius: 999, display: 'grid', placeItems: 'center', background: 'rgba(196,92,38,.12)', color: '#c45c26' }}>
+                  <div style={{ width: 46, height: 46, margin: '0 auto 12px', borderRadius: 999, display: 'grid', placeItems: 'center', background: 'rgba(113,113,122,.12)', color: '#52525b' }}>
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><rect x="4" y="10" width="16" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
                   </div>
                   <h2 id="atlas-agent-blocked-title" style={{ margin: '0 0 8px', fontSize: 17 }}>
@@ -2115,7 +2118,7 @@ export default function AtlasAgent() {
                 : ''}
             </div>
           )}
-          {syncRef.current?.storage !== 'r2' && <div className="atlas-agent-quota" role="note">{imageCapability?.image_api === 'experimental' ? 'Les fichiers texte restent temporaires. Les images enregistrées sont chiffrées ; si leur enregistrement échoue, elles restent temporaires et doivent être jointes à nouveau.' : 'Images et fichiers texte temporaires : après actualisation, veuillez les joindre à nouveau.'}</div>}
+          {syncRef.current?.storage !== 'r2' && <div className="atlas-agent-quota atlas-agent-attachment-note" role="note">{imageCapability?.image_api === 'experimental' ? 'Les fichiers texte restent temporaires. Les images enregistrées sont chiffrées ; si leur enregistrement échoue, elles restent temporaires et doivent être jointes à nouveau.' : 'Images et fichiers texte temporaires : après actualisation, veuillez les joindre à nouveau.'}</div>}
           {agentPolicy && !agentPolicy.isAdmin && !agentPolicy.blocked && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)) && <div className="atlas-agent-lock" role="status">Quota atteint ou réservé. Revenez après le changement de cycle indiqué ci-dessus ; une réservation non résolue peut prolonger le blocage.</div>}
           {!agentPolicy?.blocked && !(agentPolicy && !agentPolicy.isAdmin && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) && (
           <PromptBar

@@ -94,7 +94,7 @@ it('layers the receipt with the home product preview and provides responsive the
   expect(stage.querySelector('.atlas-download-receipt')).not.toBeNull();
   expect(stage.querySelector('.hm-showcase img')).not.toBeNull();
   const css = readFileSync('src/components/download-receipt.css', 'utf8');
-  expect(css).toContain('--receipt-bg: #fffdf9');
+  expect(css).toContain('--receipt-bg: #f4f4f5');
   expect(css).toContain('html[data-theme="dark"] body .atlas-download-receipt');
   expect(css).toContain('grid-column: 1 / 6; grid-row: 1');
   expect(css).toContain('grid-column: 3 / 13; grid-row: 1');
