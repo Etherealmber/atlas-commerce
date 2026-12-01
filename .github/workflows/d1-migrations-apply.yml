@@ -36,7 +36,6 @@ on:
           - agent-preview-probe
           - agent-direct-probe
           - agent-key-inventory
-          - agent-key-create
       confirm:
         description: 'Type APPLY for D1 changes, CREATE-JOURNAL for journal bucket, or TEST-AGENT for the isolated probe'
         required: false
@@ -52,7 +51,7 @@ concurrency:
 
 jobs:
   migrations:
-    if: inputs.action != 'journal-setup' && inputs.action != 'journal-check' && inputs.action != 'journal-retention' && inputs.action != 'mail-inventory' && inputs.action != 'delete-test-mail' && inputs.action != 'agent-preview-probe' && inputs.action != 'agent-direct-probe' && inputs.action != 'agent-key-inventory' && inputs.action != 'agent-key-create'
+    if: inputs.action != 'journal-setup' && inputs.action != 'journal-check' && inputs.action != 'journal-retention' && inputs.action != 'mail-inventory' && inputs.action != 'delete-test-mail' && inputs.action != 'agent-preview-probe' && inputs.action != 'agent-direct-probe' && inputs.action != 'agent-key-inventory'
     name: D1 migrations — ${{ inputs.action }} (production)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -584,61 +583,3 @@ jobs:
             if jq -e --arg n "$name" 'any(.result[]; .name == $n)' "$response" >/dev/null; then echo "::notice::$name present as Worker secret metadata"; else echo "::notice::$name not found in Worker secret metadata (may be a non-secret binding)"; fi
           done
           echo 'Only names were checked; no values, key continuity or runtime binding were verified.'
-
-  agent-key-create:
-    # Explicit one-time operator authorization; never rotate an existing key.
-    if: inputs.action == 'agent-key-create'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    environment: production
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
-      AGENT_KEY_BACKUP: ${{ secrets.AGENT_HISTORY_ENCRYPTION_KEY }}
-      CONFIRM_CREATE: ${{ inputs.confirm }}
-    steps:
-      - name: Create a new key only if no existing binding is found
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          if [ "$CONFIRM_CREATE" != 'CREATE-AGENT-KEY' ]; then echo '::error::Explicit confirmation required.'; exit 1; fi
-          if [ -n "$AGENT_KEY_BACKUP" ]; then echo '::error::GitHub key exists; stop and investigate instead of generating a replacement.'; exit 1; fi
-          unset AGENT_KEY_BACKUP
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo '::error::Cloudflare token unavailable.'; exit 1; fi
-          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
-          id="${CLOUDFLARE_ACCOUNT_ID:-}"
-          if [ -z "$id" ] && [ -n "$CF_ZONE_ID" ]; then
-            id=$(curl -fsS -H "$auth" "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID" | jq -r '.result.account.id // empty' || true)
-          fi
-          if [ -z "$id" ]; then
-            id=$(curl -fsS -H "$auth" 'https://api.cloudflare.com/client/v4/accounts?per_page=20' | jq -r 'if .success == true and (.result | length) == 1 then .result[0].id else empty end' || true)
-          fi
-          if [ -z "$id" ]; then echo '::error::Cannot uniquely resolve Cloudflare account.'; exit 1; fi
-          echo "::add-mask::$id"
-          base="https://api.cloudflare.com/client/v4/accounts/$id/workers/scripts/company-stock"
-          tmp=$(mktemp -d)
-          trap 'rm -rf "$tmp"' EXIT
-          check() {
-            local endpoint="$1" dest="$2" code
-            code=$(curl -sS -o "$dest" -w '%{http_code}' -H "$auth" "$base/$endpoint") || { echo '::error::Cloudflare request failed.'; exit 1; }
-            if [ "$code" != 200 ] || ! jq -e '.success == true' "$dest" >/dev/null; then echo "::error::Cannot safely check Worker configuration (HTTP $code)."; exit 1; fi
-          }
-          check secrets "$tmp/secrets"
-          if ! jq -e '.result | type == "array"' "$tmp/secrets" >/dev/null; then echo '::error::Unexpected secret metadata.'; exit 1; fi
-          if jq -e 'any(.result[]; .name == "AGENT_HISTORY_ENCRYPTION_KEY")' "$tmp/secrets" >/dev/null; then echo '::error::Agent key already exists; refusing to overwrite.'; exit 1; fi
-          check settings "$tmp/settings"
-          if ! jq -e '.result.bindings | type == "array"' "$tmp/settings" >/dev/null; then echo '::error::Unexpected Worker bindings metadata.'; exit 1; fi
-          if jq -e 'any(.result.bindings[]; .name == "AGENT_HISTORY_ENCRYPTION_KEY")' "$tmp/settings" >/dev/null; then echo '::error::Agent binding already exists; refusing to overwrite.'; exit 1; fi
-          key=$(openssl rand -base64 32)
-          echo "::add-mask::$key"
-          export ATLAS_NEW_AGENT_KEY="$key"
-          python3 -c 'import json,os,sys; json.dump({"name":"AGENT_HISTORY_ENCRYPTION_KEY","text":os.environ["ATLAS_NEW_AGENT_KEY"],"type":"secret_text"},sys.stdout)' > "$tmp/payload"
-          unset key ATLAS_NEW_AGENT_KEY
-          code=$(curl -sS -o "$tmp/result" -w '%{http_code}' -X PUT -H "$auth" -H 'Content-Type: application/json' --data-binary @"$tmp/payload" "$base/secrets") || { echo '::error::Write outcome unknown. Check Worker metadata and do not retry blindly.'; exit 1; }
-          rm -f "$tmp/payload"
-          if [ "$code" != 200 ] || ! jq -e '.success == true' "$tmp/result" >/dev/null; then echo "::error::Key write failed or is uncertain (HTTP $code). Check metadata before retrying."; exit 1; fi
-          check secrets "$tmp/verified"
-          if ! jq -e 'any(.result[]; .name == "AGENT_HISTORY_ENCRYPTION_KEY")' "$tmp/verified" >/dev/null; then echo '::error::Write returned success but key metadata was not verified; do not retry blindly.'; exit 1; fi
-          echo '::notice::New Agent key installed and secret metadata verified. Runtime and Supabase RPCs are not yet verified.'
