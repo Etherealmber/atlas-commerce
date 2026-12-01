@@ -7,6 +7,7 @@ export type WorkStatusSource = {
 
 import { journalDeviceContext } from './lib/journalDeviceContext';
 import { reportCrash } from './lib/crashReporter';
+import { isDemoToken } from './lib/demoSession';
 import { readAgentStream } from './lib/agentStream';
 import { getToken, clearToken, refreshSessionRole, getRefreshedTokenFor } from './auth';
 import { getLang } from './i18n/core';
@@ -268,6 +269,14 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     throw err;
   }
   if (!res.ok || data.success === false) {
+    // Report only the fixed storage failure code on the relevant endpoints.
+    // Never include a thread ID, prompt, URL, upstream message or server body.
+    const agentStoragePath = /^\/api\/admin\/agent\/threads(?:\/[^/?]+)?(?:\?.*)?$/.test(path) || /^\/api\/assist\/chat(?:\/stream)?(?:\?.*)?$/.test(path);
+    if (token && !isDemoToken(token) && agentStoragePath && res.status === 503 && data.code === 'AGENT_STORAGE_UNAVAILABLE') {
+      const error = new Error('Stockage Agent indisponible : réponse 503');
+      error.stack = '';
+      reportCrash(error, { route: '/application', componentStack: 'AGENT_STORAGE_UNAVAILABLE : historique ou chat. Cause non déterminée. Exécuter le diagnostic propriétaire en lecture seule ; ne pas remplacer la clé existante.' });
+    }
     // Report this specific exhausted initialization error, without URL, query,
     // request body or other potentially sensitive request data. Never retry writes.
     if (res.status === 503 && data.code === 'SERVICE_UNAVAILABLE' &&

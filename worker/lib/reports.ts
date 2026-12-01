@@ -404,7 +404,7 @@ export async function reportCrash(db: D1Database, env: ReportsEnv, rawBody: any,
           ``,
           `### Message`, '```', p.message, '```',
           p.stack ? `### Stack\n\`\`\`\n${p.stack}\n\`\`\`` : '',
-          p.componentStack ? `### ${p.message === 'Initialisation du schéma indisponible après attente' ? 'Diagnostic reçu du client (non vérifié)' : 'Composant React'}\n\`\`\`\n${p.componentStack}\n\`\`\`` : '',
+          p.componentStack ? `### ${p.message === 'Initialisation du schéma indisponible après attente' || p.message.startsWith('Agent storage diagnostic: ') || p.message === 'Stockage Agent indisponible : réponse 503' ? 'Diagnostic reçu du client (non vérifié)' : 'Composant React'}\n\`\`\`\n${p.componentStack}\n\`\`\`` : '',
           ``,
           `> Rapport assaini automatiquement (secrets retirés). Les occurrences suivantes de la même empreinte mettent à jour ce ticket au lieu d'en créer un nouveau.`,
         ].filter(Boolean).join('\n');
