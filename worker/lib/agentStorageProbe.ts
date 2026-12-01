@@ -1,15 +1,12 @@
 import type { Env } from '../env';
-import { decryptAgentPayload, encryptAgentPayload } from '../../experiments/agent-storage/crypto';
+import { agentKeyFormat, decryptAgentPayload, encryptAgentPayload } from '../../experiments/agent-storage/crypto';
 import { AgentStorageUnavailable, getAgentDraft, listAgentDraft, type AgentStorageFailure } from './agentSupabaseDraft';
 
 /** No persistent writes, no actual account identifiers, no returned secrets. */
 export async function probeAgentStorage(env: Env, fetcher: typeof fetch = fetch): Promise<{ key_self_test: 'pass' | 'fail'; read_rpc: 'pass' | 'fail' | 'not_checked'; read_error?: AgentStorageFailure; key_error?: 'missing' | 'invalid_format' | 'crypto_unavailable'; list_rpc?: 'pass' | 'fail'; list_error?: AgentStorageFailure }> {
   const key = String(env.AGENT_HISTORY_ENCRYPTION_KEY || '');
-  if (!key) return { key_self_test: 'fail', key_error: 'missing', read_rpc: 'not_checked' };
-  try {
-    const decoded = atob(key);
-    if (decoded.length !== 32 || btoa(decoded) !== key) throw new Error();
-  } catch { return { key_self_test: 'fail', key_error: 'invalid_format', read_rpc: 'not_checked' }; }
+  const format = agentKeyFormat(key);
+  if (format !== 'valid') return { key_self_test: 'fail', key_error: format, read_rpc: 'not_checked' };
   try {
     const cipher = await encryptAgentPayload(key, 'atlas-probe', 'probe', 'atlas-test');
     if (await decryptAgentPayload(key, 'atlas-probe', 'probe', cipher) !== 'atlas-test') throw new Error('encryption');

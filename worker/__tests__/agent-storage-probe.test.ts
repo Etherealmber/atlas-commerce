@@ -154,3 +154,15 @@ it('distinguishes a missing key from malformed configuration without exposing it
   expect(await probeAgentStorage({ ...env, AGENT_HISTORY_ENCRYPTION_KEY: 'not-a-secret-key' }, fetcher as any)).toEqual({ key_self_test: 'fail', key_error: 'invalid_format', read_rpc: 'not_checked' });
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('reports cryptographic self-test failure without returning the key or upstream details', async () => {
+  const encrypt = vi.spyOn(crypto.subtle, 'encrypt').mockRejectedValueOnce(new Error('private runtime detail'));
+  const fetcher = vi.fn();
+  try {
+    const result = await probeAgentStorage(env, fetcher as any);
+    expect(result).toEqual({ key_self_test: 'fail', key_error: 'crypto_unavailable', read_rpc: 'not_checked' });
+    expect(JSON.stringify(result)).not.toContain(key);
+    expect(JSON.stringify(result)).not.toContain('private runtime detail');
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally { encrypt.mockRestore(); }
+});

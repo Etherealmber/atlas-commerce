@@ -8163,3 +8163,33 @@ html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.publ
 }
 html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:not(#lang-contrast-a):not(#lang-contrast-b):not(#lang-contrast-c) svg { color: #e4e4e7 !important; stroke: currentColor !important; }
 html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:focus-visible { outline: 2px solid #d4d4d8 !important; outline-offset: 2px; }
+
+/* Agent: isolate the dark composer from global form and button skins. */
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head-actions button:is(.atlas-agent-iconbtn, .atlas-agent-close):not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) {
+  background: #29292e !important; border: 1px solid #55555e !important;
+  color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; opacity: 1;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head-actions button:is(.atlas-agent-iconbtn, .atlas-agent-close):not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) svg {
+  color: #e4e4e7 !important; stroke: #e4e4e7 !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head-actions button:is(.atlas-agent-iconbtn, .atlas-agent-close):is(:hover, .on, [aria-pressed="true"]):not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { background: #484850 !important; border-color: #a1a1aa !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head-actions button:disabled { opacity: .55; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot .prompt-bar__field:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) {
+  background: #242427 !important; border: 1px solid #52525b !important; border-radius: 18px !important;
+  box-shadow: 0 5px 18px #0004 !important; padding: 14px 16px 12px !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot .prompt-bar__field:focus-within:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { border-color: #a1a1aa !important; box-shadow: 0 0 0 3px #a1a1aa33 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot textarea.prompt-bar__input:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) {
+  display: block; width: 100% !important; min-height: 46px !important; padding: 2px 0 8px !important;
+  background: transparent !important; border: 0 !important; outline: 0 !important; box-shadow: none !important;
+  color: #f4f4f5 !important; -webkit-text-fill-color: #f4f4f5 !important; caret-color: #f4f4f5;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot textarea.prompt-bar__input::placeholder { color: #b4b4bd !important; -webkit-text-fill-color: #b4b4bd !important; opacity: 1; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot :is(button.prompt-bar__tool, button.model-coming-soon__button, summary):not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) {
+  background: #34343a !important; border: 1px solid #55555e !important;
+  color: #ededf0 !important; -webkit-text-fill-color: #ededf0 !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot :is(button.prompt-bar__tool, button.model-coming-soon__button, summary) svg { color: #ededf0 !important; stroke: #ededf0 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot button.prompt-bar__send:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { background: #dedee3 !important; color: #202024 !important; border: 1px solid #dedee3 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot button.prompt-bar__send:disabled:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { background: #3a3a40 !important; color: #a8a8b0 !important; border-color: #55555e !important; opacity: 1 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel :is(button, summary):focus-visible { outline: 2px solid #d4d4d8 !important; outline-offset: 2px; }
