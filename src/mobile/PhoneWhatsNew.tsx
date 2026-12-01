@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Heart, Users } from 'lucide-react';
 import { KIND_META, PLAT_LABEL, RELEASES } from '../pages/WhatsNew';
-import { RELEASE_VISIBLE_CAP, WHATS_NEW_VERSION, semverAtMost } from '../version';
+import { RELEASE_VISIBLE_CAP, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
 import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
 import { useLang } from '../i18n/core';
@@ -60,10 +60,10 @@ export default function PhoneWhatsNew() {
       {releases.map((release, index) => {
         const relContributors = getContributorsForRelease(release.version);
         const githubTime = times[release.version];
-        const instant = githubTime || (release.version === WHATS_NEW_VERSION ? null : legacyReleaseInstant(release.date));
+        const instant = githubTime || legacyReleaseInstant(release.date);
         const age = instant ? releaseAge(instant, lang, clock) : null;
         const unavailable = lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible';
-        const approximate = lang === 'en' ? 'Approximate time' : lang === 'ar' ? 'وقت تقريبي' : 'Heure approximative';
+        const approximate = lang === 'en' ? 'Date from release notes; approximate time' : lang === 'ar' ? 'التاريخ من ملاحظات الإصدار؛ الوقت تقريبي' : 'Date des notes de version ; heure approximative';
         return (
         <section className="ph-settings-card ph-release-card" key={release.version}>
           <h2>Atlas Commerce {release.version}</h2>

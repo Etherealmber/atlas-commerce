@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Wrench, AlertCircle, ArrowUpCircle, Heart, Users } from 'lucide-react';
-import { RELEASE_VISIBLE_CAP, WHATS_NEW_VERSION, semverAtMost } from '../version';
+import { RELEASE_VISIBLE_CAP, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
 import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
 import { useLang } from '../i18n/core';
@@ -1513,10 +1513,10 @@ export default function WhatsNew() {
         {releases.map((rel, ri) => {
           const relContributors = getContributorsForRelease(rel.version);
           const githubTime = releaseTimes[rel.version];
-          const instant = githubTime || (rel.version === WHATS_NEW_VERSION ? null : legacyReleaseInstant(rel.date));
+          const instant = githubTime || legacyReleaseInstant(rel.date);
           const age = instant ? releaseAge(instant, lang, clock) : null;
           const unavailable = lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible';
-          const approximate = lang === 'en' ? 'Approximate time' : lang === 'ar' ? 'وقت تقريبي' : 'Heure approximative';
+          const approximate = lang === 'en' ? 'Date from release notes; approximate time' : lang === 'ar' ? 'التاريخ من ملاحظات الإصدار؛ الوقت تقريبي' : 'Date des notes de version ; heure approximative';
           return (
           <motion.section
             key={rel.version}
