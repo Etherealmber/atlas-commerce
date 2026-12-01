@@ -3071,3 +3071,6 @@ html[data-theme="dark"] body .atlas-agent-msg.assistant .atlas-agent-bubble.atla
     margin: 5px 6px;
   }
 }
+/* Grid controls may shrink without intruding into their neighbour on focus. */
+.dl-support-grid > label { min-width: 0; }
+html body .dl-support-grid :is(input, select, textarea) { min-width: 0 !important; max-width: 100% !important; }

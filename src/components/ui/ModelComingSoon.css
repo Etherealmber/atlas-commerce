@@ -12,3 +12,6 @@
   font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
 }
 .model-coming-soon__bubble::after { content: ''; position: absolute; top: 100%; right: 22px; border: 5px solid transparent; border-top-color: #fff; }
+/* The tooltip is always a light surface, even inside a dark-themed composer. */
+html body .model-coming-soon .model-coming-soon__bubble { color: #30343b !important; -webkit-text-fill-color: #30343b !important; }
+html body .model-coming-soon .model-coming-soon__bubble svg { color: #30343b !important; stroke: currentColor !important; }

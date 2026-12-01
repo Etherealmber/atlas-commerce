@@ -101,6 +101,7 @@ import { registerDocPreviewRoutes } from './routes/docPreviews';
 import { DEFAULT_CATEGORIES, DEFAULT_UNITS } from './lib/product-defaults';
 import { normalizeInventoryRole, roleCanSeeFinancial, deviceLabelFromUA } from './lib/inventory-policy';
 import { runFinanceReminders } from './lib/finance';
+import { runScheduledMetricSnapshot } from './lib/metricSnapshotScheduled';
 import { buildReportLinkQuery } from './lib/report-period';
 import { retryPendingReports } from './lib/reports';
 import { qrToSvg } from './qrSvg';
@@ -2881,6 +2882,9 @@ export default {
     } catch (e) {
       console.error('[cron-migrations] auto schema failed:', String((e as any)?.message || e));
     }
+    try {
+      await runScheduledMetricSnapshot(env.DB);
+    } catch { console.error('[cron-metrics] snapshot unavailable'); }
     try {
       const report = await runFinanceReminders(env);
       console.log('[cron-finance]', JSON.stringify(report));
