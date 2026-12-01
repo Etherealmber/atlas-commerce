@@ -560,7 +560,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -n "$AGENT_KEY_BACKUP" ]; then echo 'GitHub Agent key secret: present (value and origin unverified).'; else echo 'GitHub Agent key secret: not available to this job.'; fi
+          if [ -n "$AGENT_KEY_BACKUP" ]; then echo '::notice::GitHub Agent key secret present (value and origin unverified).'; else echo '::notice::GitHub Agent key secret not available to this job.'; fi
           unset AGENT_KEY_BACKUP
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo '::error::Cloudflare token unavailable to this job.'; exit 1; fi
           auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
@@ -580,6 +580,6 @@ jobs:
             echo "::error::Worker secret metadata unavailable (HTTP $code). No changes made."; exit 1
           fi
           for name in AGENT_HISTORY_ENCRYPTION_KEY JOURNAL_ENCRYPTION_KEY SUPABASE_JOURNAL_URL SUPABASE_JOURNAL_SECRET_KEY; do
-            if jq -e --arg n "$name" 'any(.result[]; .name == $n)' "$response" >/dev/null; then echo "$name: present as Worker secret metadata"; else echo "$name: not found in Worker secret metadata (may be a non-secret binding)"; fi
+            if jq -e --arg n "$name" 'any(.result[]; .name == $n)' "$response" >/dev/null; then echo "::notice::$name present as Worker secret metadata"; else echo "::notice::$name not found in Worker secret metadata (may be a non-secret binding)"; fi
           done
           echo 'Only names were checked; no values, key continuity or runtime binding were verified.'
