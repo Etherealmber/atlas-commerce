@@ -21,7 +21,7 @@ function fmtReset(iso?: string): string {
   } catch { return 'au prochain cycle'; }
 }
 
-export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role: string }) {
+export default function AgentSecurityPanel({ isOwner, role }: { isOwner: boolean; role: string }) {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [policyError, setPolicyError] = useState(false);
   const [controls, setControls] = useState<any[]>([]);
@@ -56,10 +56,10 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
         });
       }
     } catch { if (!current()) return; setPolicy(null); setPolicyError(true); }
-    if (isOwner && current()) {
+    if ((isOwner || role === 'admin') && current()) {
       try { const c = await api.getAgentControls(); if (current()) setControls(Array.isArray(c?.data) ? c.data : []); } catch { /* */ }
     }
-  }, [isOwner]);
+  }, [isOwner, role]);
 
   useEffect(() => {
     void load();
@@ -153,7 +153,7 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
 
         {policy?.quotaPreview === true && <AgentUsagePreview isAdmin={policy.isAdmin} />}
 
-        {isOwner && controls.length > 0 && (
+        {(isOwner || role === 'admin') && controls.length > 0 && (
           <div className="form-row">
             <label>Accès agent des utilisateurs</label>
             <div>

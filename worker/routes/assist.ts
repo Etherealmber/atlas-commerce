@@ -1,3 +1,4 @@
+import { classifyAgentSafety } from '../lib/agentSafetyModeration';
 import { prepareAgentChatImages } from '../lib/agentChatImages';
 import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '../lib/agentStorageProbe';
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
@@ -651,6 +652,24 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     return guard;
   }
 
+  async function moderateAgentRequest(c: any, session: any, username: string, role: string, message: string, apiKey: string, guard: AgentProviderRoundGuard | undefined): Promise<{status:number;payload:object} | null> {
+    if (c.env.AGENT_SAFETY_MODERATION !== 'beta' || role === 'owner' || role === 'admin') return null;
+    // Moderation is itself a metered provider call. Never silently run it outside
+    // the selected production quota path or proceed when its verdict is unknown.
+    if (!useProductionAgentQuota(c.env) || c.env.AGENT_QUOTA_ESTIMATION !== 'beta' || !guard) return {status:503,payload:{success:false,code:'AGENT_SAFETY_UNAVAILABLE',error:'Contrôle de sécurité indisponible.'}};
+    try {
+      if (await classifyAgentSafety(message, apiKey, guard) === 'allow') return null;
+      await getAgentControlRow(c.env.DB, username.toLowerCase());
+      const result = await c.env.DB.prepare("UPDATE agent_controls SET blocked=1, updated_at=datetime('now') WHERE username=?").bind(username.toLowerCase()).run();
+      if (!result?.success || result.meta?.changes !== 1) throw new Error('suspension unavailable');
+      try { await writeAudit(c.env.DB,{username:username.toLowerCase(),role:session.role,action:'agent.security_lock',entity:'atlas_agent',detail:'ai_safety_beta'}); } catch { /* account remains blocked */ }
+      return {status:403,payload:{success:false,code:'AGENT_BLOCKED',error:'Accès Atlas Agent suspendu. Contactez un administrateur pour demander une révision.'}};
+    } catch (error) {
+      if (error instanceof AgentQuotaExceeded) return {status:429,payload:{success:false,code:'AGENT_QUOTA',error:'Quota Agent atteint.'}};
+      return {status:503,payload:{success:false,code:'AGENT_SAFETY_UNAVAILABLE',error:'Contrôle de sécurité indisponible.'}};
+    }
+  }
+
   app.get('/api/agent/policy', async (c) => {
     c.header('Cache-Control', 'no-store');
     try {
@@ -884,26 +903,36 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   });
   
   app.get('/api/admin/agent-controls', async (c) => {
-    const gate = requireOwner(c);
+    const gate = await requireOwnerOrAdmin(c);
     if (!gate.ok) return gate.response;
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
     await ensureAgentControls(c.env.DB);
-    const rows = await c.env.DB.prepare(`SELECT username, blocked, daily_tokens, weekly_tokens, updated_at FROM agent_controls ORDER BY updated_at DESC LIMIT 100`).all() as any;
+    const sql = session.role === 'owner'
+      ? `SELECT username, blocked, daily_tokens, weekly_tokens, updated_at FROM agent_controls ORDER BY updated_at DESC LIMIT 100`
+      : `SELECT c.username, c.blocked, c.updated_at FROM agent_controls c JOIN app_users u ON u.username=c.username WHERE c.blocked=1 AND u.active=1 AND u.role IN ('user','stock','secretaire') ORDER BY c.updated_at DESC LIMIT 100`;
+    const rows = await c.env.DB.prepare(sql).all() as any;
     return c.json({ success: true, data: rows.results || [] });
   });
-  
+
   app.post('/api/admin/agent-access', async (c) => {
-    const gate = requireOwner(c);
+    const gate = await requireOwnerOrAdmin(c);
     if (!gate.ok) return gate.response;
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
     const body = await c.req.json().catch(() => ({}));
     const username = String(body.username || '').toLowerCase().slice(0, 64);
     const action = String(body.action || '');
     if (!username || !['block', 'restore'].includes(action)) return c.json({ success: false, error: 'Paramètres invalides' }, 400);
+    if (session.role !== 'owner') {
+      if (action !== 'restore') return c.json({ success:false, code:'FORBIDDEN' }, 403);
+      const target = await c.env.DB.prepare("SELECT role FROM app_users WHERE username=? AND active=1").bind(username).first() as any;
+      if (!target || !['user','stock','secretaire'].includes(target.role)) return c.json({success:false,code:'FORBIDDEN'},403);
+    }
     await getAgentControlRow(c.env.DB, username);
     await c.env.DB.prepare(`UPDATE agent_controls SET blocked = ?, updated_at = datetime('now') WHERE username = ?`).bind(action === 'block' ? 1 : 0, username).run();
-    await writeAudit(c.env.DB, { username: gate.username, role: 'owner', action: action === 'block' ? 'agent.access_block' : 'agent.access_restore', entity: username, detail: 'atlas_agent' });
+    await writeAudit(c.env.DB, { username: String(session.username || '').toLowerCase(), role: session.role, action: action === 'block' ? 'agent.access_block' : 'agent.access_restore', entity: username, detail: 'atlas_agent' });
     return c.json({ success: true });
   });
-  
+
   /* ── Privacy: wipe all Atlas Agent conversations (OTP-gated) ── */
   app.post('/api/settings/agent-data/request-delete-otp', async (c) => {
     const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
@@ -1070,6 +1099,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         if (!await getAgentDraft(c.env, username, threadId)) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Créez la conversation avant de discuter.' }, 409);
       } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique indisponible.' }, 503); }
     }
+    const safety = await moderateAgentRequest(c, session, username, role, message, groqKey, roundGuard);
+    if (safety) return c.json(safety.payload, safety.status as 403);
     // v0.7 — client-selected response language (Android app language): allowlisted
     // here, enforced in the shared system prompt below. Unknown/absent → legacy rule.
     const responseLanguage = normalizeResponseLanguage((body as any).response_language ?? (body as any).responseLanguage);
@@ -1314,6 +1345,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         if (!await getAgentDraft(c.env, username, threadId)) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Créez la conversation avant de discuter.' }, 409);
       } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique indisponible.' }, 503); }
     }
+    const safety = await moderateAgentRequest(c, session, username, role, message, groqKey, roundGuard);
+    if (safety) return c.json(safety.payload, safety.status as 403);
     // v0.7 — same allowlisted response_language as the buffered twin (stream +
     // vision fallback share this `system` prompt).
     const responseLanguage = normalizeResponseLanguage(body.response_language ?? body.responseLanguage);

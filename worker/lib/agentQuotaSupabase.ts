@@ -51,20 +51,21 @@ export async function provisionExistingAgentQuota(env:Env, userId:number, fetche
 export type ProviderUsage = { model: string; input: number; output: number; cached: number | null };
 function validUsage(u: ProviderUsage, limit: number): boolean {
   return !!u && typeof u.model === 'string' && u.model.length > 0 && u.model.length <= 120 &&
-    Number.isSafeInteger(u.input) && u.input >= 0 && Number.isSafeInteger(u.output) && u.output >= 0 &&
+    Number.isSafeInteger(u.input) && u.input >= 0 && u.input <= 10_000_000 && Number.isSafeInteger(u.output) && u.output >= 0 && u.output <= 10_000_000 &&
     u.input + u.output <= limit && (u.cached === null || (Number.isSafeInteger(u.cached) && u.cached >= 0 && u.cached <= u.input));
 }
 
 /**
- * One provider dispatch per reservation. The caller MUST supply a provider-enforced
- * maximum covering input and output, and call this separately for every round.
+ * One provider dispatch per reservation, separately for every round. Strict
+ * mode requires a provider-enforced bound; beta mode permits actual overruns
+ * only with the matching SQL upgrade and therefore is not a hard quota.
  * No retry follows ambiguous RPC/provider failures. A replay is never dispatched.
  * This primitive alone does not establish bounds, migration, or cutover safety.
  */
 export async function withAgentQuotaReservation<T>(opts: {
   env: Env; account: string; operation: string; maximum: number;
   dispatch: () => Promise<{ value: T; usage: ProviderUsage }>;
-  fetcher?: Fetcher;
+  fetcher?: Fetcher; allowOverrun?: boolean;
 }): Promise<T> {
   if (!/^(?:deployment:[a-f0-9]{32}:)?(?:user:[1-9][0-9]*|owner)$/.test(opts.account) || !/^[a-f0-9]{32}$/.test(opts.operation) || !Number.isSafeInteger(opts.maximum) || opts.maximum < 1 || opts.maximum > 40000) throw new AgentQuotaUnavailable('configuration');
   const fetcher = opts.fetcher || fetch;
@@ -75,7 +76,7 @@ export async function withAgentQuotaReservation<T>(opts: {
   // If dispatch throws or reports unknown/invalid usage, deliberately retain the
   // entire reservation. The request may already have been billed.
   const result = await opts.dispatch();
-  if (!result || !validUsage(result.usage, opts.maximum)) throw new AgentQuotaUnavailable('settlement');
+  if (!result || !validUsage(result.usage, opts.allowOverrun ? 20_000_000 : opts.maximum)) throw new AgentQuotaUnavailable('settlement');
   const { model, input, output, cached } = result.usage;
   const settled = await rpc(opts.env, 'atlas_agent_quota_settle_usage', { p_account: opts.account, p_operation: opts.operation, p_model: model, p_input: input, p_output: output, p_cached: cached }, fetcher);
   if (settled?.ok !== true || typeof settled.replayed !== 'boolean') throw new AgentQuotaUnavailable('settlement');

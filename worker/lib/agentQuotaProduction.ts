@@ -1,11 +1,11 @@
 /** Production quota selection. Never silently fall back to legacy counters.
- * No Groq chat model has a verified provider-enforced input+output cap below
- * the 40,000-token daily limit, so the certification table is intentionally
- * empty. Enabling this mode currently blocks non-admin provider calls. */
+ * Default remains fail-closed. Explicit beta estimation admits approximate
+ * reservations after the beta SQL is installed and can overshoot the limit. */
 import type { Env } from '../env';
 import { AgentQuotaUnavailable, provisionExistingAgentQuota, readAgentQuotaStatus } from './agentQuotaSupabase';
 import { resolveAgentQuotaIdentity } from './agentQuotaIdentity';
 import { createAgentQuotaRoundGuard } from './agentQuotaRoundGuard';
+import { estimateAgentRound } from './agentQuotaEstimate';
 
 export function useProductionAgentQuota(env:Env):boolean {
   return env.ENVIRONMENT==='production' && env.ATLAS_DEMO!=='1' && env.AGENT_QUOTA_STORAGE==='supabase';
@@ -22,9 +22,9 @@ export async function productionAgentQuotaStatus(env:Env,session:{username:strin
   if(!Number.isSafeInteger(dailyCommitted)||!Number.isSafeInteger(weeklyCommitted)) throw new AgentQuotaUnavailable('invalid_response');
   return {...status,account:identity.account,userId:identity.userId,dailyCommitted,weeklyCommitted};
 }
-/** Until independently verified, no estimate or environment flag is accepted
- * as a certified bound. This guard fails before dispatch, including fallback,
- * retry, streaming, vision and tool rounds. */
+/** Approximate mode is explicitly opted in and is not a certified bound.
+ * Without that opt-in, fail before every provider round. */
 export function productionAgentQuotaGuard(env:Env,account:string) {
+  if (env.AGENT_QUOTA_ESTIMATION === 'beta') return createAgentQuotaRoundGuard({env,account,maximumForRequest:estimateAgentRound,allowOverrun:true});
   return createAgentQuotaRoundGuard({env,account,maximumForRequest:()=>{throw new AgentQuotaUnavailable('configuration');}});
 }

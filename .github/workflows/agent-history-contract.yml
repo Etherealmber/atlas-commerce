@@ -78,6 +78,8 @@ jobs:
           worker/__tests__/agent-quota-preview-route.test.ts
           worker/__tests__/agent-quota-preview-chat.test.ts
           worker/__tests__/agent-quota-production-routing.test.ts
+          worker/__tests__/agent-quota-beta.test.ts
+          worker/__tests__/agent-safety-beta.test.ts
           worker/__tests__/agent-qwen-default.test.ts
           worker/__tests__/agent-usage-summary-adapter.test.ts
           worker/__tests__/agent-admin-usage-preview.test.ts
@@ -344,3 +346,21 @@ jobs:
       - name: Qwen image succeeded but response incomplete
         if: steps.probe.outputs.image == 'unexpected'
         run: echo 'Response lacked text or usage.'
+
+  safety-live:
+    name: Optional live safeguard availability probe
+    if: github.event_name == 'workflow_dispatch' && inputs.groq_smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Synthetic benign classifier probe (not a safety evaluation)
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          AGENT_SAFETY_LIVE: '1'
+        run: npx vitest run worker/__tests__/agent-safety-live.test.ts

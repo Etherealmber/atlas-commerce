@@ -16,8 +16,12 @@ export interface Env {
   AGENT_SHARED_CONFIG_STORAGE?: string;
   AGENT_DOCUMENTS_STORAGE?: string;
   AGENT_QUOTA_PREVIEW?: string;
-  /** Supabase quota mode is fail-closed until provider bounds and cutover are verified. */
+  /** Supabase quota mode; default fail-closed, or explicitly opt into beta estimates. */
   AGENT_QUOTA_STORAGE?: string;
+  /** Explicitly accepts approximate admission and possible overrun; requires beta SQL. */
+  AGENT_QUOTA_ESTIMATION?: string;
+  /** Optional beta safety classifier, requires production beta quota. */
+  AGENT_SAFETY_MODERATION?: string;
   AGENT_QUOTA_EXISTING_USERS?: string;
   /** Disabled until strict Supabase quota enforcement and cutover are ready. */
   AGENT_QUOTA_PROVISIONING?: string;
