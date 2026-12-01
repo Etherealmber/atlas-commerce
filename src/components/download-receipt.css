@@ -131,3 +131,28 @@ html body .home-landing .hm-shot-caption {
   html body .home-landing .hm-hero-split > .atlas-download-receipt { max-width: 440px; }
   html body .home-landing .hm-shot-caption { text-align: center; }
 }
+
+/* Balanced hero stages: the receipt and preview share a centred visual axis. */
+html body .home-landing .hm-hero-split { max-width: 1240px; }
+html body .desktop-landing .dl-ed-hero-grid:has(> .atlas-download-receipt) {
+  max-width: 1240px; margin-inline: auto; align-items: center;
+}
+html body .desktop-landing .dl-ed-hero-grid > .atlas-download-receipt {
+  grid-column: 1 / 5; align-self: center; justify-self: center; margin-top: 0;
+}
+html body .desktop-landing .dl-ed-hero-grid .dl-ed-visual--desktop {
+  grid-column: 4 / 13; align-self: center; width: 100%;
+}
+html body .desktop-landing .dl-ed-visual--desktop .dl-ed-visual-inner {
+  padding: clamp(12px, 2vw, 24px); overflow: hidden;
+}
+html body .desktop-landing .dl-ed-visual--desktop .atlas-preview-desktop,
+html body .desktop-landing .dl-ed-visual--desktop .theme-shot { width: 100%; max-width: none; }
+html body .desktop-landing .dl-ed-hero-grid .dl-ed-visual-caption { text-align: center; }
+html body .desktop-landing .atlas-download-receipt-content .dl-ctas { display: flex; flex-wrap: wrap; gap: 10px; }
+html body .desktop-landing .atlas-download-receipt-content .dl-ed-platforms { width: 100%; }
+@media (max-width: 850px) {
+  html body .desktop-landing .dl-ed-hero-grid:has(> .atlas-download-receipt) { align-items: center; }
+  html body .desktop-landing .dl-ed-hero-grid > .atlas-download-receipt { max-width: 440px; }
+  html body .desktop-landing .dl-ed-hero-grid .dl-ed-visual-caption { text-align: center; }
+}
