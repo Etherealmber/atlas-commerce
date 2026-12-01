@@ -146,3 +146,10 @@ it('actually removes a stored thread and its transcript from the user bucket', a
   const response = await router.fetch(new Request('https://example.test/api/admin/agent/threads', { headers }), env);
   expect((await response.json() as any).data).toEqual([]);
 });
+
+it('categorizes a failed Supabase list without exposing keys or upstream data', async () => {
+  const response = await app().request('/api/admin/agent/threads', { headers: { Authorization: 'Bearer session' } }, { ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase' } as any);
+  expect(response.status).toBe(503);
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  expect(await response.json()).toMatchObject({ code: 'AGENT_STORAGE_UNAVAILABLE', diagnostic: { stage: 'list', reason: 'key_missing' } });
+});

@@ -21672,3 +21672,12 @@ html body .ac-onboard-card button.ac-onboard-close:not(#ac-ob):hover { backgroun
   html body header > nav[aria-label="Navigation publique"] .pn-bar-actions .public-theme-trio:not(.public-lang-pill) { gap: 0; }
   html body header > nav[aria-label="Navigation publique"] .pn-bar-actions .public-theme-trio button { width: 30px; height: 30px; min-height: 30px; padding: 0; }
 }
+/* The desktop fallback mirrors the larger, phone-free desktop preview. */
+.lp-skel-composition--desktop { width: min(100%, 1360px); }
+@media (min-width: 851px) {
+  .lp-skel-composition--desktop .lp-skel-window { width: 85%; }
+  .lp-skel-composition--desktop .lp-skel-ticket { width: min(29%, 340px); }
+}
+.atlas-agent-history-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; vertical-align: -1px; animation: atlas-history-spin .8s linear infinite; }
+@keyframes atlas-history-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .atlas-agent-history-spinner { animation: none; } }
