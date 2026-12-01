@@ -52,3 +52,18 @@ it('shows reserved tokens separately and includes them in accessible quota progr
   expect(host.textContent).toContain('peuvent rester indisponibles');
   expect([...host.querySelectorAll('[role="progressbar"]')].map(e=>e.getAttribute('aria-valuenow'))).toEqual(['100','90']);
 });
+
+it('keeps pending local operations when server conversation deletion is confirmed', async () => {
+  localStorage.setItem('atlas_agent_v2:pending:account:thread', 'keep pending');
+  localStorage.setItem('atlas_agent_pending_v1:other:thread', 'keep other');
+  vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: null } as any);
+  vi.spyOn(api, 'requestAgentDataOtp').mockResolvedValue({ emailed: true, message: 'Code envoyé' });
+  const remove = vi.spyOn(api, 'deleteAgentData').mockResolvedValue({ data: { removed: 2 } });
+  const host = await render();
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Supprimer mes conversations serveur'))!.click());
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Confirmer')!.click());
+  expect(remove).toHaveBeenCalledOnce();
+  expect(localStorage.getItem('atlas_agent_v2:pending:account:thread')).toBe('keep pending');
+  expect(localStorage.getItem('atlas_agent_pending_v1:other:thread')).toBe('keep other');
+  localStorage.removeItem('atlas_agent_v2:pending:account:thread'); localStorage.removeItem('atlas_agent_pending_v1:other:thread');
+});

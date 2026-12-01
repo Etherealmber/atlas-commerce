@@ -87,9 +87,7 @@ export default function AgentSecurityPanel({ isOwner, role }: { isOwner: boolean
     setBusy(otp.kind);
     try {
       await api.deleteAgentData(otpInput.trim());
-      for (const k of Object.keys(localStorage)) {
-        if (k.startsWith('atlas_agent_')) localStorage.removeItem(k);
-      }
+      // Do not erase pending operations or another account's local recovery data.
       setOtp(null);
       void load();
     } catch (e: any) {
@@ -168,9 +166,10 @@ export default function AgentSecurityPanel({ isOwner, role }: { isOwner: boolean
           <label>Données Atlas Agent</label>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn secondary" disabled={busy === 'agent'} onClick={() => void startOtp('agent')}>
-              Supprimer toutes mes conversations (OTP)
+              Supprimer mes conversations serveur (OTP)
             </button>
           </div>
+          <small className="muted">Les conversations récentes sont supprimées du serveur ; le nettoyage des images et des conversations expirées est différé. En mode Supabase, les données locales en attente et les anciennes conversations R2 ne sont pas supprimées.</small>
         </div>
 
         {otp && (

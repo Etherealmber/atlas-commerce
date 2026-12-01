@@ -34,7 +34,7 @@ it('uses Supabase transcripts for buffered and streaming turns in isolated previ
     const r2 = { get: vi.fn(), list: vi.fn(), put: vi.fn() };
     const env: any = { ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1', SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))), GROQ_API_KEY: 'test', DB: d1, IMAGES: r2 };
     const app = new Hono<any>();
-    registerAssistRoutes(app, { sessionUserFromHeader: () => ({ username: 'alice', role: 'admin' }), clientIp: () => 'test', writeAudit: async () => {} } as any);
+    registerAssistRoutes(app, { authFailReason: async () => 'invalid', sessionUserFromHeader: () => ({ username: 'alice', role: 'admin' }), clientIp: () => 'test', writeAudit: async () => {} } as any);
     const request = (path: string, body: object) => app.request(path, { method: 'POST', headers: { Authorization: 'Bearer token', 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, env);
     const first = await request('/api/assist/chat', { message: 'Bonjour', thread_id: 't1' });
     expect(first.status).toBe(409); expect(prompts).toHaveLength(0); // no snapshot, no provider call
@@ -63,7 +63,7 @@ it('uses Supabase transcripts for buffered and streaming turns in isolated previ
     expect((await request('/api/assist/chat', { message: 'image', thread_id: 't1', images: ['data:image/png;base64,AAA='] })).status).toBe(400);
     const legacy = await app.request('/api/assist/transcripts', { headers: { Authorization: 'Bearer token' } }, env);
     expect(legacy.status).toBe(503);
-    const wipe = await request('/api/settings/agent-data/delete', { otp: '000000' }); expect(wipe.status).toBe(503);
+    const wipe = await request('/api/settings/agent-data/delete', { otp: '000000' }); expect(wipe.status).toBe(401);
     expect(r2.get).not.toHaveBeenCalled(); expect(r2.put).not.toHaveBeenCalled(); expect(r2.list).not.toHaveBeenCalled();
   } finally { await db.close(); }
 });

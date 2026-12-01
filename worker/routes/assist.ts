@@ -1,3 +1,4 @@
+import { deleteActiveAgentConversations } from '../lib/agentConversationDeletion';
 import { classifyAgentSafety } from '../lib/agentSafetyModeration';
 import { prepareAgentChatImages } from '../lib/agentChatImages';
 import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '../lib/agentStorageProbe';
@@ -945,7 +946,6 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   });
   
   app.post('/api/settings/agent-data/delete', async (c) => {
-    if (useAgentSupabaseStorage(c.env)) return c.json({ success: false, code: 'AGENT_PREVIEW_INCOMPLETE', error: 'Fonction indisponible pour ce mode de stockage.' }, 503);
     const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
     if (reason !== 'ok') return c.json({ success: false, error: 'Session invalide', code: 'UNAUTHORIZED' }, 401);
     const session = sessionUserFromHeader(c.req.header('Authorization'));
@@ -953,6 +953,15 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const body = await c.req.json().catch(() => ({}));
     const check = await verifyDeleteOtp(c.env.DB, 'agent-data', username, String(body.otp || ''));
     if (!check.ok) return c.json({ success: false, error: check.error }, check.status as any);
+    if (useAgentSupabaseStorage(c.env)) {
+      if (!username) return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Session invalide' }, 401);
+      try {
+        const result = await deleteActiveAgentConversations(c.env, username);
+        if (!result.complete) return c.json({ success: false, code: 'AGENT_DELETE_INCOMPLETE', error: 'Suppression partielle : réessayez avec le code OTP.', data: result }, 503);
+        await writeAudit(c.env.DB, { username, role: session.role, action: 'agent.data_delete', entity: 'atlas_agent', detail: `conversations=${result.removed};image_cleanup=queued` });
+        return c.json({ success: true, data: { removed: result.removed, image_cleanup_pending: true, older_retention_cleanup_pending: true } }, 200, { 'Cache-Control': 'private, no-store' });
+      } catch { return c.json({ success: false, code: 'AGENT_DELETE_INCOMPLETE', error: 'Suppression interrompue : réessayez avec le code OTP.' }, 503); }
+    }
     // R2 thread files for this user
     const userKey = username.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64) || 'user';
     let removed = 0;
