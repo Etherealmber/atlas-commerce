@@ -140,3 +140,13 @@ it.each([['Android', Download], ['bureau', Desktop]] as const)('places the %s re
   expect(stage.querySelector('.dl-ed-visual-caption')?.textContent).toContain('fictives');
   expect(stage.querySelector('figure')?.getAttribute('aria-describedby')).toBe(stage.querySelector('.dl-ed-visual-caption')?.id);
 });
+
+it('shows only the larger computer preview on the desktop page and retains the mobile previews on Android', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({}) })));
+  await render(Desktop);
+  expect(host.querySelector('.dl-ed-visual--desktop .atlas-preview-desktop')).not.toBeNull();
+  expect(host.querySelector('.dl-ed-visual--desktop .atlas-preview-phone')).toBeNull();
+  expect(host.querySelector('.dl-ed-visual--desktop .atlas-screenshot-zoom')).not.toBeNull();
+  await render(Download);
+  expect(host.querySelectorAll('.dl-ed-visual--android .atlas-screenshot-zoom')).toHaveLength(2);
+});

@@ -28,3 +28,11 @@ html body .workflow-result span { max-width: 360px; }
 html body .workflow-disclaimer { margin: 25px 0 0; border-top: 1px solid var(--workflow-border); padding-top: 16px; }
 html[data-theme='light'] body .workflow-comparison > p:not(.workflow-kicker) { color: #5f5752; }
 @media (max-width: 600px) { html body .workflow-row { align-items: start; } html body .workflow-product { gap: 8px; } html body .workflow-time span { max-width: 150px; } html body .workflow-result { align-items: start; flex-direction: column; } }
+
+/* The comparison heading sits on the page, not inside the dark comparison card. */
+html[data-theme="light"] body :is(.home-landing, .download-landing) .workflow-comparison > h2:not(#workflow-light-a):not(#workflow-light-b) {
+  color: #27272a !important; -webkit-text-fill-color: #27272a !important; background: transparent !important;
+}
+html[data-theme="light"] body :is(.home-landing, .download-landing) .workflow-comparison > .workflow-kicker:not(#workflow-light-a):not(#workflow-light-b) {
+  color: #52525b !important; -webkit-text-fill-color: #52525b !important; background: transparent !important;
+}

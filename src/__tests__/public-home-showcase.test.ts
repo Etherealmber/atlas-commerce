@@ -120,3 +120,12 @@ it('centers the home receipt and caption while preserving the overlap and dark l
   expect(receiptCss).toMatch(/\.home-landing \.hm-shot-caption\s*\{[^}]*text-align:\s*center/s);
   expect(darkCss).toMatch(/public-lang-btn[^{}]*\.public-lang-code\s*\{[^}]*-webkit-text-fill-color:\s*#e4e4e7/s);
 });
+
+it('centers both hero stages and keeps the comparison heading readable on light pages', () => {
+  const receipt = readFileSync('src/components/download-receipt.css', 'utf8');
+  const workflow = readFileSync('src/components/workflow-timer.css', 'utf8');
+  expect(receipt).toContain('.home-landing .hm-hero-split { max-width: 1240px; }');
+  expect(receipt).toMatch(/\.desktop-landing \.dl-ed-hero-grid:has\(> \.atlas-download-receipt\)\s*\{[^}]*margin-inline:\s*auto;\s*align-items:\s*center/s);
+  expect(receipt).toMatch(/\.desktop-landing \.dl-ed-visual--desktop \.dl-ed-visual-inner\s*\{[^}]*padding:/s);
+  expect(workflow).toMatch(/html\[data-theme="light"\][^{]*\.workflow-comparison > h2[^{]*\{[^}]*color:\s*#27272a\s*!important;\s*-webkit-text-fill-color:\s*#27272a/s);
+});

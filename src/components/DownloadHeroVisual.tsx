@@ -15,7 +15,6 @@ export default function DownloadHeroVisual({ platform }: { platform: 'android' |
         <ZoomScreenshot label="Catalogue web mobile"><img src={productsShot} width="390" height="844" alt="Catalogue web mobile avec produits fictifs" /></ZoomScreenshot>
       </> : <>
         <ZoomScreenshot label="Tableau de bord web sur ordinateur" className="atlas-preview-desktop"><ThemeShot name="site-dashboard" alt="Tableau de bord web sur ordinateur avec données fictives" width={1280} height={800} eager /></ZoomScreenshot>
-        <ZoomScreenshot label="Catalogue web mobile" className="atlas-preview-phone"><img src={productsShot} width="390" height="844" alt="Catalogue web mobile avec produits fictifs" /></ZoomScreenshot>
       </>}
     </div>
   </figure>
