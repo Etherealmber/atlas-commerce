@@ -2961,5 +2961,14 @@
   "Voir l’historique": "Voir l’historique",
   "Voir les appels API": "Voir les appels API",
   "Activité API dans le temps": "Activité API dans le temps",
-  "Appels enregistrés par jour UTC · 14 derniers jours affichés": "Appels enregistrés par jour UTC · 14 derniers jours affichés"
+  "Appels enregistrés par jour UTC · 14 derniers jours affichés": "Appels enregistrés par jour UTC · 14 derniers jours affichés",
+  "Atlas Agent : Qwen pour les conversations, les outils et les images, avec réponses en streaming.": "Atlas Agent : Qwen pour les conversations, les outils et les images, avec réponses en streaming.",
+  "Atlas Agent : activité détaillée, réponses Markdown, options de clarification et validation des modifications.": "Atlas Agent : activité détaillée, réponses Markdown, options de clarification et validation des modifications.",
+  "Paramètres : export des conversations enregistrées et contrôle de sécurité Atlas Agent.": "Paramètres : export des conversations enregistrées et contrôle de sécurité Atlas Agent.",
+  "Accueil et téléchargements : nouvelles présentations, captures agrandissables et thèmes clair et sombre améliorés.": "Accueil et téléchargements : nouvelles présentations, captures agrandissables et thèmes clair et sombre améliorés.",
+  "Produits, factures et bons de livraison : navigation et commandes de gestion simplifiées.": "Produits, factures et bons de livraison : navigation et commandes de gestion simplifiées.",
+  "Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.": "Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.",
+  "Atlas Agent : conversations et mémoire chiffrées ; après 30 jours d’inactivité, les conversations sont supprimées avec nettoyage différé.": "Atlas Agent : conversations et mémoire chiffrées ; après 30 jours d’inactivité, les conversations sont supprimées avec nettoyage différé.",
+  "Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.": "Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.",
+  "À venir": "À venir"
 }

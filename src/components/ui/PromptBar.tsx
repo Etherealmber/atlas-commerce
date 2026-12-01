@@ -7,6 +7,7 @@ import { animate, useMotionValue, useMotionValueEvent, useReducedMotion } from '
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, Attachment01Icon, File02Icon, HelpCircleIcon, PlusSignIcon, SparklesIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import './PromptBar.css';
+import ModelComingSoon from './ModelComingSoon';
 
 const ARROW_UP = [12, 4.5, 18.5, 11, 14.25, 11, 14.25, 19.5, 9.75, 19.5, 9.75, 11, 5.5, 11];
 const SQUARE = [12, 6, 18, 6, 18, 12, 18, 18, 6, 18, 6, 12, 6, 6];
@@ -124,7 +125,8 @@ type PromptBarProps = {
   defaultEffort?: string;
   onEffortChange?: (effort: string) => void;
   busy?: boolean;
-  onSend?: (text: string, meta: { attachments: string[]; model?: PromptBarModel; effort: string }) => void;
+  sendDisabled?: boolean;
+  onSend?: (text: string, meta: { attachments: string[]; model?: PromptBarModel; effort: string }) => void | boolean;
   attachments?: { name: string; preview?: string }[];
   onRemoveAttachment?: (index: number) => void;
   onEditAttachment?: (index: number) => void;
@@ -158,6 +160,7 @@ export default function PromptBar({
   defaultEffort = '',
   onEffortChange,
   busy = false,
+  sendDisabled = false,
   onSend,
   onStop,
   onAttach,
@@ -229,7 +232,7 @@ export default function PromptBar({
   }, [open, query, sources, commands, models]);
   const cursor = Math.min(active, Math.max(0, list.length - 1));
   const canSend = draft.trim().length > 0 || attachments.length > 0;
-  const armed = busy || canSend;
+  const armed = busy || (canSend && !sendDisabled);
   const level = efforts[effortIndex] ?? '';
   const maxed = efforts.length > 1 && effortIndex === efforts.length - 1;
 
@@ -441,8 +444,8 @@ export default function PromptBar({
   };
 
   const send = () => {
-    if (!canSend || busy) return;
-    latest.current.onSend?.(draft.trim(), { attachments: attachments.map((a) => a.name), model, effort: level });
+    if (!canSend || busy || sendDisabled) return;
+    if (latest.current.onSend?.(draft.trim(), { attachments: attachments.map((a) => a.name), model, effort: level }) === false) return;
     setDraft('');
     if (controlled) onRemoveAttachment?.(-1);
     else setInnerAttachments([]);
@@ -748,6 +751,7 @@ export default function PromptBar({
             </button>
           ) : null}
           <span className="prompt-bar__spacer" />
+          {models.length === 0 && <ModelComingSoon />}
           {onDictate ? (
             <button
               type="button"

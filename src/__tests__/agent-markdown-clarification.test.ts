@@ -10,6 +10,10 @@ it('renders GFM tables, safe links and literal line-break markers without execut
   const el = document.createElement('div'); const root = createRoot(el);
   await act(async () => root.render(createElement(AgentMarkdown, { text: '| Nom | Détail |\n| --- | --- |\n| **Stock** | Un<br>Deux |\n\n[Factures](/invoices) [mal](javascript:alert(1))\n\n<script>alert(1)</script> ![x](https://example.com/x.png)' })));
   expect(el.querySelector('table')).not.toBeNull();
+  const region = el.querySelector('[role=region]')!;
+  expect(region.getAttribute('tabindex')).toBe('0');
+  expect(region.getAttribute('aria-label')).toContain('Tableau');
+  expect(region.querySelector('table')).not.toBeNull();
   expect(el.querySelector('strong')?.textContent).toBe('Stock');
   expect(el.textContent).toContain('Un · Deux');
   expect(el.querySelector('a')?.getAttribute('href')).toBe('/invoices');

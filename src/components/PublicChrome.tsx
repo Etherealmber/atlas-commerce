@@ -160,7 +160,6 @@ function PublicThemeToggle() {
 function PublicLanguageButton() {
   const [open, setOpen] = useState(false);
   const lang = useLang();
-  if (isLoggedIn()) return null;
   return (
     <>
       <div className="settings-topbar-theme public-theme-trio public-lang-pill">
@@ -363,8 +362,8 @@ export function PublicNav({ links, cta, classic = false }: { links: NavLink[]; c
             ))}
           </div>
         )}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginInlineStart: loggedIn && !classic ? 'auto' : 0, flex: '0 0 auto' }}>
-          <div className="pn-main-actions"><PublicLanguageButton /><PublicThemeToggle />{isLoggedIn() ? <PublicProfileChip /> : cta}</div>
+        <div className="pn-bar-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginInlineStart: loggedIn && !classic ? 'auto' : 0, flex: '0 0 auto' }}>
+          <PublicLanguageButton /><PublicThemeToggle /><div className="pn-main-actions">{loggedIn ? <PublicProfileChip /> : cta}</div>
           <button
             type="button"
             ref={menuButton}
@@ -397,7 +396,7 @@ export function PublicNav({ links, cta, classic = false }: { links: NavLink[]; c
             background: c.menuBg, border: `1px solid ${c.menuBorder}`, boxShadow: c.menuShadow,
           }}
         >
-          <div className="pn-mobile-actions"><PublicLanguageButton /><PublicThemeToggle />{loggedIn ? <PublicProfileChip /> : cta}</div>
+          <div className="pn-mobile-actions">{loggedIn ? <PublicProfileChip /> : cta}</div>
           <nav className="pn-mobile-links" aria-label="Pages et sections">
           {links.map((l) => (
             <a

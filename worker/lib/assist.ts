@@ -1,21 +1,39 @@
 import { upstreamFetch } from './upstream';
+import type { ProviderUsage } from './agentQuotaSupabase';
+
+/** Optional single-dispatch hook for a future quota cutover. Never log the body. */
+export type AgentProviderRoundGuard = <T>(request: { model: string; body: string }, dispatch: () => Promise<{ value: T; usage: ProviderUsage }>) => Promise<T>;
+function providerUsage(model: string, u: any): ProviderUsage {
+  const input = u?.prompt_tokens, output = u?.completion_tokens;
+  const cached = u?.prompt_tokens_details?.cached_tokens ?? null;
+  if (typeof model !== 'string' || !model || !Number.isSafeInteger(input) || input < 0 || !Number.isSafeInteger(output) || output < 0 ||
+    (cached !== null && (!Number.isSafeInteger(cached) || cached < 0 || cached > input))) throw new Error('Agent provider usage unavailable');
+  return { model, input, output, cached };
+}
+async function runProviderRound<T>(guard: AgentProviderRoundGuard | undefined, request: { model: string; body: string }, dispatch: () => Promise<{ value: T; rawUsage: unknown; actualModel: string }>): Promise<T> {
+  if (!guard) return (await dispatch()).value;
+  return guard(request, async () => {
+    const out = await dispatch();
+    return { value: out.value, usage: providerUsage(out.actualModel, out.rawUsage) };
+  });
+}
 
 /**
  * Atlas Agent — Groq-only LLM client & prompt helpers.
  * OpenAI-compatible endpoint: https://api.groq.com/openai/v1/chat/completions
  */
 
+export const DEFAULT_AGENT_MODEL = 'qwen/qwen3.8-27b';
+
 const MODELS = [
+  DEFAULT_AGENT_MODEL,
   'openai/gpt-oss-20b',
   'openai/gpt-oss-120b',
   'llama-3.3-70b-versatile',
   'llama-3.1-8b-instant',
 ];
 
-const VISION_MODELS = [
-  'qwen/qwen3.8-27b',
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-];
+const VISION_MODELS = [DEFAULT_AGENT_MODEL];
 
 const VENDOR_WORDS_RE = /\b(Google|Gemini|Mistral|OpenAI|ChatGPT|Claude|Anthropic|Grok|Groq|Llama|Meta)\b/gi;
 
@@ -75,6 +93,7 @@ export function atlasAgentSystem(opts: {
     'Si on te demande qui tu es: présente-toi clairement comme Atlas Agent (assistant Atlas Commerce).',
     languageDirective(lang),
     'Sois utile et naturel. Pour le métier: sois précis (chiffres, actions concrètes).',
+    'Pour rester lisible dans un panneau étroit, privilégie de courts paragraphes et des listes structurées ; évite les tableaux larges sauf si l’utilisateur en demande un ou si une comparaison tabulaire est vraiment utile. Ne sacrifie pas des détails demandés pour raccourcir.',
     'Évite le jargon vendeur IA (ne dis pas que tu es Gemini, Mistral, Groq, Llama, ChatGPT).',
     'Le contexte de navigation est informatif : réponds au message actuel, sans supposer que l’utilisateur demande une visite guidée de cette page. Si la demande est simplement « test », réponds naturellement à ce test, sans inventer de données. Si l’utilisateur demande explicitement d’ouvrir la page déjà affichée, ne la rouvre pas.',
     `Rôle utilisateur: ${opts.role || 'user'} (${opts.username || 'user'}). Fuseau: ${opts.timezone || 'Africa/Casablanca'}.`,
@@ -178,85 +197,90 @@ export async function groqChat(opts: {
   images?: string[];
   messages?: any[];
   fetchImpl?: typeof fetch;
+  roundGuard?: AgentProviderRoundGuard;
 }): Promise<{ reply: string; model: string; usage?: { prompt: number; completion: number } }> {
   const preferred = (opts.model || '').trim();
-  const images = (opts.images || []).filter((u) => typeof u === 'string' && u.startsWith('data:image/') && u.length <= 3_500_000).slice(0, 4);
+  const images = (opts.images || []).filter((u) => typeof u === 'string' && u.startsWith('data:image/') && u.length <= 3_500_000);
+  if (images.length > 3) throw new Error('Atlas Agent accepte au maximum trois images par demande.');
   const maxTokens = Math.max(64, Math.min(opts.maxTokens ?? 1024, 4096));
   let lastStatus = 0;
-  let activeImages = images;
-  for (let attempt = 0; attempt < (images.length ? 2 : 1); attempt++) {
-    if (attempt === 1) activeImages = [];
-    const base = activeImages.length ? [...VISION_MODELS, ...MODELS] : MODELS;
-    const models = [preferred, ...base].filter((m, i, a) => !!m && a.indexOf(m) === i);
-    for (const model of models) {
-      const request = {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${opts.apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.55,
-          max_tokens: maxTokens,
-          ...(opts.reasoningEffort && model.startsWith('openai/gpt-oss') ? { reasoning_effort: opts.reasoningEffort } : {}),
-          messages: opts.messages || [
-            { role: 'system', content: opts.system },
-            activeImages.length
-              ? {
-                  role: 'user',
-                  content: [
-                    { type: 'text', text: opts.message },
-                    ...activeImages.map((url) => ({ type: 'image_url', image_url: { url } })),
-                  ],
-                }
-              : { role: 'user', content: opts.message },
-          ],
-        }),
-      };
-      const res = opts.fetchImpl
+  const activeImages = images;
+  const base = activeImages.length ? VISION_MODELS : MODELS;
+  // The default Agent model must not silently fall back, especially not by
+  // removing images and returning an answer that never saw the attachment.
+  const models = preferred ? [preferred] : base.slice(0, 1);
+  for (const model of models) {
+    const request = {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${opts.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.55,
+        max_tokens: maxTokens,
+        ...(opts.reasoningEffort && model.startsWith('openai/gpt-oss') ? { reasoning_effort: opts.reasoningEffort } : {}),
+        messages: opts.messages || [
+          { role: 'system', content: opts.system },
+          activeImages.length
+            ? {
+                role: 'user',
+                content: [
+                  { type: 'text', text: opts.message },
+                  ...activeImages.map((url) => ({ type: 'image_url', image_url: { url } })),
+                ],
+              }
+            : { role: 'user', content: opts.message },
+        ],
+      }),
+    };
+    const { res, raw } = await runProviderRound(opts.roundGuard, { model, body: request.body }, async () => {
+      const upstream = opts.fetchImpl
         ? await opts.fetchImpl('https://api.groq.com/openai/v1/chat/completions', request)
-        : await upstreamFetch('https://api.groq.com/openai/v1/chat/completions', request, { timeoutMs: 20000, retries: 2, label: 'groq' });
+        : await upstreamFetch('https://api.groq.com/openai/v1/chat/completions', request, { timeoutMs: 20000, retries: opts.roundGuard ? 0 : 2, label: 'groq' });
+      const rawBody = await upstream.text().catch(() => '');
+      let parsed: any; try { parsed = JSON.parse(rawBody); } catch { parsed = null; }
+      if (opts.roundGuard && !upstream.ok) throw new Error('Agent provider outcome unknown');
+      return { value: { res: upstream, raw: rawBody }, rawUsage: parsed?.usage, actualModel: String(parsed?.model || model) };
+    });
+    lastStatus = res.status;
 
-      const raw = await res.text().catch(() => '');
-      lastStatus = res.status;
-
-      if (res.status === 401 || res.status === 403) {
-        throw new Error('Atlas Agent: clé Groq refusée. Vérifiez GROQ_API_KEY (console.groq.com).');
-      }
-      if (res.status === 429) {
-        throw new Error('Quota Groq atteint. Réessayez dans quelques minutes.');
-      }
-      if (res.status === 404 || res.status === 400) {
-        continue;
-      }
-      if (!res.ok) continue;
-
-      let data: any = {};
-      try {
-        data = JSON.parse(raw);
-      } catch {
-        continue;
-      }
-      let text = String(data?.choices?.[0]?.message?.content || '').trim();
-      if (!text) continue;
-      text = scrubVendorNames(text);
-      return {
-        reply: text,
-        model: String(data?.model || model),
-        usage: {
-          prompt: Number(data?.usage?.prompt_tokens || 0),
-          completion: Number(data?.usage?.completion_tokens || 0),
-        },
-      };
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Atlas Agent: clé Groq refusée. Vérifiez GROQ_API_KEY (console.groq.com).');
     }
+    if (res.status === 429) {
+      throw new Error('Quota Groq atteint. Réessayez dans quelques minutes.');
+    }
+    if (res.status === 404 || res.status === 400) {
+      continue;
+    }
+    if (!res.ok) continue;
+
+    let data: any = {};
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    let text = String(data?.choices?.[0]?.message?.content || '').trim();
+    if (!text) continue;
+    text = scrubVendorNames(text);
+    return {
+      reply: text,
+      model: String(data?.model || model),
+      usage: {
+        prompt: Number(data?.usage?.prompt_tokens || 0),
+        completion: Number(data?.usage?.completion_tokens || 0),
+      },
+    };
   }
 
   if (lastStatus === 401 || lastStatus === 403) {
     throw new Error('Atlas Agent: clé Groq refusée. Vérifiez GROQ_API_KEY.');
   }
   if (lastStatus === 404) {
-    throw new Error('Modèle Groq introuvable. Définissez GROQ_MODEL=openai/gpt-oss-20b');
+    throw new Error('Modèle Groq indisponible.');
   }
   throw new Error(
     lastStatus
@@ -282,6 +306,8 @@ export async function groqChatWithTools(opts: {
   tools: unknown[];
   executor: (name: string, args: Record<string, unknown>) => Promise<AgentToolResult>;
   maxRounds?: number;
+  fetchImpl?: typeof fetch;
+  roundGuard?: AgentProviderRoundGuard;
 }): Promise<{
   reply: string;
   model: string;
@@ -299,29 +325,19 @@ export async function groqChatWithTools(opts: {
   let completionTokens = 0;
   let lastModel = '';
   for (let round = 0; round < maxRounds; round++) {
-    const res = await upstreamFetch(
-      'https://api.groq.com/openai/v1/chat/completions',
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: opts.model || MODELS[0],
-          temperature: 0.55,
-          max_tokens: maxTokens,
-          tools: opts.tools,
-          tool_choice: 'auto',
-          messages,
-        }),
-      },
-      { timeoutMs: 20000, retries: 2, label: 'groq-tools' },
-    );
-    if (res.status === 401 || res.status === 403) {
-      throw new Error('Atlas Agent: clé Groq refusée. Vérifiez GROQ_API_KEY.');
-    }
+    const model = opts.model || MODELS[0];
+    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, tools: opts.tools, tool_choice: 'auto', messages });
+    const { res, data } = await runProviderRound(opts.roundGuard, { model, body }, async () => {
+      const request = { method: 'POST', headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' }, body };
+      const upstream = opts.fetchImpl ? await opts.fetchImpl('https://api.groq.com/openai/v1/chat/completions', request)
+        : await upstreamFetch('https://api.groq.com/openai/v1/chat/completions', request, { timeoutMs: 20000, retries: opts.roundGuard ? 0 : 2, label: 'groq-tools' });
+      const raw = await upstream.text().catch(() => '');
+      let parsed: any = {}; try { parsed = JSON.parse(raw); } catch { parsed = {}; }
+      if (opts.roundGuard && !upstream.ok) throw new Error('Agent provider outcome unknown');
+      return { value: { res: upstream, data: parsed }, rawUsage: parsed?.usage, actualModel: String(parsed?.model || model) };
+    });
+    if (res.status === 401 || res.status === 403) throw new Error('Atlas Agent: clé Groq refusée. Vérifiez GROQ_API_KEY.');
     if (res.status === 429) throw new Error('Quota Groq atteint. Réessayez dans quelques minutes.');
-    const raw = await res.text().catch(() => '');
-    let data: any = {};
-    try { data = JSON.parse(raw); } catch { data = {}; }
     if (!res.ok) {
       const fallback = await groqChat({
         apiKey: opts.apiKey,
@@ -329,7 +345,7 @@ export async function groqChatWithTools(opts: {
         system: opts.system,
         message: opts.message,
         messages: trace.length ? messages : undefined,
-        maxTokens,
+        maxTokens, fetchImpl: opts.fetchImpl, roundGuard: opts.roundGuard,
       });
       return { ...fallback, usage: { prompt: promptTokens + (fallback.usage?.prompt || 0), completion: completionTokens + (fallback.usage?.completion || 0) }, tool_trace: trace };
     }
@@ -368,7 +384,7 @@ export async function groqChatWithTools(opts: {
     system: opts.system,
     message: opts.message,
     messages: trace.length ? messages : undefined,
-    maxTokens,
+    maxTokens, fetchImpl: opts.fetchImpl, roundGuard: opts.roundGuard,
   });
   return { ...fallback, usage: { prompt: promptTokens + (fallback.usage?.prompt || 0), completion: completionTokens + (fallback.usage?.completion || 0) }, tool_trace: trace };
 }
@@ -386,6 +402,7 @@ export async function groqChatStreamWithTools(opts: {
   onToolStart?: (name: string) => void;
   onTool?: (t: AgentToolTrace) => void;
   fetchImpl?: typeof fetch;
+  roundGuard?: AgentProviderRoundGuard;
 }): Promise<{
   reply: string;
   model: string;
@@ -405,78 +422,75 @@ export async function groqChatStreamWithTools(opts: {
   let completionTokens = 0;
   let lastModel = model;
   for (let round = 0; round < maxRounds; round++) {
-    const res = await f('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        temperature: 0.55,
-        max_tokens: maxTokens,
-        ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}),
-        stream: true,
-        stream_options: { include_usage: true },
-        tools: opts.tools,
-        tool_choice: 'auto',
-        messages,
-      }),
-      signal: AbortSignal.timeout(45_000),
-    });
-    if (res.status === 401 || res.status === 403) {
-      throw new Error('Atlas Agent: clé Groq refusée. Vérifiez GROQ_API_KEY (console.groq.com).');
-    }
-    if (res.status === 429) throw new Error('Quota Groq atteint. Réessayez dans quelques minutes.');
-    if (!res.ok || !res.body) throw new Error(`Atlas Agent indisponible en flux (HTTP ${res.status}).`);
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    let roundText = '';
-    let streamCompleted = false;
-    let finishReason = '';
-    const callsByIndex = new Map<number, { id: string; name: string; args: string }>();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let idx: number;
-      while ((idx = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, idx).trim();
-        buf = buf.slice(idx + 1);
-        if (!line.startsWith('data:')) continue;
-        const payload = line.slice(5).trim();
-        if (!payload) continue;
-        if (payload === '[DONE]') {
-          streamCompleted = true;
-          continue;
-        }
-        let j: any = null;
-        try { j = JSON.parse(payload); } catch { continue; }
-        if (j?.model) lastModel = String(j.model);
-        if (j?.choices?.[0]?.finish_reason) { finishReason = String(j.choices[0].finish_reason); streamCompleted = true; }
-        const delta = String(j?.choices?.[0]?.delta?.content || '');
-        if (delta) {
-          roundText += delta;
-          try { opts.onToken(delta); } catch { /* consumer went away — keep draining */ }
-        }
-        const tcs = j?.choices?.[0]?.delta?.tool_calls;
-        if (Array.isArray(tcs)) {
-          for (const tc of tcs) {
-            const i = Number(tc?.index ?? 0);
-            const cur = callsByIndex.get(i) || { id: '', name: '', args: '' };
-            if (tc?.id) cur.id = String(tc.id);
-            if (tc?.function?.name) cur.name += String(tc.function.name);
-            if (tc?.function?.arguments) cur.args += String(tc.function.arguments);
-            callsByIndex.set(i, cur);
+    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...(model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}), stream: true, stream_options: { include_usage: true }, tools: opts.tools, tool_choice: 'auto', messages });
+    const roundResult = await runProviderRound(opts.roundGuard, { model, body }, async () => {
+      const res = await f('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' },
+        body,
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('Atlas Agent: clé Groq refusée. Vérifiez GROQ_API_KEY (console.groq.com).');
+      }
+      if (res.status === 429) throw new Error('Quota Groq atteint. Réessayez dans quelques minutes.');
+      if (!res.ok || !res.body) throw new Error(`Atlas Agent indisponible en flux (HTTP ${res.status}).`);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let roundText = '';
+      let streamCompleted = false;
+      let finishReason = '';
+      let roundUsage: unknown;
+      const callsByIndex = new Map<number, { id: string; name: string; args: string }>();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload) continue;
+          if (payload === '[DONE]') {
+            streamCompleted = true;
+            continue;
+          }
+          let j: any = null;
+          try { j = JSON.parse(payload); } catch { continue; }
+          if (j?.model) lastModel = String(j.model);
+          if (j?.choices?.[0]?.finish_reason) { finishReason = String(j.choices[0].finish_reason); streamCompleted = true; }
+          const delta = String(j?.choices?.[0]?.delta?.content || '');
+          if (delta) {
+            roundText += delta;
+            try { opts.onToken(delta); } catch { /* consumer went away — keep draining */ }
+          }
+          const tcs = j?.choices?.[0]?.delta?.tool_calls;
+          if (Array.isArray(tcs)) {
+            for (const tc of tcs) {
+              const i = Number(tc?.index ?? 0);
+              const cur = callsByIndex.get(i) || { id: '', name: '', args: '' };
+              if (tc?.id) cur.id = String(tc.id);
+              if (tc?.function?.name) cur.name += String(tc.function.name);
+              if (tc?.function?.arguments) cur.args += String(tc.function.arguments);
+              callsByIndex.set(i, cur);
+            }
+          }
+          const u = j?.usage || j?.x_groq?.usage;
+          if (u) {
+            roundUsage = u;
+            promptTokens += Number(u.prompt_tokens || 0);
+            completionTokens += Number(u.completion_tokens || 0);
           }
         }
-        const u = j?.usage || j?.x_groq?.usage;
-        if (u) {
-          promptTokens += Number(u.prompt_tokens || 0);
-          completionTokens += Number(u.completion_tokens || 0);
-        }
       }
-    }
-    if (!streamCompleted) throw new Error('Flux amont interrompu prématurément.');
-    if (finishReason === 'length') throw new Error('Réponse amont incomplète : limite atteinte.');
+      if (!streamCompleted) throw new Error('Flux amont interrompu prématurément.');
+      if (finishReason === 'length') throw new Error('Réponse amont incomplète : limite atteinte.');
+      return { value: { roundText, callsByIndex }, rawUsage: roundUsage, actualModel: lastModel };
+    });
+    const { roundText, callsByIndex } = roundResult;
     const calls = [...callsByIndex.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([, v]) => v)
@@ -510,7 +524,7 @@ export async function groqChatStreamWithTools(opts: {
       messages.push({ role: 'tool', tool_call_id: call.id || `call_${index}`, content: JSON.stringify(out).slice(0, 6000) });
     }
   }
-  const fallback = await groqChat({ apiKey: opts.apiKey, model: opts.model, system: opts.system, message: opts.message, messages: trace.length ? messages : undefined, maxTokens, fetchImpl: opts.fetchImpl });
+  const fallback = await groqChat({ apiKey: opts.apiKey, model: opts.model, system: opts.system, message: opts.message, messages: trace.length ? messages : undefined, maxTokens, fetchImpl: opts.fetchImpl, roundGuard: opts.roundGuard });
   if (fallback.reply) opts.onToken(fallback.reply);
   return { ...fallback, usage: { prompt: promptTokens + (fallback.usage?.prompt || 0), completion: completionTokens + (fallback.usage?.completion || 0) }, tool_trace: trace };
 }

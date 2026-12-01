@@ -30,100 +30,57 @@ export async function ensureOfflineOpsSchema(db: D1Database): Promise<void> {
       )
       .run();
 
-    // Auto-upgrade older 0013 table shape (missing account_id or single-column PK on key)
-    try {
-      const info = await db.prepare(`PRAGMA table_info(offline_idempotency)`).all();
-      const rows = (info.results || []) as Array<{ name?: string; pk?: number }>;
-      if (rows.length > 0) {
-        const cols = new Set(rows.map((r) => String(r.name)));
-        const accountPk = Number(rows.find((r) => String(r.name) === 'account_id')?.pk || 0);
-        const keyPk = Number(rows.find((r) => String(r.name) === 'key')?.pk || 0);
-        if (!cols.has('account_id') || accountPk === 0 || keyPk === 0) {
-          const accountExpr = cols.has('account_id') ? `COALESCE(NULLIF(account_id, ''), 'default')` : `'default'`;
-          const kindExpr = cols.has('kind') ? `COALESCE(NULLIF(kind, ''), op, '')` : `COALESCE(op, '')`;
-          await db
-            .prepare(
-              `CREATE TABLE IF NOT EXISTS offline_idempotency_v2 (
-                key          TEXT NOT NULL,
-                account_id   TEXT NOT NULL DEFAULT 'default',
-                device_id    TEXT NOT NULL DEFAULT '',
-                kind         TEXT NOT NULL DEFAULT '',
-                op           TEXT NOT NULL DEFAULT '',
-                request_hash TEXT NOT NULL,
-                status       INTEGER NOT NULL,
-                response     TEXT NOT NULL,
-                created_at   TEXT NOT NULL,
-                PRIMARY KEY (account_id, key)
-              )`,
-            )
-            .run();
-          await db
-            .prepare(
-              `INSERT OR IGNORE INTO offline_idempotency_v2 (key, account_id, device_id, kind, op, request_hash, status, response, created_at)
-               SELECT key, ${accountExpr}, COALESCE(device_id, ''), ${kindExpr}, COALESCE(op, ''), request_hash, status, response, created_at FROM offline_idempotency`,
-            )
-            .run();
-          await db.prepare(`DROP TABLE offline_idempotency`).run();
-          await db.prepare(`ALTER TABLE offline_idempotency_v2 RENAME TO offline_idempotency`).run();
-          forgetTableSchema(db, 'offline_idempotency');
-        } else if (!cols.has('kind')) {
-          await addColumnIfMissing(db, 'offline_idempotency', 'kind', `TEXT NOT NULL DEFAULT ''`);
-        }
-      }
-    } catch {
-      /* */
+    // Rebuild only when needed. Each batch copies without IGNORE, refuses
+    // unexpected dependencies, and swaps atomically. Stale shadow tables are
+    // not overwritten: an ambiguous previous attempt must be reviewed.
+    const info = await db.prepare(`PRAGMA table_info(offline_idempotency)`).all();
+    const rows = (info.results || []) as Array<{ name?: string; pk?: number }>;
+    if (!rows.length) throw new Error('Offline idempotency schema unavailable');
+    const cols = new Set(rows.map(r => String(r.name)));
+    const accountPk = Number(rows.find(r => r.name === 'account_id')?.pk || 0);
+    const keyPk = Number(rows.find(r => r.name === 'key')?.pk || 0);
+    if (!cols.has('account_id') || accountPk === 0 || keyPk === 0) {
+      if (rows.some(r => !['key','account_id','device_id','kind','op','request_hash','status','response','created_at'].includes(String(r.name)))) throw new Error('Offline idempotency schema requires review');
+      const accountExpr = cols.has('account_id') ? `account_id` : `'default'`;
+      const kindExpr = cols.has('kind') ? `kind` : `op`;
+      await db.batch([
+        db.prepare(`CREATE TABLE offline_idempotency_v2 (key TEXT NOT NULL, account_id TEXT NOT NULL DEFAULT 'default', device_id TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', op TEXT NOT NULL DEFAULT '', request_hash TEXT NOT NULL, status INTEGER NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (account_id,key))`),
+        // A CHECK failure aborts the entire batch before touching the source.
+        db.prepare(`CREATE TABLE atlas_offline_rebuild_guard (ok INTEGER NOT NULL CHECK(ok=1))`),
+        db.prepare(`INSERT INTO atlas_offline_rebuild_guard SELECT CASE WHEN (SELECT count(*) FROM pragma_table_info('offline_idempotency')) = ${rows.length} AND (SELECT count(*) FROM pragma_table_info('offline_idempotency') WHERE name='account_id') = ${cols.has('account_id') ? 1 : 0} AND (SELECT count(*) FROM pragma_table_info('offline_idempotency') WHERE name='kind') = ${cols.has('kind') ? 1 : 0} AND COALESCE((SELECT pk FROM pragma_table_info('offline_idempotency') WHERE name='key'),0) = ${keyPk} AND COALESCE((SELECT pk FROM pragma_table_info('offline_idempotency') WHERE name='account_id'),0) = ${accountPk} THEN 1 ELSE 0 END`),
+        db.prepare(`INSERT INTO atlas_offline_rebuild_guard SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE tbl_name='offline_idempotency' AND ((type='trigger') OR (type='index' AND sql IS NOT NULL AND name<>'idx_offline_idem_created'))) OR EXISTS (SELECT 1 FROM pragma_index_list('offline_idempotency') WHERE origin='u') OR EXISTS (SELECT 1 FROM pragma_foreign_key_list('offline_idempotency')) OR EXISTS (SELECT 1 FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' AND f."table"='offline_idempotency') THEN 0 ELSE 1 END`),
+        db.prepare(`INSERT INTO offline_idempotency_v2 (key,account_id,device_id,kind,op,request_hash,status,response,created_at) SELECT key,${accountExpr},device_id,${kindExpr},op,request_hash,status,response,created_at FROM offline_idempotency`),
+        db.prepare(`INSERT INTO atlas_offline_rebuild_guard SELECT CASE WHEN (SELECT count(*) FROM offline_idempotency) = (SELECT count(*) FROM offline_idempotency_v2) THEN 1 ELSE 0 END`),
+        db.prepare(`DROP TABLE offline_idempotency`),
+        db.prepare(`ALTER TABLE offline_idempotency_v2 RENAME TO offline_idempotency`),
+        db.prepare(`CREATE INDEX idx_offline_idem_created ON offline_idempotency(created_at)`),
+        db.prepare(`DROP TABLE atlas_offline_rebuild_guard`),
+      ]);
+      forgetTableSchema(db, 'offline_idempotency');
+    } else if (!cols.has('kind')) {
+      await addColumnIfMissing(db, 'offline_idempotency', 'kind', `TEXT NOT NULL DEFAULT ''`);
     }
-
-    await db
-      .prepare(`CREATE INDEX IF NOT EXISTS idx_offline_idem_created ON offline_idempotency(created_at)`)
-      .run();
-
-    await db
-      .prepare(
-        `CREATE TABLE IF NOT EXISTS stock_location_revisions (
-          product_id  INTEGER NOT NULL,
-          location_id INTEGER NOT NULL,
-          revision    INTEGER NOT NULL DEFAULT 1,
-          updated_at  TEXT NOT NULL,
-          PRIMARY KEY (product_id, location_id)
-        )`,
-      )
-      .run();
-
-    // Auto-upgrade older 0013 TEXT keys on stock_location_revisions -> INTEGER keys
-    try {
-      const revInfo = await db.prepare(`PRAGMA table_info(stock_location_revisions)`).all();
-      const revCols = (revInfo.results || []) as Array<{ name?: string; type?: string }>;
-      if (revCols.length > 0) {
-        const pidType = String(revCols.find((r) => String(r.name) === 'product_id')?.type || '').toUpperCase();
-        const lidType = String(revCols.find((r) => String(r.name) === 'location_id')?.type || '').toUpperCase();
-        if (pidType !== 'INTEGER' || lidType !== 'INTEGER') {
-          await db
-            .prepare(
-              `CREATE TABLE IF NOT EXISTS stock_location_revisions_v2 (
-                product_id  INTEGER NOT NULL,
-                location_id INTEGER NOT NULL,
-                revision    INTEGER NOT NULL DEFAULT 1,
-                updated_at  TEXT NOT NULL,
-                PRIMARY KEY (product_id, location_id)
-              )`,
-            )
-            .run();
-          await db
-            .prepare(
-              `INSERT OR IGNORE INTO stock_location_revisions_v2 (product_id, location_id, revision, updated_at)
-               SELECT CAST(product_id AS INTEGER), CAST(location_id AS INTEGER), revision, updated_at
-               FROM stock_location_revisions
-               WHERE CAST(product_id AS INTEGER) > 0 AND CAST(location_id AS INTEGER) > 0`,
-            )
-            .run();
-          await db.prepare(`DROP TABLE stock_location_revisions`).run();
-          await db.prepare(`ALTER TABLE stock_location_revisions_v2 RENAME TO stock_location_revisions`).run();
-          forgetTableSchema(db, 'stock_location_revisions');
-        }
-      }
-    } catch {
-      /* */
+    await db.prepare(`CREATE INDEX IF NOT EXISTS idx_offline_idem_created ON offline_idempotency(created_at)`).run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS stock_location_revisions (product_id INTEGER NOT NULL, location_id INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL, PRIMARY KEY (product_id,location_id))`).run();
+    const revInfo = await db.prepare(`PRAGMA table_info(stock_location_revisions)`).all();
+    const revCols = (revInfo.results || []) as Array<{ name?: string; type?: string }>;
+    if (!revCols.length) throw new Error('Stock revision schema unavailable');
+    const pidType = String(revCols.find(r => r.name === 'product_id')?.type || '').toUpperCase();
+    const lidType = String(revCols.find(r => r.name === 'location_id')?.type || '').toUpperCase();
+    if (pidType !== 'INTEGER' || lidType !== 'INTEGER') {
+      if (revCols.some(r => !['product_id','location_id','revision','updated_at'].includes(String(r.name)))) throw new Error('Stock revision schema requires review');
+      await db.batch([
+        db.prepare(`CREATE TABLE stock_location_revisions_v2 (product_id INTEGER NOT NULL, location_id INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL, PRIMARY KEY (product_id,location_id))`),
+        db.prepare(`CREATE TABLE atlas_revision_rebuild_guard (ok INTEGER NOT NULL CHECK(ok=1))`),
+        db.prepare(`INSERT INTO atlas_revision_rebuild_guard SELECT CASE WHEN (SELECT count(*) FROM pragma_table_info('stock_location_revisions')) = ${revCols.length} AND upper(COALESCE((SELECT type FROM pragma_table_info('stock_location_revisions') WHERE name='product_id'),'')) = '${pidType.replaceAll("'", "''")}' AND upper(COALESCE((SELECT type FROM pragma_table_info('stock_location_revisions') WHERE name='location_id'),'')) = '${lidType.replaceAll("'", "''")}' THEN 1 ELSE 0 END`),
+        db.prepare(`INSERT INTO atlas_revision_rebuild_guard SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE tbl_name='stock_location_revisions' AND (type='trigger' OR (type='index' AND sql IS NOT NULL))) OR EXISTS (SELECT 1 FROM pragma_index_list('stock_location_revisions') WHERE origin='u') OR EXISTS (SELECT 1 FROM pragma_foreign_key_list('stock_location_revisions')) OR EXISTS (SELECT 1 FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' AND f."table"='stock_location_revisions') OR EXISTS (SELECT 1 FROM stock_location_revisions WHERE CAST(product_id AS INTEGER) <= 0 OR CAST(location_id AS INTEGER) <= 0 OR CAST(CAST(product_id AS INTEGER) AS TEXT) <> CAST(product_id AS TEXT) OR CAST(CAST(location_id AS INTEGER) AS TEXT) <> CAST(location_id AS TEXT)) THEN 0 ELSE 1 END`),
+        db.prepare(`INSERT INTO stock_location_revisions_v2 (product_id,location_id,revision,updated_at) SELECT CAST(product_id AS INTEGER),CAST(location_id AS INTEGER),revision,updated_at FROM stock_location_revisions`),
+        db.prepare(`INSERT INTO atlas_revision_rebuild_guard SELECT CASE WHEN (SELECT count(*) FROM stock_location_revisions) = (SELECT count(*) FROM stock_location_revisions_v2) THEN 1 ELSE 0 END`),
+        db.prepare(`DROP TABLE stock_location_revisions`),
+        db.prepare(`ALTER TABLE stock_location_revisions_v2 RENAME TO stock_location_revisions`),
+        db.prepare(`DROP TABLE atlas_revision_rebuild_guard`),
+      ]);
+      forgetTableSchema(db, 'stock_location_revisions');
     }
 
     await db

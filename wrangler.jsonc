@@ -28,7 +28,8 @@
   // duplicated trigger never re-notifies. POST /api/cron/finance-reminders
   // (CRON_SECRET) remains available for external schedulers.
   "triggers": {
-    "crons": ["35 7 * * *"]
+    // Agent cleanup is separately routed and is a no-op until independently enabled.
+    "crons": ["35 7 * * *", "*/15 * * * *"]
   },
   "assets": {
     "directory": "./dist",
@@ -91,6 +92,29 @@
   // Public / non-secret config only. Everything sensitive → `wrangler secret put`
   "vars": {
     "ENVIRONMENT": "production",
+    // Agent conversations and transcripts use Supabase only; missing credentials fail closed.
+    // Existing R2 history is not imported or deleted. Agent encryption key is a Worker secret.
+    "AGENT_HISTORY_STORAGE": "supabase",
+    // Fresh-start Agent knowledge: provision and verify the Supabase RPCs and
+    // encryption key before deployment. No legacy D1 knowledge is imported.
+    // This namespace is persistent identity, not a secret: do not regenerate it.
+    "AGENT_QUOTA_NAMESPACE": "dbb399e7750403ee844d1be072a09d40",
+    // Beta rollout accepted by operator after synthetic database tests. Quotas
+    // are approximate; existing users begin at full current-period limits.
+    "AGENT_QUOTA_STORAGE": "supabase",
+    "AGENT_QUOTA_ESTIMATION": "beta",
+    "AGENT_QUOTA_EXISTING_USERS": "conservative",
+    "AGENT_SAFETY_MODERATION": "beta",
+    // This is beta acceptance, NOT an assertion of live contract verification.
+    // Capability still requires the read-only key and RPC probes to succeed.
+    "AGENT_HISTORY_BETA_ACCEPTED": "1",
+    // Encrypted, account-scoped Agent image objects; cleanup is asynchronous.
+    "AGENT_IMAGE_STORAGE": "r2-beta",
+    "AGENT_MEMORY_STORAGE": "supabase",
+    "AGENT_SHARED_CONFIG_STORAGE": "supabase",
+    "AGENT_DOCUMENTS_STORAGE": "supabase",
+    // On deployment, expire inactive Agent conversations and process their image cleanup queue.
+    "AGENT_CLEANUP_ENABLED": "1",
     // Journal events use the encrypted Durable Object outbox → Supabase only.
     // Install the Supabase schema and Worker secrets before deploying; no journal fallback.
     // JOURNAL_ENCRYPTION_KEY must be installed as a Worker secret, not a var.

@@ -1,3 +1,4 @@
+import ModelComingSoon from '../components/ui/ModelComingSoon';
 /**
  * Phone-limited experience (APK + mobile browser).
  * Floor operator: scan, stock check, request product, see own sends.
@@ -16,11 +17,13 @@ import PhoneDock, { canOpenPhoneBalance, canOpenPhoneClients, canOpenPhoneEmploy
 import { usePhoneTheme } from './usePhoneTheme';
 import { usePhoneTopBar } from './usePhoneTopBar';
 import { api, getBase } from '../api';
+import { preparePhonePreviewTurn, finishPhonePreviewTurn, reconcilePhoneReply, guardPhoneAgentClient, strictMessages } from './agentPreviewSync';
+import { readPendingPhoneReply, savePendingPhoneReply, clearPendingPhoneReply, type PendingRead } from './agentPhonePending';
 import { t as translate } from '../i18n/core';
 import { AgentMarkdown } from '../components/agent/AgentMarkdown';
 import { AgentClarification, parseClarification } from '../components/agent/AgentClarification';
 import PhoneAgentActivity from './PhoneAgentActivity';
-import { getUsername, getDisplayInitials, hasAvatarUrl, getRole, isStockRole, canSell } from '../auth';
+import { getUsername, getDisplayInitials, hasAvatarUrl, getRole, getToken, isStockRole, canSell } from '../auth';
 import type { UiScale } from '../lib/density';
 import './phone.css';
 import PageTransition from '../components/PageTransition';
@@ -1351,25 +1354,82 @@ function PhonePageFrame({ agent, disabled, children }: { agent: boolean; disable
   return agent ? <>{children}</> : <PageTransition disabled={disabled}>{children}</PageTransition>;
 }
 
-export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated }: { onNavigate?: (path: string) => void; onBack?: () => void; onTheme?: (theme: 'light' | 'dark' | 'system') => void; onProductCreated?: (direct: boolean) => void } = {}) {
+type PhoneAgentProps = { onNavigate?: (path: string) => void; onBack?: () => void; onTheme?: (theme: 'light' | 'dark' | 'system') => void; onProductCreated?: (direct: boolean) => void };
+type PhoneAgentStorage = 'r2' | 'supabase' | 'supabase-preview';
+
+/** Never load local conversations until the server identifies its storage mode. */
+export function PhoneAgentMobile(props: PhoneAgentProps = {}) {
+  const [mode, setMode] = useState<PhoneAgentStorage | null>(null);
+  const [receiptsPreview, setReceiptsPreview] = useState(false);
+  const [failure, setFailure] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    setFailure(false);
+    api.assistStatus().then(result => {
+      if (cancelled) return;
+      if (!result?.data || typeof result.data.configured !== 'boolean') { setFailure(true); return; }
+      const capability = result.data.agent_history;
+      setReceiptsPreview(capability?.storage === 'supabase-preview' && capability.operation_receipts === 'preview-v1');
+      // Older Workers omit the field and use the legacy protocol.
+      if (capability === undefined) { setMode('r2'); return; }
+      if (capability === null) { setFailure(true); return; }
+      if (capability.storage === 'r2' && capability.require_expected_version === false) setMode('r2');
+      else if ((capability.storage === 'supabase' || capability.storage === 'supabase-preview') && capability.require_expected_version === true && capability.version_type === 'string') setMode(capability.storage);
+      else setFailure(true);
+    }).catch(() => { if (!cancelled) setFailure(true); });
+    return () => { cancelled = true; };
+  }, [attempt]);
+  if (!mode) return <div className="ph-agent-shell" role="status">{failure ? <><p>Stockage de l’Agent indisponible. Les conversations locales restent sur cet appareil.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Réessayer</button></> : <p>Chargement de l’Agent…</p>}</div>;
+  return <PhoneAgentMobileReady {...props} storageMode={mode} receiptsPreview={receiptsPreview} />;
+}
+
+function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, storageMode, receiptsPreview }: PhoneAgentProps & { storageMode: PhoneAgentStorage; receiptsPreview: boolean }) {
   type Msg = { role: 'user' | 'assistant'; text: string };
   // Never display the old unscoped local conversation for a different account.
   const storageKey = useMemo(() => {
     try {
       const username = localStorage.getItem('stock_auth_user');
       if (!username) return null;
-      return `atlas-agent-mobile-msgs-v2:${encodeURIComponent(getBase() || window.location.origin)}:${encodeURIComponent(username)}`;
+      return `atlas-agent-mobile-msgs-v2:${encodeURIComponent(getBase() || window.location.origin)}:${encodeURIComponent(username)}${storageMode === 'r2' ? '' : `:${storageMode}`}`;
     } catch { return null; }
+  }, [storageMode]);
+  const identityAtMount = useRef({ user: getUsername(), base: getBase() });
+  const [identityInvalid, setIdentityInvalid] = useState(false);
+  const identityInvalidRef = useRef(false);
+  const identityMatches = () => !identityInvalidRef.current && identityAtMount.current.user === getUsername() && identityAtMount.current.base === getBase();
+  const invalidateIdentity = () => { identityInvalidRef.current = true; setPartialReply(''); partialReplyRef.current = ''; setMsgs([]); setPendingReply({ kind: 'none' }); setInput(''); setIdentityInvalid(true); setQuickNotice('Le compte ou le serveur a changé. Fermez puis rouvrez l’Agent.'); };
+  // Hide all mounted account data on an observed identity change, including
+  // history dialogs and unsaved replies. Keep local recovery records intact.
+  useEffect(() => {
+    const verify = () => { if (!identityMatches()) { identityInvalidRef.current = true; setIdentityInvalid(true); } };
+    window.addEventListener('storage', verify);
+    window.addEventListener('atlas-profile-changed', verify);
+    window.addEventListener('focus', verify);
+    document.addEventListener('visibilitychange', verify);
+    verify();
+    return () => {
+      window.removeEventListener('storage', verify);
+      window.removeEventListener('atlas-profile-changed', verify);
+      window.removeEventListener('focus', verify);
+      document.removeEventListener('visibilitychange', verify);
+    };
   }, []);
+  const pendingKey = storageMode !== 'r2' && storageKey ? `${storageKey}:pending-reply` : null;
+  const prepareKey = storageMode !== 'r2' && storageKey ? `${storageKey}:pending-prepare` : null;
+  const [preparePending, setPreparePending] = useState(() => { try { return !!(prepareKey && localStorage.getItem(prepareKey)); } catch { return true; } });
+  const [pendingReply, setPendingReply] = useState<PendingRead>(() => pendingKey ? readPendingPhoneReply(localStorage, pendingKey, storageMode) : { kind: 'none' });
   const [threadId, setThreadId] = useState(() => {
+    if (pendingReply.kind === 'pending') return pendingReply.record.threadId;
     try {
       const raw = storageKey && localStorage.getItem(storageKey);
       const saved = raw ? JSON.parse(raw) : null;
-      if (typeof saved?.threadId === 'string' && /^mobile-[a-zA-Z0-9-]{1,70}$/.test(saved.threadId)) return saved.threadId;
+      if (typeof saved?.threadId === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(saved.threadId) && saved.threadId !== '.' && saved.threadId !== '..') return saved.threadId;
     } catch { /* create a new thread */ }
     return newPhoneAgentThreadId();
   });
   const [msgs, setMsgs] = useState<Msg[]>(() => {
+    if (pendingReply.kind === 'pending') return [...pendingReply.record.prepared.messages, { role: 'assistant', text: pendingReply.record.reply }];
     try {
       const raw = storageKey && localStorage.getItem(storageKey);
       if (raw) {
@@ -1378,7 +1438,7 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
         if (Array.isArray(p)) {
           const valid = p.filter((m): m is Msg => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string');
           if (valid.length === 1 && valid[0].role === 'assistant' && ['Bonjour — je suis Atlas Agent (mobile). Posez une question sur le stock, les produits ou les actions terrain.', 'Bonjour, comment puis-je vous aider ?'].includes(valid[0].text)) return [];
-          if (valid.length) return valid.slice(-40);
+          if (valid.length) return storageMode === 'r2' ? valid.slice(-40) : valid;
         }
       }
     } catch { /* */ }
@@ -1387,9 +1447,48 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
   type SavedThread = { threadId: string; messages: Msg[] };
   const historyKey = storageKey ? `${storageKey}:history` : null;
   const [history, setHistory] = useState<SavedThread[]>(() => {
-    try { const value = historyKey && JSON.parse(localStorage.getItem(historyKey) || '[]'); return Array.isArray(value) ? value.filter(t => typeof t?.threadId === 'string' && Array.isArray(t.messages)).map(t => ({ threadId: t.threadId, messages: t.messages.filter((m: Msg) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string').slice(-40) })) : []; } catch { return []; }
+    try { const value = historyKey && JSON.parse(localStorage.getItem(historyKey) || '[]'); return Array.isArray(value) ? value.filter(t => typeof t?.threadId === 'string' && Array.isArray(t.messages)).map(t => ({ threadId: t.threadId, messages: t.messages.filter((m: Msg) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string').slice(storageMode === 'r2' ? -40 : 0) })) : []; } catch { return []; }
   });
   const [dialog, setDialog] = useState<'history' | 'quota' | 'activity' | 'language' | 'unlock' | 'photo' | null>(null);
+  const [serverHistory, setServerHistory] = useState<{ id: string; title: string }[] | null>(null);
+  const [serverHistoryState, setServerHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [serverDetail, setServerDetail] = useState<{ id: string; title: string; messages: Msg[]; resumable: boolean } | null>(null);
+  const [serverDetailLoading, setServerDetailLoading] = useState(false);
+  const historyRequest = useRef(0);
+  useEffect(() => {
+    if (dialog !== 'history' || storageMode === 'r2') return;
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    const request = ++historyRequest.current;
+    const token = getToken(), user = getUsername(), base = getBase();
+    const same = () => request === historyRequest.current && token === getToken() && user === getUsername() && base === getBase() && identityMatches();
+    setServerHistory(null); setServerDetail(null); setServerDetailLoading(false); setServerHistoryState('loading');
+    void api.listAgentThreads().then(result => {
+      if (!same()) return;
+      if (result?.meta?.storage !== storageMode || !Array.isArray(result.data) || result.data.some(t => !t || typeof t.id !== 'string' || typeof t.title !== 'string')) throw new Error('invalid history');
+      setServerHistory(result.data.map(t => ({ id: t.id, title: t.title }))); setServerHistoryState('ready');
+    }).catch(() => { if (same()) setServerHistoryState('error'); });
+    return () => { historyRequest.current++; };
+  }, [dialog, storageMode]);
+  const viewServerThread = async (thread: { id: string; title: string }) => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    const request = ++historyRequest.current;
+    const token = getToken(), user = getUsername(), base = getBase();
+    const same = () => request === historyRequest.current && token === getToken() && user === getUsername() && base === getBase() && identityMatches();
+    setServerDetailLoading(true); setServerDetail(null);
+    try {
+      const result = await api.getAgentThread(thread.id);
+      if (!same()) return;
+      if (result.meta?.storage !== storageMode || result.meta?.empty || !Array.isArray(result.data?.messages)) throw new Error('invalid conversation');
+      const messages = result.data.messages.filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: any) => ({ role: m.role as Msg['role'], text: m.text }));
+      let resumable = typeof result.meta.version === 'string' && !!result.meta.version;
+      try { strictMessages(result.data.messages); } catch { resumable = false; }
+      setServerDetail({ id: thread.id, title: thread.title, messages, resumable });
+    } catch { if (same()) setQuickNotice('Lecture de la conversation serveur impossible.'); }
+    finally { if (same()) setServerDetailLoading(false); }
+  };
+  const [deleteHistoryId, setDeleteHistoryId] = useState<string | null>(null);
+  const [deletingHistory, setDeletingHistory] = useState(false);
+  const deletingHistoryRef = useRef(false);
   const [showCreate, setShowCreate] = useState(false);
   const [policy, setPolicy] = useState<Awaited<ReturnType<typeof api.getAgentPolicy>>['data'] | null>(null);
   const [policyStatus, setPolicyStatus] = useState('');
@@ -1397,6 +1496,8 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
   const [refreshing, setRefreshing] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [partialReply, setPartialReply] = useState('');
+  const partialReplyRef = useRef('');
   const [demoAiReset, setDemoAiReset] = useState(0);
   useEffect(() => {
     if (!demoAiReset) return;
@@ -1450,14 +1551,17 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
 
   useEffect(() => {
     try {
-      if (storageKey) localStorage.setItem(storageKey, JSON.stringify({ threadId, messages: msgs.slice(-40) }));
+      if (storageKey && identityMatches() && !identityInvalid && pendingReply.kind === 'none') localStorage.setItem(storageKey, JSON.stringify({ threadId, messages: storageMode === 'r2' ? msgs.slice(-40) : msgs }));
     } catch { /* conversation remains available for this session */ }
+  }, [msgs, storageKey, storageMode, threadId, pendingReply.kind, identityInvalid]);
+
+  useEffect(() => {
     const el = listRef.current;
-    if (el && msgs.length && followMessages.current) {
+    if (el && (msgs.length || partialReply) && followMessages.current) {
       const frame = requestAnimationFrame(() => { el.dataset.phoneProgrammaticScroll = 'true'; el.scrollTop = el.scrollHeight; window.setTimeout(() => { delete el.dataset.phoneProgrammaticScroll; }, 150); });
       return () => cancelAnimationFrame(frame);
     }
-  }, [msgs, busy, storageKey, threadId]);
+  }, [msgs, busy, partialReply]);
 
   useEffect(() => {
     const viewport = window.visualViewport; const shell = shellRef.current;
@@ -1476,17 +1580,54 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
 
   // Archive only on explicit navigation; preserve the current cache format for existing users.
   const archiveCurrent = () => {
+    if (deletingHistoryRef.current) return false;
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return false; }
     if (!msgs.length) return true;
-    const next = [{ threadId, messages: msgs.slice(-40) }, ...history.filter(t => t.threadId !== threadId)];
+    const next = [{ threadId, messages: storageMode === 'r2' ? msgs.slice(-40) : msgs }, ...history.filter(t => t.threadId !== threadId)];
     if (historyKey) {
       try { localStorage.setItem(historyKey, JSON.stringify(next)); }
       catch { setQuickNotice('Impossible de conserver cette discussion sur cet appareil.'); return false; }
     }
     setHistory(next); return true;
   };
+  const resumeServerThread = () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (!serverDetail?.resumable || !storageKey || !pendingKey || !prepareKey || busy || deletingHistoryRef.current || partialReplyRef.current || preparePending || pendingReply.kind !== 'none') return;
+    if (input.trim()) { setQuickNotice('Conservez ou effacez votre brouillon avant de changer de discussion.'); return; }
+    try {
+      if (readPendingPhoneReply(localStorage, pendingKey, storageMode).kind !== 'none' || localStorage.getItem(prepareKey) !== null) throw new Error('Une sauvegarde locale attend une vérification.');
+      const cached = history.find(item => item.threadId === serverDetail.id);
+      if ((cached && JSON.stringify(cached.messages) !== JSON.stringify(serverDetail.messages)) || (threadId === serverDetail.id && JSON.stringify(msgs) !== JSON.stringify(serverDetail.messages))) throw new Error('Une copie locale différente existe. Conservez-la avant de continuer.');
+      if (!archiveCurrent()) return;
+      const encoded = JSON.stringify({ threadId: serverDetail.id, messages: serverDetail.messages });
+      localStorage.setItem(storageKey, encoded);
+      if (localStorage.getItem(storageKey) !== encoded) throw new Error('Copie locale non confirmée.');
+      setThreadId(serverDetail.id); setMsgs(serverDetail.messages); setInput(''); setShowLatest(false); followMessages.current = true;
+      setDialog(null); setQuickNotice('Conversation ouverte. La version serveur sera vérifiée avant chaque envoi.');
+    } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Impossible d’ouvrir cette conversation.'); }
+  };
   const newConversation = () => {
-    if (!archiveCurrent()) return;
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || !archiveCurrent()) return;
     followMessages.current = true; setThreadId(newPhoneAgentThreadId()); setMsgs([]); setInput(''); setShowLatest(false); setQuickNotice('');
+  };
+  const deleteSavedConversation = async (id: string) => {
+    if (deletingHistoryRef.current || busy || id === threadId || !identityMatches() || identityInvalid) return;
+    deletingHistoryRef.current = true;
+    const deleteToken = getToken();
+    setDeletingHistory(true); setQuickNotice('');
+    try {
+      const result = await api.deleteAgentThread(id);
+      if (result?.success !== true) throw new Error('not acknowledged');
+      if (!identityMatches() || getToken() !== deleteToken) { invalidateIdentity(); return; }
+      const next = history.filter(t => t.threadId !== id);
+      if (historyKey) {
+        try { localStorage.setItem(historyKey, JSON.stringify(next)); }
+        catch { setQuickNotice('Conversation supprimée du serveur, mais la copie locale ne peut pas être effacée.'); setDeleteHistoryId(null); return; }
+      }
+      setHistory(next); setDeleteHistoryId(null); setQuickNotice('Conversation supprimée.');
+    } catch { setQuickNotice('Suppression impossible. La conversation reste enregistrée ; réessayez.'); }
+    finally { deletingHistoryRef.current = false; setDeletingHistory(false); }
   };
   const refreshContext = async () => {
     setRefreshing(true); setQuickNotice('Actualisation du contexte…');
@@ -1507,38 +1648,198 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
   };
 
   const send = async (prompt?: string) => {
+    if (!identityMatches()) { invalidateIdentity(); return; }
+    if (identityInvalid) return;
     const text = (prompt ?? input).trim();
-    if (!text || sending.current || (demoAiReset && Date.now() < demoAiReset)) return;
+    if (!text || sending.current || partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || (demoAiReset && Date.now() < demoAiReset)) return;
     sending.current = true;
-    setQuickNotice('');
-    followMessages.current = true; setShowLatest(false);
-    if (inputRef.current) inputRef.current.style.height = '';
-    setInput('');
-    setMsgs((m) => [...m, { role: 'user', text }]);
-    setBusy(true);
+    const sendUser = getUsername(), sendToken = getToken(), sendBase = getBase();
+    const sameSession = () => identityMatches() && sendUser === getUsername() && sendToken === getToken() && sendBase === getBase();
+    const safeClient = guardPhoneAgentClient(api, sameSession);
+    setBusy(true); setQuickNotice('');
+    let prepared: Awaited<ReturnType<typeof preparePhonePreviewTurn>> = null;
+    let posted = false;
     try {
+      if (storageMode !== 'r2') {
+        if (!pendingKey) throw new Error('Stockage local indisponible. Impossible de sécuriser la réponse.');
+        // Another tab may have created a recovery record since this view mounted.
+        // This is a best-effort check, not an atomic cross-tab lock.
+        const existing = readPendingPhoneReply(localStorage, pendingKey, storageMode);
+        if (existing.kind !== 'none') {
+          setPendingReply(existing);
+          if (existing.kind === 'pending') {
+            setThreadId(existing.record.threadId);
+            setMsgs([...existing.record.prepared.messages, { role: 'assistant', text: existing.record.reply }]);
+          }
+          throw new Error('Une sauvegarde locale doit être vérifiée avant tout nouvel envoi.');
+        }
+        if (!prepareKey || localStorage.getItem(prepareKey) !== null) { setPreparePending(true); throw new Error('Une préparation précédente doit être vérifiée.'); }
+        let intentSerialized = '';
+        const operationId = receiptsPreview ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') : undefined;
+        prepared = await preparePhonePreviewTurn(safeClient, threadId, msgs, text, intent => {
+          if (!sameSession() || !identityMatches() || localStorage.getItem(prepareKey) !== null) throw new Error('Une préparation précédente doit être vérifiée.');
+          intentSerialized = JSON.stringify(intent);
+          localStorage.setItem(prepareKey, intentSerialized);
+          if (localStorage.getItem(prepareKey) !== intentSerialized) throw new Error('Copie locale non confirmée.');
+          setPreparePending(true);
+        }, operationId);
+        if (intentSerialized) {
+          if (!prepared || prepared.storage !== storageMode) throw new Error('Mode de stockage non confirmé.');
+          if (!sameSession() || !identityMatches() || localStorage.getItem(prepareKey) !== intentSerialized) throw new Error('La préparation locale a changé.');
+          if (!storageKey) throw new Error('Cache local indisponible.');
+          const confirmedCache = JSON.stringify({ threadId, messages: prepared.messages });
+          localStorage.setItem(storageKey, confirmedCache);
+          if (localStorage.getItem(storageKey) !== confirmedCache) throw new Error('Cache local non confirmé.');
+          localStorage.removeItem(prepareKey);
+          setPreparePending(false);
+        }
+        // A mode change or ambiguous response must never fall through to chat.
+        if (!prepared || prepared.storage !== storageMode || !sameSession()) throw new Error('La session ou le mode de stockage a changé. Rouvrez l’Agent.');
+      }
+      followMessages.current = true; setShowLatest(false);
+      if (inputRef.current) inputRef.current.style.height = '';
+      setInput('');
+      setMsgs((m) => [...m, { role: 'user', text }]);
+      posted = true;
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Casablanca';
-      const res = await api.assistChat(text, { task: 'mobile_field', timezone, thread_id: threadId });
+      const res = await api.assistChat(text, { task: 'mobile_field', timezone, thread_id: threadId,
+        onAgentEvent: (event, data) => {
+          if (!sameSession() || !identityMatches()) return;
+          if (event === 'token' && typeof data?.t === 'string' && data.t) {
+            partialReplyRef.current += data.t;
+            setPartialReply(partialReplyRef.current);
+          }
+        },
+      });
+      if (!sameSession() || !identityMatches()) { invalidateIdentity(); return; }
       const reply = res.data?.reply;
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('Aucune réponse reçue. Réessayez.');
+      partialReplyRef.current = ''; setPartialReply('');
       setMsgs((m) => [...m, { role: 'assistant', text: reply }]);
+      if (prepared) {
+        const operationId = receiptsPreview ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') : undefined;
+        const record = { threadId, prepared, reply, ...(operationId ? { operationId } : {}) };
+        let serialized = '';
+        try {
+          if (!pendingKey || !sameSession() || !identityMatches()) throw new Error('Local storage or session unavailable');
+          serialized = savePendingPhoneReply(localStorage, pendingKey, record);
+          setPendingReply({ kind: 'pending', record, serialized });
+        } catch {
+          // Keep the reply in memory and fail closed rather than overwrite a
+          // pre-existing recovery record or pretend it is durable.
+          setPendingReply({ kind: 'invalid' });
+          setQuickNotice('Sauvegarde locale indisponible ou déjà occupée. Copiez la réponse et conservez cette fenêtre.');
+          return;
+        }
+        try {
+          if (!sameSession()) throw new Error('session changed');
+          await finishPhonePreviewTurn(safeClient, threadId, prepared, reply, operationId);
+          if (!sameSession()) throw new Error('session changed');
+          if (!clearPendingPhoneReply(localStorage, pendingKey!, serialized)) throw new Error('record changed');
+          setPendingReply({ kind: 'none' });
+        } catch { setQuickNotice('Réponse reçue mais sauvegarde serveur non confirmée. Réessayez la sauvegarde sans renvoyer la question.'); }
+      }
     } catch (e: any) {
+      if (!sameSession() || !identityMatches()) { invalidateIdentity(); return; }
       if (e?.code === 'DEMO_AI_QUOTA') {
         const reset = Date.parse(e?.body?.resets_at || '');
         setDemoAiReset(Number.isFinite(reset) && reset > Date.now() ? reset : Date.now() + 60_000);
       }
-      setMsgs((m) => [
-        ...m,
-        {
-          role: 'assistant',
-          text: e?.message || 'Impossible de joindre l’assistant. Vérifiez la connexion ou la config API.',
-        },
-      ]);
+      if (partialReplyRef.current) {
+        setQuickNotice('Flux interrompu : réponse partielle non confirmée, conservée uniquement dans cette fenêtre. Copiez-la avant de la fermer.');
+      } else if (storageMode !== 'r2') {
+        setQuickNotice(e?.message || 'Synchronisation impossible. Réessayez après vérification.');
+      } else if (posted) {
+        setMsgs((m) => [...m, { role: 'assistant', text: e?.message || 'Impossible de joindre l’assistant. Vérifiez la connexion ou la config API.' }]);
+      }
     } finally {
       sending.current = false;
       setBusy(false);
     }
   };
+
+  const checkInterruptedPrepare = async () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (!prepareKey || busy) return;
+    const user = getUsername(), token = getToken(), base = getBase();
+    const same = () => user === getUsername() && token === getToken() && base === getBase() && identityMatches();
+    setBusy(true);
+    try {
+      const raw = localStorage.getItem(prepareKey); if (!raw) throw new Error('Préparation locale introuvable.');
+      const intent = JSON.parse(raw);
+      if (!intent || intent.storage !== storageMode || typeof intent.threadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(intent.threadId) || !(intent.version === null || (typeof intent.version === 'string' && intent.version.length > 0))) throw new Error('Préparation locale invalide.');
+      if (intent.operation_id !== undefined && (!receiptsPreview || typeof intent.operation_id !== 'string' || !/^[a-f0-9]{32}$/.test(intent.operation_id))) throw new Error('Reçu non disponible pour cette préparation.');
+      let receipt: Awaited<ReturnType<typeof api.getAgentWriteReceipt>>['data'] | null = null;
+      if (intent.operation_id) {
+        try { if (!same()) throw new Error('La session a changé.'); receipt = (await api.getAgentWriteReceipt(intent.threadId, intent.operation_id)).data; }
+        catch (error: any) { if (error?.code !== 'AGENT_RECEIPT_NOT_FOUND') throw error; }
+      }
+      const remote = await guardPhoneAgentClient(api, same).getAgentThread(intent.threadId);
+      if (receipt) {
+        if (!same() || receipt.storage !== storageMode || receipt.operation_id !== intent.operation_id || !receipt.version || receipt.current_version !== receipt.version || remote.meta?.storage !== storageMode || remote.meta.version !== receipt.version) throw new Error('Conversation modifiée après la préparation ; copie locale conservée.');
+        const messages = strictMessages(remote.data?.messages);
+        if (!storageKey || localStorage.getItem(prepareKey) !== raw) throw new Error('La copie locale a changé.');
+        const cached = JSON.stringify({ threadId: intent.threadId, messages });
+        localStorage.setItem(storageKey, cached);
+        if (localStorage.getItem(storageKey) !== cached || !same() || localStorage.getItem(prepareKey) !== raw) throw new Error('Copie locale non confirmée.');
+        localStorage.removeItem(prepareKey); setThreadId(intent.threadId); setMsgs(messages); setInput(''); setPreparePending(false);
+        setQuickNotice('Question sauvegardée confirmée par reçu. La réponse de l’Agent n’a pas été demandée.');
+        return;
+      }
+      // A read that still shows the old version does not fence an earlier
+      // request that might commit later. Keep the marker until a receipt exists.
+      throw new Error('Aucun reçu confirmé : la requête peut encore être en cours. Aucune écriture automatique ; conservez cette copie et réessayez.');
+    } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Vérification indisponible.'); }
+    finally { setBusy(false); }
+  };
+
+  const preservePendingAndStartNew = () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (busy || deletingHistoryRef.current || pendingReply.kind !== 'pending' || !pendingKey || !historyKey) return;
+    const pending = pendingReply;
+    const copy = { threadId: pending.record.threadId, messages: [...pending.record.prepared.messages, { role: 'assistant' as const, text: pending.record.reply }] };
+    const next = [copy, ...history.filter(item => item.threadId !== copy.threadId)];
+    try {
+      const encoded = JSON.stringify(next);
+      localStorage.setItem(historyKey, encoded);
+      if (localStorage.getItem(historyKey) !== encoded || !clearPendingPhoneReply(localStorage, pendingKey, pending.serialized)) throw new Error('unconfirmed local copy');
+      setHistory(next); setPendingReply({ kind: 'none' }); setThreadId(newPhoneAgentThreadId()); setMsgs([]); setInput('');
+      setQuickNotice('Copie locale conservée, sans confirmation de sauvegarde serveur.');
+    } catch { setQuickNotice('Impossible de confirmer la copie locale. La réponse reste en attente.'); }
+  };
+
+  const recoverReply = async () => {
+    if (!identityMatches()) { invalidateIdentity(); return; }
+    if (identityInvalid) return;
+    if (pendingReply.kind !== 'pending' || busy || !pendingKey || pendingReply.record.threadId !== threadId) return;
+    const pending = pendingReply; const user = getUsername(), token = getToken(), base = getBase();
+    setBusy(true); setQuickNotice('');
+    try {
+      const same = () => user === getUsername() && token === getToken() && base === getBase() && identityMatches();
+      const safeClient = guardPhoneAgentClient(api, same);
+      const operationId = pending.record.operationId;
+      if (operationId && !receiptsPreview) throw new Error('Le service de reçus est indisponible. Conservez la copie locale.');
+      let receipt: Awaited<ReturnType<typeof api.getAgentWriteReceipt>>['data'] | null = null;
+      if (operationId) {
+        try { if (!same()) throw new Error('La session a changé.'); receipt = (await api.getAgentWriteReceipt(threadId, operationId)).data; }
+        catch (error: any) { if (error?.code !== 'AGENT_RECEIPT_NOT_FOUND') throw error; }
+      }
+      if (receipt) {
+        const remote = await safeClient.getAgentThread(threadId);
+        const expected = [...pending.record.prepared.messages, { role: 'assistant', text: pending.record.reply }];
+        if (!same() || receipt.operation_id !== operationId || receipt.storage !== storageMode || !receipt.version || receipt.current_version !== receipt.version || remote.meta?.storage !== storageMode || remote.meta.version !== receipt.version || JSON.stringify(strictMessages(remote.data?.messages)) !== JSON.stringify(expected)) throw new Error('Conversation modifiée ailleurs : copie locale conservée.');
+      } else {
+        await reconcilePhoneReply(safeClient, threadId, pending.record.prepared, pending.record.reply, operationId);
+      }
+      if (user !== getUsername() || token !== getToken() || base !== getBase()) throw new Error('La session a changé.');
+      if (!clearPendingPhoneReply(localStorage, pendingKey, pending.serialized)) throw new Error('La copie locale a changé.');
+      setMsgs([...pending.record.prepared.messages, { role: 'assistant', text: pending.record.reply }]);
+      setPendingReply({ kind: 'none' }); setQuickNotice('Réponse sauvegardée.');
+    } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Sauvegarde toujours indisponible.'); }
+    finally { setBusy(false); }
+  };
+
+  if (identityInvalid) return <div className="ph-agent-shell" role="alert">Le compte ou le serveur a changé. L’ancienne conversation est masquée. Fermez puis rouvrez l’Agent ; les modifications non sauvegardées peuvent être perdues.</div>;
 
   return (
     <div className="ph-agent-shell" data-agent-mobile="1" ref={shellRef}>
@@ -1551,7 +1852,7 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
         </div>
         <div className="ph-agent-dock-actions">
           <button type="button" disabled={busy} title="Historique" aria-label="Historique des discussions" onClick={() => setDialog('history')}><History size={21} /></button>
-          <button type="button" disabled={busy} title="Nouvelle discussion" aria-label="Nouvelle discussion" onClick={newConversation}><MessageSquarePlus size={21} /></button>
+          <button type="button" disabled={busy || deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} title="Nouvelle discussion" aria-label="Nouvelle discussion" onClick={newConversation}><MessageSquarePlus size={21} /></button>
           <button type="button" disabled={refreshing} title="Actualiser le contexte" aria-label="Actualiser le contexte" onClick={() => void refreshContext()}><RefreshCw size={21} /></button>
           <button type="button" title="Quota IA" aria-label="Quota IA" onClick={() => void openQuota()}><Hourglass size={21} /></button>
         </div>
@@ -1559,6 +1860,9 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
       </nav>
       <div className="ph-agent-msgs" ref={listRef} role="log" aria-live="polite" aria-label="Conversation" onScroll={e => onConversationScroll(e.currentTarget)}>
         {quickNotice && <p className="ph-agent-quick-notice" role="status">{quickNotice}</p>}
+        {preparePending && <div role="alert"><p>Une préparation interrompue doit être vérifiée avant un nouvel envoi. Le texte non envoyé peut être perdu après fermeture de la page.</p><button type="button" disabled={busy || identityInvalid} onClick={() => void checkInterruptedPrepare()}>Vérifier le serveur</button></div>}
+        {pendingReply.kind === 'pending' && <div role="status"><p>Une réponse attend la confirmation de sauvegarde. Elle est conservée sur cet appareil, sans renvoyer la question.</p><button type="button" disabled={busy} onClick={() => void recoverReply()}>Réessayer la sauvegarde</button> <button type="button" disabled={busy || deletingHistory || identityInvalid} onClick={preservePendingAndStartNew}>Conserver une copie locale et ouvrir une nouvelle discussion</button></div>}
+        {pendingReply.kind === 'invalid' && <p role="alert">Récupération locale indisponible ou invalide. Ne supprimez pas les données de cet appareil.</p>}
         {msgs.length === 0 && <div className="ph-agent-quick" role="group" aria-label="Actions rapides">
             {onNavigate && <button type="button" onClick={() => onNavigate('/m/settings/whats-new')}>Mises à jour</button>}
             {onTheme && ([['light', 'Thème clair'], ['dark', 'Thème sombre'], ['system', 'Thème système']] as const).map(([theme, label]) => <button type="button" key={theme} data-theme-toggle onClick={() => { onTheme(theme); setQuickNotice(`${label} activé.`); }}>{label}</button>)}
@@ -1580,8 +1884,9 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
             <div className="ph-agent-message-content"><span className="ph-agent-message-label">{m.role === 'user' ? 'Vous' : 'Assistant Atlas'}</span><div className={'ph-agent-bubble ' + m.role} dir="auto">{m.role === 'assistant' ? <AgentMarkdown text={parseClarification(m.text).text} /> : m.text}{m.role === 'assistant' && <button type="button" className="theme-toggle ph-agent-copy" aria-label="Copier la réponse" onClick={() => { if (!navigator.clipboard?.writeText) { setCopyNotice('Copie indisponible dans ce navigateur.'); return; } void navigator.clipboard.writeText(m.text).then(() => setCopyNotice('Réponse copiée.'), () => setCopyNotice('Impossible de copier la réponse.')); }}><Copy size={15} aria-hidden="true" /> Copier</button>}</div>{m.role === 'assistant' && parseClarification(m.text).question && <AgentClarification key={`${threadId}-${i}`} question={parseClarification(m.text).question!} disabled={busy || i !== msgs.length - 1} onSubmit={answer => void send(answer)} />}</div>
           </div>
         ))}
+        {partialReply && <div className="ph-agent-message assistant"><AgentMark /><div className="ph-agent-message-content"><span className="ph-agent-message-label">{busy ? 'Atlas Agent répond…' : 'Réponse partielle non confirmée'}</span><div className="ph-agent-bubble assistant" dir="auto"><AgentMarkdown text={partialReply} />{!busy && <><button type="button" className="theme-toggle ph-agent-copy" onClick={() => { if (!navigator.clipboard?.writeText) { setCopyNotice('Copie indisponible dans ce navigateur.'); return; } void navigator.clipboard.writeText(partialReply).then(() => setCopyNotice('Réponse partielle copiée.'), () => setCopyNotice('Impossible de copier la réponse.')); }}>Copier la réponse partielle</button><button type="button" className="theme-toggle ph-agent-copy" onClick={() => { partialReplyRef.current = ''; setPartialReply(''); setQuickNotice('Réponse partielle écartée.'); }}>Écarter la réponse partielle</button></>}</div></div></div>}
         {copyNotice && <p className="ph-agent-copy-notice" role="status">{copyNotice}</p>}
-        {busy ? (
+        {busy && !partialReply ? (
           <div className="ph-agent-message assistant ph-agent-pending" role="status" aria-label="Atlas Agent réfléchit…">
             <span className="ph-agent-avatar ph-agent-avatar--pending" aria-hidden="true"><AtlasLoader mode="inline" size={19} label="" /></span>
             <div className="ph-agent-message-content">
@@ -1600,14 +1905,25 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
         <button type="button" className="ph-btn" onClick={() => setDialog(null)}>Fermer</button>
       </PhoneDialog>}
       {dialog === 'history' && <PhoneDialog titleId="ph-agent-history-title" onClose={() => setDialog(null)}>
-        <h2 id="ph-agent-history-title">Historique des discussions</h2><p>Discussions enregistrées sur cet appareil pour ce compte.</p>{quickNotice && <p role="status">{quickNotice}</p>}
+        <h2 id="ph-agent-history-title">Historique des discussions</h2>{quickNotice && <p role="status">{quickNotice}</p>}
+        {storageMode !== 'r2' && <section aria-label="Conversations serveur">
+          <h3>Conversations récentes du serveur</h3><p>Jusqu’à 20 conversations. Les échanges texte compatibles peuvent être repris ; les pièces jointes et actions ne sont pas affichées ici.</p>
+          {serverHistoryState === 'loading' && <p role="status">Chargement de l’historique…</p>}
+          {serverHistoryState === 'error' && <p role="status">Historique serveur indisponible. Fermez puis rouvrez pour réessayer.</p>}
+          {serverHistoryState === 'ready' && !serverHistory?.length && <p>Aucune conversation récente sur le serveur.</p>}
+          {serverHistory?.map(t => <button key={t.id} type="button" disabled={serverDetailLoading} onClick={() => void viewServerThread(t)}>{t.title || 'Conversation'}</button>)}
+          {serverDetailLoading && <p role="status">Chargement de la conversation…</p>}
+          {serverDetail && <div><h4>{serverDetail.title}</h4>{serverDetail.messages.map((m, i) => <p key={i}><strong>{m.role === 'user' ? 'Vous' : 'Atlas Agent'} : </strong>{m.text}</p>)}{serverDetail.resumable ? <button type="button" disabled={busy || deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} onClick={resumeServerThread}>Reprendre cette discussion</button> : <p>Lecture seule : cette discussion contient des données non compatibles avec le mobile.</p>}</div>}
+        </section>}
+        <p>Copies enregistrées sur cet appareil pour ce compte.</p>
         {history.filter(t => t.threadId !== threadId).length === 0 && <p>Aucune autre discussion enregistrée.</p>}
-        <div className="ph-agent-history-list">{history.filter(t => t.threadId !== threadId).map(t => <button type="button" key={t.threadId} onClick={() => { if (!archiveCurrent()) return; setThreadId(t.threadId); setMsgs(t.messages); setInput(''); setShowLatest(false); followMessages.current = true; setDialog(null); }}>{t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'Discussion'}</button>)}</div>
+        <div className="ph-agent-history-list">{history.filter(t => t.threadId !== threadId).map(t => <div className="ph-agent-history-row" key={t.threadId}><button type="button" disabled={deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} onClick={() => { if (partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || !archiveCurrent()) return; setThreadId(t.threadId); setMsgs(t.messages); setInput(''); setShowLatest(false); followMessages.current = true; setDialog(null); }}>{t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'Discussion'}</button><button type="button" disabled={deletingHistory || busy} aria-label={`Supprimer ${t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'la discussion'}`} onClick={() => { setQuickNotice(''); setDeleteHistoryId(t.threadId); }}><Trash2 size={16} /></button></div>)}</div>
+        {deleteHistoryId && <div role="group" aria-label="Confirmer la suppression"><p>Supprimer cette discussion et son contexte du serveur ? Cette action est définitive.</p><button type="button" disabled={deletingHistory} onClick={() => void deleteSavedConversation(deleteHistoryId)}>{deletingHistory ? 'Suppression…' : 'Confirmer la suppression'}</button><button type="button" disabled={deletingHistory} onClick={() => setDeleteHistoryId(null)}>Annuler</button></div>}
         <button type="button" className="ph-btn" onClick={() => setDialog(null)}>Fermer</button>
       </PhoneDialog>}
       {dialog === 'quota' && <PhoneDialog titleId="ph-agent-quota-title" onClose={() => setDialog(null)}>
         <h2 id="ph-agent-quota-title">Quota IA</h2>{policyStatus && <p role="status">{policyStatus}</p>}
-        {!policyStatus && policy && (policy.blocked ? <p>Accès à l’Agent bloqué.</p> : policy.isAdmin ? <p>Compte administrateur : quota non limité.</p> : <><p>Jour : {policy.dailyUsed} / {policy.dailyLimit} jetons</p><p>Semaine : {policy.weeklyUsed} / {policy.weeklyLimit} jetons</p></>)}
+        {!policyStatus && policy && (policy.blocked ? <p>Accès à l’Agent bloqué.</p> : policy.isAdmin ? <p>Compte administrateur : quota non limité.</p> : <><p>Jour : {policy.dailyUsed} / {policy.dailyLimit} jetons utilisés{(policy.dailyReserved ?? 0) > 0 ? ` · ${policy.dailyReserved} réservés` : ''}</p><p>Semaine : {policy.weeklyUsed} / {policy.weeklyLimit} jetons utilisés{(policy.weeklyReserved ?? 0) > 0 ? ` · ${policy.weeklyReserved} réservés` : ''}</p></>)}
         <button type="button" className="ph-btn" onClick={() => setDialog(null)}>Fermer</button>
       </PhoneDialog>}
       {showLatest && msgs.length > 0 && <button type="button" className="theme-toggle ph-agent-latest" aria-label="Aller aux derniers messages" onClick={() => { const el = listRef.current; followMessages.current = true; setShowLatest(false); if (el) { el.dataset.phoneProgrammaticScroll = 'true'; el.scrollTop = el.scrollHeight; window.setTimeout(() => { delete el.dataset.phoneProgrammaticScroll; }, 150); } }}><ChevronDown size={20} /></button>}
@@ -1629,14 +1945,15 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
           enterKeyHint="send"
           placeholder="Écrivez votre question…"
           value={input}
-          disabled={busy || !!demoAiReset}
+          disabled={busy || !!partialReply || !!demoAiReset || identityInvalid || preparePending || pendingReply.kind !== 'none'}
           onChange={(e) => { const field = e.currentTarget; field.style.height = 'auto'; field.style.height = `${Math.min(120, field.scrollHeight)}px`; setInput(field.value); }}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
         />
+        <ModelComingSoon />
         <button
           type="submit"
           className="theme-toggle ph-agent-send"
-          disabled={busy || !!demoAiReset || !input.trim()}
+          disabled={busy || !!partialReply || !!demoAiReset || identityInvalid || preparePending || pendingReply.kind !== 'none' || !input.trim()}
           aria-label="Envoyer"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>

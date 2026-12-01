@@ -760,7 +760,7 @@ export async function executeCronBackup(
     skipped: backupSkipped,
     message: backupSkipped
       ? 'Aucune mutation depuis la dernière sauvegarde — purge 7 j exécutée'
-      : 'Backup incrémental compressé + purge backups 7 j + conversations agent >30j',
+      : 'Backup incrémental compressé + purge backups 7 j',
     timestamp: new Date().toISOString(),
     backup_id: backup.key || null,
     bytes: backup.bytes ?? null,

@@ -22,6 +22,7 @@ export type PageSkeletonVariant =
   | 'about'
   | 'changelog'
   | 'landing'
+  | 'landing-support'
   | 'welcome';
 
 export function DesktopTableSkeleton({
@@ -199,7 +200,7 @@ function DonutSkeletonCard() {
  * Public product pages (/, /android, /desktop, /support): quiet editorial shimmer in the
  * landing palette (no app cards). Theme-aware, full viewport, reduced-motion safe.
  */
-function LandingSkeleton() {
+function LandingSkeleton({ support = false }: { support?: boolean }) {
   return (
     <div className="lp-skel" aria-busy="true" aria-label="Chargement">
       <div className="lp-skel-nav">
@@ -211,20 +212,23 @@ function LandingSkeleton() {
         </span>
         <span className="lp-sk lp-skel-cta-sm" />
       </div>
-      <div className="lp-skel-hero">
-        <span className="lp-sk lp-skel-eyebrow" />
-        <span className="lp-sk lp-skel-title" />
-        <span className="lp-sk lp-skel-title lp-skel-title--short" />
-        <span className="lp-sk lp-skel-lead" />
-        <span className="lp-sk lp-skel-lead lp-skel-lead--short" />
-        <span className="lp-skel-ctas">
-          <span className="lp-sk lp-skel-cta" />
-          <span className="lp-sk lp-skel-cta lp-skel-cta--ghost" />
-        </span>
-      </div>
-      <div className="lp-skel-window">
-        <span className="lp-sk lp-skel-window-inner" />
-      </div>
+      {support ? <div className="lp-skel-support">
+        <div className="lp-skel-support-copy">
+          <span className="lp-sk lp-skel-eyebrow" /><span className="lp-sk lp-skel-title" /><span className="lp-sk lp-skel-title lp-skel-title--short" />
+          <span className="lp-sk lp-skel-lead" /><span className="lp-sk lp-skel-lead lp-skel-lead--short" />
+          <span className="lp-skel-ctas"><span className="lp-sk lp-skel-cta" /><span className="lp-sk lp-skel-cta lp-skel-cta--ghost" /></span>
+        </div><span className="lp-sk lp-skel-support-mark" />
+        <div className="lp-skel-support-facts">{[0, 1, 2, 3].map(i => <span className="lp-sk" key={i} />)}</div>
+      </div> : <div className="lp-skel-composition">
+        <div className="lp-skel-window"><span className="lp-sk lp-skel-window-inner" /><span className="lp-sk lp-skel-phone" /></div>
+        <div className="lp-skel-ticket">
+          <span className="lp-sk lp-skel-eyebrow" />
+          <span className="lp-sk lp-skel-title" /><span className="lp-sk lp-skel-title lp-skel-title--short" />
+          <span className="lp-sk lp-skel-lead" /><span className="lp-sk lp-skel-lead lp-skel-lead--short" />
+          <span className="lp-skel-ctas"><span className="lp-sk lp-skel-cta" /><span className="lp-sk lp-skel-cta lp-skel-cta--ghost" /></span>
+          <span className="lp-sk lp-skel-ticket-facts" />
+        </div>
+      </div>}
     </div>
   );
 }
@@ -577,8 +581,8 @@ export default function PageSkeleton({
     );
   }
 
-  if (variant === 'landing') {
-    return <LandingSkeleton />;
+  if (variant === 'landing' || variant === 'landing-support') {
+    return <LandingSkeleton support={variant === 'landing-support'} />;
   }
 
   if (variant === 'welcome') {

@@ -79,11 +79,11 @@ describe('Déconnexion asks « are you sure » (v0.9.3)', () => {
 });
 
 describe('public language button for visitors', () => {
-  it('sits before the theme toggle in the public nav, mobile actions and settings topbar', () => {
+  it('keeps the language control beside the theme toggle in the public bar', () => {
     const src = readFileSync('src/components/PublicChrome.tsx', 'utf8');
     expect(src).toContain('function PublicLanguageButton');
-    expect(src).toContain('if (isLoggedIn()) return null;');
-    expect(src.match(/<PublicLanguageButton \/><PublicThemeToggle \/>/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(src).toContain('<PublicLanguageButton /><PublicThemeToggle />');
+    expect(src).toContain('className="pn-bar-actions"');
     expect(src).toContain('<LanguageSoonDialog');
   });
 });

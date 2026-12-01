@@ -33,8 +33,10 @@ on:
           - journal-retention
           - mail-inventory
           - delete-test-mail
+          - agent-preview-probe
+          - agent-direct-probe
       confirm:
-        description: 'Type APPLY for D1 changes, or CREATE-JOURNAL to provision a new private journal bucket'
+        description: 'Type APPLY for D1 changes, CREATE-JOURNAL for journal bucket, or TEST-AGENT for the isolated probe'
         required: false
         default: ''
         type: string
@@ -48,7 +50,7 @@ concurrency:
 
 jobs:
   migrations:
-    if: inputs.action != 'journal-setup' && inputs.action != 'journal-check' && inputs.action != 'journal-retention' && inputs.action != 'mail-inventory' && inputs.action != 'delete-test-mail'
+    if: inputs.action != 'journal-setup' && inputs.action != 'journal-check' && inputs.action != 'journal-retention' && inputs.action != 'mail-inventory' && inputs.action != 'delete-test-mail' && inputs.action != 'agent-preview-probe' && inputs.action != 'agent-direct-probe'
     name: D1 migrations — ${{ inputs.action }} (production)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -112,6 +114,15 @@ jobs:
         run: |
           set -o pipefail
           npx wrangler d1 migrations list DB --remote --config wrangler.jsonc 2>&1 | tee before.txt
+          # Publish only migration filenames (never connection details) as an
+          # annotation so the read-only preflight remains inspectable via API.
+          python3 - <<'PYCODE'
+          import re
+          text = open('before.txt', encoding='utf-8').read()
+          names = sorted(set(re.findall(r'\b\d{4}_[A-Za-z0-9_-]+\.sql\b', text)))
+          result = ', '.join(names) if names else ('none' if 'no migrations to apply' in text.lower() else 'unknown')
+          print('::notice title=Pending D1 migration filenames::' + result)
+          PYCODE
           {
             echo "## D1 production — status before (${{ inputs.action }})"
             echo '```'
@@ -369,3 +380,165 @@ jobs:
           if [ "$changes" != 129 ]; then echo "::error::Inventory changed or deletion incomplete: deleted $changes rows. Review before retry."; exit 1; fi
           echo '::notice::Deleted 129 inventoried test mail rows; no R2 objects were deleted.'
           echo 'Deleted 129 inventoried test mail rows; referenced R2 objects were not deleted.' >> "$GITHUB_STEP_SUMMARY"
+
+  agent-preview-probe:
+    if: inputs.action == 'agent-preview-probe'
+    name: Synthetic Agent Worker-to-Supabase probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CF_ZONE_ID: ${{ secrets.CF_ZONE_ID }}
+      AGENT_TEST_SUPABASE_URL: ${{ secrets.AGENT_TEST_SUPABASE_URL }}
+      AGENT_TEST_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_TEST_SUPABASE_SECRET_KEY }}
+    steps:
+      - name: Require explicit test confirmation and configuration
+        env:
+          CONFIRM_PROBE: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM_PROBE" != 'TEST-AGENT' ]; then echo '::error::Type TEST-AGENT to run the synthetic Agent probe.'; exit 1; fi
+          missing=0
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo '::error::Cloudflare Worker deployment access is not configured.'; missing=1; fi
+          if [ -z "$AGENT_TEST_SUPABASE_URL" ]; then echo '::error::GitHub Actions secret AGENT_TEST_SUPABASE_URL is not configured.'; missing=1; fi
+          if [ -z "$AGENT_TEST_SUPABASE_SECRET_KEY" ]; then echo '::error::GitHub Actions secret AGENT_TEST_SUPABASE_SECRET_KEY is not configured.'; missing=1; fi
+          if [ "$missing" = 1 ]; then exit 1; fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Validate synthetic probe locally
+        run: npx vitest run worker/__tests__/agent-live-probe-worker.test.ts
+      - name: Deploy separate temporary Worker and test synthetic Agent records
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            id=""
+            if [ -n "$CF_ZONE_ID" ]; then
+              id=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/zones/$CF_ZONE_ID" | jq -r '.result.account.id // empty' || true)
+            fi
+            if [ -z "$id" ]; then
+              # Account-scoped tokens may lack zone access, as in the D1 workflow.
+              ids=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" 'https://api.cloudflare.com/client/v4/accounts?per_page=5' | jq -r '[.result[]?.id] | if length == 1 then .[0] else empty end' || true)
+              id="$ids"
+            fi
+            if [ -z "$id" ]; then
+              echo '::error::Could not uniquely resolve the Cloudflare account. Configure CLOUDFLARE_ACCOUNT_ID or grant the existing token account read access.'
+              exit 1
+            fi
+            echo "::add-mask::$id"
+            export CLOUDFLARE_ACCOUNT_ID="$id"
+          fi
+          echo 'Cloudflare account resolved; preparing isolated temporary Worker.'
+          name="atlas-agent-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          temp=$(mktemp -d)
+          deployed=0
+          cleanup() {
+            if [ "$deployed" = 1 ]; then
+              if ! npx wrangler delete "$name" --config "$temp/wrangler.json" --force > "$temp/delete.log" 2>&1; then
+                # Only this run's explicitly generated test name is eligible for fallback deletion.
+                if [[ "$name" =~ ^atlas-agent-test-[0-9]+-[0-9]+$ ]] && curl -fsS -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$name" -o "$temp/delete-api.json" && jq -e '.success == true' "$temp/delete-api.json" > /dev/null; then
+                  echo 'Temporary test Worker deleted through Cloudflare API.'
+                else
+                  echo "::warning::Temporary Worker $name could not be removed; delete it manually in Cloudflare."
+                fi
+              fi
+            fi
+            rm -rf "$temp"
+          }
+          trap cleanup EXIT
+          export AGENT_PROBE_TOKEN=$(openssl rand -hex 32)
+          export AGENT_TEMP_ENCRYPTION_KEY=$(openssl rand -base64 32)
+          echo "::add-mask::$AGENT_PROBE_TOKEN"
+          echo "::add-mask::$AGENT_TEMP_ENCRYPTION_KEY"
+          export PROBE_NAME="$name" PROBE_MAIN="$GITHUB_WORKSPACE/experiments/agent-storage/liveProbeWorker.ts" PROBE_TEMP="$temp"
+          python3 - <<'PYTHON'
+          import json, os
+          p=os.environ['PROBE_TEMP']
+          with open(p+'/wrangler.json','w') as f: json.dump({'name':os.environ['PROBE_NAME'],'main':os.environ['PROBE_MAIN'],'compatibility_date':'2026-10-20','workers_dev':True},f)
+          with open(p+'/secrets.json','w') as f: json.dump({'SUPABASE_JOURNAL_URL':os.environ['AGENT_TEST_SUPABASE_URL'],'SUPABASE_JOURNAL_SECRET_KEY':os.environ['AGENT_TEST_SUPABASE_SECRET_KEY'],'AGENT_HISTORY_ENCRYPTION_KEY':os.environ['AGENT_TEMP_ENCRYPTION_KEY'],'AGENT_PROBE_TOKEN':os.environ['AGENT_PROBE_TOKEN']},f)
+          os.chmod(p+'/secrets.json',0o600)
+          PYTHON
+          if ! npx wrangler deploy --config "$temp/wrangler.json" --secrets-file "$temp/secrets.json" --dry-run > "$temp/dryrun.log" 2>&1; then
+            echo '::error::Temporary Worker failed to build in dry-run; no upload was attempted.'
+            exit 1
+          fi
+          echo 'Temporary Worker dry-run build succeeded.'
+          if ! npx wrangler deploy --config "$temp/wrangler.json" --secrets-file "$temp/secrets.json" > "$temp/deploy.log" 2>&1; then
+            # Fixed numeric Cloudflare codes only; do not reveal the deployment log.
+            codes=$(grep -Eio '\[code: *[0-9]+\]' "$temp/deploy.log" | grep -Eo '[0-9]+' | sort -u | head -5 | tr '\n' ' ' || true)
+            if [ -n "$codes" ]; then echo "::notice::Cloudflare error codes: $codes"; fi
+            # Publish only a fixed category, never the raw log (which may contain secrets).
+            if grep -qiE 'unknown argument|unknown arguments|unrecognized option|unexpected argument' "$temp/deploy.log"; then
+              echo '::error::Wrangler rejected a deployment argument.'
+            elif grep -qiE 'authentication error|invalid api token|unauthorized|not authorized|permission|code: (10000|10001)' "$temp/deploy.log"; then
+              echo '::error::Cloudflare rejected Worker deployment authentication or permissions.'
+            elif grep -qiE 'workers.dev|subdomain' "$temp/deploy.log"; then
+              echo '::error::Cloudflare workers.dev configuration blocked deployment.'
+            elif grep -qiE 'compatibility date|compatibility_date' "$temp/deploy.log"; then
+              echo '::error::Cloudflare rejected the Worker compatibility date.'
+            else
+              echo '::error::Temporary Worker deployment failed for an unclassified reason.'
+            fi
+            # Deployment may have partially created this uniquely named Worker.
+            if ! npx wrangler delete "$name" --config "$temp/wrangler.json" --force > "$temp/delete.log" 2>&1; then
+              echo "::warning::Could not confirm cleanup of temporary Worker $name; check Cloudflare."
+            fi
+            exit 1
+          fi
+          deployed=1
+          url=$(grep -Eo "https://${name}\.[a-z0-9-]+\.workers\.dev" "$temp/deploy.log" | head -1 || true)
+          if [ -z "$url" ]; then echo '::error::Temporary Worker URL not found; confirm workers.dev is enabled.'; exit 1; fi
+          status=000
+          # A new workers.dev route can take a short time to propagate. A 404
+          # from this probe performs no writes; never retry a 5xx/unknown outcome.
+          for attempt in 1 2 3 4; do
+            status=$(curl --max-time 60 -sS -X POST -H "Authorization: Bearer $AGENT_PROBE_TOKEN" -D "$temp/headers.txt" -o "$temp/result.json" -w '%{http_code}' "$url/probe") || status=000
+            if [ "$status" != 404 ] || [ "$attempt" = 4 ]; then break; fi
+            sleep 3
+          done
+          if [ "$status" != 200 ]; then
+            if [[ "$status" =~ ^[0-9]{3}$ ]]; then echo "::error::Synthetic Agent probe failed with HTTP $status. No production deployment was performed."; else echo '::error::Synthetic Agent probe request failed.'; fi
+            if grep -qi '^content-type: application/json' "$temp/headers.txt" 2>/dev/null; then echo '::error::Response was JSON (possibly the probe Worker).'; else echo '::error::Response was not JSON (possibly workers.dev routing).'; fi
+            # Only predefined categories are printed, never untrusted bodies or secrets.
+            detail=$(jq -r '[.checks? | to_entries[]? | select(.key | IN("key_self_test","read_rpc","read_error","list_rpc","list_error","create","read_back","update_and_stale_cas","concurrent_cas","transcript_and_cas","synthetic_tombstone","failure")) | select(.value | IN("pass","fail","not_checked","not_confirmed","failed","configuration","access_denied","endpoint_unavailable","upstream","network","invalid_response","assertion_or_conflict")) | "\(.key)=\(.value)"] | join(", ")' "$temp/result.json" 2>/dev/null || true)
+            if [ -n "$detail" ]; then echo "::error::Synthetic check results: $detail"; fi
+            exit 1
+          fi
+          jq -e '.ok == true and .checks.synthetic_tombstone == "pass"' "$temp/result.json" >/dev/null
+          echo 'Synthetic Worker/PostgREST key self-test, get/list, encrypted snapshots and transcripts, stale CAS and tombstone fencing passed; synthetic thread tombstoned.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Temporary key only: existing production key compatibility, full app routes, Android and R2 were not checked.' >> "$GITHUB_STEP_SUMMARY"
+
+  agent-direct-probe:
+    if: inputs.action == 'agent-direct-probe'
+    name: Synthetic Agent runner-to-Supabase probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production
+    permissions:
+      contents: read
+    env:
+      AGENT_TEST_SUPABASE_URL: ${{ secrets.AGENT_TEST_SUPABASE_URL }}
+      AGENT_TEST_SUPABASE_SECRET_KEY: ${{ secrets.AGENT_TEST_SUPABASE_SECRET_KEY }}
+      ATLAS_AGENT_LIVE_PROBE: '1'
+    steps:
+      - name: Check test confirmation and configuration
+        env:
+          CONFIRM_PROBE: ${{ inputs.confirm }}
+        run: |
+          if [ "$CONFIRM_PROBE" != 'TEST-AGENT' ]; then echo '::error::Type TEST-AGENT to run the synthetic Agent probe.'; exit 1; fi
+          if [ -z "$AGENT_TEST_SUPABASE_URL" ] || [ -z "$AGENT_TEST_SUPABASE_SECRET_KEY" ]; then echo '::error::Test Supabase URL and secret key are required.'; exit 1; fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run synthetic live history checks
+        run: npx vitest run worker/__tests__/agent-live-direct-probe.test.ts

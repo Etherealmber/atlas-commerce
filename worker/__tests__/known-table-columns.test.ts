@@ -58,7 +58,7 @@ describe('knownTableColumns — product list structure check is memoised', () =>
 
   it('the /api/products light path and barcode scan use the memoised helper', () => {
     const src = readFileSync(resolve(__dirname, '../routes/productsScan.ts'), 'utf8');
-    expect(src).toContain("light ? await lightProductColumns(c.env.DB) : null");
+    expect(src).toContain("light || desktopDeferredImages ? await lightProductColumns(c.env.DB) : null");
     expect(src).toContain("const scanColumns = await lightProductColumns(c.env.DB)");
   });
 

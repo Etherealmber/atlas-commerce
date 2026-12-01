@@ -21646,3 +21646,29 @@ html body .ac-onboard-card button.ac-onboard-close:not(#ac-ob):hover { backgroun
 .audit-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .audit-detail-heading h3 { margin: 0; }
 .audit-detail-heading button { flex: none; }
+/* Public receipt + layered preview loading state. */
+.lp-skel-composition { position: relative; width: min(100%, 1200px); margin: 45px auto 0; min-height: 540px; }
+.lp-skel-composition .lp-skel-window { width: 82%; margin: 0 0 0 auto; min-height: 440px; position: relative; }
+.lp-skel-phone { position: absolute; width: 12%; height: 50%; right: 5%; top: 14%; border-radius: 15px; border: 4px solid var(--lp-bg); }
+.lp-skel-ticket { position: absolute; z-index: 1; top: 100px; left: 0; width: min(38%, 410px); padding: 26px; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--lp-line); background: var(--lp-bg); border-radius: 14px; }
+.lp-skel-ticket .lp-skel-title { height: 30px; }.lp-skel-ticket .lp-skel-ctas { flex-wrap: wrap; }.lp-skel-ticket-facts { height: 70px; width: 100%; margin-top: 12px; }
+@media (max-width: 850px) { .lp-skel-composition { display: flex; flex-direction: column-reverse; gap: 24px; min-height: 0; margin-top: 30px; } .lp-skel-composition .lp-skel-window { width: 100%; min-height: 230px; margin: 0; } .lp-skel-ticket { position: static; width: 100%; } .lp-skel-ticket .lp-skel-ctas { align-items: start; } }
+/* Support shares the public shimmer, shaped like its own hero instead of a receipt. */
+.lp-skel-support { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, .48fr); gap: clamp(30px, 5vw, 70px); align-items: center; width: min(100%, 1200px); margin: clamp(50px, 7vw, 90px) auto 0; }
+.lp-skel-support-copy { display: flex; flex-direction: column; gap: 14px; }
+.lp-skel-support-mark { width: min(22vw, 250px); aspect-ratio: 1; justify-self: center; }
+.lp-skel-support-facts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; }
+.lp-skel-support-facts .lp-sk { height: 36px; }
+@media (max-width: 700px) { .lp-skel-support { grid-template-columns: 1fr; } .lp-skel-support-mark { display: none; } .lp-skel-support-facts { grid-template-columns: repeat(2, 1fr); } .lp-skel-support .lp-skel-ctas { align-items: start; } }
+
+/* Keep the public controls visible and anchor the menu at the far edge on mobile. */
+@media (max-width: 960px) {
+  html body header:has(> nav[aria-label="Navigation publique"]) .pn-bar-actions { margin-inline-start: auto !important; gap: 5px !important; }
+}
+@media (max-width: 600px) {
+  html body header:has(> nav[aria-label="Navigation publique"]) { padding-inline: 8px !important; }
+  html body header > nav[aria-label="Navigation publique"] { gap: 5px !important; padding-inline: 10px !important; }
+  html body header > nav[aria-label="Navigation publique"] .pn-bar-actions .public-lang-pill { margin: 0; }
+  html body header > nav[aria-label="Navigation publique"] .pn-bar-actions .public-theme-trio:not(.public-lang-pill) { gap: 0; }
+  html body header > nav[aria-label="Navigation publique"] .pn-bar-actions .public-theme-trio button { width: 30px; height: 30px; min-height: 30px; padding: 0; }
+}

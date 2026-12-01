@@ -1,6 +1,6 @@
 /**
  * About — Dashboard Bento redesign: product identity, metrics, support/infra,
- * bug reporting, capabilities, creator & GitHub showcase, contributors.
+ * bug reporting, capabilities, creator & GitHub showcase.
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -14,7 +14,6 @@ import {
   ExternalLink,
   FileText,
   Github,
-  Heart,
   LifeBuoy,
   Package,
   Receipt,
@@ -48,7 +47,6 @@ const RELEASE_DATE_LABEL = (() => {
     ? APP_BUILD_DATE
     : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 })();
-import { REPO_CONTRIBUTORS, fetchRepoContributors, type Contributor } from '../lib/contributors';
 
 type GhUser = {
   name: string | null;
@@ -264,22 +262,8 @@ export default function About() {
   const [year] = useState(() => new Date().getFullYear());
   const [user, setUser] = useState<GhUser | null>(null);
   const [repos, setRepos] = useState<GhRepo[]>([]);
-  const [contributors, setContributors] = useState<Contributor[]>(REPO_CONTRIBUTORS);
-  const [contribLoading, setContribLoading] = useState(true);
   const [ghLoading, setGhLoading] = useState(true);
   const [ghProfile, setGhProfile] = useState<{ followers: number; repos: number; stars: number } | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    fetchRepoContributors()
-      .then((list) => {
-        if (alive) setContributors(list);
-      })
-      .finally(() => {
-        if (alive) setContribLoading(false);
-      });
-    return () => { alive = false; };
-  }, []);
 
   useEffect(() => {
     let stopped = false;
@@ -401,11 +385,6 @@ export default function About() {
           <span className="ac-metric-label">Infrastructure</span>
           <strong className="ac-metric-val">Edge · D1 · R2</strong>
           <span className="ac-metric-meta">Hébergé sur votre compte Cloudflare</span>
-        </article>
-        <article className="ac-metric">
-          <span className="ac-metric-label">Contributeurs</span>
-          <strong className="ac-metric-val">{contributors.length}</strong>
-          <span className="ac-metric-meta">{ghProfile ? `${ghProfile.repos} dépôts publics` : 'Open ecosystem'}</span>
         </article>
       </section>
 
@@ -554,7 +533,7 @@ export default function About() {
         </section>
       </div>
 
-      {/* Creator & Contributors Bento Stack */}
+      {/* Creator Bento Stack */}
       <div className="ac-bento-stack" id="about-creator">
         <section className="ac-panel about-owner">
           <div className="ac-panel-head">
@@ -622,52 +601,6 @@ export default function About() {
           </div>
         </section>
 
-        <section className="ac-panel wn-thanks-card" aria-label="Remerciements et contributeurs">
-          <div className="ac-panel-head">
-            <div>
-              <h2>Remerciements &amp; contributeurs</h2>
-              <span className="ac-panel-sub">Contributeurs aux commits et sorties d&apos;Atlas Commerce</span>
-            </div>
-            <span className="ac-status-pill">
-              <Users size={13} strokeWidth={2} aria-hidden="true" />
-              {contributors.length}
-            </span>
-          </div>
-          <div className="wn-contributors">
-            {contributors.map((c, idx) => (
-              <a
-                key={c.login}
-                href={c.url}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="wn-contributor-pill"
-                style={{ animationDelay: `${Math.min(idx * 45, 240)}ms` }}
-                title={`${c.name} — ${c.role}`}
-              >
-                {c.avatarUrl ? (
-                  <img src={c.avatarUrl} alt="" width={20} height={20} className="wn-contributor-avatar" loading="lazy" decoding="async" />
-                ) : (
-                  <span className="wn-contributor-fallback" aria-hidden="true">{c.name.slice(0, 1).toUpperCase()}</span>
-                )}
-                <span className="wn-contributor-name">{c.name !== c.login ? `${c.name} (${c.handle})` : c.handle}</span>
-              </a>
-            ))}
-            {contribLoading && contributors.length === 0 && (
-              <>
-                <span className="skeleton ac-skeleton-pill" style={{ width: 124 }} aria-hidden="true" />
-                <span className="skeleton ac-skeleton-pill" style={{ width: 112 }} aria-hidden="true" />
-              </>
-            )}
-          </div>
-          <div className="wn-release-contributors">
-            <span className="wn-contributors-label">
-              <Heart size={13} strokeWidth={2.2} aria-hidden="true" /> Merci à
-            </span>
-            <span className="muted" style={{ fontSize: 13 }}>
-              chaque contributeur et aux personnes qui traduisent Atlas Commerce · voir le journal détaillé dans <Link to="/whats-new">Nouveautés</Link>
-            </span>
-          </div>
-        </section>
       </div>
 
       {/* Projects Bento Grid */}

@@ -2908,5 +2908,14 @@
   "Détail de l’entrée": "Entry details",
   "Suspect": "Suspicious",
   "À surveiller": "Needs attention",
-  "Normal": "Normal"
+  "Normal": "Normal",
+  "Atlas Agent : Qwen pour les conversations, les outils et les images, avec réponses en streaming.": "Atlas Agent: Qwen for conversations, tools and images, with streamed responses.",
+  "Atlas Agent : activité détaillée, réponses Markdown, options de clarification et validation des modifications.": "Atlas Agent: detailed activity, Markdown responses, clarification options and approval of changes.",
+  "Paramètres : export des conversations enregistrées et contrôle de sécurité Atlas Agent.": "Settings: export saved conversations and manage Atlas Agent security.",
+  "Accueil et téléchargements : nouvelles présentations, captures agrandissables et thèmes clair et sombre améliorés.": "Home and downloads: refreshed layouts, zoomable screenshots and improved light and dark themes.",
+  "Produits, factures et bons de livraison : navigation et commandes de gestion simplifiées.": "Products, invoices and delivery notes: simpler navigation and management controls.",
+  "Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.": "Atlas Agent: resizable panel, wider composer and next quota reset time.",
+  "Atlas Agent : conversations et mémoire chiffrées ; après 30 jours d’inactivité, les conversations sont supprimées avec nettoyage différé.": "Atlas Agent: encrypted conversations and memory; inactive conversations are deleted after 30 days with asynchronous cleanup.",
+  "Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.": "Atlas Agent: approximate per-user quotas of 40,000 tokens daily and 200,000 weekly, with administrators exempt.",
+  "À venir": "Coming soon"
 }

@@ -16,6 +16,7 @@ import {
 import { uploadDataUrlImage } from '../lib/r2';
 import { purgeDeletedAccountFromBackups } from './backups';
 import { listAllToolNames } from '../lib/agent';
+import { useAgentQuotaOnboarding, ensureQuotaOnboardingTable, completeAgentQuotaOnboarding } from '../lib/agentQuotaOnboarding';
 import {
   ensureHmacKeyColumns,
   ensureInvoiceRefundColumns,
@@ -129,16 +130,44 @@ app.post('/api/admin/users', async (c) => {
 
   const salt = randomChallenge().slice(0, 16);
   const password_hash = await hashUserPassword(password, salt);
-  await c.env.DB.prepare(
-    `INSERT INTO app_users (username, password_hash, password_salt, role, display_name, created_by, email)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).bind(username, password_hash, salt, role, displayName, gate.username, email).run();
+  if (useAgentQuotaOnboarding(c.env) && role !== 'admin') {
+    // Persist the inactive user and recovery marker together before contacting
+    // Supabase; a lost response never makes an unprovisioned account active.
+    await ensureQuotaOnboardingTable(c.env.DB);
+    await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT INTO app_users (username,password_hash,password_salt,role,display_name,created_by,email,active) VALUES (?,?,?,?,?,?,?,0)`).bind(username,password_hash,salt,role,displayName,gate.username,email),
+      c.env.DB.prepare(`INSERT INTO agent_quota_onboarding(user_id,namespace) SELECT id,? FROM app_users WHERE username=?`).bind(c.env.AGENT_QUOTA_NAMESPACE,username),
+    ]);
+    const created=await c.env.DB.prepare(`SELECT id FROM app_users WHERE username=?`).bind(username).first() as any;
+    try {
+      if (!created || !await completeAgentQuotaOnboarding(c.env,created.id)) throw new Error('Quota onboarding unavailable');
+    } catch {
+      return c.json({success:false,code:'AGENT_QUOTA_PROVISION_PENDING',error:'Compte créé mais inactif : initialisation du quota à réessayer.',userId:created?.id ?? null},503);
+    }
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO app_users (username, password_hash, password_salt, role, display_name, created_by, email)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(username, password_hash, salt, role, displayName, gate.username, email).run();
+  }
 
   await writeAudit(c.env.DB, {
     username: gate.username, role: 'owner', action: 'user.create', entity: 'app_users',
     entity_id: username, detail: `role=${role}`, ip: c.req.header('cf-connecting-ip') || '',
   });
   return c.json({ success: true, message: `Utilisateur « ${username} » créé.` });
+});
+
+app.post('/api/admin/users/:id/agent-quota-retry', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  const body = await c.req.json().catch(() => ({}));
+  const pw = await checkConfirmPassword(c.env,c.env.DB,c.req.header('Authorization'),body);
+  if (!pw.ok) return c.json({success:false,error:pw.error,code:pw.code},pw.status);
+  try {
+    if (!await completeAgentQuotaOnboarding(c.env,Number(c.req.param('id')))) return c.json({success:false,code:'NOT_FOUND'},404);
+    return c.json({success:true});
+  } catch { return c.json({success:false,code:'AGENT_QUOTA_PROVISION_PENDING'},503); }
 });
 
 app.delete('/api/admin/users/:id', async (c) => {
@@ -153,7 +182,14 @@ app.delete('/api/admin/users/:id', async (c) => {
   const row = await c.env.DB.prepare(`SELECT * FROM app_users WHERE id = ?`).bind(id).first() as any;
   if (!row) return c.json({ success: false, error: 'Utilisateur introuvable' }, 404);
   const uname = String(row.username || '').trim().toLowerCase();
-  await c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id).run();
+  await ensureQuotaOnboardingTable(c.env.DB);
+  // Never remove the recovery marker unless account deletion also commits.
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id),
+      c.env.DB.prepare(`DELETE FROM agent_quota_onboarding WHERE user_id=?`).bind(id),
+    ]);
+  } catch { return c.json({success:false,code:'USER_DELETE_UNAVAILABLE'},503); }
   if (uname) {
     try { await c.env.DB.prepare(`DELETE FROM trusted_devices WHERE lower(username) = ?`).bind(uname).run(); } catch { /* */ }
     try { await c.env.DB.prepare(`DELETE FROM webauthn_credentials WHERE lower(username) = ?`).bind(uname).run(); } catch { /* */ }
@@ -177,10 +213,20 @@ app.put('/api/admin/users/:id', async (c) => {
   const row = await c.env.DB.prepare(`SELECT * FROM app_users WHERE id = ?`).bind(id).first() as any;
   if (!row) return c.json({ success: false, error: 'Utilisateur introuvable' }, 404);
 
+  // Do not allow an incomplete account to be enabled by a normal edit, even
+  // after the onboarding flag is switched off during rollback.
+  await ensureQuotaOnboardingTable(c.env.DB);
+  if (await c.env.DB.prepare(`SELECT user_id FROM agent_quota_onboarding WHERE user_id=?`).bind(id).first()) return c.json({success:false,code:'AGENT_QUOTA_PROVISION_PENDING'},409);
+
   const display_name = body.display_name != null ? String(body.display_name).trim() : row.display_name;
   let role = row.role;
   if (body.role && ['admin', 'secretaire', 'stock', 'user'].includes(String(body.role))) {
     role = String(body.role);
+  }
+  // A previously exempt admin is not a proven fresh account. Do not silently
+  // seed zero or enable a limited role before a reviewed transition exists.
+  if (useAgentQuotaOnboarding(c.env) && row.role === 'admin' && role !== 'admin') {
+    return c.json({success:false,code:'AGENT_QUOTA_ROLE_TRANSITION_UNAVAILABLE'},409);
   }
   const active = body.active === false || body.active === 0 ? 0 : 1;
   let email = String(row.email || '');

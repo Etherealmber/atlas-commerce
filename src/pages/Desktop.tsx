@@ -1,3 +1,6 @@
+import ExcelComparison from '../components/ExcelComparison';
+import WorkflowTimer from '../components/WorkflowTimer';
+import DownloadReceipt from '../components/DownloadReceipt';
 import ReleaseTimeline from '../components/ReleaseTimeline';
 import DownloadPreview from '../components/DownloadPreview';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
@@ -283,6 +286,7 @@ export default function Desktop() {
           <div className="dl-container">
             <a className="dl-ed-release-badge" href="#versions"><span aria-hidden="true" />{cdnDesktop?.version ? `Version bureau · v${cdnDesktop.version}` : latest?.tag_name ? `Version bureau · ${latest.tag_name}` : 'Versions bureau'} <b aria-hidden="true">↗</b></a>
             <div className="dl-ed-hero-grid">
+              <DownloadReceipt edition="Bureau" facts={[{ label: 'Système', value: OS_LABEL[os] }, { label: 'Distribution', value: cdnOsAsset ? 'CDN1' : primaryHref ? 'GitHub Releases' : 'Indisponible' }, { label: 'Version', value: (cdnOsAsset ? cdnDesktop?.version : latest?.tag_name) || (state === 'load' ? 'Chargement…' : 'Indisponible') }, { label: 'Taille', value: cdnOsAsset?.sizeBytes ? fmtSize(cdnOsAsset.sizeBytes) : 'Non indiquée' }]}>
               <div className="dl-hero-content">
                 <h1 className="dl-h1 dl-ed-title"><span className="dl-ed-title-first">Atlas Commerce</span>{' '}<span className="dl-ed-title-second">pour bureau.</span></h1>
                 <p className="dl-desc">Votre espace de gestion natif pour Windows, macOS et Linux — caisse, stock et facturation au comptoir.</p>
@@ -315,9 +319,9 @@ export default function Desktop() {
                 )}
                 <p className="dl-note">Choisissez un fichier adapté à votre système depuis les releases officielles.</p>
               </div>
-              <div className="dl-ed-mark" aria-hidden="true"><div><AtlasLockup markOnly play="view" idle label="" className="dl-ed-mark-svg" /></div><span>ATLAS · AU COMPTOIR</span></div>
+              </DownloadReceipt>
+              <DownloadHeroVisual platform="desktop" />
             </div>
-            <DownloadHeroVisual platform="desktop" />
             <ul className="dl-ed-facts">
               <li><b>Fenêtre dédiée</b><span>Votre espace Atlas sur ordinateur.</span></li>
               <li><b>Ventes &amp; stock</b><span>Les outils du comptoir réunis.</span></li>
@@ -350,6 +354,8 @@ export default function Desktop() {
           </div>
         </section>
         <DownloadPreview platform="desktop" />
+        <div className="dl-container"><ExcelComparison /></div>
+        <div className="dl-container"><WorkflowTimer /></div>
         <section className="dl-ed-section dl-container"><div className="dl-ed-rail"><div className="dl-ed-heading"><p className="dl-ed-kicker">04 / FONCTIONNALITÉS</p><h2>Pensée pour le comptoir.</h2><p>Retrouvez vos outils Atlas sur votre poste de travail.</p><GitHubStarButton repo="Etherealmber/atlas-commerce-desktop" /></div><div className="dl-feats">{FEATURES.map(f => <div key={f.title} className="dl-feat"><strong>{f.title}</strong><p>{f.text}</p></div>)}</div></div></section>
       </main>
 

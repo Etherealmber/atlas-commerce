@@ -228,18 +228,19 @@ export function refreshSessionRole(token: string, fingerprint: string): Promise<
   if (getToken() !== token) return Promise.resolve(roleTransitions.get(token) === getToken() ? 'updated' : 'switched');
   const inFlight = roleRefreshes.get(token);
   if (inFlight) return inFlight;
+  const base = getApiBase();
   const pending: Promise<RoleRefreshResult> = (async () => {
     try {
-      const res = await fetch(`${getApiBase()}/api/auth/role-refresh`, {
+      const res = await fetch(`${base}/api/auth/role-refresh`, {
         method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Device-Fingerprint': fingerprint || 'none' },
       });
-      if (getToken() !== token) return 'switched';
+      if (getToken() !== token || getApiBase() !== base) return 'switched';
       if (res.status === 401) return 'invalid';
       if (!res.ok) return 'unavailable';
       const body: any = await res.json();
       const data = body?.data;
       if (!body?.success || typeof data?.token !== 'string' || !data.token || data.username !== getUsername() || !['owner', 'admin', 'secretaire', 'stock', 'user'].includes(data.role)) return 'unavailable';
-      if (getToken() !== token) return 'switched';
+      if (getToken() !== token || getApiBase() !== base) return 'switched';
       roleTransitions.clear();
       roleTransitions.set(token, data.token);
       setToken(data.token, undefined, data.username, data.role);

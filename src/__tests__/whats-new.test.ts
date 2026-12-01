@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { RELEASES, UPCOMING_RELEASE_094 } from '../pages/WhatsNew';
+import { RELEASES, UPCOMING_RELEASE_094, UPCOMING_RELEASE_095 } from '../pages/WhatsNew';
 import { buildDicts } from '../i18n';
 import { REPO_CONTRIBUTORS, getContributorsForRelease } from '../lib/contributors';
-import { APP_VERSION, DISPLAY_VERSION, RELEASE_VISIBLE_CAP, WHATS_NEW_VERSION, semverAtMost } from '../version';
+import { APP_VERSION, DISPLAY_VERSION, PLANNED_RELEASE_DATE, RELEASE_VISIBLE_CAP, WHATS_NEW_VERSION, semverAtMost } from '../version';
 
 /**
  * v0.7 — the public changelog must never lose an entry, and 0.7.0-beta must
@@ -11,6 +11,13 @@ import { APP_VERSION, DISPLAY_VERSION, RELEASE_VISIBLE_CAP, WHATS_NEW_VERSION, s
  * so the "Nouveautés" badge pointed at an empty section).
  */
 describe('WhatsNew releases', () => {
+  it('prepares translated 0.9.5 notes without marking them as published', () => {
+    expect(UPCOMING_RELEASE_095.date).toBe('1 décembre 2026');
+    expect(RELEASES).not.toContain(UPCOMING_RELEASE_095);
+    const dicts = buildDicts();
+    for (const item of UPCOMING_RELEASE_095.sections.flatMap(s => s.items)) { expect(dicts.en[item.text]).toBeTruthy(); expect(dicts.ar[item.text]).toBeTruthy(); }
+  });
+
   it('includes the 0.9.4 release notes', () => {
     expect(RELEASES[0]).toBe(UPCOMING_RELEASE_094);
     expect(UPCOMING_RELEASE_094.date).toBe('27 novembre 2026');
@@ -34,7 +41,8 @@ describe('WhatsNew releases', () => {
   it('publishes 0.9.3 and retains the unchanged 0.9.2, 0.9.1 and 0.9.0 notes', () => {
     expect(DISPLAY_VERSION).toBe('0.9.4');
     expect(RELEASE_VISIBLE_CAP).toBe('0.9.4');
-    expect(APP_VERSION).toBe('0.9.4-beta');
+    expect(APP_VERSION).toBe('0.9.5-beta');
+    expect(PLANNED_RELEASE_DATE).toBe('2026-12-01');
     expect(RELEASES[0].version).toBe('0.9.4');
     expect(WHATS_NEW_VERSION).toBe(RELEASES[0].version);
     expect(RELEASES[1].date).toBe('25 novembre 2026');

@@ -26,7 +26,7 @@ const PH_ADJUST_STEPS: readonly WizardStepDef[] = [
   { id: 'reason', label: 'Motif', hint: 'Précisez le motif pour la traçabilité du stock.' },
 ];
 
-const PAGE_SIZE = 40;
+const PAGE_SIZE = 25;
 const types: Record<string, string> = { initial: 'Stock initial', sale: 'Vente', purchase: 'Achat', restock: 'Réapprovisionnement', refund_restock: 'Réapprovisionnement', in: 'Entrée', out: 'Sortie', adjust: 'Ajustement', adjustment: 'Ajustement', transfer: 'Transfert', return: 'Retour' };
 const actor = (value: unknown, fallback: string) => typeof value === 'string' && value.trim() ? value : fallback;
 const hasActor = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
@@ -47,6 +47,11 @@ function ProductHeroSkeleton({ withActions }: { withActions: boolean }) {
         </div>
       </div>
       <span className="skeleton ph-sk-line ph-sk-actors" style={{ width: 150 }} />
+      <div className="product-history-footer">
+      <div className="ph-sk-chips">
+        <span className="skeleton ph-sk-pill" style={{ width: 96, height: 24 }} />
+        <span className="skeleton ph-sk-pill" style={{ width: 100, height: 24 }} />
+      </div>
       {withActions && (
         <div className="product-history-actions ph-sk-actions">
           <span className="skeleton ph-sk-pill" style={{ width: 132 }} />
@@ -54,9 +59,6 @@ function ProductHeroSkeleton({ withActions }: { withActions: boolean }) {
           <span className="skeleton ph-sk-pill" style={{ width: 104 }} />
         </div>
       )}
-      <div className="ph-sk-chips">
-        <span className="skeleton ph-sk-pill" style={{ width: 96, height: 24 }} />
-        <span className="skeleton ph-sk-pill" style={{ width: 100, height: 24 }} />
       </div>
     </section>
   );
@@ -94,7 +96,7 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
   const { id } = useParams(); const productId = Number(id);
   const valid = /^\d+$/.test(id || '') && Number.isSafeInteger(productId) && productId > 0;
   const [product, setProduct] = useState<any>(null); const [rows, setRows] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true); const [loadingMore, setLoadingMore] = useState(false);
+  const [loading, setLoading] = useState(true); const [loadingMore, setLoadingMore] = useState(false); const [page, setPage] = useState(0);
   const [productError, setProductError] = useState(''); const [error, setError] = useState(''); const [hasMore, setHasMore] = useState(false);
   const [imageBusy, setImageBusy] = useState(false); const [imageMessage, setImageMessage] = useState(''); const [lightboxOpen, setLightboxOpen] = useState(false);
   const [labelOpen, setLabelOpen] = useState(false);
@@ -120,29 +122,41 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
 
   const generation = useRef(0); const movementGeneration = useRef(0); const imageInput = useRef<HTMLInputElement>(null);
   const load = useCallback(async () => {
-    const current = ++generation.current; const movementCurrent = ++movementGeneration.current; setLoading(true); setLoadingMore(false); setImageBusy(false); setImageMessage(''); setProduct(null); setRows([]); setError(''); setProductError(''); setHasMore(false);
+    const current = ++generation.current; const movementCurrent = ++movementGeneration.current; setLoading(true); setLoadingMore(false); setImageBusy(false); setImageMessage(''); setProduct(null); setRows([]); setPage(0); setError(''); setProductError(''); setHasMore(false);
     if (!valid) { setLoading(false); setProductError('Produit introuvable.'); return; }
-    const [prod, movements] = await Promise.allSettled([api.getProduct(productId), api.getProductMovements(productId, PAGE_SIZE, { full: true })]);
-    if (generation.current !== current) return;
-    if (prod.status === 'fulfilled' && prod.value.data) setProduct(prod.value.data); else setProductError('Impossible de charger ce produit.');
-    if (movementGeneration.current === movementCurrent) {
-      if (movements.status === 'fulfilled' && Array.isArray(movements.value.data)) { setRows(movements.value.data); setHasMore(movements.value.data.length === PAGE_SIZE); }
+    // Render the product as soon as its response arrives; a slow history query
+    // must not keep the whole card behind the loading skeleton.
+    const productRequest = api.getProduct(productId).then(prod => {
+      if (generation.current !== current) return;
+      if (prod.data) setProduct(prod.data); else setProductError('Impossible de charger ce produit.');
+    }).catch(() => { if (generation.current === current) setProductError('Impossible de charger ce produit.'); });
+    const movementRequest = api.getProductMovements(productId, PAGE_SIZE + 1, { full: true }).then(movements => {
+      if (generation.current !== current || movementGeneration.current !== movementCurrent) return;
+      if (Array.isArray(movements.data)) { setRows(movements.data.slice(0, PAGE_SIZE)); setHasMore(movements.data.length > PAGE_SIZE); }
       else setError('Impossible de charger les mouvements. Réessayez.');
-      setLoading(false);
-    }
+    }).catch(() => { if (generation.current === current && movementGeneration.current === movementCurrent) setError('Impossible de charger les mouvements. Réessayez.'); })
+      .finally(() => { if (generation.current === current && movementGeneration.current === movementCurrent) setLoading(false); });
+    await Promise.all([productRequest, movementRequest]);
   }, [productId, valid]);
   useEffect(() => { void load(); return () => { generation.current++; movementGeneration.current++; }; }, [load]);
   const refreshMovements = async () => {
     if (!valid || loading) return;
     const current = ++movementGeneration.current; setLoading(true); setLoadingMore(false); setError('');
-    try { const result = await api.getProductMovements(productId, PAGE_SIZE, { full: true }); if (current !== movementGeneration.current) return; setRows(result.data || []); setHasMore((result.data || []).length === PAGE_SIZE); }
+    try { const result = await api.getProductMovements(productId, PAGE_SIZE + 1, { full: true }); if (current !== movementGeneration.current) return; setRows((result.data || []).slice(0, PAGE_SIZE)); setHasMore((result.data || []).length > PAGE_SIZE); setPage(0); }
     catch { if (current === movementGeneration.current) setError('Impossible de charger les mouvements. Réessayez.'); }
     finally { if (current === movementGeneration.current) setLoading(false); }
   };
-  const more = async () => {
-    if (loadingMore || !hasMore) return; const current = movementGeneration.current; setLoadingMore(true); setError('');
-    try { const result = await api.getProductMovements(productId, PAGE_SIZE, { full: true, offset: rows.length }); if (movementGeneration.current !== current) return; setRows(old => [...old, ...(result.data || [])]); setHasMore((result.data || []).length === PAGE_SIZE); }
-    catch { if (movementGeneration.current === current) setError('Impossible de charger la suite. Réessayez.'); }
+  const goToPage = async (next: number) => {
+    if (loading || loadingMore || next < 0 || (next > page && !hasMore)) return;
+    const current = ++movementGeneration.current; setLoadingMore(true); setError('');
+    try {
+      const result = await api.getProductMovements(productId, PAGE_SIZE + 1, { full: true, offset: next * PAGE_SIZE });
+      if (movementGeneration.current !== current) return;
+      const data = result.data || [];
+      // A concurrent deletion may empty the next page; keep the current page.
+      if (next > 0 && !data.length) { setHasMore(false); return; }
+      setRows(data.slice(0, PAGE_SIZE)); setHasMore(data.length > PAGE_SIZE); setPage(next);
+    } catch { if (movementGeneration.current === current) setError('Impossible de charger cette page. Réessayez.'); }
     finally { if (movementGeneration.current === current) setLoadingMore(false); }
   };
   const changePhoto = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -306,24 +320,31 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
   return <div className={`product-history${mobile ? ' product-history--phone' : ''}`}>
     {!mobile && <h1 className="sr-only">Historique du produit</h1>}
     {productError && <div className="product-history-card" role="alert">{productError} {valid && <button type="button" onClick={() => void load()}>Réessayer</button>}</div>}
-    {loading && !product && !productError && <ProductHeroSkeleton withActions={!mobile && canSell()} />}
-    {product && <section className="product-history-card"><div className="product-history-header"><div className="product-history-hero"><div className="product-history-photo">{productImageUrl(product.image_url) ? <button type="button" className="product-history-photo-zoom" aria-label="Agrandir la photo du produit" title="Agrandir la photo" onClick={() => setLightboxOpen(true)}><ProductArtwork url={product.image_url} alt={product.name || ''} /><span className="product-history-photo-zoom-badge" aria-hidden="true"><Maximize2 size={12} strokeWidth={2.3} /></span></button> : <ProductArtwork url={product.image_url} />}{canSell() && <><input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={changePhoto} /><button type="button" className="secondary product-history-photo-action" aria-label="Modifier la photo du produit" title="Modifier la photo du produit" disabled={imageBusy} onClick={() => imageInput.current?.click()}><Camera size={16} /></button></>}</div><div><span className="product-history-tag">Fiche produit</span><h2 translate="no" dir="auto">{product.name}</h2><p>{[product.sku, product.barcode, product.category].filter(Boolean).join(' · ') || 'Sans référence'}</p></div></div>
+    {!product && !productError && <ProductHeroSkeleton withActions={!mobile && canSell()} />}
+    {product && <section className="product-history-card"><div className="product-history-header"><div className="product-history-hero"><div className="product-history-photo">{productImageUrl(product.image_url) ? <button type="button" className="product-history-photo-zoom" aria-label="Agrandir la photo du produit" title="Agrandir la photo" onClick={() => setLightboxOpen(true)}><ProductArtwork url={product.image_url} alt={product.name || ''} priority /><span className="product-history-photo-zoom-badge" aria-hidden="true"><Maximize2 size={12} strokeWidth={2.3} /></span></button> : <ProductArtwork url={product.image_url} />}{canSell() && <><input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={changePhoto} /><button type="button" className="secondary product-history-photo-action" aria-label="Modifier la photo du produit" title="Modifier la photo du produit" disabled={imageBusy} onClick={() => imageInput.current?.click()}><Camera size={16} /></button></>}</div><div><span className="product-history-tag">Fiche produit</span><h2 translate="no" dir="auto">{product.name}</h2><p>{[product.sku, product.barcode, product.category].filter(Boolean).join(' · ') || 'Sans référence'}</p></div></div>
+
+      </div>
+      <p className="product-history-actors"><span>Créé par</span> {hasActor(product.created_by) ? <bdi translate="no">{actor(product.created_by, 'Auteur inconnu')}</bdi> : <span>Auteur inconnu</span>}{product.approved_by && <> · Approuvé par {product.approved_by}</>}</p>
+      {imageMessage && <p role="status">{imageMessage}</p>}
+      <div className="product-history-footer">
+      <div className="product-history-chips"><span className={product.track_inventory != null && !Number(product.track_inventory) ? '' : `product-history-stock product-history-stock--${phoneStockQuantity(product) <= 0 ? 'out' : phoneStockIsLow(product) ? 'low' : 'ok'}`}>{product.track_inventory != null && !Number(product.track_inventory) ? 'Stock non suivi' : <><span>Stock</span> <bdi dir="auto">{dualStockLabel(product)}</bdi></>}</span>{canSell() && typeof product.price === 'number' && <span>{product.price.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MAD</span>}</div>
       {!mobile && canSell() && <div className="product-history-actions">
         {Number(product.track_inventory) !== 0 && <button type="button" className="secondary product-history-action-stock" onClick={openAdjustModal}><SlidersHorizontal size={14} aria-hidden="true" />Ajuster le stock</button>}
         <button type="button" className="secondary product-history-action-edit" onClick={openEditModal}><Pencil size={14} aria-hidden="true" />Modifier les détails</button>
         <button type="button" className="secondary product-history-action-label" onClick={() => setLabelOpen(true)}><Tags size={14} aria-hidden="true" />Étiquette</button>
       </div>}
       </div>
-      <p className="product-history-actors"><span>Créé par</span> {hasActor(product.created_by) ? <bdi translate="no">{actor(product.created_by, 'Auteur inconnu')}</bdi> : <span>Auteur inconnu</span>}{product.approved_by && <> · Approuvé par {product.approved_by}</>}</p>
-      {imageMessage && <p role="status">{imageMessage}</p>}
-      <div className="product-history-chips"><span className={product.track_inventory != null && !Number(product.track_inventory) ? '' : `product-history-stock product-history-stock--${phoneStockQuantity(product) <= 0 ? 'out' : phoneStockIsLow(product) ? 'low' : 'ok'}`}>{product.track_inventory != null && !Number(product.track_inventory) ? 'Stock non suivi' : <><span>Stock</span> <bdi dir="auto">{dualStockLabel(product)}</bdi></>}</span>{canSell() && typeof product.price === 'number' && <span>{product.price.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MAD</span>}</div>
     </section>}
     <section className={`product-history-card product-history-movements${loading && rows.length ? ' is-refreshing' : ''}`} aria-busy={loading || undefined}><div className="product-history-section-head"><History size={20} /><h2>Historique des mouvements</h2>{!loading && !error && <span className="product-history-tag">{rows.length}{hasMore ? '+' : ''}</span>}<button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={19} /></button></div>
       {loading && !rows.length && <MovementSkeleton rows={mobile ? 3 : 4} />}
       {error && <p role="alert">{error} <button type="button" onClick={() => void refreshMovements()}>Réessayer</button></p>}
       {!loading && !error && rows.length === 0 && <p>Aucun mouvement enregistré pour ce produit.</p>}
       {rows.map((m, index) => <div className="product-history-movement" key={m.id ?? `${m.created_at}-${index}`}><div><strong>{types[String(m.type || '').toLowerCase()] || m.type || 'Mouvement'}</strong><time>{String(m.created_at || '—').replace('T', ' ').slice(0, 16)}</time></div><p>Qté {quantity(m.quantity)} · {quantity(m.previous_quantity)} → {quantity(m.new_quantity)}</p>{(m.reason || m.reference) && <p>{m.reason && <span>{m.reason}</span>}{m.reason && m.reference && ' · '}{m.reference && <bdi dir="ltr" translate="no">{m.reference}</bdi>}</p>}<small><span>Créé par</span> {hasActor(m.created_by) ? <bdi translate="no">{actor(m.created_by, 'Auteur inconnu')}</bdi> : <span>Auteur inconnu</span>}{m.approved_by && <> · Approuvé par {m.approved_by}</>}</small></div>)}
-      {hasMore && <button type="button" className="product-history-more" disabled={loadingMore} onClick={() => void more()}>{loadingMore ? 'Chargement…' : 'Charger la suite'}</button>}
+      {(page > 0 || hasMore) && <nav className="product-history-pagination" aria-label="Pagination des mouvements">
+        <button type="button" className="secondary" disabled={loading || loadingMore || page === 0} onClick={() => void goToPage(page - 1)}>Précédent</button>
+        <span aria-live="polite">Page {page + 1}</span>
+        <button type="button" className="secondary" disabled={loading || loadingMore || !hasMore} onClick={() => void goToPage(page + 1)}>Suivant</button>
+      </nav>}
     </section>
     {!mobile && canSell() && product && (
       <section className="product-history-card ac-danger-zone" aria-label="Zone de danger">

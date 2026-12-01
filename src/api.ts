@@ -38,23 +38,35 @@ const GET_CACHE_TTL: Record<string, number> = {
 export function peekCachedSettings(): { data: any } | undefined {
   const token = getToken();
   if (!token) return undefined;
-  return peekFreshGet(`GET:/api/settings:session:${token}`);
+  return peekFreshGet(cacheKey('/api/settings', token));
 }
 
 export function peekCachedQuotes(): { data: any[] } | undefined {
   const token = getToken();
-  return token ? peekFreshGet(`GET:/api/invoices?status=quote:session:${token}`) : undefined;
+  return token ? peekFreshGet(cacheKey('/api/invoices?status=quote', token)) : undefined;
+}
+
+function cacheKey(path: string, token: string | null): string {
+  return `GET:${path}:session:${token || ''}:base:${getApiBase()}:lang:${getLang()}`;
 }
 
 function cacheTtlForPath(path: string): number {
   if (path === '/api/invoices?status=quote') return 10_000;
   const base = path.split('?')[0];
+  // Short in-memory cache only: stock may change on other devices.
+  if (base === '/api/products' || /^\/api\/products\/\d+$/.test(base)) return 5_000;
   return GET_CACHE_TTL[base] ?? 0;
 }
 
 async function requestRaw<T>(path: string, options?: RequestInit & { silent?: boolean; onAgentEvent?: (event: string, data: any) => void }): Promise<T> {
   const token = getToken();
+  const requestBase = getApiBase();
   let requestToken = token;
+  const assertRequestIdentity = () => {
+    if (getToken() !== requestToken || getApiBase() !== requestBase) {
+      throw Object.assign(new Error('La session a changé ou le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
+    }
+  };
   const fp = await getCachedFingerprint().catch(() => 'none');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -72,8 +84,12 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   let res: Response | null = null;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
-      res = await fetch(`${getApiBase()}${path}`, { ...options, headers });
+      assertRequestIdentity();
+      res = await fetch(`${requestBase}${path}`, { ...options, headers });
       if (res.status === 409 && token && ((await res.clone().json().catch(() => ({}))) as { code?: string })?.code === 'ROLE_CHANGED') {
+        // Concurrent requests may already have refreshed this token. The base
+        // must still match before any refresh or replay sends credentials.
+        if (getApiBase() !== requestBase) throw Object.assign(new Error('Le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
         const refreshed = await refreshSessionRole(token, fp);
         if (refreshed === 'updated') {
           // A delayed response must never be retried under a different account.
@@ -81,7 +97,8 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
           if (!nextToken) throw Object.assign(new Error('La session a changé. Réessayez.'), { roleRefreshFailure: true });
           headers.Authorization = `Bearer ${nextToken}`;
           requestToken = nextToken;
-          res = await fetch(`${getApiBase()}${path}`, { ...options, headers });
+          assertRequestIdentity();
+          res = await fetch(`${requestBase}${path}`, { ...options, headers });
         } else if (refreshed === 'invalid' && getToken() === token) {
           clearToken();
           if (!window.location.pathname.includes('/login')) window.location.href = '/login?reason=UNAUTHORIZED';
@@ -129,18 +146,16 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   }
   // Discard late responses from a session that has since been replaced. This
   // also prevents old-account responses from warming the new account's cache.
-  if (requestToken && getToken() !== requestToken) {
-    throw new Error('La session a changé. Réessayez.');
-  }
+  assertRequestIdentity();
   if (res.ok && options?.onAgentEvent && res.headers.get('content-type')?.includes('text/event-stream') && res.body) {
     const data = await readAgentStream(res.body, options.onAgentEvent, () => {
-      if (requestToken && getToken() !== requestToken) throw new Error('La session a changé. Réessayez.');
+      assertRequestIdentity();
     });
     return { data } as T;
   }
   if (res.ok && options?.onAgentEvent) throw new Error('Le flux de l’agent est indisponible. Réessayez.');
   const text = await res.text();
-  if (requestToken && getToken() !== requestToken) throw new Error('La session a changé. Réessayez.');
+  assertRequestIdentity();
   let data: any = {};
   try {
     data = text ? JSON.parse(text) : {};
@@ -306,11 +321,12 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
     if (options?.cache === 'no-store') return requestRaw<T>(path, options);
     const ttl = cacheTtlForPath(path);
     // A cached or in-flight response belongs to the exact authenticated session.
-    return dedupedGet(`GET:${path}:session:${getToken() || ''}`, () => requestRaw<T>(path, options), ttl);
+    return dedupedGet(cacheKey(path, getToken()), () => requestRaw<T>(path, options), ttl);
   }
   const result = await requestRaw<T>(path, options);
   // Invalidate list/reference caches after writes
-  if (path.includes('/products')) invalidateGetCache('GET:/api/products');
+  // Stock and sales endpoints also change derived product quantities.
+  if (/\/(products|stock|inventory|invoices|bills|receipts|mobile-actions|adjust-stock|cycle-count|transfer|import)(?:\/|\?|$)/.test(path)) invalidateGetCache('GET:/api/products');
   if (path.includes('/categories')) invalidateGetCache('GET:/api/categories');
   if (path.includes('/units')) invalidateGetCache('GET:/api/units');
   if (path.includes('/settings')) invalidateGetCache('GET:/api/settings');
@@ -466,7 +482,9 @@ export const api = {
     request('/api/import/commit', { method: 'POST', body: JSON.stringify(body) }),
   mobileWorkStatus: (cursor?: { source: 'in_app' | 'github'; value: string }) =>
     request<{ success: boolean; in_app: WorkStatusSource; trackers: { github: WorkStatusSource } }>(`/api/mobile/work-status${cursor ? `?${cursor.source === 'in_app' ? 'in_app_cursor' : 'github_cursor'}=${encodeURIComponent(cursor.value)}` : ''}`),
-  assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; hint?: string } }>('/api/assist/status'),
+  probeExistingAgentKey: () => request<{ data: { result: 'verified' | 'no_sample' | 'inconclusive'; write_test_performed: false } }>('/api/admin/agent-storage-key-check', { method: 'POST', silent: true } as any),
+  probeAgentStorage: () => request<{ data: { key_self_test: 'pass' | 'fail'; read_rpc: 'pass' | 'fail' | 'not_checked'; selected_storage?: 'r2' | 'supabase' | 'supabase-preview'; contract_verified?: boolean; supabase_advertised?: boolean; list_rpc?: 'pass' | 'fail'; list_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; read_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; storage_mode_changed: false; write_test_performed: false } }>('/api/admin/agent-storage-probe', { method: 'POST', silent: true } as any),
+  assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; hint?: string; agent_history?: { storage: 'r2' | 'supabase' | 'supabase-preview'; version_type: 'string'; require_expected_version: boolean; retention_days: number | null; image_api: 'experimental' | 'unavailable'; physical_cleanup: 'asynchronous' | 'disabled' | 'legacy'; operation_receipts?: 'preview-v1' } | null } }>('/api/assist/status'),
   getAssistProvider: () =>
     request<{ data: { provider: string; groqConfigured?: boolean; groqModel?: string } }>(
       '/api/settings/assist-provider',
@@ -477,18 +495,27 @@ export const api = {
       body: JSON.stringify({ provider }),
     }),
   listAgentThreads: () =>
-    request<{ data: { id: string; title: string; updated_at?: string; message_count?: number; summary_pending?: boolean }[]; meta?: { unreadable_count?: number; pending_count?: number } }>('/api/admin/agent/threads', { silent: true }),
+    request<{ data: { id: string; title: string; updated_at?: string; message_count?: number; summary_pending?: boolean }[]; meta?: { unreadable_count?: number; pending_count?: number; storage?: string } }>('/api/admin/agent/threads', { silent: true }),
   getAgentThread: (id: string) =>
-    request<{ data: { title?: string; messages?: any[]; updated_at?: string }; meta?: { version: string | null; empty?: boolean } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { silent: true }),
-  putAgentThread: (id: string, body: { title?: string; messages?: any[]; expected_version?: string | null }) =>
-    request<{ data: { id: string; storage: string; version: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body), silent: true } as any),
+    request<{ data: { title?: string; messages?: any[]; updated_at?: string }; meta?: { version: string | null; empty?: boolean; storage?: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { silent: true, cache: 'no-store' }),
+  putAgentThread: (id: string, body: { title?: string; messages?: any[]; expected_version?: string | null; operation_id?: string }) =>
+    request<{ data: { id: string; storage: string; version: string; operation_id?: string; current_version?: string; replayed?: boolean } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body), silent: true } as any),
+  /** Isolated preview only; production image routes remain unavailable. */
+  uploadAgentPreviewImage: (threadId: string, dataUrl: string) =>
+    request<{ data: { id: string } }>(`/api/admin/agent/threads/${encodeURIComponent(threadId)}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }), silent: true }),
+  getAgentPreviewImage: (threadId: string, imageId: string) =>
+    request<{ data: { data_url: string } }>(`/api/admin/agent/threads/${encodeURIComponent(threadId)}/images/${encodeURIComponent(imageId)}`, { silent: true, cache: 'no-store' }),
+  getAgentWriteReceipt: (id: string, operationId: string) =>
+    request<{ data: { operation_id: string; version: string; current_version: string; storage: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}/operations/${encodeURIComponent(operationId)}`, { silent: true, cache: 'no-store' }),
   deleteAgentThread: (id: string) =>
     request<{ success: boolean }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /* v225 — agent governance, privacy deletes, 2FA, devices */
   dbMigrateStatus: () => request<{ data: { enabled: boolean; primary: string; source: { name: string; rows: number }[]; target: { name: string; rows: number }[] } }>('/api/admin/db-migrate/status'),
   dbMigrateCopy: (body: { tables?: string[]; cursor?: Record<string, number> }) => request<{ data: { copied: Record<string, number>; cursor: Record<string, number>; done: string[]; remainingBudget: number } }>('/api/admin/db-migrate/copy', { method: 'POST', body: JSON.stringify(body) } as any),
   dbMigrateCutover: (on: boolean) => request<{ data: { primary: string } }>('/api/admin/db-migrate/cutover', { method: 'POST', body: JSON.stringify({ on }) } as any),
-  getAgentPolicy: () => request<{ data: { blocked: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number } }>('/api/agent/policy'),
+  getAgentPolicy: () => request<{ data: { blocked: boolean; userId?: number | null; quotaPreview?: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyReserved?: number; weeklyReserved?: number; dailyLimit: number; weeklyLimit: number } }>('/api/agent/policy'),
+  getAgentQuotaPreview: () => request<{ data: { userId: number | null; status: { dailyUsed: number; dailyReserved: number; weeklyUsed: number; weeklyReserved: number; dailyResetsAt: string; weeklyResetsAt: string }; usage: import('./lib/agentUsagePreview').UsageRow[] } }>('/api/agent/quota-preview', { silent: true, cache: 'no-store' }),
+  getAgentAdminUsagePreview: () => request<{ data: { usage: import('./lib/agentUsagePreview').AdminUsageRow[] } }>('/api/agent/quota-preview/admin-usage', { silent: true, cache: 'no-store' }),
   postAgentUsage: (tokens: number) => request<{ data: { unlimited?: boolean; dailyUsed?: number; weeklyUsed?: number } }>('/api/agent/usage', { method: 'POST', body: JSON.stringify({ tokens }), silent: true } as any),
   flagAgentAbuse: (reason: string) => request('/api/agent/flag', { method: 'POST', body: JSON.stringify({ reason }), silent: true } as any),
   getAgentControls: () => request<{ data: any[] }>('/api/admin/agent-controls'),
@@ -576,6 +603,7 @@ export const api = {
         memory: { id: number; username: string; scope: string; content: string; created_at: string }[];
         context: string;
         guardrails: { id: number; rule: string; active: number; created_at: string }[];
+        guardrailsTruncated: boolean;
         docs: { id: number; name: string; chars: number; created_at: string }[];
         tools: { name: string; description: string; enabled: boolean; allowedForRole: boolean }[];
       };
@@ -635,7 +663,7 @@ export const api = {
   getSettings: () => request<{ data: any }>('/api/settings'),
   updateSettings: (body: any) => request('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
 
-  getProducts: (params?: { q?: string; category?: string; parent_id?: number; include_variants?: boolean; fields?: 'mobile' | 'light' | string; limit?: number }) => {
+  getProducts: (params?: { q?: string; category?: string; parent_id?: number; include_variants?: boolean; fields?: 'mobile' | 'light' | string; limit?: number; fresh?: boolean }) => {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.category) qs.set('category', params.category);
@@ -643,8 +671,10 @@ export const api = {
     if (params?.include_variants) qs.set('include_variants', '1');
     if (params?.fields) qs.set('fields', params.fields);
     if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.fresh) qs.set('fresh', '1');
     const q = qs.toString();
-    return request<{ data: any[] }>(`/api/products${q ? `?${q}` : ''}`, params?.fields === 'mobile' ? { cache: 'no-store' } : undefined);
+    if (params?.fresh) invalidateGetCache('GET:/api/products');
+    return request<{ data: any[] }>(`/api/products${q ? `?${q}` : ''}`, params?.fields === 'mobile' || params?.fresh ? { cache: 'no-store' } : undefined);
   },
   getProduct: (id: number) => request<{ data: any }>(`/api/products/${id}`),
   createProduct: (body: any) => request('/api/products', { method: 'POST', body: JSON.stringify(body) }),

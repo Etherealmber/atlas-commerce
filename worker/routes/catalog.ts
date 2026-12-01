@@ -7,7 +7,6 @@ interface CatalogRouteDeps {
   productImageFailure: (c: any, e: unknown) => Response;
   isAllowedImageUrl: (raw: string) => boolean;
   keyFromCdnUrl: (env: any, raw: string) => string | null;
-  deleteR2Object: (bucket: any, key: string) => Promise<void>;
   normalizeProductImageReference: (env: any, productId: any, source: string) => Promise<{ url: string }>;
   isNormalizedProductUrl: (env: any, url: string) => boolean;
   migrateProductImagePage: (db: D1Database, env: any, phase: 'products' | 'images', after: number, limit: number) => Promise<any>;
@@ -26,7 +25,6 @@ export function registerCatalogRoutes(app: Hono<any>, deps: CatalogRouteDeps): v
     productImageFailure,
     isAllowedImageUrl,
     keyFromCdnUrl,
-    deleteR2Object,
     normalizeProductImageReference,
     isNormalizedProductUrl,
     migrateProductImagePage,
@@ -340,10 +338,8 @@ export function registerCatalogRoutes(app: Hono<any>, deps: CatalogRouteDeps): v
     const existing = await c.env.DB.prepare(
       `SELECT * FROM product_images WHERE id = ? AND product_id = ?`,
     ).bind(imageId, productId).first() as any;
-    if (existing?.url) {
-      const key = keyFromCdnUrl(c.env, String(existing.url));
-      if (key) await deleteR2Object(c.env.IMAGES, key);
-    }
+    // Images can be shared (and new references can race deletion). Keep the
+    // R2 object until a fenced reference-aware garbage collector exists.
     await c.env.DB.prepare(`DELETE FROM product_images WHERE id = ? AND product_id = ?`)
       .bind(imageId, productId).run();
     if (existing?.is_primary) {

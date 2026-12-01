@@ -1,3 +1,7 @@
+import WorkflowTimer from '../components/WorkflowTimer';
+import ExcelComparison from '../components/ExcelComparison';
+import ZoomScreenshot from '../components/ZoomScreenshot';
+import DownloadReceipt from '../components/DownloadReceipt';
 import { useRef } from 'react';
 import { useLandingMotion } from '../hooks/useLandingMotion';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
@@ -22,7 +26,6 @@ const NAV: NavLink[] = [
   { href: '#plateformes', label: 'Plateformes' },
   { href: '/whats-new', label: 'Nouveautés' },
   { href: '/support', label: 'Support' },
-  { href: '/about', label: 'À propos' },
 ];
 
 const IC_GLOBE = (
@@ -67,6 +70,8 @@ export default function Home() {
         {/* ---------------- Hero ---------------- */}
         <section className="hm-hero">
           <Link className="hm-eyebrow hm-release-link" to="/whats-new"><AtlasLockup markOnly height={15} label="" className="hm-eyebrow-mark" /><span>Atlas Commerce</span> · {DISPLAY_VERSION} <span aria-hidden="true">↗</span></Link>
+          <div className="hm-hero-split">
+          <DownloadReceipt edition="Web & applications" facts={[{ label: 'Accès', value: 'Gratuit' }, { label: 'Plateformes', value: 'Web · Android · Bureau' }, { label: 'Version web', value: DISPLAY_VERSION }, { label: 'Code', value: 'Open source · MIT' }]}>
           <div className="hm-hero-copy">
           <h1>
             <span className="hm-headline-first">Votre commerce,</span>{' '}
@@ -87,11 +92,13 @@ export default function Home() {
           </p>
 
           </div>
+          </DownloadReceipt>
           <div className="hm-showcase">
           <div className="hm-window hm-window--shot rise">
-            <ThemeShot name="site-dashboard" alt="Tableau de bord web Atlas Commerce avec des données fictives" width={1280} height={800} eager />
+            <ZoomScreenshot label="Tableau de bord web sur ordinateur"><ThemeShot name="site-dashboard" alt="Tableau de bord web Atlas Commerce avec des données fictives" width={1280} height={800} eager /></ZoomScreenshot>
           </div>
-          <img className="hm-phone-shot" src={phoneProductsShot} alt="Catalogue web mobile avec des produits fictifs" width="390" height="844" loading="lazy" />
+          <ZoomScreenshot label="Catalogue web mobile" className="hm-phone-shot"><img src={phoneProductsShot} alt="Catalogue web mobile avec des produits fictifs" width="390" height="844" loading="lazy" /></ZoomScreenshot>
+          </div>
           </div>
           <p className="hm-shot-caption">Interfaces web sur ordinateur et mobile · données fictives de démonstration</p>
           <ul className="hm-facts" aria-label="Les essentiels d’Atlas">
@@ -175,6 +182,9 @@ export default function Home() {
             <li><span className="hm-step-number">03</span><div><h3>Gardez une vue d’ensemble</h3><p>Consultez vos rapports et posez vos questions à l’agent IA selon vos accès.</p></div></li>
           </ol>
         </section>
+
+        <div className="hm-sec"><WorkflowTimer /></div>
+        <div className="hm-sec"><ExcelComparison /></div>
 
         {/* ---------------- Confiance ---------------- */}
         <section className="hm-sec">

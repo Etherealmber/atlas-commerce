@@ -9,6 +9,22 @@ export interface Env {
   /** Free-tier Durable Object for mobile pending counts */
   MOBILE_HUB?: DurableObjectNamespace;
   AGENT_QUOTA_HUB?: DurableObjectNamespace;
+  /** Stable 32-hex deployment namespace for Agent quota preview and Supabase memory. */
+  AGENT_QUOTA_NAMESPACE?: string;
+  /** Explicit fresh-start Supabase Agent memory selection; requires provisioned schema. */
+  AGENT_MEMORY_STORAGE?: string;
+  AGENT_SHARED_CONFIG_STORAGE?: string;
+  AGENT_DOCUMENTS_STORAGE?: string;
+  AGENT_QUOTA_PREVIEW?: string;
+  /** Supabase quota mode; default fail-closed, or explicitly opt into beta estimates. */
+  AGENT_QUOTA_STORAGE?: string;
+  /** Explicitly accepts approximate admission and possible overrun; requires beta SQL. */
+  AGENT_QUOTA_ESTIMATION?: string;
+  /** Optional beta safety classifier, requires production beta quota. */
+  AGENT_SAFETY_MODERATION?: string;
+  AGENT_QUOTA_EXISTING_USERS?: string;
+  /** Disabled until strict Supabase quota enforcement and cutover are ready. */
+  AGENT_QUOTA_PROVISIONING?: string;
   RESTORE_HUB?: DurableObjectNamespace;
   /** Atomic document number sequences */
   NUMBER_HUB?: DurableObjectNamespace;
@@ -21,6 +37,19 @@ export interface Env {
   /** Optional private R2 shadow journal; never bind the public image bucket. */
   JOURNAL_ARCHIVE?: R2Bucket;
   JOURNAL_ARCHIVE_MODE?: string;
+  AGENT_HISTORY_STORAGE?: string;
+  /** Separate opt-in for retention and physical Agent cleanup; storage selection alone is not consent. */
+  AGENT_CLEANUP_ENABLED?: string;
+  /** Operator attestation after isolated contract/grant verification; never enables storage. */
+  AGENT_HISTORY_CONTRACT_VERIFIED?: string;
+  /** Operator accepts beta risks without asserting a live contract verification. */
+  AGENT_HISTORY_BETA_ACCEPTED?: string;
+  AGENT_STORAGE_PREVIEW?: string;
+  /** Staged image beta, kept off until client and recovery paths are ready. */
+  AGENT_IMAGE_STORAGE?: string;
+  /** Isolated local/preview testing only; never enables production receipts. */
+  AGENT_OPERATION_RECEIPTS_PREVIEW?: string;
+  AGENT_HISTORY_ENCRYPTION_KEY?: string;
   SUPABASE_JOURNAL_URL?: string;
   /** Server-only Supabase secret; never expose to clients. */
   SUPABASE_JOURNAL_SECRET?: string;

@@ -7,6 +7,8 @@ export interface AgentPolicy {
   isAdmin: boolean;
   dailyUsed: number;
   weeklyUsed: number;
+  dailyReserved: number;
+  weeklyReserved: number;
   dailyLimit: number;
   weeklyLimit: number;
   dailyResetsAt?: string;
@@ -26,6 +28,8 @@ export function normalizeAgentPolicy(raw: unknown): AgentPolicy | null {
     isAdmin: r.isAdmin === true,
     dailyUsed: num(r.dailyUsed),
     weeklyUsed: num(r.weeklyUsed),
+    dailyReserved: num(r.dailyReserved),
+    weeklyReserved: num(r.weeklyReserved),
     dailyLimit: num(r.dailyLimit),
     weeklyLimit: num(r.weeklyLimit),
     dailyResetsAt: typeof r.dailyResetsAt === 'string' ? r.dailyResetsAt : undefined,
@@ -42,4 +46,9 @@ export function quotaPercent(used: number, limit: number): number | null {
 /** True when a known limit is reached. Unknown limits never lock the UI. */
 export function quotaReached(used: number, limit: number): boolean {
   return limit > 0 && used >= limit;
+}
+
+/** Held tokens remain unavailable across UTC rollover until reconciled. */
+export function quotaCommitted(used: number, reserved: number): number {
+  return Math.min(Number.MAX_SAFE_INTEGER, num(used) + num(reserved));
 }

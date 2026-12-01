@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { registerStockReadRoutes } from '../routes/stock';
 import { registerInventoryOpsRoutes, adjustLocationStock } from '../routes/inventoryOps';
 import { registerAtlasV209Routes } from '../routes/atlas-v209';
-import { canonicalJson, purgeExpiredOfflineIdempotency, withIdempotency } from '../lib/idempotency';
+import { canonicalJson, ensureOfflineOpsSchema, purgeExpiredOfflineIdempotency, withIdempotency } from '../lib/idempotency';
 
 function makeSqliteD1(sqlite: DatabaseSync) {
   function prepare(sql: string) {
@@ -413,4 +413,85 @@ describe('Android & Web offline inventory contract + server idempotency', () => 
     expect(mismatch.status).toBe(400);
     expect(((await mismatch.json()) as any).code).toBe('OPERATION_ID_MISMATCH');
   });
+});
+
+
+describe('lossless migration of offline operation metadata', () => {
+  it('preserves account-scoped duplicate keys and unconvertible revisions during SQL migration', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(readFileSync('migrations/0013_offline_operations.sql','utf8'));
+      sqlite.exec("INSERT INTO offline_idempotency VALUES ('same','a','d','k','o','h1',200,'{}','date'),('same','b','d','k','o','h2',200,'{}','date')");
+      // An existing legacy revision table may contain values that cannot safely be converted.
+      sqlite.exec(`DROP TABLE stock_location_revisions; CREATE TABLE stock_location_revisions(product_id TEXT, location_id TEXT, revision INTEGER, updated_at TEXT, PRIMARY KEY(product_id,location_id)); INSERT INTO stock_location_revisions VALUES ('legacy','warehouse',9,'date'),('10','20',7,'date')`);
+      sqlite.exec(readFileSync('migrations/0020_offline_inventory_contract.sql','utf8'));
+      expect(sqlite.prepare('SELECT count(*) n FROM offline_idempotency').get()).toMatchObject({n:2});
+      await expect(ensureOfflineOpsSchema(makeSqliteD1(sqlite))).rejects.toThrow();
+      expect(sqlite.prepare('SELECT count(*) n FROM stock_location_revisions').get()).toMatchObject({n:2});
+      expect(sqlite.prepare("SELECT account_id,request_hash FROM offline_idempotency ORDER BY account_id").all()).toEqual([{account_id:'a',request_hash:'h1'},{account_id:'b',request_hash:'h2'}]);
+      expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='stock_location_revisions_v2'").get()).toBeUndefined();
+    } finally { sqlite.close(); }
+  });
+  it('atomically upgrades the legacy shape without losing rows', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(`CREATE TABLE offline_idempotency (key TEXT PRIMARY KEY,device_id TEXT NOT NULL,op TEXT NOT NULL,request_hash TEXT NOT NULL,status INTEGER NOT NULL,response TEXT NOT NULL,created_at TEXT NOT NULL);
+        INSERT INTO offline_idempotency VALUES ('x','d','receive','hash',200,'{}','date');
+        CREATE TABLE stock_location_revisions(product_id TEXT NOT NULL,location_id TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(product_id,location_id));
+        INSERT INTO stock_location_revisions VALUES ('10','20',7,'date');`);
+      sqlite.exec(readFileSync('migrations/0020_offline_inventory_contract.sql','utf8'));
+      await ensureOfflineOpsSchema(makeSqliteD1(sqlite));
+      expect(sqlite.prepare('SELECT key,account_id,request_hash FROM offline_idempotency').get()).toMatchObject({key:'x',account_id:'default',request_hash:'hash'});
+      expect(sqlite.prepare('SELECT product_id,location_id,revision FROM stock_location_revisions').get()).toMatchObject({product_id:10,location_id:20,revision:7});
+    } finally { sqlite.close(); }
+  });
+  it('refuses to drop an unrecognized trigger and rolls the rebuild back', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(`CREATE TABLE offline_idempotency (key TEXT PRIMARY KEY,device_id TEXT,op TEXT,request_hash TEXT,status INTEGER,response TEXT,created_at TEXT);
+        INSERT INTO offline_idempotency VALUES ('x','d','o','h',200,'{}','date');
+        CREATE TRIGGER custom_offline AFTER INSERT ON offline_idempotency BEGIN SELECT 1; END;`);
+      await expect(ensureOfflineOpsSchema(makeSqliteD1(sqlite))).rejects.toThrow();
+      expect(sqlite.prepare('SELECT key FROM offline_idempotency').get()).toMatchObject({key:'x'});
+      expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='custom_offline'").get()).toMatchObject({name:'custom_offline'});
+      expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='offline_idempotency_v2'").get()).toBeUndefined();
+    } finally {sqlite.close();}
+  });
+  it('aborts without dropping duplicate legacy identities', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(`CREATE TABLE offline_idempotency (key TEXT, account_id TEXT, device_id TEXT, op TEXT, request_hash TEXT, status INTEGER, response TEXT, created_at TEXT);
+        INSERT INTO offline_idempotency VALUES ('x','a','d','o','h1',200,'{}','date'),('x','a','d','o','h2',200,'{}','date');`);
+      await expect(ensureOfflineOpsSchema(makeSqliteD1(sqlite))).rejects.toThrow();
+      expect(sqlite.prepare('SELECT count(*) n FROM offline_idempotency').get()).toMatchObject({n:2});
+      expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='offline_idempotency_v2'").get()).toBeUndefined();
+    } finally {sqlite.close();}
+  });
+  it('rejects a stale schema plan when another worker has already upgraded it', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(`CREATE TABLE offline_idempotency (key TEXT PRIMARY KEY,device_id TEXT,op TEXT,request_hash TEXT,status INTEGER,response TEXT,created_at TEXT);
+        INSERT INTO offline_idempotency VALUES ('x','d','o','h',200,'{}','date');`);
+      const db:any=makeSqliteD1(sqlite); const batch=db.batch.bind(db); let first=true;
+      db.batch=async (stmts:any[]) => {
+        if(first) { first=false; sqlite.exec(`DROP TABLE offline_idempotency; CREATE TABLE offline_idempotency (key TEXT NOT NULL, account_id TEXT NOT NULL, device_id TEXT,kind TEXT,op TEXT,request_hash TEXT,status INTEGER,response TEXT,created_at TEXT,PRIMARY KEY(account_id,key)); INSERT INTO offline_idempotency VALUES ('x','a','d','k','o','h1',200,'{}','date'),('x','b','d','k','o','h2',200,'{}','date');`); }
+        return batch(stmts);
+      };
+      await expect(ensureOfflineOpsSchema(db)).rejects.toThrow();
+      expect(sqlite.prepare('SELECT count(*) n FROM offline_idempotency').get()).toMatchObject({n:2});
+      expect(sqlite.prepare('SELECT account_id FROM offline_idempotency ORDER BY account_id').all()).toEqual([{account_id:'a'},{account_id:'b'}]);
+    } finally {sqlite.close();}
+  });
+
+  it('refuses to drop a table referenced by a foreign key', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec(`PRAGMA foreign_keys=ON; CREATE TABLE offline_idempotency (key TEXT PRIMARY KEY,device_id TEXT,op TEXT,request_hash TEXT,status INTEGER,response TEXT,created_at TEXT);
+        INSERT INTO offline_idempotency VALUES ('x','d','o','h',200,'{}','date'); CREATE TABLE child (ref TEXT REFERENCES offline_idempotency(key) ON DELETE CASCADE); INSERT INTO child VALUES ('x');`);
+      await expect(ensureOfflineOpsSchema(makeSqliteD1(sqlite))).rejects.toThrow();
+      expect(sqlite.prepare('SELECT count(*) n FROM child').get()).toMatchObject({n:1});
+      expect(sqlite.prepare('SELECT count(*) n FROM offline_idempotency').get()).toMatchObject({n:1});
+    } finally {sqlite.close();}
+  });
+
 });

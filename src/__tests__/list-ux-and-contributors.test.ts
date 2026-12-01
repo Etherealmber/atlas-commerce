@@ -193,7 +193,7 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(host.querySelectorAll('.bal-tx-row')).toHaveLength(50);
   });
 
-  it('WhatsNew and About display thanks-to and tag committers as contributors to releases', async () => {
+  it('WhatsNew shows release credits while About hides contributor listings', async () => {
     await act(async () => {
       root.render(createElement(MemoryRouter, null, createElement(WhatsNew)));
     });
@@ -212,8 +212,8 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
       root.render(createElement(MemoryRouter, null, createElement(About)));
     });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(host.textContent).toContain('Remerciements & contributeurs');
-    expect(host.textContent).toContain('@loxdpsy');
+    expect(host.querySelector('.wn-thanks-card')).toBeNull();
+    expect(host.textContent).not.toContain('Remerciements & contributeurs');
     expect(host.textContent).not.toContain('@arena-agent');
   });
 });

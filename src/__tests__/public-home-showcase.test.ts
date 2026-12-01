@@ -76,3 +76,38 @@ it('builds the feature cards from live app UI — no screenshots, no photos', as
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   expect(host.querySelectorAll('.hm-steps li')).toHaveLength(3);
 });
+
+it('places working primary actions in an Atlas receipt and labels the web version', async () => {
+  await act(async () => root.render(createElement(MemoryRouter, { children: createElement(Home) })));
+  const receipt = host.querySelector('.atlas-download-receipt')!;
+  expect(receipt.querySelector('h1')?.textContent).toContain('Votre commerce');
+  expect(receipt.querySelector('.hm-start')?.getAttribute('href')).toBe('/login');
+  expect(receipt.querySelector('.public-download-main')).not.toBeNull();
+  expect(receipt.textContent).toContain('Version web');
+  await act(async () => receipt.querySelector<HTMLButtonElement>('.public-download-toggle')!.click());
+  expect(receipt.querySelector('[role=menu]')).not.toBeNull();
+});
+
+it('layers the receipt with the home product preview and provides responsive theme styling', async () => {
+  await act(async () => root.render(createElement(MemoryRouter, { children: createElement(Home) })));
+  const stage = host.querySelector('.hm-hero-split')!;
+  expect(stage.querySelector('.atlas-download-receipt')).not.toBeNull();
+  expect(stage.querySelector('.hm-showcase img')).not.toBeNull();
+  const css = readFileSync('src/components/download-receipt.css', 'utf8');
+  expect(css).toContain('--receipt-bg: #fffdf9');
+  expect(css).toContain('html[data-theme="dark"] body .atlas-download-receipt');
+  expect(css).toContain('grid-column: 1 / 6; grid-row: 1');
+  expect(css).toContain('grid-column: 3 / 13; grid-row: 1');
+  expect(css).toContain('@media (max-width: 850px)');
+  expect(css).toContain('prefers-reduced-motion: reduce');
+});
+
+
+it('keeps the hero phone zoom fitted to its image instead of stretched by old insets', async () => {
+  await act(async () => { root.render(createElement(MemoryRouter, { children: createElement(Home) })); });
+  const phone = host.querySelector<HTMLButtonElement>('button.hm-phone-shot')!;
+  expect(phone.classList.contains('ghost')).toBe(true);
+  const css = readFileSync('src/components/download-receipt.css', 'utf8');
+  expect(css).toMatch(/\.hm-showcase \.hm-phone-shot \{[^}]*bottom:\s*auto;[^}]*height:\s*auto/s);
+  expect(css).toMatch(/\.hm-phone-shot img \{[^}]*height:\s*auto/s);
+});

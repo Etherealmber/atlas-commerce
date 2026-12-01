@@ -34,6 +34,24 @@ type Release = {
 };
 
 
+// A preview of the next release; the published version remains 0.9.4.
+export const UPCOMING_RELEASE_095: Release = {
+  version: '0.9.5', date: '1 décembre 2026', sections: [
+    { kind: 'features', items: [
+      { id: '095n1', platforms: ['web', 'server'], text: 'Atlas Agent : conversations et mémoire chiffrées ; après 30 jours d’inactivité, les conversations sont supprimées avec nettoyage différé.' },
+      { id: '095n2', platforms: ['web', 'server'], text: 'Atlas Agent : Qwen pour les conversations, les outils et les images, avec réponses en streaming.' },
+      { id: '095n3', platforms: ['web', 'server'], text: 'Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.' },
+      { id: '095n4', platforms: ['web'], text: 'Atlas Agent : activité détaillée, réponses Markdown, options de clarification et validation des modifications.' },
+      { id: '095n5', platforms: ['web'], text: 'Paramètres : export des conversations enregistrées et contrôle de sécurité Atlas Agent.' },
+    ] },
+    { kind: 'improvements', items: [
+      { id: '095i1', platforms: ['web'], text: 'Accueil et téléchargements : nouvelles présentations, captures agrandissables et thèmes clair et sombre améliorés.' },
+      { id: '095i2', platforms: ['web'], text: 'Produits, factures et bons de livraison : navigation et commandes de gestion simplifiées.' },
+      { id: '095i3', platforms: ['web'], text: 'Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.' },
+    ] },
+  ],
+};
+
 // 0.9.4 release notes; publication happens when this branch is deployed.
 export const UPCOMING_RELEASE_094: Release = {
   version: '0.9.4',
@@ -1412,7 +1430,7 @@ export default function WhatsNew() {
 
   const releases = useMemo(() => {
     // v0.7.5 — journal public : tout ce qui suit 0.7.2 est regroupé sous 0.7.5 (cap).
-    return RELEASES.filter((r) => semverAtMost(r.version, RELEASE_VISIBLE_CAP)).map((rel) => ({
+    return [UPCOMING_RELEASE_095, ...RELEASES.filter((r) => semverAtMost(r.version, RELEASE_VISIBLE_CAP))].map((rel) => ({
       ...rel,
       sections: rel.sections.filter((sec) => {
         if (filter === 'all') return true;
@@ -1491,7 +1509,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version} <span className="wn-ver-date">— {rel.date}</span>
+              {rel.version}{rel.version === UPCOMING_RELEASE_095.version && <> — <span>À venir</span></>} <span className="wn-ver-date">— {rel.date}</span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];

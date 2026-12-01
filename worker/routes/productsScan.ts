@@ -155,6 +155,8 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     const includeVariants = c.req.query('include_variants') === '1';
     const variantsOnly = c.req.query('variants_only') === '1';
     const fields = String(c.req.query('fields') || '').trim().toLowerCase();
+    const fresh = c.req.query('fresh') === '1';
+    const desktopDeferredImages = fields === 'desktop';
     const light = fields === 'mobile' || fields === 'light' || fields === 'id,name,sku,barcode,stock,price';
     const limit = Math.min(500, Math.max(1, Number(c.req.query('limit') || (light ? 300 : 200))));
   
@@ -164,9 +166,9 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
   
     // Cache only stable list queries (no free-text search) via DO + memory (avoids KV write cap)
     const cacheable = !q && !parentId && !category;
-    const prodCacheSlug = `products:${[includeVariants ? 'v' : 'p', variantsOnly ? 'vo' : '', light ? 'm6-actors-images-price-dual-unit' : 'f-actors', String(limit)].filter(Boolean).join(':')}`;
+    const prodCacheSlug = `products:${[includeVariants ? 'v' : 'p', variantsOnly ? 'vo' : '', light ? 'm6-actors-images-price-dual-unit' : desktopDeferredImages ? 'desktop-deferred-v1' : 'f-actors', String(limit)].filter(Boolean).join(':')}`;
     const prodTtl = Math.max(120, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL));
-    if (cacheable) {
+    if (cacheable && !fresh) {
       const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, prodCacheSlug, prodTtl);
       if (hit) {
         return c.json(
@@ -179,15 +181,20 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
   
     // Keep the mobile projection small while including product artwork where available.
     // Memoised per binding: no PRAGMA on every list call (structure check cut).
-    const productColumns = light ? await lightProductColumns(c.env.DB) : null;
+    const productColumns = light || desktopDeferredImages ? await lightProductColumns(c.env.DB) : null;
     const actorCols = ['created_by', 'approved_by'].filter(col => productColumns?.has(col)).map(col => `, ${col}`).join('');
     // Legacy inline photos can be megabytes each. Defer large images to the
     // per-product endpoint instead of putting hundreds in the mobile cache.
     const priceModeCols = ['tax_rate', 'invoice_price_mode', 'secondary_unit', 'secondary_unit_factor'].filter(col => productColumns?.has(col)).map(col => `, ${col}`).join('');
     const imageCols = productColumns?.has('image_url') ? `, CASE WHEN length(image_url) > 262144 THEN NULL ELSE image_url END AS image_url, CASE WHEN length(image_url) > 262144 THEN 1 ELSE 0 END AS image_inline_large` : '';
+    // Desktop edit dialogs need full fields, but huge legacy inline images
+    // should be fetched individually only when their artwork enters view.
+    const desktopCols = desktopDeferredImages && productColumns?.has('image_url')
+      ? [...productColumns].filter(col => col !== 'image_url' && col !== 'image_inline_large' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(col)).map(col => `"${col}"`).join(', ') + imageCols
+      : '*';
     const cols = light
       ? `id, sku, name, barcode, category, unit, price, stock_quantity, low_stock_threshold, parent_id, variant_label, is_active, track_inventory${actorCols}${priceModeCols}${imageCols}`
-      : `*`;
+      : desktopCols;
     let sql = `SELECT ${cols} FROM products WHERE is_active = 1`;
     const binds: any[] = [];
     if (parentId) {
