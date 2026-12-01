@@ -42,6 +42,8 @@ export interface Env {
   AGENT_CLEANUP_ENABLED?: string;
   /** Operator attestation after isolated contract/grant verification; never enables storage. */
   AGENT_HISTORY_CONTRACT_VERIFIED?: string;
+  /** Operator accepts beta risks without asserting a live contract verification. */
+  AGENT_HISTORY_BETA_ACCEPTED?: string;
   AGENT_STORAGE_PREVIEW?: string;
   /** Isolated local/preview testing only; never enables production receipts. */
   AGENT_OPERATION_RECEIPTS_PREVIEW?: string;

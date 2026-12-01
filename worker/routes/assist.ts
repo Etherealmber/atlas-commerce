@@ -1593,9 +1593,9 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const model = DEFAULT_AGENT_MODEL;
     const configured = !!groqKey;
     let historyReady = false;
-    if (useAgentSupabaseStorage(c.env) && c.env.AGENT_HISTORY_CONTRACT_VERIFIED === '1') {
-      // A read-only check cannot establish write grants, retention or receipt
-      // correctness; explicit operator verification of the full contract is also required.
+    if (useAgentSupabaseStorage(c.env) && (c.env.AGENT_HISTORY_CONTRACT_VERIFIED === '1' || c.env.AGENT_HISTORY_BETA_ACCEPTED === '1')) {
+      // Beta acceptance permits a read-probed rollout but does not assert the
+      // write grants, retention or receipt contract has been live-verified.
       const probe = await probeAgentStorage(c.env);
       historyReady = probe.key_self_test === 'pass' && probe.read_rpc === 'pass' && probe.list_rpc === 'pass';
     }
@@ -1626,11 +1626,13 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const result = await probeAgentStorage(c.env);
     const supabaseSelected = useAgentSupabaseStorage(c.env);
     const contractVerified = c.env.AGENT_HISTORY_CONTRACT_VERIFIED === '1';
-    const supabaseAdvertised = supabaseSelected && contractVerified && result.key_self_test === 'pass' && result.read_rpc === 'pass' && result.list_rpc === 'pass';
+    const betaAccepted = c.env.AGENT_HISTORY_BETA_ACCEPTED === '1';
+    const supabaseAdvertised = supabaseSelected && (contractVerified || betaAccepted) && result.key_self_test === 'pass' && result.read_rpc === 'pass' && result.list_rpc === 'pass';
     return c.json({ success: true, data: {
       ...result,
       selected_storage: supabaseSelected ? agentSupabaseStorageLabel(c.env) : 'r2',
       contract_verified: contractVerified,
+      beta_accepted: betaAccepted,
       supabase_advertised: supabaseAdvertised,
       storage_mode_changed: false,
       write_test_performed: false,
