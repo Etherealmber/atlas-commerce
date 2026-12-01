@@ -9,7 +9,7 @@ import { collectPreviewImageReferences, preparePreviewImageExport } from '../../
 import { uploadPreviewImageReferences } from '../../src/lib/agentPreviewImageUpload';
 
 afterEach(() => vi.unstubAllGlobals());
-it('encrypts preview images, restricts access to the account, and queues cleanup on deletion', async () => {
+it.each(['preview', 'production-beta'])('encrypts %s images, restricts access, and queues cleanup on deletion', async (mode) => {
   const db = new PGlite();
   try {
     await db.exec('create role anon; create role authenticated; create role service_role;');
@@ -38,6 +38,7 @@ it('encrypts preview images, restricts access to the account, and queues cleanup
       delete: vi.fn(async (keys: string | string[]) => { for (const key of Array.isArray(keys) ? keys : [keys]) objects.delete(key); }),
     };
     const env: any = { ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1', SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))), IMAGES: bucket };
+    if (mode === 'production-beta') Object.assign(env, { ENVIRONMENT: 'production', AGENT_HISTORY_STORAGE: 'supabase', AGENT_IMAGE_STORAGE: 'r2-beta', AGENT_CLEANUP_ENABLED: '1' });
     await putAgentDraft(env, 'alice', 'thread', JSON.stringify({ title: 'test', messages: [] }), null, { title: 'test', message_count: 0 });
     const app = new Hono<any>(); registerMailboxRoutes(app, { sessionUserFromHeader: (header: string) => ({ username: header.slice(7), role: 'user' }) } as any);
     const request = (method: string, path: string, user = 'alice', body?: string, runtime = env) => app.request(path, { method, headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' }, ...(body !== undefined ? { body } : {}) }, runtime);
@@ -52,7 +53,7 @@ it('encrypts preview images, restricts access to the account, and queues cleanup
         return await result.json() as any;
       },
     };
-    const [imageId] = await uploadPreviewImageReferences(uploadClient, { storage: 'supabase-preview', image_api: 'experimental' }, 'thread', '1', [dataUrl], () => true);
+    const [imageId] = mode === 'preview' ? await uploadPreviewImageReferences(uploadClient, { storage: 'supabase-preview', image_api: 'experimental' }, 'thread', '1', [dataUrl], () => true) : [(await uploadClient.uploadAgentPreviewImage('thread', dataUrl)).data.id];
     expect(imageId).toMatch(/^[a-f0-9]{32}$/); expect(objects.size).toBe(1);
     expect([...objects.values()][0]).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADklEQVQImWMQkdP4D8IACV8CsyEAFtAAAAAASUVORK5CYII=');
     const read = await request('GET', `${root}/images/${imageId}`); const normalizedUrl=(await read.json() as any).data.data_url; expect(normalizedUrl).toMatch(/^data:image\/webp;base64,/);
@@ -71,14 +72,20 @@ it('encrypts preview images, restricts access to the account, and queues cleanup
     expect(saved.data.messages[0].image_refs).toEqual([imageId]); expect(saved.meta.version).toBe('2');
     const extracted = collectPreviewImageReferences(saved.data.messages);
     expect(extracted.ids).toEqual([imageId]);
-    const exportCopy = await preparePreviewImageExport(exportClient('alice'), 'thread', '2', extracted.ids, () => true);
-    expect(exportCopy.images).toEqual([{ id: imageId, data_url: normalizedUrl }]);
+    if (mode === 'preview') {
+      const exportCopy = await preparePreviewImageExport(exportClient('alice'), 'thread', '2', extracted.ids, () => true);
+      expect(exportCopy.images).toEqual([{ id: imageId, data_url: normalizedUrl }]);
+    } else await expect(preparePreviewImageExport(exportClient('alice'), 'thread', '2', extracted.ids, () => true)).rejects.toThrow();
     expect([...objects.values()][0]).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADklEQVQImWMQkdP4D8IACV8CsyEAFtAAAAAASUVORK5CYII='); // the export does not replace the encrypted object
     await expect(preparePreviewImageExport(exportClient('bob'), 'thread', '2', [imageId], () => true)).rejects.toThrow();
 
     expect((await request('POST', `${root}/images`, 'alice', JSON.stringify({ data_url: 'data:text/html;base64,YQ==' }))).status).toBe(400);
     expect((await request('POST', `${root}/images`, 'alice', 'x'.repeat(1_340_001))).status).toBe(413);
-    expect((await request('GET', `${root}/images/${imageId}`, 'alice', undefined, { ...env, ENVIRONMENT: 'production' })).status).toBe(404);
+    expect((await request('GET', `${root}/images/${imageId}`, 'alice', undefined, { ...env, ENVIRONMENT: 'production', AGENT_IMAGE_STORAGE: undefined })).status).toBe(404);
+    if (mode === 'production-beta') {
+      expect((await request('GET', `${root}/images/${imageId}`, 'alice', undefined, { ...env, AGENT_CLEANUP_ENABLED: '0' })).status).toBe(404);
+      expect((await request('GET', `${root}/images/${imageId}`, 'alice', undefined, { ...env, ATLAS_DEMO: '1' })).status).toBe(404);
+    }
     const deleted = await request('DELETE', root); expect((await deleted.json() as any).meta.image_cleanup_pending).toBe(true);
     expect((await request('GET', `${root}/images/${imageId}`)).status).toBe(404);
     await expect(preparePreviewImageExport(exportClient('alice'), 'thread', '2', [imageId], () => true)).rejects.toThrow();

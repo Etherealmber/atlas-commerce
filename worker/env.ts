@@ -45,6 +45,8 @@ export interface Env {
   /** Operator accepts beta risks without asserting a live contract verification. */
   AGENT_HISTORY_BETA_ACCEPTED?: string;
   AGENT_STORAGE_PREVIEW?: string;
+  /** Staged image beta, kept off until client and recovery paths are ready. */
+  AGENT_IMAGE_STORAGE?: string;
   /** Isolated local/preview testing only; never enables production receipts. */
   AGENT_OPERATION_RECEIPTS_PREVIEW?: string;
   AGENT_HISTORY_ENCRYPTION_KEY?: string;

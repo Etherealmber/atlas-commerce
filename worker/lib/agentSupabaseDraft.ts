@@ -106,6 +106,11 @@ export function useAgentStoragePreview(env: any): boolean {
 export function useAgentSupabaseStorage(env: any): boolean {
   return useAgentStoragePreview(env) || (env?.ENVIRONMENT === 'production' && env?.AGENT_HISTORY_STORAGE === 'supabase' && env?.ATLAS_DEMO !== '1');
 }
+/** Staged encrypted R2 image support; production requires an explicit beta
+ * selector and cleanup, and is never enabled by storage selection alone. */
+export function useAgentImageStorage(env: any): boolean {
+  return useAgentStoragePreview(env) || (useAgentSupabaseStorage(env) && env?.AGENT_IMAGE_STORAGE === 'r2-beta' && env?.AGENT_CLEANUP_ENABLED === '1');
+}
 export function useAgentScheduledCleanup(env: any): boolean {
   return useAgentSupabaseStorage(env) && env?.AGENT_CLEANUP_ENABLED === '1';
 }

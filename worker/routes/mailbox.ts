@@ -7,7 +7,7 @@ import type { Hono } from 'hono';
 import { getAgentImageDraft, putAgentImageDraft, validateAgentImageUpload } from '../../experiments/agent-storage/images';
 import { AgentImageInvalid } from '../../experiments/agent-storage/imageCodec';
 import { schemaOnceForDb } from '../lib/schema';
-import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, useAgentStoragePreview, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
+import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, useAgentImageStorage, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
 
 type MailboxRouteDeps = {
   verifyBackupAccess: (
@@ -268,12 +268,11 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
       if (!Object.prototype.hasOwnProperty.call(body, 'expected_version')) return c.json({ success: false, code: 'AGENT_VERSION_REQUIRED', error: 'Version requise.' }, 409);
       if (/data:(?:image\/|application\/pdf|text\/)/i.test(JSON.stringify(body.messages)) || body.messages.some((m: any) => m && typeof m === 'object' && ['images', 'documents', 'attachments'].some(key => m[key] != null && (!Array.isArray(m[key]) || m[key].length > 0))) || ['images', 'documents', 'attachments'].some(key => body[key] != null && (!Array.isArray(body[key]) || body[key].length > 0))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Images indisponibles dans cette conversation.' }, 422);
       const refs = new Set<string>();
-      // References are a bounded isolated-preview experiment; production must
-      // reject them rather than persist data clients cannot read or export.
+      // References are accepted only when the explicit fenced image path is enabled.
       if (body.image_refs != null) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Références d’images invalides.' }, 422);
       for (const message of body.messages) {
         if (!message || typeof message !== 'object' || message.image_refs == null) continue;
-        if (!useAgentStoragePreview(c.env) || !Array.isArray(message.image_refs) || message.image_refs.length > 4 || !['user', 'assistant'].includes(message.role) || message.image_refs.some((ref: unknown) => typeof ref !== 'string' || !/^[a-f0-9]{32}$/.test(ref))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Références d’images invalides.' }, 422);
+        if (!useAgentImageStorage(c.env) || !Array.isArray(message.image_refs) || message.image_refs.length > 4 || !['user', 'assistant'].includes(message.role) || message.image_refs.some((ref: unknown) => typeof ref !== 'string' || !/^[a-f0-9]{32}$/.test(ref))) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Références d’images invalides.' }, 422);
         for (const ref of message.image_refs) refs.add(ref);
         if (refs.size > 10) return c.json({ success: false, code: 'AGENT_IMAGE_UNAVAILABLE', error: 'Trop d’images.' }, 422);
       }
@@ -305,9 +304,9 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     }
   });
 
-  // Isolated preview only. Objects are encrypted and never served directly by R2.
+  // Explicit beta only. Objects are encrypted and never served directly by R2.
   app.post('/api/admin/agent/threads/:id/images', async (c) => {
-    if (!useAgentStoragePreview(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
+    if (!useAgentImageStorage(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
     const gate = agentUserKeyFromRequest(c);
     if (!gate.ok) return gate.response;
     const id = String(c.req.param('id') || '');
@@ -329,7 +328,7 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
   });
 
   app.get('/api/admin/agent/threads/:id/images/:image', async (c) => {
-    if (!useAgentStoragePreview(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
+    if (!useAgentImageStorage(c.env)) return c.json({ success: false, error: 'Indisponible.' }, 404);
     const gate = agentUserKeyFromRequest(c);
     if (!gate.ok) return gate.response;
     const id = String(c.req.param('id') || ''); const imageId = String(c.req.param('image') || '');
