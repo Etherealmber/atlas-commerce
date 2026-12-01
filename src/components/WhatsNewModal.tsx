@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Heart } from 'lucide-react';
 import { APP_CHANNEL, WHATS_NEW_VERSION } from '../version';
-import { fetchGithubReleaseTimes, releaseAge } from '../lib/releaseClock';
+import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
 import { useLang } from '../i18n/core';
 import { RELEASES } from '../pages/WhatsNew';
 import {
@@ -54,7 +54,10 @@ export default function WhatsNewModal() {
   const release = RELEASES.find((r) => r.version === WHATS_NEW_VERSION);
   if (!open || !release) return null;
 
-  const age = times[release.version] ? releaseAge(times[release.version], lang) : null;
+  const githubTime = times[release.version];
+  const instant = githubTime || legacyReleaseInstant(release.date);
+  const age = instant ? releaseAge(instant, lang) : null;
+  const approximate = lang === 'en' ? 'Date from release notes; approximate time' : lang === 'ar' ? 'التاريخ من ملاحظات الإصدار؛ الوقت تقريبي' : 'Date des notes de version ; heure approximative';
   const unavailable = lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible';
   const dismiss = (goFull = false) => {
     markWhatsNewModalSeen();
@@ -82,7 +85,7 @@ export default function WhatsNewModal() {
           Atlas Commerce {release.version}
         </h2>
         <p className="muted" style={{ margin: '0 0 16px', lineHeight: 1.45 }}>
-          Canal <strong>{APP_CHANNEL}</strong> · {age ? <time tabIndex={0} dateTime={times[release.version]} title={age.title}>{age.label}</time> : unavailable}.
+          Canal <strong>{APP_CHANNEL}</strong> · {age ? <time tabIndex={0} dateTime={instant!} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}.
         </p>
         <ul className="whats-new-modal-bullets">
           {release.sections.flatMap((s) => s.items)

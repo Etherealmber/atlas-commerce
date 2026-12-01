@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WhatsNew from '../pages/WhatsNew';
 import WhatsNewModal from '../components/WhatsNewModal';
+import PhoneWhatsNew from '../mobile/PhoneWhatsNew';
 import {
   getSeenWhatsNewVersion, hasUnreadWhatsNew, markWhatsNewModalSeen,
   markWhatsNewSeen, shouldShowWhatsNewModal,
@@ -141,5 +142,37 @@ describe('release page and popup content', () => {
   it('does not display the modal on the notes page itself', async () => {
     await render(createElement(WhatsNewModal), '/whats-new');
     expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+});
+
+describe('release dates when GitHub is unavailable', () => {
+  it('uses the dated release note for the current version on the page', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
+    await render(createElement(WhatsNew), '/whats-new');
+    const date = host.querySelector('.wn-release .wn-ver-date time');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-01T12:00:00.000Z');
+    expect(date?.getAttribute('title')).toContain('heure approximative');
+    expect(host.querySelector('.wn-release .wn-ver-date')?.textContent).not.toContain('indisponible');
+  });
+  it('uses the same fallback on the mobile release history', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
+    await render(createElement(PhoneWhatsNew));
+    const date = host.querySelector('.ph-release-card time');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-01T12:00:00.000Z');
+    expect(date?.getAttribute('title')).toContain('heure approximative');
+  });
+  it('uses the same approximate fallback in the popup', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
+    await render(createElement(WhatsNewModal));
+    const date = host.querySelector('[role="dialog"] time');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-01T12:00:00.000Z');
+    expect(date?.getAttribute('title')).toContain('heure approximative');
+  });
+  it('prefers the real GitHub publication instant when available', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ tag_name: 'v0.9.5-beta', published_at: '2026-12-01T09:20:00Z', draft: false }])));
+    await render(createElement(WhatsNew), '/whats-new');
+    const date = host.querySelector('.wn-release .wn-ver-date time');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-01T09:20:00Z');
+    expect(date?.getAttribute('title')).not.toContain('approximative');
   });
 });
