@@ -168,3 +168,24 @@ html body .desktop-landing .dl-ed-hero-grid:has(> .atlas-download-receipt) { max
   html body .desktop-landing .dl-ed-hero-grid > .atlas-download-receipt { grid-column: 1 / 4; max-width: 340px; }
   html body .desktop-landing .dl-ed-hero-grid .dl-ed-visual--desktop { grid-column: 3 / 13; }
 }
+
+/* The old full-viewport showcase breakout predates the overlapping grid. Its
+   explicit width made the home composition overflow to the right, even though
+   the grid itself was centred. Size both previews from their grid area instead. */
+html body .home-landing .hm-hero-split .hm-showcase {
+  width: 100%; max-width: none; margin-inline: 0; box-sizing: border-box;
+}
+html body .desktop-landing .dl-ed-visual--desktop .theme-shot-img {
+  width: 100%; max-width: none;
+}
+@media (min-width: 851px) {
+  html body .desktop-landing .dl-ed-hero-grid .dl-ed-visual--desktop {
+    grid-column: 2 / 13;
+  }
+  /* Lower the ticket over the left half of the screen while keeping all of
+     its controls in the document flow and accessible. */
+  html body .desktop-landing .dl-ed-hero-grid > .atlas-download-receipt {
+    grid-column: 1 / 4; justify-self: start; align-self: start;
+    margin-top: clamp(170px, 17vw, 250px);
+  }
+}
