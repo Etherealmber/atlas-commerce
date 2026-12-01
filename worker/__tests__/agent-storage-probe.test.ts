@@ -29,7 +29,7 @@ it('requires a valid session and owner gate, and excludes demo without exposing 
   allowed = true; expect((await request({ ...env, ATLAS_DEMO: '1' })).status).toBe(403); expect(fetcher).not.toHaveBeenCalled();
   const res = await request(); const body = await res.json() as any;
   expect(res.status).toBe(200); expect(res.headers.get('cache-control')).toContain('no-store');
-  expect(body.data).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', selected_storage: 'r2', contract_verified: false, supabase_advertised: false, storage_mode_changed: false, write_test_performed: false });
+  expect(body.data).toEqual({ key_self_test: 'pass', read_rpc: 'pass', list_rpc: 'pass', selected_storage: 'r2', contract_verified: false, beta_accepted: false, supabase_advertised: false, storage_mode_changed: false, write_test_performed: false });
   expect(JSON.stringify(body)).not.toContain(key); expect(JSON.stringify(body)).not.toContain('sb_secret_test');
 });
 
