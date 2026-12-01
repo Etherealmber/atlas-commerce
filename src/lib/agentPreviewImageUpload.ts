@@ -1,4 +1,4 @@
-/** Isolated preview only. Uploads can leave unreferenced encrypted objects until
+/** Fenced image uploads can leave unreferenced encrypted objects until
  * conversation cleanup; a failed/ambiguous upload must not be retried blindly. */
 type Client = {
   getAgentThread(id: string): Promise<{ meta?: { storage?: string; version?: string | null; empty?: boolean } }>;
@@ -12,7 +12,7 @@ const DATA = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
 /** Caller must serialize writes, create the parent first, and CAS-save the
  * returned refs in a snapshot. This function neither saves nor sends to AI. */
 export async function uploadPreviewImageReferences(client: Client, capability: Capability, threadId: string, expectedVersion: string, dataUrls: string[], sameSession: () => boolean): Promise<string[]> {
-  if (capability?.storage !== 'supabase-preview' || capability.image_api !== 'experimental' || !THREAD.test(threadId) || threadId === '.' || threadId === '..' || typeof expectedVersion !== 'string' || !expectedVersion || expectedVersion.length > 128 || !Array.isArray(dataUrls) || !dataUrls.length || dataUrls.length > 4) throw new Error('Images de prévisualisation indisponibles.');
+  if (!['supabase-preview', 'supabase'].includes(capability?.storage || '') || capability?.image_api !== 'experimental' || !THREAD.test(threadId) || threadId === '.' || threadId === '..' || typeof expectedVersion !== 'string' || !expectedVersion || expectedVersion.length > 128 || !Array.isArray(dataUrls) || !dataUrls.length || dataUrls.length > 4) throw new Error('Images de prévisualisation indisponibles.');
   // Reject malformed or oversized input before issuing any request. The server
   // additionally decodes and re-encodes; this client check does not decode.
   for (const value of dataUrls) {
@@ -27,7 +27,7 @@ export async function uploadPreviewImageReferences(client: Client, capability: C
     checkSession();
     const snapshot = await client.getAgentThread(threadId);
     checkSession();
-    if (snapshot.meta?.storage !== 'supabase-preview' || snapshot.meta.empty || snapshot.meta.version !== expectedVersion) throw new Error('La conversation a changé ou est indisponible.');
+    if (snapshot.meta?.storage !== capability?.storage || snapshot.meta.empty || snapshot.meta.version !== expectedVersion) throw new Error('La conversation a changé ou est indisponible.');
   };
   await checkSnapshot();
   const ids: string[] = [];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { RELEASES, UPCOMING_RELEASE_094 } from '../pages/WhatsNew';
+import { RELEASES, UPCOMING_RELEASE_094, UPCOMING_RELEASE_095 } from '../pages/WhatsNew';
 import { buildDicts } from '../i18n';
 import { REPO_CONTRIBUTORS, getContributorsForRelease } from '../lib/contributors';
 import { APP_VERSION, DISPLAY_VERSION, PLANNED_RELEASE_DATE, RELEASE_VISIBLE_CAP, WHATS_NEW_VERSION, semverAtMost } from '../version';
@@ -11,6 +11,13 @@ import { APP_VERSION, DISPLAY_VERSION, PLANNED_RELEASE_DATE, RELEASE_VISIBLE_CAP
  * so the "Nouveautés" badge pointed at an empty section).
  */
 describe('WhatsNew releases', () => {
+  it('prepares translated 0.9.5 notes without marking them as published', () => {
+    expect(UPCOMING_RELEASE_095.date).toBe('1 décembre 2026');
+    expect(RELEASES).not.toContain(UPCOMING_RELEASE_095);
+    const dicts = buildDicts();
+    for (const item of UPCOMING_RELEASE_095.sections.flatMap(s => s.items)) { expect(dicts.en[item.text]).toBeTruthy(); expect(dicts.ar[item.text]).toBeTruthy(); }
+  });
+
   it('includes the 0.9.4 release notes', () => {
     expect(RELEASES[0]).toBe(UPCOMING_RELEASE_094);
     expect(UPCOMING_RELEASE_094.date).toBe('27 novembre 2026');

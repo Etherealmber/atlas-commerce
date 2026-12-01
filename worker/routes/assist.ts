@@ -4,7 +4,7 @@ import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '.
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
 import { useProductionAgentQuota, productionAgentQuotaStatus, productionAgentQuotaGuard } from '../lib/agentQuotaProduction';
 import { AgentQuotaExceeded, AgentQuotaUnavailable, readAgentAdminUsageSummary, readAgentQuotaStatus, readAgentUsageSummary } from '../lib/agentQuotaSupabase';
-import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentScheduledCleanup, useAgentReceiptsPreview, useAgentStoragePreview } from '../lib/agentSupabaseDraft';
+import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentScheduledCleanup, useAgentReceiptsPreview, useAgentStoragePreview, useAgentImageStorage } from '../lib/agentSupabaseDraft';
 import type { Hono } from 'hono';
 import type { Env } from '../env';
 import { canMutateBusiness, normalizeRole } from '../lib/rbac';
@@ -1607,7 +1607,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         model,
         groqConfigured: configured,
         agent_history: useAgentSupabaseStorage(c.env)
-          ? historyReady ? { storage: agentSupabaseStorageLabel(c.env), version_type: 'string', require_expected_version: true, retention_days: 30, image_api: useAgentStoragePreview(c.env) && c.env.IMAGES ? 'experimental' : 'unavailable', physical_cleanup: useAgentScheduledCleanup(c.env) ? 'asynchronous' : 'disabled', ...(useAgentReceiptsPreview(c.env) ? { operation_receipts: 'preview-v1' } : {}) } : null
+          ? historyReady ? { storage: agentSupabaseStorageLabel(c.env), version_type: 'string', require_expected_version: true, retention_days: 30, image_api: useAgentImageStorage(c.env) && c.env.IMAGES ? 'experimental' : 'unavailable', physical_cleanup: useAgentScheduledCleanup(c.env) ? 'asynchronous' : 'disabled', ...(useAgentReceiptsPreview(c.env) ? { operation_receipts: 'preview-v1' } : {}) } : null
           : { storage: 'r2', version_type: 'string', require_expected_version: false, retention_days: null, image_api: 'unavailable', physical_cleanup: 'legacy' },
         hint: configured
           ? 'Assistant IA actif (Groq)'

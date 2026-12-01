@@ -2908,5 +2908,14 @@
   "Détail de l’entrée": "تفاصيل السجل",
   "Suspect": "مريب",
   "À surveiller": "يحتاج إلى متابعة",
-  "Normal": "عادي"
+  "Normal": "عادي",
+  "Atlas Agent : Qwen pour les conversations, les outils et les images, avec réponses en streaming.": "أطلس إيجنت: Qwen للمحادثات والأدوات والصور مع بثّ الردود.",
+  "Atlas Agent : activité détaillée, réponses Markdown, options de clarification et validation des modifications.": "أطلس إيجنت: نشاط مفصّل وردود Markdown وخيارات توضيح والموافقة على التعديلات.",
+  "Paramètres : export des conversations enregistrées et contrôle de sécurité Atlas Agent.": "الإعدادات: تصدير المحادثات المحفوظة وإدارة أمان أطلس إيجنت.",
+  "Accueil et téléchargements : nouvelles présentations, captures agrandissables et thèmes clair et sombre améliorés.": "الرئيسية والتنزيلات: تصاميم جديدة ولقطات قابلة للتكبير وتحسين الوضعين الفاتح والداكن.",
+  "Produits, factures et bons de livraison : navigation et commandes de gestion simplifiées.": "المنتجات والفواتير وأذون التسليم: تنقّل وأدوات إدارة أبسط.",
+  "Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.": "أطلس إيجنت: لوحة قابلة لتغيير الحجم وحقل إدخال أعرض وعرض موعد تجديد الحصة القادم.",
+  " — à venir": " — قريباً",
+  "Atlas Agent : conversations et mémoire chiffrées ; après 30 jours d’inactivité, les conversations sont supprimées avec nettoyage différé.": "أطلس إيجنت: محادثات وذاكرة مشفّرة؛ تُحذف المحادثات بعد 30 يوماً من عدم النشاط مع تنظيف لاحق.",
+  "Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.": "أطلس إيجنت: حصص تقريبية لكل مستخدم تبلغ 40,000 رمز يومياً و200,000 أسبوعياً، مع إعفاء المسؤولين."
 }

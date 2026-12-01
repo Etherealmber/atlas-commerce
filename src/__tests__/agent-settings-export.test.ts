@@ -135,7 +135,7 @@ it('does not offer legacy image download for Supabase conversations', async () =
   try {
     await act(async () => root.render(createElement(AgentDataExport)));
     await act(async () => host.querySelector('button')!.click());
-    expect([...host.querySelectorAll('button')].some(b => b.textContent?.includes('JSON non chiffré'))).toBe(false);
+    expect([...host.querySelectorAll('button')].some(b => b.textContent?.includes('texte et images enregistrées'))).toBe(false);
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
 
@@ -151,7 +151,7 @@ it('exports preview images only after every authenticated read and stable snapsh
   try {
     await act(async () => root.render(createElement(AgentDataExport)));
     await act(async () => host.querySelector('button')!.click());
-    const action = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('images référencées'))!;
+    const action = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('images enregistrées'))!;
     await act(async () => action().click());
     expect(get).toHaveBeenCalledTimes(3); expect(image).toHaveBeenCalledWith('t1', id);
     expect(download).toHaveBeenCalledWith({ messages, images: [{ id, data_url: 'data:image/png;base64,aGVsbG8=' }] });

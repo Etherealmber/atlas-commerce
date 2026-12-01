@@ -43,3 +43,9 @@ it('extracts bounded explicit image references without including internal fields
   expect(() => collectPreviewImageReferences([{ role: 'user', text: 'Question' }])).toThrow('Aucune image');
   expect(() => collectPreviewImageReferences([{ role: 'user', text: 'Question', image_refs: ['../'] }])).toThrow('invalides');
 });
+
+it('exports production references only when the expected storage mode matches', async () => {
+  const api = client();
+  api.getAgentThread.mockResolvedValue({ ...snapshot, meta: { storage: 'supabase', version: 'opaque:v1' } });
+  expect(await preparePreviewImageExport(api, 'thread', 'opaque:v1', [a], () => true, 'supabase')).toEqual({ images: [{ id: a, data_url: data.data.data_url }] });
+});

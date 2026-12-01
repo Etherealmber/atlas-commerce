@@ -75,7 +75,11 @@ it.each(['preview', 'production-beta'])('encrypts %s images, restricts access, a
     if (mode === 'preview') {
       const exportCopy = await preparePreviewImageExport(exportClient('alice'), 'thread', '2', extracted.ids, () => true);
       expect(exportCopy.images).toEqual([{ id: imageId, data_url: normalizedUrl }]);
-    } else await expect(preparePreviewImageExport(exportClient('alice'), 'thread', '2', extracted.ids, () => true)).rejects.toThrow();
+    } else {
+      await expect(preparePreviewImageExport(exportClient('alice'), 'thread', '2', extracted.ids, () => true)).rejects.toThrow();
+      const exportCopy = await preparePreviewImageExport(exportClient('alice'), 'thread', '2', extracted.ids, () => true, 'supabase');
+      expect(exportCopy.images).toEqual([{ id: imageId, data_url: normalizedUrl }]);
+    }
     expect([...objects.values()][0]).not.toContain('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADklEQVQImWMQkdP4D8IACV8CsyEAFtAAAAAASUVORK5CYII='); // the export does not replace the encrypted object
     await expect(preparePreviewImageExport(exportClient('bob'), 'thread', '2', [imageId], () => true)).rejects.toThrow();
 

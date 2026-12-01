@@ -108,6 +108,8 @@
     // This is beta acceptance, NOT an assertion of live contract verification.
     // Capability still requires the read-only key and RPC probes to succeed.
     "AGENT_HISTORY_BETA_ACCEPTED": "1",
+    // Encrypted, account-scoped Agent image objects; cleanup is asynchronous.
+    "AGENT_IMAGE_STORAGE": "r2-beta",
     "AGENT_MEMORY_STORAGE": "supabase",
     "AGENT_SHARED_CONFIG_STORAGE": "supabase",
     "AGENT_DOCUMENTS_STORAGE": "supabase",

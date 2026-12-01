@@ -16,6 +16,7 @@ beforeEach(() => {
   localStorage.clear(); sessionStorage.clear();
   sessionStorage.setItem('atlas_agent_open', '1');
   Element.prototype.scrollIntoView = vi.fn();
+  vi.spyOn(api, 'assistStatus').mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase-preview', image_api: 'experimental' } } } as any);
   vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: null } as any);
   vi.spyOn(api, 'getAgentPermissions').mockResolvedValue({ data: { mode: 'full' } } as any);
   vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: null } as any);
@@ -737,4 +738,36 @@ it('does not display a delayed preview image after changing conversations', asyn
   await click('[aria-label="Nouvelle conversation"]');
   await act(async () => finish({ data: { data_url: 'data:image/png;base64,aGVsbG8=' } }));
   expect(host.querySelector('img[alt="Image enregistrée 1"]')).toBeNull();
+});
+
+it('uploads a desktop production image and saves only its opaque reference', async () => {
+  vi.useFakeTimers();
+  try {
+    localStorage.setItem(activeKey(), 'production-image');
+    vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase', image_api: 'experimental' } } } as any);
+    vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { storage: 'supabase', version: 'v1', empty: false } } as any);
+    vi.mocked(api.putAgentThread).mockResolvedValue({ data: { storage: 'supabase', version: 'v2' } } as any);
+    const uploaded = vi.spyOn(api, 'uploadAgentPreviewImage').mockResolvedValue({ data: { id: 'a'.repeat(32) } });
+    const chat = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Image analysée', tool_trace: [] } } as any);
+    vi.stubGlobal('FileReader', class {
+      result = 'data:image/png;base64,aGVsbG8='; onload: (() => void) | null = null;
+      readAsDataURL() { this.onload?.(); }
+    });
+    vi.stubGlobal('Image', class {
+      naturalWidth = 1; naturalHeight = 1; onload: (() => void) | null = null;
+      set src(_value: string) { this.onload?.(); }
+    });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo');
+    await render();
+    const picker = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(picker, 'files', { configurable: true, value: [new File(['x'], 'photo.png', { type: 'image/png' })] });
+    await act(async () => { picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+    expect(uploaded).toHaveBeenCalledWith('production-image', 'data:image/png;base64,aGVsbG8=');
+    expect(chat).toHaveBeenCalledOnce();
+    const saved = vi.mocked(api.putAgentThread).mock.calls.at(-1)?.[1];
+    expect(saved?.messages).toEqual(expect.arrayContaining([expect.objectContaining({ role: 'user', image_refs: ['a'.repeat(32)] })]));
+    expect(JSON.stringify(saved)).not.toContain('data:image');
+  } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
 });

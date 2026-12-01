@@ -1,5 +1,6 @@
 import { agentSnapshotImages } from '../lib/agentSnapshotImages';
 import { preparePreviewImageExport } from '../lib/agentPreviewImageExport';
+import { uploadPreviewImageReferences } from '../lib/agentPreviewImageUpload';
 import { agentScopedActiveThreadKey, agentScopedCacheKey } from '../lib/agentCacheScope';
 import { failAgentReply, finishAgentReply } from '../lib/agentMessages';
 import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2 } from 'lucide-react';
@@ -707,6 +708,7 @@ export default function AtlasAgent() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Do not expose a legacy cache before the server identifies the storage mode.
   const [msgs, setMsgs] = useState<Msg[]>([WELCOME]);
+  const [imageCapability, setImageCapability] = useState<{ storage: string; image_api: string } | null>(null);
   const [previewImages, setPreviewImages] = useState<{ thread: string; images: Record<string, string>; failed: boolean }>({ thread: '', images: {}, failed: false });
   const previewRefsKey = JSON.stringify([...new Set(msgs.flatMap(m => Array.isArray(m.image_refs) ? m.image_refs : []))]);
   const [expandedTools, setExpandedTools] = useState<Record<number, boolean>>({});
@@ -844,6 +846,16 @@ export default function AtlasAgent() {
     return () => { cancelled = true; if (syncRef.current === state) syncRef.current = null; };
   }, [threadId, open, reloadThread]);
 
+  useEffect(() => {
+    if (!open) { setImageCapability(null); return; }
+    let cancelled = false;
+    const sameSession = captureBoundSession();
+    void api.assistStatus().then(result => {
+      if (!cancelled && sameSession()) setImageCapability(result.data?.agent_history || null);
+    }).catch(() => { if (!cancelled) setImageCapability(null); });
+    return () => { cancelled = true; };
+  }, [open]);
+
   // Decrypted preview objects are held only in component memory, never in the
   // snapshot/local cache. Refetching is fenced by account, thread and version.
   useEffect(() => {
@@ -851,14 +863,14 @@ export default function AtlasAgent() {
     setPreviewImages({ thread: threadId, images: {}, failed: false });
     const state = syncRef.current;
     const refs: unknown = JSON.parse(previewRefsKey);
-    if (!open || loadingThread || !state || !state.ready || state.blocked || state.storage !== 'supabase-preview' || !state.version || !Array.isArray(refs) || !refs.length) return () => { cancelled = true; };
+    if (!open || loadingThread || !state || !state.ready || state.blocked || !['supabase-preview', 'supabase'].includes(state.storage) || imageCapability?.storage !== state.storage || imageCapability.image_api !== 'experimental' || !state.version || !Array.isArray(refs) || !refs.length) return () => { cancelled = true; };
     const version = state.version;
     const current = () => !cancelled && syncRef.current === state && state.sameSession() && state.version === version;
-    void preparePreviewImageExport(api, threadId, version, refs, current).then(result => {
+    void preparePreviewImageExport(api, threadId, version, refs, current, state.storage as 'supabase' | 'supabase-preview').then(result => {
       if (current()) setPreviewImages({ thread: threadId, images: Object.fromEntries(result.images.map(image => [image.id, image.data_url])), failed: false });
     }).catch(() => { if (current()) setPreviewImages({ thread: threadId, images: {}, failed: true }); });
     return () => { cancelled = true; };
-  }, [threadId, open, loadingThread, syncEpoch, previewRefsKey]);
+  }, [threadId, open, loadingThread, syncEpoch, previewRefsKey, imageCapability]);
 
   useEffect(() => {
     if (!open || loadingThread || !msgs.some(m => m.role === 'user')) return;
@@ -1319,7 +1331,8 @@ export default function AtlasAgent() {
       }
 
       // Local UI actions (client, expense, density, permissions) — no round-trip
-      const local = parseLocalAction(q || userText, location.pathname);
+      // Attachments require the model/storage path, even if the text resembles a local shortcut.
+      const local = files.length ? null : parseLocalAction(q || userText, location.pathname);
       if (local) {
         void applyAction(local);
         return;
@@ -1361,6 +1374,23 @@ export default function AtlasAgent() {
             state.blocked = true; state.failure = error?.code === 'AGENT_THREAD_CONFLICT' ? 'conflict' : 'offline'; setSyncStatus(state.failure);
             throw error;
           } finally { state.inFlight = false; }
+        }
+        // Images stay in memory until encrypted R2 upload succeeds. Snapshot
+        // synchronization is held by busy and records only opaque references.
+        const imageData = files.filter(f => (f.type || '').startsWith('image/')).map(f => sanitizeImageDataUrl(f.data_url)).filter(Boolean);
+        if (!isRetry && imageData.length && state?.version && imageCapability?.storage === state.storage && imageCapability.image_api === 'experimental') {
+          const existing = new Set(msgs.flatMap(m => m.image_refs || []));
+          if (existing.size + imageData.length <= 10) {
+            try {
+              const version = state.version;
+              const current = () => syncRef.current === state && state.sameSession() && state.version === version && !ac.signal.aborted;
+              const refs = await uploadPreviewImageReferences(api, imageCapability, threadId, version, imageData, current);
+              if (current()) setMsgs(messages => {
+                if (messages[msgs.length]?.role !== 'user') return messages;
+                const next = [...messages]; next[msgs.length] = { ...next[msgs.length], image_refs: refs }; return next;
+              });
+            } catch { if (state.sameSession()) uiToast('Image envoyée temporairement : son enregistrement a échoué.', 'error'); }
+          } else uiToast('Limite de 10 images enregistrées atteinte : image temporaire.', 'error');
         }
         const res = await api.assistChat(prompt, {
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Casablanca',
@@ -1424,7 +1454,7 @@ export default function AtlasAgent() {
         abortRef.current = null;
       }
     },
-    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus],
+    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability],
   );
 
   const stop = () => {
@@ -1716,7 +1746,7 @@ export default function AtlasAgent() {
                     ))}
                   </div>
                 ) : null}
-                {Array.isArray(m.image_refs) && m.image_refs.length > 0 && previewImages.thread === threadId ? (
+                {!(m.images || []).length && Array.isArray(m.image_refs) && m.image_refs.length > 0 && previewImages.thread === threadId ? (
                   <div className="atlas-agent-msg-imgs">
                     {m.image_refs.map((id, k) => previewImages.images[id] ? <img key={`${id}-${k}`} src={previewImages.images[id]} loading="lazy" decoding="async" alt={`Image enregistrée ${k + 1}`} title="Ouvrir l’image" style={{ cursor: 'zoom-in' }} onClick={() => setLightbox({ src: previewImages.images[id], name: `Image enregistrée ${k + 1}` })} /> : null)}
                     {previewImages.failed ? <span role="status">Images enregistrées indisponibles.</span> : null}
@@ -2085,7 +2115,7 @@ export default function AtlasAgent() {
                 : ''}
             </div>
           )}
-          {syncRef.current?.storage !== 'r2' && <div className="atlas-agent-quota" role="note">Images et fichiers texte temporaires : ils sont envoyés à l’agent mais ne sont pas conservés dans la conversation. Après actualisation, veuillez les joindre à nouveau.</div>}
+          {syncRef.current?.storage !== 'r2' && <div className="atlas-agent-quota" role="note">{imageCapability?.image_api === 'experimental' ? 'Les fichiers texte restent temporaires. Les images enregistrées sont chiffrées ; si leur enregistrement échoue, elles restent temporaires et doivent être jointes à nouveau.' : 'Images et fichiers texte temporaires : après actualisation, veuillez les joindre à nouveau.'}</div>}
           {agentPolicy && !agentPolicy.isAdmin && !agentPolicy.blocked && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)) && <div className="atlas-agent-lock" role="status">Quota atteint ou réservé. Revenez après le changement de cycle indiqué ci-dessus ; une réservation non résolue peut prolonger le blocage.</div>}
           {!agentPolicy?.blocked && !(agentPolicy && !agentPolicy.isAdmin && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) && (
           <PromptBar
