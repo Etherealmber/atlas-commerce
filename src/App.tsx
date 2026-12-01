@@ -1532,7 +1532,7 @@ function DesktopShell() {
         </ErrorBoundary>
       </main>
       <MobileBottomNav />
-      <Suspense fallback={<AtlasAgentDesktopFallback />}>
+      <Suspense fallback={/^\/(?:settings|about|whats-new)(?:\/|$)/.test(location.pathname) ? null : <AtlasAgentDesktopFallback />}>
         <AtlasAgent />
       </Suspense>
       {!location.pathname.startsWith('/login') && !location.pathname.startsWith('/welcome') && (

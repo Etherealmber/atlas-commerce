@@ -550,8 +550,8 @@ export default function AtlasAgent() {
   const location = useLocation();
   const navigate = useNavigate();
   const page = pageMeta(location.pathname);
-  // Settings is part of the authenticated workspace; keep the active Agent there.
-  const hideAgent = ['/about', '/whats-new', '/login', '/welcome', '/privacy', '/terms', '/licenses'].some(
+  // Hide the panel and launcher on informational/settings pages without unmounting drafts.
+  const hideAgent = ['/settings', '/about', '/whats-new', '/login', '/welcome', '/privacy', '/terms', '/licenses'].some(
     (p) => location.pathname === p || location.pathname.startsWith(p + '/'),
   );
   const stockOnly = isStockRole();

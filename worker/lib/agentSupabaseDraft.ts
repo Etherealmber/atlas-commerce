@@ -1,7 +1,7 @@
 /** Supabase Agent adapter. Production requires explicit configuration and provisioning. */
 import type { Env } from '../env';
 import { supabaseJournalConfig } from './journalSupabase';
-import { decryptAgentPayload, encryptAgentPayload } from '../../experiments/agent-storage/crypto';
+import { agentKeyFormat, decryptAgentPayload, encryptAgentPayload } from '../../experiments/agent-storage/crypto';
 
 export type AgentStorageFailure = 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response';
 export class AgentStorageUnavailable extends Error {
@@ -40,9 +40,17 @@ async function rpc(env: DraftEnv, name: AgentRpc, body: object, fetcher: typeof 
 }
 function validVersion(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 128; }
 function validThread(id: string): boolean { return /^[a-zA-Z0-9._-]{1,80}$/.test(id) && id !== '.' && id !== '..'; }
+const loggedKeyFailures = new Set<string>();
 function secret(env: DraftEnv): string {
   const value = String(env.AGENT_HISTORY_ENCRYPTION_KEY || '');
-  if (!value) throw new AgentStorageUnavailable();
+  const status = agentKeyFormat(value);
+  if (status !== 'valid') {
+    if (!loggedKeyFailures.has(status)) {
+      loggedKeyFailures.add(status);
+      console.error(`[agent-storage] encryption key ${status}`);
+    }
+    throw new AgentStorageUnavailable('configuration');
+  }
   return value;
 }
 

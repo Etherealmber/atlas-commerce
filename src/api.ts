@@ -7,6 +7,7 @@ export type WorkStatusSource = {
 
 import { journalDeviceContext } from './lib/journalDeviceContext';
 import { reportCrash } from './lib/crashReporter';
+import { isDemoToken } from './lib/demoSession';
 import { readAgentStream } from './lib/agentStream';
 import { getToken, clearToken, refreshSessionRole, getRefreshedTokenFor } from './auth';
 import { getLang } from './i18n/core';
@@ -268,6 +269,14 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     throw err;
   }
   if (!res.ok || data.success === false) {
+    // Report only the fixed storage failure code on the relevant endpoints.
+    // Never include a thread ID, prompt, URL, upstream message or server body.
+    const agentStoragePath = /^\/api\/admin\/agent\/threads(?:\/[^/?]+)?(?:\?.*)?$/.test(path) || /^\/api\/assist\/chat(?:\/stream)?(?:\?.*)?$/.test(path);
+    if (token && !isDemoToken(token) && agentStoragePath && res.status === 503 && data.code === 'AGENT_STORAGE_UNAVAILABLE') {
+      const error = new Error('Stockage Agent indisponible : réponse 503');
+      error.stack = '';
+      reportCrash(error, { route: '/application', componentStack: 'AGENT_STORAGE_UNAVAILABLE : historique ou chat. Cause non déterminée. Exécuter le diagnostic propriétaire en lecture seule ; ne pas remplacer la clé existante.' });
+    }
     // Report this specific exhausted initialization error, without URL, query,
     // request body or other potentially sensitive request data. Never retry writes.
     if (res.status === 503 && data.code === 'SERVICE_UNAVAILABLE' &&
@@ -483,7 +492,7 @@ export const api = {
   mobileWorkStatus: (cursor?: { source: 'in_app' | 'github'; value: string }) =>
     request<{ success: boolean; in_app: WorkStatusSource; trackers: { github: WorkStatusSource } }>(`/api/mobile/work-status${cursor ? `?${cursor.source === 'in_app' ? 'in_app_cursor' : 'github_cursor'}=${encodeURIComponent(cursor.value)}` : ''}`),
   probeExistingAgentKey: () => request<{ data: { result: 'verified' | 'no_sample' | 'inconclusive'; write_test_performed: false } }>('/api/admin/agent-storage-key-check', { method: 'POST', silent: true } as any),
-  probeAgentStorage: () => request<{ data: { key_self_test: 'pass' | 'fail'; read_rpc: 'pass' | 'fail' | 'not_checked'; selected_storage?: 'r2' | 'supabase' | 'supabase-preview'; contract_verified?: boolean; supabase_advertised?: boolean; list_rpc?: 'pass' | 'fail'; list_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; read_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; storage_mode_changed: false; write_test_performed: false } }>('/api/admin/agent-storage-probe', { method: 'POST', silent: true } as any),
+  probeAgentStorage: () => request<{ data: { key_self_test: 'pass' | 'fail'; key_error?: 'missing' | 'invalid_format' | 'crypto_unavailable'; read_rpc: 'pass' | 'fail' | 'not_checked'; selected_storage?: 'r2' | 'supabase' | 'supabase-preview'; contract_verified?: boolean; supabase_advertised?: boolean; list_rpc?: 'pass' | 'fail'; list_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; read_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; storage_mode_changed: false; write_test_performed: false } }>('/api/admin/agent-storage-probe', { method: 'POST', silent: true } as any),
   assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; hint?: string; agent_history?: { storage: 'r2' | 'supabase' | 'supabase-preview'; version_type: 'string'; require_expected_version: boolean; retention_days: number | null; image_api: 'experimental' | 'unavailable'; physical_cleanup: 'asynchronous' | 'disabled' | 'legacy'; operation_receipts?: 'preview-v1' } | null } }>('/api/assist/status'),
   getAssistProvider: () =>
     request<{ data: { provider: string; groqConfigured?: boolean; groqModel?: string } }>(

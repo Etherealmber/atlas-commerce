@@ -16,10 +16,18 @@ function context(account: string, thread: string): Uint8Array<ArrayBuffer> {
   if (!account || account.length > 200 || !thread || thread.length > 80) throw new Error('Invalid context');
   return enc.encode(JSON.stringify(['atlas-agent-history-v1', account, thread]));
 }
+/** Validate the canonical key without logging or changing it. */
+export function agentKeyFormat(encodedKey: string): 'missing' | 'invalid_format' | 'valid' {
+  if (!encodedKey) return 'missing';
+  try {
+    const bytes = base64ToBytes(encodedKey);
+    return bytes.length === 32 && bytesToBase64(bytes) === encodedKey ? 'valid' : 'invalid_format';
+  } catch { return 'invalid_format'; }
+}
 async function importKey(encodedKey: string, usages: KeyUsage[]): Promise<CryptoKey> {
   // A dedicated uniformly random 32-byte key; no low-entropy password KDF.
+  if (agentKeyFormat(encodedKey) !== 'valid') throw new Error('Invalid key');
   const bytes = base64ToBytes(encodedKey);
-  if (bytes.length !== 32 || bytesToBase64(bytes) !== encodedKey) throw new Error('Invalid key');
   return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, usages);
 }
 
