@@ -720,7 +720,7 @@ export default function AtlasAgent() {
   const [liveTools, setLiveTools] = useState<ToolTrace[]>([]);
   const [activeTool, setActiveTool] = useState('');
   const [receivingReply, setReceivingReply] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const conversationRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const conversationRevision = useRef(0);
   const recognitionRef = useRef<any>(null);
@@ -965,7 +965,10 @@ export default function AtlasAgent() {
 
 
   useEffect(() => {
-    if (open) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // scrollIntoView also scrolls hidden ancestors and the page, moving the
+    // header and composer. Only the conversation is a scroll target.
+    const conversation = conversationRef.current;
+    if (open && conversation) conversation.scrollTop = conversation.scrollHeight;
   }, [msgs, open, busy]);
 
   useEffect(() => {
@@ -1688,7 +1691,7 @@ export default function AtlasAgent() {
           </div>
         )}
 
-        <div className="atlas-agent-body" role="log" aria-label="Conversation Atlas Agent" aria-live="polite" aria-relevant="additions">
+        <div ref={conversationRef} className="atlas-agent-body" role="log" aria-label="Conversation Atlas Agent" aria-live="polite" aria-relevant="additions">
           {showWelcome && <section className="atlas-agent-welcome" aria-label="Bienvenue dans Atlas Agent">
             <div className="atlas-agent-welcome-art" aria-hidden="true"><AtlasAgentMascot size={66} /></div>
             <p className="atlas-agent-welcome-eyebrow">VOTRE ASSISTANT ATLAS</p>
@@ -1974,7 +1977,6 @@ export default function AtlasAgent() {
               </div>}
             </div>
           )}
-          <div ref={bottomRef} />
         </div>
 
         {showExtras && !isPhoneShell && (

@@ -768,3 +768,15 @@ it('uploads a desktop production image and saves only its opaque reference', asy
     expect(JSON.stringify(saved)).not.toContain('data:image');
   } finally { vi.unstubAllGlobals(); vi.useRealTimers(); }
 });
+
+it('scrolls only the conversation when replies arrive, never ancestor containers', async () => {
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Réponse', tool_trace: [] } } as any);
+  await render();
+  const conversation = host.querySelector<HTMLElement>('.atlas-agent-body')!;
+  Object.defineProperty(conversation, 'scrollHeight', { configurable: true, value: 1450 });
+  (Element.prototype.scrollIntoView as ReturnType<typeof vi.fn>).mockClear();
+  await click('.atlas-agent-welcome-cards button');
+  expect(conversation.scrollTop).toBe(1450);
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  expect(conversation.parentElement?.querySelector('.atlas-agent-foot')).not.toBeNull();
+});

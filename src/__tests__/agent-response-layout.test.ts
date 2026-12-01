@@ -23,3 +23,10 @@ it('insets actual Markdown list markers and spaces prose in desktop and mobile b
   expect(css).toMatch(/\.agent-markdown li\s*\{[^}]*padding-inline-start:\s*\.15em;[^}]*margin-block:\s*\.2em/s);
   expect(css).toMatch(/\.agent-markdown > p\s*\{\s*margin:\s*\.55em 0/s);
 });
+
+it('keeps the composer outside the sole conversation scroll region', () => {
+  const css = readFileSync('src/styles/atlas-agent-workspace.css', 'utf8');
+  expect(css).toMatch(/\.atlas-agent-panel > \.atlas-agent-main\s*\{[^}]*min-height:\s*0;[^}]*overflow:\s*hidden/s);
+  expect(css).toMatch(/\.atlas-agent-main > \.atlas-agent-body\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto/s);
+  expect(css).toMatch(/\.atlas-agent-main > \.atlas-agent-foot\s*\{\s*flex:\s*0 0 auto/s);
+});

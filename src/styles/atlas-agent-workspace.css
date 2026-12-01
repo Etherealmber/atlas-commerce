@@ -247,3 +247,13 @@ html body aside.atlas-agent-panel .atlas-agent-result-card { container-type: inl
   .atlas-agent-result-table td { display: flex; width: 100%; box-sizing: border-box; justify-content: space-between; gap: 12px; white-space: normal; overflow-wrap: anywhere; }
   .atlas-agent-result-table td::before { content: attr(data-label); font-weight: 600; color: var(--agent-muted); }
 }
+
+/* Only messages scroll; the header and composer remain in the fixed dock.
+   Explicit flex sizing prevents content length from growing the outer panel. */
+html body aside.atlas-agent-panel > .atlas-agent-main {
+  flex: 1 1 0; min-height: 0; min-width: 0; overflow: hidden;
+}
+html body aside.atlas-agent-panel .atlas-agent-main > .atlas-agent-body {
+  flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain;
+}
+html body aside.atlas-agent-panel .atlas-agent-main > .atlas-agent-foot { flex: 0 0 auto; }
