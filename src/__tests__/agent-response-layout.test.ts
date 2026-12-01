@@ -16,3 +16,10 @@ it('isolates the dark Agent composer and makes header icons explicitly legible',
   expect(css).toMatch(/textarea\.prompt-bar__input::placeholder\s*\{[^}]*#b4b4bd/s);
   expect(css).toMatch(/button\.prompt-bar__send:disabled:not\(#agent-contrast-a\)/);
 });
+
+it('insets actual Markdown list markers and spaces prose in desktop and mobile bubbles', () => {
+  const css = readFileSync('src/styles/dark-force.css', 'utf8');
+  expect(css).toMatch(/\.atlas-agent-panel \.agent-markdown :is\(ul, ol\),\s*html\.phone-shell body \.ph-agent-bubble\.assistant \.agent-markdown :is\(ul, ol\)\s*\{[^}]*padding-inline-start:\s*1\.65em;[^}]*list-style-position:\s*outside/s);
+  expect(css).toMatch(/\.agent-markdown li\s*\{[^}]*padding-inline-start:\s*\.15em;[^}]*margin-block:\s*\.2em/s);
+  expect(css).toMatch(/\.agent-markdown > p\s*\{\s*margin:\s*\.55em 0/s);
+});

@@ -37,3 +37,12 @@ it('only shows valid opt-in questions and submits a selected answer explicitly',
   expect(submit).toHaveBeenCalledOnce();
   await act(async () => root.unmount());
 });
+
+it('renders response paragraphs and native lists for the Agent bubble', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const el = document.createElement('div'); const root = createRoot(el);
+  await act(async () => root.render(createElement(AgentMarkdown, { text: 'Aucune action mobile en attente.\n\n- Total : 0\n- Par type : aucun\n\nVous pouvez vérifier les devis.' })));
+  expect(el.querySelectorAll('.agent-markdown > p')).toHaveLength(2);
+  expect(el.querySelectorAll('.agent-markdown > ul > li')).toHaveLength(2);
+  await act(async () => root.unmount());
+});
