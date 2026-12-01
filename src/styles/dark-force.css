@@ -8193,3 +8193,26 @@ html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot :is(butto
 html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot button.prompt-bar__send:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { background: #dedee3 !important; color: #202024 !important; border: 1px solid #dedee3 !important; }
 html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot button.prompt-bar__send:disabled:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { background: #3a3a40 !important; color: #a8a8b0 !important; border-color: #55555e !important; opacity: 1 !important; }
 html[data-theme="dark"] body aside.atlas-agent-panel :is(button, summary):focus-visible { outline: 2px solid #d4d4d8 !important; outline-offset: 2px; }
+
+/* ReactMarkdown emits native lists, not the legacy .md-ul/.md-ol classes.
+   Keep markers and wrapped lines inside the bubble in both Agent shells. */
+html body aside.atlas-agent-panel .agent-markdown :is(ul, ol),
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown :is(ul, ol) {
+  box-sizing: border-box;
+  margin: .55em 0;
+  padding-inline-start: 1.65em;
+  padding-inline-end: .15em;
+  list-style-position: outside;
+}
+html body aside.atlas-agent-panel .agent-markdown li,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown li {
+  padding-inline-start: .15em;
+  margin-block: .2em;
+  overflow-wrap: anywhere;
+}
+html body aside.atlas-agent-panel .agent-markdown > p,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown > p { margin: .55em 0; }
+html body aside.atlas-agent-panel .agent-markdown > :first-child,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown > :first-child { margin-block-start: 0; }
+html body aside.atlas-agent-panel .agent-markdown > :last-child,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown > :last-child { margin-block-end: 0; }

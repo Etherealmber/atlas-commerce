@@ -7,7 +7,7 @@ import type { Hono } from 'hono';
 import { getAgentImageDraft, putAgentImageDraft, validateAgentImageUpload } from '../../experiments/agent-storage/images';
 import { AgentImageInvalid } from '../../experiments/agent-storage/imageCodec';
 import { schemaOnceForDb } from '../lib/schema';
-import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, useAgentImageStorage, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
+import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, AgentStorageUnavailable, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, useAgentImageStorage, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
 
 type MailboxRouteDeps = {
   verifyBackupAccess: (
@@ -176,7 +176,10 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     if (!gate.ok) return gate.response;
     if (useAgentSupabaseStorage(c.env)) {
       try { return c.json({ success: true, data: await listAgentDraft(c.env, gate.username), meta: { unreadable_count: 0, pending_count: 0, storage: agentSupabaseStorageLabel(c.env) } }); }
-      catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique indisponible.' }, 503); }
+      catch (error) {
+        const reason = error instanceof AgentStorageUnavailable ? error.reason : 'unknown';
+        return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique indisponible.', diagnostic: { stage: 'list', reason } }, 503, { 'Cache-Control': 'private, no-store' });
+      }
     }
     let objects: Array<{ id: string; uploaded: number }>;
     try { objects = await listAgentThreadKeys(c.env, gate.userKey); } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique R2 indisponible.' }, 503); }

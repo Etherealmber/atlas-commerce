@@ -584,6 +584,8 @@ export default function AtlasAgent() {
   const [mascotHint, setMascotHint] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [historyError, setHistoryError] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyRetry, setHistoryRetry] = useState(0);
   const [historyPending, setHistoryPending] = useState(false);
   const [deletingThread, setDeletingThread] = useState<string | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<(ThreadMeta & { sameSession: () => boolean }) | null>(null);
@@ -718,7 +720,7 @@ export default function AtlasAgent() {
   const [liveTools, setLiveTools] = useState<ToolTrace[]>([]);
   const [activeTool, setActiveTool] = useState('');
   const [receivingReply, setReceivingReply] = useState(false);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const conversationRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const conversationRevision = useRef(0);
   const recognitionRef = useRef<any>(null);
@@ -924,6 +926,7 @@ export default function AtlasAgent() {
     const sameHistorySession = captureBoundSession();
     const cachedLegacyThreads = loadThreads();
     setThreads([]);
+    setHistoryError(false); setHistoryLoading(true);
     (async () => {
       try {
         const res = await api.listAgentThreads();
@@ -953,15 +956,19 @@ export default function AtlasAgent() {
           return next;
         });
       } catch { if (!cancelled && sameHistorySession()) setHistoryError(true); }
+      finally { if (!cancelled && sameHistorySession()) setHistoryLoading(false); }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, historyRetry]);
 
 
   useEffect(() => {
-    if (open) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // scrollIntoView also scrolls hidden ancestors and the page, moving the
+    // header and composer. Only the conversation is a scroll target.
+    const conversation = conversationRef.current;
+    if (open && conversation) conversation.scrollTop = conversation.scrollHeight;
   }, [msgs, open, busy]);
 
   useEffect(() => {
@@ -1591,7 +1598,8 @@ export default function AtlasAgent() {
           <button type="button" className="atlas-agent-sidebar-new" disabled={busy || loadingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => switchThread(newThreadId())}><Plus size={16} /> Nouvelle conversation</button>
           <label className="atlas-agent-history-search"><Search size={15} aria-hidden="true" /><input aria-label="Rechercher dans les conversations" placeholder="Rechercher…" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} /></label>
           <div className="atlas-agent-history-caption">Conversations récentes</div>
-          {historyError && <p className="atlas-agent-history-error" role="status">L’historique des conversations est indisponible.</p>}
+          {historyLoading && <p className="atlas-agent-history-error" role="status" aria-busy="true"><span className="atlas-agent-history-spinner" aria-hidden="true" /> Chargement de l’historique…</p>}
+          {historyError && <p className="atlas-agent-history-error" role="status">L’historique des conversations est indisponible. <button type="button" onClick={() => setHistoryRetry(n => n + 1)}>Réessayer</button></p>}
           {historyPending && <p className="atlas-agent-history-error" role="status">Certains titres se chargent à l’ouverture.</p>}
           {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
           <div className="atlas-agent-workspace-threads">
@@ -1683,7 +1691,7 @@ export default function AtlasAgent() {
           </div>
         )}
 
-        <div className="atlas-agent-body" role="log" aria-label="Conversation Atlas Agent" aria-live="polite" aria-relevant="additions">
+        <div ref={conversationRef} className="atlas-agent-body" role="log" aria-label="Conversation Atlas Agent" aria-live="polite" aria-relevant="additions">
           {showWelcome && <section className="atlas-agent-welcome" aria-label="Bienvenue dans Atlas Agent">
             <div className="atlas-agent-welcome-art" aria-hidden="true"><AtlasAgentMascot size={66} /></div>
             <p className="atlas-agent-welcome-eyebrow">VOTRE ASSISTANT ATLAS</p>
@@ -1969,7 +1977,6 @@ export default function AtlasAgent() {
               </div>}
             </div>
           )}
-          <div ref={bottomRef} />
         </div>
 
         {showExtras && !isPhoneShell && (

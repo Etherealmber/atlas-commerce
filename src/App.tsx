@@ -232,7 +232,7 @@ function HomeRoute() {
 function DesktopRoute() {
   return (
     <div className="download-standalone">
-      <Suspense fallback={<PageSkeleton variant="landing" />}>
+      <Suspense fallback={<PageSkeleton variant="landing-desktop" />}>
         <DesktopPage />
       </Suspense>
     </div>

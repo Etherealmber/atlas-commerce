@@ -25,3 +25,17 @@ it('does not report unrelated 503 responses as an Agent storage failure', async 
   await expect(api.getAgentThread('thread')).rejects.toMatchObject({ code: 'DB_QUOTA_EXCEEDED' });
   expect(reportCrash).not.toHaveBeenCalled();
 });
+
+it('reports only an allowlisted list failure and does not retry a missing key', async () => {
+  const fetcher = vi.fn(async () => Response.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', diagnostic: { stage: 'list', reason: 'key_missing' } }, { status: 503 }));
+  vi.stubGlobal('fetch', fetcher);
+  await expect(api.listAgentThreads()).rejects.toMatchObject({ code: 'AGENT_STORAGE_UNAVAILABLE' });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(reportCrash).mock.calls[0][1]?.componentStack).toContain('catégorie : key_missing');
+});
+
+it('does not copy an untrusted diagnostic into the report', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', diagnostic: { stage: 'list', reason: 'SECRET_UNTRUSTED' } }, { status: 503, headers: { 'Retry-After': '1' } })));
+  await expect(api.listAgentThreads()).rejects.toBeDefined();
+  expect(JSON.stringify(vi.mocked(reportCrash).mock.calls)).not.toContain('SECRET_UNTRUSTED');
+});

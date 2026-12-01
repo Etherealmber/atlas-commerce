@@ -27,3 +27,12 @@ it('presents an accessible, sourced comparison without fabricated benchmark resu
     expect(css).toContain('grid-row: 2'); expect(css).toContain('atlas-receipt-arrive'); expect(css).toContain('prefers-reduced-motion: reduce');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+it('uses a phone-free desktop loading composition', async () => {
+  const el = document.createElement('div'); document.body.appendChild(el);
+  const r = createRoot(el);
+  await act(async () => r.render(createElement(PageSkeleton, { variant: 'landing-desktop' })));
+  expect(el.querySelector('.lp-skel-composition--desktop')).not.toBeNull();
+  expect(el.querySelector('.lp-skel-phone')).toBeNull();
+  await act(async () => r.unmount()); el.remove();
+});

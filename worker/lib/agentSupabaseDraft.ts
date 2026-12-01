@@ -3,7 +3,7 @@ import type { Env } from '../env';
 import { supabaseJournalConfig } from './journalSupabase';
 import { agentKeyFormat, decryptAgentPayload, encryptAgentPayload } from '../../experiments/agent-storage/crypto';
 
-export type AgentStorageFailure = 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response';
+export type AgentStorageFailure = 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response' | 'key_missing' | 'key_invalid' | 'decrypt_failed';
 export class AgentStorageUnavailable extends Error {
   constructor(readonly reason: AgentStorageFailure = 'invalid_response') { super('Agent history unavailable'); }
 }
@@ -49,7 +49,7 @@ function secret(env: DraftEnv): string {
       loggedKeyFailures.add(status);
       console.error(`[agent-storage] encryption key ${status}`);
     }
-    throw new AgentStorageUnavailable('configuration');
+    throw new AgentStorageUnavailable(status === 'missing' ? 'key_missing' : 'key_invalid');
   }
   return value;
 }
@@ -66,7 +66,7 @@ export async function listAgentDraft(env: DraftEnv, username: string, fetcher: t
       if (typeof summary.title !== 'string' || summary.title.length > 200 || !Number.isSafeInteger(summary.message_count) || summary.message_count < 0 || summary.message_count > 500) throw new Error('invalid summary');
       return { id: row.id as string, title: summary.title, message_count: summary.message_count as number, updated_at: row.updated_at as string };
     }));
-  } catch { throw new AgentStorageUnavailable(); }
+  } catch { throw new AgentStorageUnavailable('decrypt_failed'); }
 }
 
 /** No fallback to legacy R2. Returns only after authenticated decryption. */

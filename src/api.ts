@@ -111,7 +111,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
       // Retry transient upstream / edge errors on GET only
       if (isIdempotentGet && (res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts - 1) {
         const retryAfter = res.headers.get('Retry-After');
-        const body = res.status === 503 ? await res.clone().json().catch(() => ({})) as { code?: string; details?: { reason?: string } } : {};
+        const body = res.status === 503 ? await res.clone().json().catch(() => ({})) as { code?: string; details?: { reason?: string }; diagnostic?: { reason?: string } } : {};
         const code = body.code;
         // Only a confirmed schema-busy response gets one bounded retry. Never
         // retry a write; this branch is exclusively GET/HEAD. Respect cooldown.
@@ -123,6 +123,8 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
           }
           break;
         }
+        // Retrying a known permanent configuration/decryption failure only adds load.
+        if (code === 'AGENT_STORAGE_UNAVAILABLE' && ['key_missing', 'key_invalid', 'configuration', 'access_denied', 'endpoint_unavailable', 'decrypt_failed', 'invalid_response'].includes(body.diagnostic?.reason || '')) break;
         // Quota exhaustion and other requested cool-downs are not transient.
         if (code === 'DB_QUOTA_EXCEEDED' || code === 'JOURNAL_R2_ONLY' || code === 'JOURNAL_SUPABASE_UNAVAILABLE' || retryAfter) break;
         await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
@@ -275,7 +277,12 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     if (token && !isDemoToken(token) && agentStoragePath && res.status === 503 && data.code === 'AGENT_STORAGE_UNAVAILABLE') {
       const error = new Error('Stockage Agent indisponible : réponse 503');
       error.stack = '';
-      reportCrash(error, { route: '/application', componentStack: 'AGENT_STORAGE_UNAVAILABLE : historique ou chat. Cause non déterminée. Exécuter le diagnostic propriétaire en lecture seule ; ne pas remplacer la clé existante.' });
+      // The server category is untrusted: allowlist it before including it in reports.
+      const categories = ['configuration', 'access_denied', 'endpoint_unavailable', 'upstream', 'network', 'invalid_response', 'key_missing', 'key_invalid', 'decrypt_failed'];
+      const diagnostic = data.diagnostic;
+      const detail = diagnostic?.stage === 'list' && categories.includes(diagnostic?.reason)
+        ? `Étape : liste ; catégorie : ${diagnostic.reason}.` : 'Cause non déterminée.';
+      reportCrash(error, { route: '/application', componentStack: `AGENT_STORAGE_UNAVAILABLE : ${detail} Exécuter le diagnostic propriétaire en lecture seule ; ne pas remplacer la clé existante.` });
     }
     // Report this specific exhausted initialization error, without URL, query,
     // request body or other potentially sensitive request data. Never retry writes.
