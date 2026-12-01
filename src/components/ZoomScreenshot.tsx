@@ -5,7 +5,7 @@ import ImageLightbox from './ui/ImageLightbox';
 export default function ZoomScreenshot({ children, label, className = '' }: { children: ReactNode; label: string; className?: string }) {
   const [src, setSrc] = useState('');
   return <>
-    <button type="button" className={`atlas-screenshot-zoom ${className}`} aria-label={`Agrandir : ${label}`} onClick={event => {
+    <button type="button" className={`ghost atlas-screenshot-zoom ${className}`} aria-label={`Agrandir : ${label}`} onClick={event => {
       const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
       const root = event.currentTarget;
       const image = root.querySelector<HTMLImageElement>(`.theme-shot-img--${theme}`) || root.querySelector<HTMLImageElement>('img');

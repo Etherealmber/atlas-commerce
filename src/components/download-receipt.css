@@ -77,12 +77,14 @@ html body :is(.home-landing, .download-landing) button.atlas-screenshot-zoom { d
 html body :is(.home-landing, .download-landing) button.atlas-screenshot-zoom:focus-visible { outline: 3px solid #d16b35; outline-offset: 4px; }
 html body .download-landing .dl-ed-visual-inner { position: relative; }
 html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom { width: min(30%, 240px); }
-html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom img { width: 100%; }
+html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom img { width: 100%; height: auto; }
 html body .download-landing .dl-ed-visual--desktop .atlas-preview-desktop { width: 100%; }
 html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone { position: absolute; top: 5%; inset-inline-end: 4%; width: clamp(70px, 14%, 150px); z-index: 1; }
-html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone img { width: 100%; border: 3px solid var(--ed-surface); border-radius: 14px; }
-html body .home-landing .hm-showcase .hm-phone-shot { position: relative; width: 100%; }
-html body .home-landing .hm-showcase .hm-phone-shot img { display: block; width: 100%; border-radius: 14px; }
+html body .download-landing .dl-ed-visual--desktop .atlas-preview-phone img { width: 100%; height: auto; border: 3px solid var(--ed-surface); border-radius: 14px; }
+/* Reset the old absolute bottom inset: top + bottom otherwise stretches the
+   zoom button far beyond its image, exposing a pill-shaped button skin. */
+html body .home-landing .hm-showcase .hm-phone-shot { position: relative; bottom: auto; height: auto; width: 100%; }
+html body .home-landing .hm-showcase .hm-phone-shot img { display: block; width: 100%; height: auto; border-radius: 14px; }
 @media (max-width: 700px) { html body .download-landing .dl-ed-visual--android .atlas-screenshot-zoom { width: min(46%, 210px); } }
 @media (min-width: 701px) {
   html body .home-landing .hm-showcase { display: block; position: relative; }

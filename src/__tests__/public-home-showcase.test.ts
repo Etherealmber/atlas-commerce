@@ -101,3 +101,13 @@ it('layers the receipt with the home product preview and provides responsive the
   expect(css).toContain('@media (max-width: 850px)');
   expect(css).toContain('prefers-reduced-motion: reduce');
 });
+
+
+it('keeps the hero phone zoom fitted to its image instead of stretched by old insets', async () => {
+  await act(async () => { root.render(createElement(MemoryRouter, { children: createElement(Home) })); });
+  const phone = host.querySelector<HTMLButtonElement>('button.hm-phone-shot')!;
+  expect(phone.classList.contains('ghost')).toBe(true);
+  const css = readFileSync('src/components/download-receipt.css', 'utf8');
+  expect(css).toMatch(/\.hm-showcase \.hm-phone-shot \{[^}]*bottom:\s*auto;[^}]*height:\s*auto/s);
+  expect(css).toMatch(/\.hm-phone-shot img \{[^}]*height:\s*auto/s);
+});
