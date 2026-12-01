@@ -56,7 +56,7 @@ describe('published release notification state', () => {
     expect(hasUnreadWhatsNew()).toBe(true);
     expect(shouldShowWhatsNewModal()).toBe(true);
   });
-  it.each(['0.9.4', '0.9.4-beta'])('preserves an existing %s marker across build changes', (version) => {
+  it.each(['0.9.5', '0.9.5-beta'])('preserves an existing %s marker across build changes', (version) => {
     localStorage.setItem(SEEN, version);
     localStorage.setItem(MODAL, version);
     expect(hasUnreadWhatsNew()).toBe(false);
@@ -67,19 +67,19 @@ describe('published release notification state', () => {
     expect(localStorage.getItem(MODAL)).toBe(version);
   });
   it('does not reopen a modal when the page-seen marker already covers the release', () => {
-    localStorage.setItem(SEEN, '0.9.4-beta');
+    localStorage.setItem(SEEN, '0.9.5-beta');
     expect(shouldShowWhatsNewModal()).toBe(false);
   });
   it('dismissing only the modal leaves the page unread badge intact', () => {
     markWhatsNewModalSeen();
     expect(shouldShowWhatsNewModal()).toBe(false);
     expect(hasUnreadWhatsNew()).toBe(true);
-    expect(localStorage.getItem(MODAL)).toBe('0.9.4');
+    expect(localStorage.getItem(MODAL)).toBe('0.9.5');
   });
   it('visiting the notes records the published version, not the build version', () => {
     markWhatsNewSeen();
-    expect(localStorage.getItem(SEEN)).toBe('0.9.4');
-    expect(localStorage.getItem(MODAL)).toBe('0.9.4');
+    expect(localStorage.getItem(SEEN)).toBe('0.9.5');
+    expect(localStorage.getItem(MODAL)).toBe('0.9.5');
     expect(hasUnreadWhatsNew()).toBe(false);
   });
   it('preserves newer seen markers when running an older build', () => {
@@ -105,13 +105,12 @@ describe('published release notification state', () => {
 });
 
 describe('release page and popup content', () => {
-  it('shows the planned 0.9.5 preview before published releases', async () => {
+  it('shows the published 0.9.5 notes before older releases', async () => {
     await render(createElement(WhatsNew), '/whats-new');
     const releases = host.querySelectorAll('.wn-release');
     expect(releases[0].textContent).toContain('0.9.5');
-    expect(releases[0].textContent).toContain('À venir');
+    expect(releases[0].textContent).not.toContain('À venir');
     expect(releases[1].textContent).toContain('0.9.4');
-    expect(releases[1].textContent).toContain('27 novembre 2026');
     expect(releases[2].textContent).toContain('0.9.3');
     expect(releases[2].textContent).toContain('Navigation entre les pages réécrite');
     expect(releases[3].textContent).toContain('0.9.2');
@@ -122,16 +121,14 @@ describe('release page and popup content', () => {
     expect(releases[5].textContent).toContain('Cookies et données locales');
     expect(releases[6].textContent).toContain('0.8.9');
     expect(releases[6].textContent).toContain('API de suivi');
-    expect(localStorage.getItem(SEEN)).toBe('0.9.4');
+    expect(localStorage.getItem(SEEN)).toBe('0.9.5');
   });
   it('pairs popup title, date and bullets with the published release', async () => {
     await render(createElement(WhatsNewModal));
     const dialog = host.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Atlas Commerce 0.9.4');
-    expect(dialog?.textContent).toContain('27 novembre 2026');
-    expect(dialog?.textContent).toContain('Langues :');
-    expect(dialog?.textContent).toContain('en cours de développement');
-    expect(dialog?.textContent).toContain('Navigation :');
+    expect(dialog?.textContent).toContain('Atlas Commerce 0.9.5');
+    expect(dialog?.textContent).toContain('Atlas Agent');
+    expect(dialog?.textContent).toContain('Qwen');
     expect(dialog?.textContent).not.toContain('build-only-test');
     expect(dialog?.textContent).not.toContain('API de suivi');
     expect(dialog?.querySelectorAll('li')).toHaveLength(3);
@@ -139,7 +136,7 @@ describe('release page and popup content', () => {
     if (!dismissButton) throw new Error('Missing release popup dismiss button');
     await act(async () => dismissButton.click());
     expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(localStorage.getItem(MODAL)).toBe('0.9.4');
+    expect(localStorage.getItem(MODAL)).toBe('0.9.5');
   });
   it('does not display the modal on the notes page itself', async () => {
     await render(createElement(WhatsNewModal), '/whats-new');

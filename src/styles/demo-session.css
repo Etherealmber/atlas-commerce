@@ -21,15 +21,15 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #f97316;
-  box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.22);
+  background: #52525b;
+  box-shadow: 0 0 0 4px rgba(161, 161, 170, 0.22);
   animation: demoChipPulse 2.4s ease-in-out infinite;
 }
 .demo-chip-label {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   font-size: 11px;
-  color: #fdba74;
+  color: #d4d4d8;
 }
 .demo-chip-time {
   font-variant-numeric: tabular-nums;
@@ -53,7 +53,7 @@
   transition: background 0.18s ease;
 }
 .demo-chip button:hover { background: rgba(255, 255, 255, 0.16); }
-.demo-chip button:focus-visible { outline: 2px solid #fdba74; outline-offset: 2px; }
+.demo-chip button:focus-visible { outline: 2px solid #d4d4d8; outline-offset: 2px; }
 .demo-chip .demo-chip-info { width: 26px; font-style: italic; font-family: Georgia, serif; }
 .demo-chip .demo-chip-exit { padding: 0 12px; }
 
@@ -137,7 +137,7 @@ body:has(.phone-tabbar) .demo-chip {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #f97316;
+  background: #52525b;
 }
 .demo-intro-list strong { color: #0f172a; }
 .demo-intro-time {
@@ -163,10 +163,10 @@ body:has(.phone-tabbar) .demo-chip {
 }
 .demo-intro .demo-intro-go:hover { background: #262626; }
 .demo-intro .demo-intro-go:active { transform: scale(0.985); }
-.demo-intro .demo-intro-go:focus-visible { outline: 3px solid #fdba74; outline-offset: 2px; }
+.demo-intro .demo-intro-go:focus-visible { outline: 3px solid #d4d4d8; outline-offset: 2px; }
 
 :root[data-theme='dark'] .demo-intro { background: #18181b; color: #fafafa; box-shadow: 0 30px 80px -24px rgba(0, 0, 0, 0.8), 0 0 0 1px #27272a inset; }
-:root[data-theme='dark'] .demo-intro-badge { background: rgba(249, 115, 22, 0.14); color: #fdba74; }
+:root[data-theme='dark'] .demo-intro-badge { background: rgba(161, 161, 170, 0.14); color: #d4d4d8; }
 :root[data-theme='dark'] .demo-intro-list li { color: #a1a1aa; }
 :root[data-theme='dark'] .demo-intro-list strong,
 :root[data-theme='dark'] .demo-intro-time strong { color: #fafafa; }

@@ -4345,8 +4345,8 @@ html body .agent-perm-mode strong { color: #18181b !important; -webkit-text-fill
 html body .agent-perm-mode span { color: #71717a !important; -webkit-text-fill-color: #71717a !important; }
 html body .agent-perm-mode.active,
 html body .agent-perm-mode.active:hover {
-  background: #c45c26 !important;
-  border-color: #c45c26 !important;
+  background: #52525b !important;
+  border-color: #52525b !important;
   box-shadow: inset 3px 0 0 rgba(255, 255, 255, 0.35) !important;
 }
 html body .agent-perm-mode.active strong,
@@ -4362,8 +4362,8 @@ html[data-theme="dark"] body .agent-perm-mode strong { color: #fafafa !important
 html[data-theme="dark"] body .agent-perm-mode span { color: #a1a1aa !important; -webkit-text-fill-color: #a1a1aa !important; }
 html[data-theme="dark"] body .agent-perm-mode.active,
 html[data-theme="dark"] body .agent-perm-mode.active:hover {
-  background: #c45c26 !important;
-  border-color: #c45c26 !important;
+  background: #52525b !important;
+  border-color: #52525b !important;
 }
 html[data-theme="dark"] body .agent-perm-mode.active strong,
 html[data-theme="dark"] body .agent-perm-mode.active span { color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
@@ -8145,3 +8145,12 @@ html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll:fo
 @media (max-width: 900px) {
   html.atlas-agent-docked body .layout.layout--focus { padding-right: 0; }
 }
+
+/* Keep attachment guidance aligned with the composer, including RTL. */
+html body .atlas-agent-attachment-note { text-align: start; line-height: 1.5; }
+/* Explicit text fill prevents inherited button skins from hiding selected labels. */
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) { background: #202024 !important; color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; }
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row.is-current:not(#lang-g):not(#lang-h):not(#lang-i) { background: #45454c !important; }
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-native { color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; }
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-label { color: #c4c4ca !important; -webkit-text-fill-color: #c4c4ca !important; }
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-check { background: #d4d4d8; color: #18181b !important; -webkit-text-fill-color: #18181b !important; }

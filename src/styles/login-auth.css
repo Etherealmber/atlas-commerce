@@ -788,8 +788,8 @@ html.atlas-login-page body .atlas-login.atlas-login--auth7 .atlas-login-demo {
 }
 html.atlas-login-page body .atlas-login.atlas-login--auth7 .atlas-login-demo.is-highlight {
   border-style: solid;
-  border-color: rgba(249, 115, 22, 0.55);
-  background: rgba(249, 115, 22, 0.1);
+  border-color: rgba(113, 113, 122, 0.55);
+  background: rgba(113, 113, 122, 0.1);
 }
 html.atlas-login-page body .atlas-login.atlas-login--auth7 .atlas-login-demo-text {
   display: grid;
@@ -830,7 +830,7 @@ html.atlas-login-page body .atlas-login.atlas-login--auth7 .atlas-login-demo .at
     color: #52525b;
   }
   html:not([data-theme="dark"]).atlas-login-page body .atlas-login.atlas-login--auth7 .atlas-login-demo.is-highlight {
-    border-color: #fdba74;
+    border-color: #d4d4d8;
     background: #fff7ed;
   }
   html:not([data-theme="dark"]).atlas-login-page body .atlas-login.atlas-login--auth7 .atlas-login-demo-text strong,

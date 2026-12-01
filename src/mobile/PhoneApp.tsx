@@ -1,3 +1,4 @@
+import { demoAgentPrefix } from '../lib/demoAgentCache';
 import ModelComingSoon from '../components/ui/ModelComingSoon';
 /**
  * Phone-limited experience (APK + mobile browser).
@@ -1391,13 +1392,15 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
     try {
       const username = localStorage.getItem('stock_auth_user');
       if (!username) return null;
+      const demo = demoAgentPrefix(getToken());
+      if (demo) return `${demo}mobile:${storageMode}`;
       return `atlas-agent-mobile-msgs-v2:${encodeURIComponent(getBase() || window.location.origin)}:${encodeURIComponent(username)}${storageMode === 'r2' ? '' : `:${storageMode}`}`;
     } catch { return null; }
   }, [storageMode]);
-  const identityAtMount = useRef({ user: getUsername(), base: getBase() });
+  const identityAtMount = useRef({ user: getUsername(), base: getBase(), token: getToken() });
   const [identityInvalid, setIdentityInvalid] = useState(false);
   const identityInvalidRef = useRef(false);
-  const identityMatches = () => !identityInvalidRef.current && identityAtMount.current.user === getUsername() && identityAtMount.current.base === getBase();
+  const identityMatches = () => !identityInvalidRef.current && identityAtMount.current.user === getUsername() && identityAtMount.current.base === getBase() && identityAtMount.current.token === getToken();
   const invalidateIdentity = () => { identityInvalidRef.current = true; setPartialReply(''); partialReplyRef.current = ''; setMsgs([]); setPendingReply({ kind: 'none' }); setInput(''); setIdentityInvalid(true); setQuickNotice('Le compte ou le serveur a changé. Fermez puis rouvrez l’Agent.'); };
   // Hide all mounted account data on an observed identity change, including
   // history dialogs and unsaved replies. Keep local recovery records intact.

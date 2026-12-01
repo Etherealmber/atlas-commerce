@@ -2862,6 +2862,13 @@ export default {
     const job = classifyScheduledJob(event?.cron);
     if (job === 'agent-cleanup') {
       try {
+        const hub = env.DEMO_HUB?.get(env.DEMO_HUB.idFromName('demo-legacy-cleanup'));
+        if (hub) {
+          const response = await hub.fetch('https://demo-hub/legacy-r2-cleanup', { method: 'POST' });
+          if (!response.ok) throw new Error('cleanup unavailable');
+        }
+      } catch { console.error('[cron-demo-cleanup] unavailable'); }
+      try {
         const result = await runScheduledAgentCleanup(env);
         if (!result.skipped) console.log('[cron-agent-cleanup]', JSON.stringify(result));
       } catch { console.error('[cron-agent-cleanup] unavailable'); }

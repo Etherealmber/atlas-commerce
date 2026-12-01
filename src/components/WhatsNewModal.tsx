@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Heart } from 'lucide-react';
 import { APP_CHANNEL, WHATS_NEW_VERSION } from '../version';
+import { fetchGithubReleaseTimes, releaseAge } from '../lib/releaseClock';
+import { useLang } from '../i18n/core';
 import { RELEASES } from '../pages/WhatsNew';
 import {
   shouldShowWhatsNewModal,
@@ -18,6 +20,9 @@ export default function WhatsNewModal() {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [times, setTimes] = useState<Record<string, string>>({});
+  const lang = useLang();
+  useEffect(() => { if (!open) return; let alive = true; void fetchGithubReleaseTimes().then(value => { if (alive) setTimes(value); }); return () => { alive = false; }; }, [open]);
 
   useEffect(() => {
     if (
@@ -49,6 +54,8 @@ export default function WhatsNewModal() {
   const release = RELEASES.find((r) => r.version === WHATS_NEW_VERSION);
   if (!open || !release) return null;
 
+  const age = times[release.version] ? releaseAge(times[release.version], lang) : null;
+  const unavailable = lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible';
   const dismiss = (goFull = false) => {
     markWhatsNewModalSeen();
     setOpen(false);
@@ -75,7 +82,7 @@ export default function WhatsNewModal() {
           Atlas Commerce {release.version}
         </h2>
         <p className="muted" style={{ margin: '0 0 16px', lineHeight: 1.45 }}>
-          Canal <strong>{APP_CHANNEL}</strong> · notes du {release.date}.
+          Canal <strong>{APP_CHANNEL}</strong> · {age ? <time tabIndex={0} dateTime={times[release.version]} title={age.title}>{age.label}</time> : unavailable}.
         </p>
         <ul className="whats-new-modal-bullets">
           {release.sections.flatMap((s) => s.items)

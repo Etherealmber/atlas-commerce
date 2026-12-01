@@ -2,8 +2,10 @@ import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Wrench, AlertCircle, ArrowUpCircle, Heart, Users } from 'lucide-react';
-import { RELEASE_VISIBLE_CAP, semverAtMost } from '../version';
+import { RELEASE_VISIBLE_CAP, WHATS_NEW_VERSION, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
+import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
+import { useLang } from '../i18n/core';
 import {
   REPO_CONTRIBUTORS,
   fetchRepoContributors,
@@ -34,7 +36,7 @@ type Release = {
 };
 
 
-// A preview of the next release; the published version remains 0.9.4.
+// Release notes shown as published when this branch is merged.
 export const UPCOMING_RELEASE_095: Release = {
   version: '0.9.5', date: '1 décembre 2026', sections: [
     { kind: 'features', items: [
@@ -73,6 +75,7 @@ export const UPCOMING_RELEASE_094: Release = {
 };
 
 export const RELEASES: Release[] = [
+  UPCOMING_RELEASE_095,
   UPCOMING_RELEASE_094,
   {
     version: '0.9.3',
@@ -1411,6 +1414,15 @@ export const KIND_META: Record<
 
 export default function WhatsNew() {
   const [params] = useSearchParams();
+  const lang = useLang();
+  const [releaseTimes, setReleaseTimes] = useState<Record<string, string>>({});
+  const [clock, setClock] = useState(() => new Date());
+  useEffect(() => {
+    let alive = true;
+    void fetchGithubReleaseTimes().then(times => { if (alive) setReleaseTimes(times); });
+    const timer = window.setInterval(() => setClock(new Date()), 60_000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
   const filter = params.get('f') || 'all';
   const [contributors, setContributors] = useState<Contributor[]>(REPO_CONTRIBUTORS);
   const [contribLoading, setContribLoading] = useState(true);
@@ -1430,7 +1442,7 @@ export default function WhatsNew() {
 
   const releases = useMemo(() => {
     // v0.7.5 — journal public : tout ce qui suit 0.7.2 est regroupé sous 0.7.5 (cap).
-    return [UPCOMING_RELEASE_095, ...RELEASES.filter((r) => semverAtMost(r.version, RELEASE_VISIBLE_CAP))].map((rel) => ({
+    return RELEASES.filter((r) => semverAtMost(r.version, RELEASE_VISIBLE_CAP)).map((rel) => ({
       ...rel,
       sections: rel.sections.filter((sec) => {
         if (filter === 'all') return true;
@@ -1500,6 +1512,11 @@ export default function WhatsNew() {
       <div className="wn-releases">
         {releases.map((rel, ri) => {
           const relContributors = getContributorsForRelease(rel.version);
+          const githubTime = releaseTimes[rel.version];
+          const instant = githubTime || (rel.version === WHATS_NEW_VERSION ? null : legacyReleaseInstant(rel.date));
+          const age = instant ? releaseAge(instant, lang, clock) : null;
+          const unavailable = lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible';
+          const approximate = lang === 'en' ? 'Approximate time' : lang === 'ar' ? 'وقت تقريبي' : 'Heure approximative';
           return (
           <motion.section
             key={rel.version}
@@ -1509,7 +1526,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version}{rel.version === UPCOMING_RELEASE_095.version && <> — <span>À venir</span></>} <span className="wn-ver-date">— {rel.date}</span>
+              {rel.version} <span className="wn-ver-date">— {age && instant ? <time tabIndex={0} dateTime={instant} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}</span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];
