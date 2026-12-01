@@ -23,7 +23,7 @@ import { createPortal } from 'react-dom';
 import { AgentMarkdown } from './agent/AgentMarkdown';
 import { AgentClarification, parseClarification } from './agent/AgentClarification';
 import ImageAnnotator from './ui/ImageAnnotator';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { getApiBase } from '../config';
 import { friendlyError } from '../lib/errors';
@@ -1861,16 +1861,6 @@ export default function AtlasAgent() {
               ) : null}
 
 
-              {m.sources?.some((source) => source.href !== '/invoices' || source.label !== 'Factures') && (
-                <div className="atlas-agent-sources">
-                  {m.sources.filter((source) => source.href !== '/invoices' || source.label !== 'Factures').map((s, j) => (
-                    <Link key={j} to={s.href} className="atlas-agent-source">
-                      {s.label}
-                    </Link>
-                  ))}
-                </div>
-              )}
-
               {m.tools?.some((x) => x.name === 'draft_client_message' && x.ok) && (
                 <div className="atlas-agent-draft">
                   {(() => {
@@ -1923,9 +1913,9 @@ export default function AtlasAgent() {
                 </div>
               )}
 
-              {m.proposals && m.proposals.length > 0 && (
+              {m.proposals && m.proposals.some(p => p.type !== 'mobile_ui') && (
                 <div className="atlas-agent-props">
-                  {m.proposals.map((p, j) => (
+                  {m.proposals.filter(p => p.type !== 'mobile_ui').map((p, j) => (
                     <div key={j} className="atlas-agent-prop">
                       {p.type === 'inventory_adjustment' ? (
                         <span>
@@ -2118,7 +2108,7 @@ export default function AtlasAgent() {
                 : ''}
             </div>
           )}
-          {syncRef.current?.storage !== 'r2' && <div className="atlas-agent-quota atlas-agent-attachment-note" role="note">{imageCapability?.image_api === 'experimental' ? 'Les fichiers texte restent temporaires. Les images enregistrées sont chiffrées ; si leur enregistrement échoue, elles restent temporaires et doivent être jointes à nouveau.' : 'Images et fichiers texte temporaires : après actualisation, veuillez les joindre à nouveau.'}</div>}
+          {!agentPolicy?.blocked && syncRef.current?.storage !== 'r2' && <div className="atlas-agent-quota atlas-agent-attachment-note" role="note">{imageCapability?.image_api === 'experimental' ? 'Les fichiers texte restent temporaires. Les images enregistrées sont chiffrées ; si leur enregistrement échoue, elles restent temporaires et doivent être jointes à nouveau.' : 'Images et fichiers texte temporaires : après actualisation, joignez-les à nouveau.'}</div>}
           {agentPolicy && !agentPolicy.isAdmin && !agentPolicy.blocked && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)) && <div className="atlas-agent-lock" role="status">Quota atteint ou réservé. Revenez après le changement de cycle indiqué ci-dessus ; une réservation non résolue peut prolonger le blocage.</div>}
           {!agentPolicy?.blocked && !(agentPolicy && !agentPolicy.isAdmin && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) && (
           <PromptBar

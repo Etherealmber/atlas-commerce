@@ -159,3 +159,22 @@ describe('GET /api/metrics/daily', () => {
     for (const k of OPERATIONAL_METRICS) expect(['sales', 'receivables', 'payables', 'balance', 'money_in', 'net_flow']).not.toContain(k);
   });
 });
+
+describe('scheduled KPI snapshots', () => {
+  it('records current levels without any signed-in request and is repeatable', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    const dir = new URL('../../migrations/', import.meta.url);
+    for (const f of readdirSync(dir).filter((n) => n.endsWith('.sql')).sort()) sqlite.exec(readFileSync(new URL(f, dir), 'utf8'));
+    const db = dbFor(sqlite) as unknown as D1Database;
+    sqlite.exec("INSERT INTO products (name, sku, stock_quantity, low_stock_threshold, price) VALUES ('Test', 'KPI-SCHEDULED', 1, 5, 10)");
+    const { runScheduledMetricSnapshot } = await import('../lib/metricSnapshotScheduled');
+    const date = new Date('2026-10-20T07:35:00Z');
+    await runScheduledMetricSnapshot(db, date);
+    await runScheduledMetricSnapshot(db, date);
+    const rows = sqlite.prepare("SELECT key, value FROM metric_snapshots WHERE day = '2026-10-20'").all() as any[];
+    expect(rows.find(r => r.key === 'products')?.value).toBeGreaterThanOrEqual(1);
+    expect(rows.find(r => r.key === 'balance')).toBeTruthy();
+    expect(new Set(rows.map(r => r.key)).size).toBe(rows.length);
+    sqlite.close();
+  });
+});
