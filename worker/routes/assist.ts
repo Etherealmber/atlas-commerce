@@ -1,3 +1,4 @@
+import { prepareAgentChatImages } from '../lib/agentChatImages';
 import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '../lib/agentStorageProbe';
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
 import { useProductionAgentQuota, productionAgentQuotaStatus, productionAgentQuotaGuard } from '../lib/agentQuotaProduction';
@@ -1038,10 +1039,6 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     }
     const message = String(body.message || body.prompt || '').trim().slice(0, c.env.ATLAS_DEMO === '1' ? 1000 : 2500);
     // v232 — attached images travel to the vision model as data-URL parts
-    if (Array.isArray(body.images) && body.images.length > 3) return c.json({ success: false, code: 'AGENT_IMAGE_LIMIT', error: 'Trois images maximum par demande.' }, 400);
-    const images = Array.isArray(body.images)
-      ? body.images.filter((x: any) => typeof x === 'string' && x.startsWith('data:image/')).slice(0, 4).map((x: string) => x.slice(0, 3_500_000))
-      : [];
     if (!message) return c.json({ success: false, error: tr(uiLang, 'message_empty') }, 400);
     // v264 — server-side access verdict: blocked accounts and exhausted token
     // quotas are refused HERE (until now the check lived only in the SPA).
@@ -1050,6 +1047,9 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     let roundGuard: AgentProviderRoundGuard | undefined;
     try { roundGuard = await previewRoundGuard(c, session); }
     catch { return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503); }
+    const imageResult = await prepareAgentChatImages(body.images);
+    if (!imageResult.ok) return c.json({ success: false, code: imageResult.code, error: imageResult.code === 'AGENT_IMAGE_LIMIT' ? 'Trois images maximum par demande.' : 'Image invalide ou trop volumineuse.' }, 400);
+    const images = imageResult.images;
     // v264 — bounded, MIME-validated document extraction (PDF/text). A rejected
     // document fails the WHOLE request with stable codes — never silently dropped.
     const docsRes = await parseAgentDocumentsAsync((body as any).documents);
@@ -1288,15 +1288,14 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const message = String(body.message || body.prompt || '').trim().slice(0, c.env.ATLAS_DEMO === '1' ? 1000 : 2500);
     const userMessage = String(body.user_message || body.userMessage || '').trim().slice(0, 2500) || message;
     if (!message) return c.json({ success: false, error: tr(uiLang, 'message_empty') }, 400);
-    if (Array.isArray(body.images) && body.images.length > 3) return c.json({ success: false, code: 'AGENT_IMAGE_LIMIT', error: 'Trois images maximum par demande.' }, 400);
-    const images = Array.isArray(body.images)
-      ? body.images.filter((x: any) => typeof x === 'string' && x.startsWith('data:image/')).slice(0, 4).map((x: string) => x.slice(0, 3_500_000))
-      : [];
     const verdict = await agentAccessVerdict(c.env, c.env.DB, username, role);
     if (!verdict.ok) return c.json(verdict.payload, verdict.status as 403);
     let roundGuard: AgentProviderRoundGuard | undefined;
     try { roundGuard = await previewRoundGuard(c, session); }
     catch { return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503); }
+    const imageResult = await prepareAgentChatImages(body.images);
+    if (!imageResult.ok) return c.json({ success: false, code: imageResult.code, error: imageResult.code === 'AGENT_IMAGE_LIMIT' ? 'Trois images maximum par demande.' : 'Image invalide ou trop volumineuse.' }, 400);
+    const images = imageResult.images;
     const docsRes = await parseAgentDocumentsAsync(body.documents);
     if (!docsRes.ok) {
       return c.json({ success: false, error: docsRes.errors[0]?.error || 'Document refusé', code: 'DOC_INVALID', details: docsRes.errors }, 400);

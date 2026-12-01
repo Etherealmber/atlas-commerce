@@ -108,6 +108,7 @@ jobs:
           worker/__tests__/agent-cleanup-runner-draft.test.ts
           worker/__tests__/agent-image-draft.test.ts
           worker/__tests__/agent-image-codec.test.ts
+          worker/__tests__/agent-chat-images.test.ts
           worker/__tests__/agent-preview-image-routes.test.ts
           worker/__tests__/agent-thread-storage-security.test.ts
           worker/__tests__/agent-transcript-supabase-draft.test.ts
