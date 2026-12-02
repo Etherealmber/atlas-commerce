@@ -35,3 +35,20 @@ it('rejects malformed images before provider dispatch on buffered and streaming 
   expect(fetcher).not.toHaveBeenCalled();
  } finally {vi.unstubAllGlobals();}
 });
+
+it('sends normalized plaintext image data to Groq, not encrypted storage envelopes', async () => {
+ const { groqChat } = await import('../lib/assist');
+ const png = await sharp({ create: { width: 15, height: 9, channels: 3, background: '#12ad34' } }).png().toBuffer();
+ const result = await prepareAgentChatImages([`data:image/png;base64,${png.toString('base64')}`]);
+ if (!result.ok) throw Error('image rejected');
+ const fetchImpl = vi.fn(async (_url: any, init: any) => {
+   const request = JSON.parse(init.body);
+   const part = request.messages[1].content.find((p: any) => p.type === 'image_url');
+   expect(part.image_url.url).toBe(result.images[0]);
+   const decoded = Buffer.from(part.image_url.url.split(',')[1], 'base64');
+   expect(await sharp(decoded).metadata()).toMatchObject({ format: 'webp', width: 15, height: 9 });
+   return Response.json({ choices: [{ message: { content: 'Image analysée.' } }], usage: { prompt_tokens: 20, completion_tokens: 5 } });
+ });
+ await groqChat({ apiKey: 'fake', system: 'test', message: 'Que voyez-vous ?', images: result.images, fetchImpl: fetchImpl as any });
+ expect(fetchImpl).toHaveBeenCalledOnce();
+});

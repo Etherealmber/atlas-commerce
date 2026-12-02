@@ -82,8 +82,16 @@ export async function normalizeAgentPreviewImage(dataUrl:string):Promise<string>
       const from=(sy*width+sx)*4,to=(y*outWidth+x)*4;
       pixels[to]=raw[from];pixels[to+1]=raw[from+1];pixels[to+2]=raw[from+2];pixels[to+3]=raw[from+3];
     }
-    const result=(await getEncoder()).encode(pixels,outWidth,outHeight,{...defaultOptions,quality:82});
-    if(!result || !result.length || result.length>MAX_BYTES) fail();
+    // A valid input under 1 MB can expand beyond the storage/provider limit
+    // when encoded at a fixed quality. Retry with bounded lower qualities,
+    // preserving dimensions, before rejecting it. Never bypass decoding.
+    const codec=await getEncoder();
+    let result: Uint8Array | undefined;
+    for (const quality of [82, 68, 52, 36, 20]) {
+      result=codec.encode(pixels,outWidth,outHeight,{...defaultOptions,quality});
+      if(result && result.length && result.length<=MAX_BYTES) break;
+    }
+    if(!result || !result.length || result.length>MAX_BYTES) return fail();
     let output='';for(let i=0;i<result.length;i+=8192) output+=String.fromCharCode(...result.subarray(i,i+8192));
     return `data:image/webp;base64,${btoa(output)}`;
   } catch {return fail();} finally {decoded?.free();}
