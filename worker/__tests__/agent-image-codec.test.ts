@@ -31,3 +31,14 @@ it('rejects animated, malformed, truncated or oversized images before creating u
  }
  expect(fence.begin).not.toHaveBeenCalled();expect(bucket.put).not.toHaveBeenCalled();
 });
+
+it('keeps a valid noisy JPEG when its first WebP encoding expands past the byte limit', async () => {
+ const { randomBytes } = await import('node:crypto');
+ const raw = randomBytes(1280 * 1280 * 3);
+ const jpeg = await sharp(raw, { raw: { width: 1280, height: 1280, channels: 3 } }).jpeg({ quality: 65 }).toBuffer();
+ expect(jpeg.length).toBeLessThan(1_000_000);
+ const normalized = await normalizeAgentPreviewImage(url('jpeg', jpeg));
+ const bytes = Buffer.from(normalized.split(',')[1], 'base64');
+ expect(bytes.length).toBeLessThanOrEqual(1_000_000);
+ expect(await sharp(bytes).metadata()).toMatchObject({ format: 'webp', width: 1280, height: 1280 });
+});

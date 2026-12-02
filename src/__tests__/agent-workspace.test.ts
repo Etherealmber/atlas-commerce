@@ -840,3 +840,22 @@ it('retries a failed image turn with the same in-memory image rather than a text
   expect(chat.mock.calls[1]?.[1]?.images).toEqual(['data:image/png;base64,aGVsbG8=']);
   vi.unstubAllGlobals();
 });
+
+it('bounds large browser-compressed images before sending and keeps them as a draft', async () => {
+  vi.stubGlobal('FileReader', class { result = 'data:image/png;base64,' + 'A'.repeat(500_000); onload: (() => void) | null = null; readAsDataURL() { this.onload?.(); } });
+  vi.stubGlobal('Image', class { naturalWidth = 1280; naturalHeight = 1000; onload: (() => void) | null = null; set src(_value: string) { this.onload?.(); } });
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:large');
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as any);
+  const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValueOnce('data:image/jpeg;base64,' + 'A'.repeat(1_400_000)).mockReturnValueOnce('data:image/jpeg;base64,YWJj');
+  try {
+    await render();
+    const picker = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(picker, 'files', { configurable: true, value: [new File(['x'], 'grand.png', { type: 'image/png' })] });
+    await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(encode).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[aria-label="Retirer grand.png"]')).not.toBeNull();
+    const files = Object.keys(sessionStorage).find(key => key.startsWith('atlas-agent-composer-v1:') && key.endsWith(':files'));
+    // Signed-in sessions persist the bounded data; anonymous sessions still retain it in memory.
+    if (files) expect(sessionStorage.getItem(files)).toContain('data:image/jpeg;base64,YWJj');
+  } finally { vi.unstubAllGlobals(); }
+});

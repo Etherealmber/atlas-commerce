@@ -280,35 +280,41 @@ function loadMsgs(threadId: string, storage = 'r2'): Msg[] {
 }
 
 /**
- * v256 — Recompress an image data URL (≤1280px, JPEG q0.72) so attached
- * photos survive the localStorage quota and the R2 thread payload instead of
- * being stripped or silently failing to persist. Non-images pass through.
+ * Bound image dimensions and encoded size before sending. Large images are
+ * compressed progressively; failures are reported instead of sending the
+ * original over-limit bytes to the Worker.
  */
 function compressImageDataUrl(dataUrl: string, maxDim = 1280, quality = 0.72): Promise<string> {
-  return new Promise((resolve) => {
-    if (!dataUrl.startsWith('data:image/')) { resolve(dataUrl); return; }
+  return new Promise((resolve, reject) => {
+    if (!dataUrl.startsWith('data:image/')) { reject(new Error('Format d’image invalide.')); return; }
+    const tooLarge = (value: string) => value.length > 1_333_358;
     try {
       const img = new Image();
       img.onload = () => {
         try {
-          const w0 = img.naturalWidth || maxDim;
-          const h0 = img.naturalHeight || maxDim;
-          const scale = Math.min(1, maxDim / Math.max(w0, h0));
+          const w0 = img.naturalWidth, h0 = img.naturalHeight;
+          if (!w0 || !h0) throw new Error('Image illisible.');
+          let scale = Math.min(1, maxDim / Math.max(w0, h0));
           if (scale >= 1 && dataUrl.length < 400_000) { resolve(dataUrl); return; }
-          const w = Math.max(1, Math.round(w0 * scale));
-          const h = Math.max(1, Math.round(h0 * scale));
           const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) { resolve(dataUrl); return; }
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL('image/jpeg', quality));
-        } catch { resolve(dataUrl); }
+          for (let attempt = 0; attempt < 3; attempt++) {
+            canvas.width = Math.max(1, Math.round(w0 * scale));
+            canvas.height = Math.max(1, Math.round(h0 * scale));
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('Traitement de l’image indisponible.');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            for (const q of [quality, 0.58, 0.42]) {
+              const compact = canvas.toDataURL('image/jpeg', q);
+              if (/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(compact) && !tooLarge(compact)) { resolve(compact); return; }
+            }
+            scale *= 0.75;
+          }
+          throw new Error('Image trop volumineuse après compression.');
+        } catch (error) { reject(error); }
       };
-      img.onerror = () => resolve(dataUrl);
+      img.onerror = () => reject(new Error('Image illisible.'));
       img.src = dataUrl;
-    } catch { resolve(dataUrl); }
+    } catch (error) { reject(error); }
   });
 }
 
@@ -1244,6 +1250,7 @@ export default function AtlasAgent() {
         const data_url = await new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => resolve('');
           reader.readAsDataURL(f);
         });
         const isImg = (f.type || '').startsWith('image/');
@@ -1254,7 +1261,9 @@ export default function AtlasAgent() {
         }
         // v256 — recompress images right away so the attachment (and thus the
         // thread) stays small enough to persist across page refreshes.
-        const stored_url = isImg ? await compressImageDataUrl(data_url) : data_url;
+        let stored_url: string;
+        try { stored_url = isImg ? await compressImageDataUrl(data_url) : data_url; }
+        catch { if (sameSession() && revision === conversationRevision.current) uiToast(`Image illisible ou trop volumineuse : ${f.name}`, 'error'); return; }
         if (!sameSession() || revision !== conversationRevision.current) return;
         setAttachments((prev) => [...prev, {
           name: f.name,
@@ -2240,9 +2249,11 @@ export default function AtlasAgent() {
               const idx = annotator.index;
               // v256 — flatten the annotated canvas to a compact JPEG so the
               // edited attachment also survives refresh persistence.
+              const sameSession = captureBoundSession();
+              const revision = conversationRevision.current;
               void compressImageDataUrl(dataUrl).then((compact) => {
-                setAttachments((prev) => prev.map((a, j) => (j === idx ? { ...a, data_url: compact, type: 'image/jpeg', preview_url: undefined } : a)));
-              });
+                if (sameSession() && revision === conversationRevision.current) setAttachments((prev) => prev.map((a, j) => (j === idx ? { ...a, data_url: compact, type: 'image/jpeg', preview_url: undefined } : a)));
+              }).catch(() => { if (sameSession() && revision === conversationRevision.current) uiToast('Impossible de préparer l’image modifiée.', 'error'); });
             }}
           />
         )}
