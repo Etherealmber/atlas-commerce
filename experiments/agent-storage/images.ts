@@ -51,6 +51,14 @@ function checkDataUrl(dataUrl: string, verifySignature = false): void {
 /** Validate untrusted uploads before any storage or upload intent is created. */
 export function validateAgentImageUpload(dataUrl: string): void { checkDataUrl(dataUrl, true); }
 
+export type AgentImageStorageStage = 'encrypt' | 'fence_begin' | 'r2_put' | 'fence_finish' | 'cleanup';
+export class AgentImageStorageError extends Error {
+  constructor(readonly stage: AgentImageStorageStage) { super('Agent image storage unavailable'); }
+}
+async function storageStage<T>(stage: AgentImageStorageStage, operation: () => Promise<T>): Promise<T> {
+  try { return await operation(); } catch { throw new AgentImageStorageError(stage); }
+}
+
 type UploadFence = {
   begin(account: string, thread: string, imageId: string): Promise<boolean>;
   finish(account: string, thread: string, imageId: string, removed: boolean): Promise<boolean>;
@@ -65,16 +73,16 @@ export async function putAgentImageDraft(bucket: Bucket, fence: UploadFence, key
   const normalized = await normalizeAgentPreviewImage(dataUrl);
   const imageId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   const path = objectKey(account, thread, imageId);
-  const envelope = await encryptAgentPayload(key, `${account}:image:${imageId}`, thread, JSON.stringify({ version: 2, image: normalized }));
-  if (!await fence.begin(account, thread, imageId)) throw new Error('Conversation unavailable');
+  const envelope = await storageStage('encrypt', () => encryptAgentPayload(key, `${account}:image:${imageId}`, thread, JSON.stringify({ version: 2, image: normalized })));
+  if (!await storageStage('fence_begin', () => fence.begin(account, thread, imageId))) throw new AgentImageStorageError('fence_begin');
   // An exception may have an unknown outcome. Do not clear the intent.
-  const written = await bucket.put(path, envelope, { httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' } });
-  if (!written) throw new Error('Upload outcome unknown');
-  if (await fence.finish(account, thread, imageId, false)) return imageId;
+  const written = await storageStage('r2_put', () => bucket.put(path, envelope, { httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' } }));
+  if (!written) throw new AgentImageStorageError('r2_put');
+  if (await storageStage('fence_finish', () => fence.finish(account, thread, imageId, false))) return imageId;
   // The completed upload raced a tombstone: remove the exact object first.
-  await bucket.delete(path);
-  if (!await fence.finish(account, thread, imageId, true)) throw new Error('Upload cleanup pending');
-  throw new Error('Conversation unavailable');
+  await storageStage('cleanup', () => bucket.delete(path));
+  if (!await storageStage('cleanup', () => fence.finish(account, thread, imageId, true))) throw new AgentImageStorageError('cleanup');
+  throw new AgentImageStorageError('fence_finish');
 }
 
 /** Caller must first authorize the account and check the conversation is active. */

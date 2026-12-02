@@ -57,16 +57,16 @@ describe('isolated Agent image prototype', () => {
 it('fences upload against deletion and retains uncertain writes', async () => {
   const { bucket, mock, objects } = fakeBucket();
   const racing = { begin: vi.fn(async () => true), finish: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true) };
-  await expect(putAgentImageDraft(bucket, racing, key, account, 'thread', image)).rejects.toThrow('Conversation unavailable');
+  await expect(putAgentImageDraft(bucket, racing, key, account, 'thread', image)).rejects.toMatchObject({ stage: 'fence_finish' });
   expect(objects.size).toBe(0);
   expect(racing.finish.mock.calls.map((call: any[]) => call[3])).toEqual([false, true]);
   const uncertain = { begin: vi.fn(async () => true), finish: vi.fn(async () => true) };
   mock.put.mockRejectedValueOnce(new Error('unknown PUT outcome'));
-  await expect(putAgentImageDraft(bucket, uncertain, key, account, 'thread', image)).rejects.toThrow();
+  await expect(putAgentImageDraft(bucket, uncertain, key, account, 'thread', image)).rejects.toMatchObject({stage: 'r2_put'});
   expect(uncertain.finish).not.toHaveBeenCalled();
   const denied = { begin: vi.fn(async () => false), finish: vi.fn(async () => true) };
   const puts = mock.put.mock.calls.length;
-  await expect(putAgentImageDraft(bucket, denied, key, account, 'thread', image)).rejects.toThrow();
+  await expect(putAgentImageDraft(bucket, denied, key, account, 'thread', image)).rejects.toMatchObject({stage: 'fence_begin'});
   expect(mock.put).toHaveBeenCalledTimes(puts);
 });
 
