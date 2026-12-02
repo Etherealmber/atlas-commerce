@@ -1,3 +1,4 @@
+import { getOwnerUsername } from '../lib/authHelpers';
 import { deleteActiveAgentConversations } from '../lib/agentConversationDeletion';
 import { classifyAgentSafety } from '../lib/agentSafetyModeration';
 import { prepareAgentChatImages } from '../lib/agentChatImages';
@@ -686,11 +687,28 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       // The configured owner may not have one; never invent an ID for it.
       const identity = await c.env.DB.prepare('SELECT id FROM app_users WHERE username = ? AND active = 1').bind(username).first().catch(() => null) as { id?: unknown } | null;
       const userId = typeof identity?.id === 'number' && Number.isSafeInteger(identity.id) && identity.id > 0 ? identity.id : null;
+      // The configured owner is authenticated separately from app_users. Give
+      // it a persistent, namespaced identifier without creating a login row or
+      // pretending this UUID is a D1 user ID / Supabase Auth UID. INSERT OR
+      // IGNORE makes simultaneous first requests converge on the same value.
+      let ownerUid: string | null = null;
+      if (session.role === 'owner' && username === getOwnerUsername(c.env)) {
+        try {
+          const key = `atlas_owner_uid_v1:${username}`;
+          let saved = await c.env.DB.prepare('SELECT value FROM app_config WHERE key = ?').bind(key).first() as { value?: unknown } | null;
+          if (!saved) {
+            await c.env.DB.prepare('INSERT OR IGNORE INTO app_config (key, value) VALUES (?, ?)').bind(key, crypto.randomUUID()).run();
+            saved = await c.env.DB.prepare('SELECT value FROM app_config WHERE key = ?').bind(key).first() as { value?: unknown } | null;
+          }
+          if (typeof saved?.value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved.value)) ownerUid = saved.value;
+        } catch { /* policy remains available; identity is reported unavailable */ }
+      }
       return c.json({
         success: true,
         data: {
           blocked: !!row.blocked,
           userId,
+          ownerUid,
           isAdmin,
           ...(useAgentStoragePreview(c.env) && c.env.AGENT_QUOTA_PREVIEW === '1' ? { quotaPreview: true } : {}),
           dailyUsed: counters.dailyUsed,
