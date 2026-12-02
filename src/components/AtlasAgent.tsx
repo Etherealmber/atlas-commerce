@@ -1450,7 +1450,12 @@ export default function AtlasAgent() {
                 if (messages[msgs.length]?.role !== 'user') return messages;
                 const next = [...messages]; next[msgs.length] = { ...next[msgs.length], image_refs: refs }; return next;
               });
-            } catch { if (state.sameSession()) uiToast('Image envoyée temporairement : son enregistrement a échoué.', 'error'); }
+            } catch (error: any) {
+              const stage = error?.body?.diagnostic?.stage;
+              const reason = error?.body?.diagnostic?.reason;
+              const safe = typeof stage === 'string' && ['encrypt', 'fence_begin', 'r2_put', 'fence_finish', 'cleanup', 'unknown'].includes(stage) ? stage : typeof reason === 'string' && ['format', 'bytes', 'dimensions', 'container', 'decode', 'encode_size', 'encoder'].includes(reason) ? reason : '';
+              if (state.sameSession()) uiToast(`Image non enregistrée${safe ? ` (${safe})` : ''}. L’analyse sera tentée séparément.`, 'error');
+            }
           } else uiToast('Limite de 10 images enregistrées atteinte : image temporaire.', 'error');
         }
         const res = await api.assistChat(prompt, {

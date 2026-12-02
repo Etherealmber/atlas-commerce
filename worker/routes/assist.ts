@@ -1,7 +1,7 @@
 import { getOwnerUsername } from '../lib/authHelpers';
 import { deleteActiveAgentConversations } from '../lib/agentConversationDeletion';
 import { classifyAgentSafety } from '../lib/agentSafetyModeration';
-import { prepareAgentChatImages } from '../lib/agentChatImages';
+import { agentImageFailure, prepareAgentChatImages } from '../lib/agentChatImages';
 import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '../lib/agentStorageProbe';
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
 import { useProductionAgentQuota, productionAgentQuotaStatus, productionAgentQuotaGuard } from '../lib/agentQuotaProduction';
@@ -1104,7 +1104,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     try { roundGuard = await previewRoundGuard(c, session); }
     catch { return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503); }
     const imageResult = await prepareAgentChatImages(body.images);
-    if (!imageResult.ok) return c.json({ success: false, code: imageResult.code, error: imageResult.code === 'AGENT_IMAGE_LIMIT' ? 'Trois images maximum par demande.' : 'Image invalide ou trop volumineuse.' }, 400);
+    if (!imageResult.ok) return c.json(agentImageFailure(imageResult), imageResult.code === 'AGENT_IMAGE_PROCESSING_UNAVAILABLE' ? 503 : 400);
     const images = imageResult.images;
     // v264 — bounded, MIME-validated document extraction (PDF/text). A rejected
     // document fails the WHOLE request with stable codes — never silently dropped.
@@ -1352,7 +1352,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     try { roundGuard = await previewRoundGuard(c, session); }
     catch { return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503); }
     const imageResult = await prepareAgentChatImages(body.images);
-    if (!imageResult.ok) return c.json({ success: false, code: imageResult.code, error: imageResult.code === 'AGENT_IMAGE_LIMIT' ? 'Trois images maximum par demande.' : 'Image invalide ou trop volumineuse.' }, 400);
+    if (!imageResult.ok) return c.json(agentImageFailure(imageResult), imageResult.code === 'AGENT_IMAGE_PROCESSING_UNAVAILABLE' ? 503 : 400);
     const images = imageResult.images;
     const docsRes = await parseAgentDocumentsAsync(body.documents);
     if (!docsRes.ok) {

@@ -6,10 +6,10 @@ import { prepareAgentChatImages } from '../lib/agentChatImages';
 
 it('rejects invalid, oversized and excess images without silently dropping or truncating them',async()=>{
  expect(await prepareAgentChatImages(undefined)).toEqual({ok:true,images:[]});
- expect(await prepareAgentChatImages('data:image/png;base64,AAA=')).toEqual({ok:false,code:'AGENT_IMAGE_INVALID'});
+ expect(await prepareAgentChatImages('data:image/png;base64,AAA=')).toEqual({ok:false,code:'AGENT_IMAGE_INVALID',reason:'format'});
  expect(await prepareAgentChatImages(Array(4).fill('data:image/png;base64,AAA='))).toEqual({ok:false,code:'AGENT_IMAGE_LIMIT'});
- expect(await prepareAgentChatImages(['data:image/png;base64,AAA='])).toEqual({ok:false,code:'AGENT_IMAGE_INVALID'});
- expect(await prepareAgentChatImages(['data:image/png;base64,'+'A'.repeat(1_400_000)])).toEqual({ok:false,code:'AGENT_IMAGE_INVALID'});
+ expect(await prepareAgentChatImages(['data:image/png;base64,AAA='])).toEqual({ok:false,code:'AGENT_IMAGE_INVALID',reason:'dimensions'});
+ expect(await prepareAgentChatImages(['data:image/png;base64,'+'A'.repeat(1_400_000)])).toEqual({ok:false,code:'AGENT_IMAGE_INVALID',reason:'bytes'});
 });
 
 it('normalizes valid image input before forwarding it',async()=>{
@@ -29,7 +29,7 @@ it('rejects malformed images before provider dispatch on buffered and streaming 
   const env:any={GROQ_API_KEY:'test',DB:db};
   for(const route of ['/api/assist/chat','/api/assist/chat/stream']) {
    const req=(images:unknown)=>app.request(route,{method:'POST',headers:{Authorization:'Bearer test','Content-Type':'application/json'},body:JSON.stringify({message:'hello',images})},env);
-   const bad=await req(['not-an-image']);expect(bad.status).toBe(400);expect(await bad.json()).toMatchObject({code:'AGENT_IMAGE_INVALID'});
+   const bad=await req(['not-an-image']);expect(bad.status).toBe(400);expect(await bad.json()).toMatchObject({code:'AGENT_IMAGE_INVALID', diagnostic: {reason:'format'}});
    const many=await req(Array(4).fill('data:image/png;base64,AAA='));expect(many.status).toBe(400);expect(await many.json()).toMatchObject({code:'AGENT_IMAGE_LIMIT'});
   }
   expect(fetcher).not.toHaveBeenCalled();

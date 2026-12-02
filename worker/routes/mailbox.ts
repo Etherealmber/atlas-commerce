@@ -4,7 +4,7 @@
  * Helpers: ensureMailSchema, R2 body crypto, Resend sync
  */
 import type { Hono } from 'hono';
-import { getAgentImageDraft, putAgentImageDraft, validateAgentImageUpload } from '../../experiments/agent-storage/images';
+import { AgentImageStorageError, getAgentImageDraft, putAgentImageDraft, validateAgentImageUpload } from '../../experiments/agent-storage/images';
 import { AgentImageInvalid } from '../../experiments/agent-storage/imageCodec';
 import { schemaOnceForDb } from '../lib/schema';
 import { agentAccountId, agentSupabaseStorageLabel, agentUploadFenceDraft, AgentStorageConflict, AgentStorageUnavailable, getAgentDraft, listAgentDraft, putAgentDraft, putAgentDraftWithReceipt, getAgentWriteReceipt, useAgentReceiptsPreview, useAgentImageStorage, tombstoneAgentDraft, useAgentSupabaseStorage } from '../lib/agentSupabaseDraft';
@@ -319,14 +319,20 @@ export function registerMailboxRoutes(app: Hono<any>, deps: MailboxRouteDeps): v
     if (!parsed.ok) return parsed.tooLarge ? c.json({ success: false, error: 'Image trop volumineuse.' }, 413) : c.json({ success: false, error: 'Image invalide.' }, 400);
     const dataUrl: unknown = parsed.value.data_url;
     if (typeof dataUrl !== 'string' || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(dataUrl)) return c.json({ success: false, error: 'Image invalide.' }, 400);
-    try { validateAgentImageUpload(dataUrl); } catch { return c.json({ success: false, error: 'Image invalide.' }, 400); }
+    try { validateAgentImageUpload(dataUrl); } catch { return c.json({ success: false, code: 'AGENT_IMAGE_INVALID', error: 'Image refusée (en-tête ou dimensions).', diagnostic: { reason: 'dimensions' } }, 400); }
     try {
       const account = await agentAccountId(gate.username);
       const imageId = await putAgentImageDraft(c.env.IMAGES, agentUploadFenceDraft(c.env), c.env.AGENT_HISTORY_ENCRYPTION_KEY, account, id, dataUrl);
       return c.json({ success: true, data: { id: imageId } }, 200, { 'Cache-Control': 'private, no-store' });
     } catch (error) {
-      if (error instanceof AgentImageInvalid) return c.json({ success: false, error: 'Image invalide ou animée.' }, 400);
-      return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Image indisponible.' }, 503);
+      if (error instanceof AgentImageInvalid) {
+        console.warn('[agent-image-upload]', { stage: 'image', reason: error.reason });
+        const unavailable = error.reason === 'encoder';
+        return c.json({ success: false, code: unavailable ? 'AGENT_IMAGE_PROCESSING_UNAVAILABLE' : 'AGENT_IMAGE_INVALID', error: unavailable ? 'Conversion d’image indisponible.' : `Image refusée (${error.reason}).`, diagnostic: { reason: error.reason } }, unavailable ? 503 : 400);
+      }
+      const stage = error instanceof AgentImageStorageError ? error.stage : 'unknown';
+      console.warn('[agent-image-upload]', { stage }); // no account, image, path, URL or secret
+      return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Enregistrement de l’image indisponible.', diagnostic: { stage } }, 503);
     }
   });
 
