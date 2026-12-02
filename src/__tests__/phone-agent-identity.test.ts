@@ -30,3 +30,9 @@ it('discards an earlier account response after an observed account change', asyn
   await act(async () => resolve(policy(47)));
   expect(host.textContent).toContain('88'); expect(host.textContent).not.toContain('47'); expect(spy).toHaveBeenCalledTimes(2);
 });
+it('shows the persisted owner UUID and distinguishes it from Supabase Auth', async () => {
+  vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { ...policy(null).data, isAdmin: true, ownerUid: '72e53114-c075-4ec9-9ad0-53b3e3138f7d' } });
+  await act(async () => root.render(createElement(PhoneAgentIdentity)));
+  expect(host.textContent).toContain('72e53114-c075-4ec9-9ad0-53b3e3138f7d');
+  expect(host.textContent).toContain('pas un identifiant Supabase Auth');
+});

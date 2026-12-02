@@ -204,6 +204,14 @@ export function getDisplayInitials(): string {
 }
 
 export function clearToken() {
+  // Session drafts can contain private text and attachments. Clear them when
+  // logging out, without touching unrelated browser session data.
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('atlas-agent-composer-v1:')) sessionStorage.removeItem(key);
+    }
+  } catch { /* storage unavailable */ }
   clearDemoAgentCache(getToken());
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(SESSION_IP_KEY);

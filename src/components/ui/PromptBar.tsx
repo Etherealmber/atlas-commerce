@@ -116,6 +116,8 @@ function SendGlyph({
 
 type PromptBarProps = {
   placeholder?: string;
+  initialDraft?: string;
+  onDraftChange?: (value: string) => void;
   footerControl?: ReactNode;
   sources?: PromptBarSource[];
   commands?: PromptBarCommand[];
@@ -151,6 +153,8 @@ type PromptBarProps = {
 
 export default function PromptBar({
   placeholder = 'Ask anything',
+  initialDraft = '',
+  onDraftChange,
   footerControl,
   sources = DEFAULT_SOURCES,
   commands = DEFAULT_COMMANDS,
@@ -197,7 +201,8 @@ export default function PromptBar({
   const latest = useRef<any>({});
   latest.current = { onSend, onStop, onAttach, onDictate, onEffortChange };
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
+  useEffect(() => { onDraftChange?.(draft); }, [draft, onDraftChange]);
   const [innerAttachments, setInnerAttachments] = useState<string[]>([]);
   const controlled = Array.isArray(attachmentsProp);
   const attachments: { name: string; preview?: string }[] = controlled

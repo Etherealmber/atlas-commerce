@@ -11,7 +11,7 @@ import { getApiBase } from '../config';
 import AgentUsagePreview from './AgentUsagePreview';
 import { quotaCommitted } from '../lib/agentQuota';
 
-type Policy = { blocked: boolean; userId?: number | null; quotaPreview?: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyReserved?: number; weeklyReserved?: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
+type Policy = { blocked: boolean; userId?: number | null; ownerUid?: string | null; quotaPreview?: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyReserved?: number; weeklyReserved?: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
 type OtpFlow = { kind: 'agent'; message: string; code?: string } | null;
 
 function fmtReset(iso?: string): string {
@@ -107,9 +107,9 @@ export default function AgentSecurityPanel({ isOwner, role }: { isOwner: boolean
         </p>
 
         <div className="form-row">
-          <label>Identifiant utilisateur (D1)</label>
-          <div>{policy?.userId != null ? <bdi>{policy.userId}</bdi> : 'Indisponible pour ce compte'}</div>
-          <small className="muted">Identifiant du compte Atlas, distinct d’un UID Supabase Auth.</small>
+          <label>Identifiant du compte Atlas (D1)</label>
+          <div>{policy?.ownerUid ? <bdi>{policy.ownerUid}</bdi> : policy?.userId != null ? <bdi>{policy.userId}</bdi> : 'Indisponible pour ce compte'}</div>
+          <small className="muted">Identifiant Atlas enregistré dans D1 : UUID pour le propriétaire, numéro pour les autres comptes. Distinct d’un UID Supabase Auth.</small>
         </div>
         <div className="form-row">
           <label>Atlas Agent — statut</label>

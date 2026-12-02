@@ -16,7 +16,7 @@ async function render() {
 it('shows the real account ID and quota progress in Agent settings', async () => {
   vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { userId: 47, blocked: false, isAdmin: false, dailyUsed: 100, dailyLimit: 1000, weeklyUsed: 300, weeklyLimit: 4000 } });
   const host = await render();
-  expect(host.textContent).toContain('Identifiant utilisateur'); expect(host.textContent).toContain('47');
+  expect(host.textContent).toContain('Identifiant du compte Atlas'); expect(host.textContent).toContain('47');
   expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(2);
   expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('100');
 });
@@ -66,4 +66,12 @@ it('keeps pending local operations when server conversation deletion is confirme
   expect(localStorage.getItem('atlas_agent_v2:pending:account:thread')).toBe('keep pending');
   expect(localStorage.getItem('atlas_agent_pending_v1:other:thread')).toBe('keep other');
   localStorage.removeItem('atlas_agent_v2:pending:account:thread'); localStorage.removeItem('atlas_agent_pending_v1:other:thread');
+});
+
+
+it('shows the owner UUID in desktop settings', async () => {
+  vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { userId: null, ownerUid: '72e53114-c075-4ec9-9ad0-53b3e3138f7d', blocked: false, isAdmin: true, dailyUsed: 0, dailyLimit: 1000, weeklyUsed: 0, weeklyLimit: 4000 } });
+  const host = await render();
+  expect(host.textContent).toContain('72e53114-c075-4ec9-9ad0-53b3e3138f7d');
+  expect(host.textContent).toContain('Distinct d’un UID Supabase Auth');
 });
