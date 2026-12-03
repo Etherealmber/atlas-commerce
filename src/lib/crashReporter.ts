@@ -28,6 +28,15 @@ export function isExtensionNoise(stack: string, filename = ''): boolean {
   return frames.length > 0 && frames.every((l) => EXTENSION_RE.test(l));
 }
 
+/** Only skip errors proven to originate from these third-party telemetry scripts. */
+export function isThirdPartyTelemetryNoise(filename: string): boolean {
+  try {
+    const url = new URL(filename, typeof location !== 'undefined' ? location.origin : 'https://invalid.example');
+    return (url.hostname === 'static.cloudflareinsights.com' && url.pathname.startsWith('/beacon.min.js')) ||
+      (typeof location !== 'undefined' && url.origin === location.origin && url.pathname === '/cdn-cgi/zaraz/s.js');
+  } catch { return false; }
+}
+
 export function reportCrash(err: unknown, ctx: { route?: string; componentStack?: string } = {}): void {
   try {
     // A challenge may be opened in an already logged-in system browser. Never
@@ -77,7 +86,7 @@ export function reportCrash(err: unknown, ctx: { route?: string; componentStack?
 export function installCrashReporting(): void {
   if (typeof window === 'undefined') return;
   window.addEventListener('error', (ev) => {
-    if (isExtensionNoise('', String(ev.filename || ''))) return;
+    if (isExtensionNoise('', String(ev.filename || '')) || isThirdPartyTelemetryNoise(String(ev.filename || ''))) return;
     reportCrash(ev.error instanceof Error ? ev.error : new Error(String(ev.message || 'Erreur globale')), {
       route: typeof location !== 'undefined' ? location.pathname : '',
     });

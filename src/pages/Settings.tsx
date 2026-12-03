@@ -1,4 +1,4 @@
-import AgentStorageProbe from '../components/settings/AgentStorageProbe';
+import DatabaseHealth from '../components/settings/DatabaseHealth';
 import AgentDataExport from '../components/settings/AgentDataExport';
 import CatalogNames, { emptyCatalogNames } from '../components/settings/CatalogNames';
 import { langMeta, t as translateText, translate, useLang } from '../i18n/core';
@@ -64,7 +64,6 @@ import AppUpdatePanel from '../components/settings/AppUpdatePanel';
 import AgentSecurityPanel from '../components/AgentSecurityPanel';
 import AccountSecurityPanel from '../components/AccountSecurityPanel';
 import { resetWelcome } from '../lib/welcome';
-import DbMigrationPanel from '../components/DbMigrationPanel';
 import AgentKnowledgePanel from '../components/settings/AgentKnowledgePanel';
 import { DeltaChip } from '../components/DeltaChip';
 import Select from '../components/ui/Select';
@@ -174,7 +173,7 @@ export default function Settings() {
 
   // v0.7.7 — 'agent' était absent : ?tab=agent retombait sur profile (« tap = page profil »)
   // v0.9.3 — payroll / fec / dunning avaient un panneau mais retombaient sur profile.
-  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'app', 'admin', 'audit']);
+  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'app', 'admin', 'audit', 'database']);
   const tabFromUrl = searchParams.get('tab') || 'profile';
   const activeTab = VALID_TABS.has(tabFromUrl) ? tabFromUrl : 'profile';
   const needsCompanySettings = ['company', 'attendance', 'legal', 'invoicing', 'documents', 'warehouse'].includes(activeTab);
@@ -680,9 +679,11 @@ export default function Settings() {
     admin: 'Administration',
     audit: 'Journal d’audit',
     agent: 'Atlas Agent',
+    database: 'Base de données',
   };
 
   const canSaveSection =
+    activeTab !== 'database' &&
     activeTab !== 'profile' &&
     activeTab !== 'admin' &&
     activeTab !== 'audit' &&
@@ -854,6 +855,7 @@ export default function Settings() {
       { id: 'categories', label: 'Catégories', group: 'Stock', icon: 'M4 6h16M4 12h16M4 18h10' },
     ] : []),
     ...(adminSettings ? [
+      ...(isOwner ? [{ id: 'database', label: 'Base de données', group: 'Admin', icon: 'M12 3C7 3 4 4.5 4 6.5S7 10 12 10s8-1.5 8-3.5S17 3 12 3zM4 6.5v11C4 19.5 7 21 12 21s8-1.5 8-3.5v-11M4 12c0 2 3 3.5 8 3.5s8-1.5 8-3.5' }] : []),
       { id: 'integrations', label: 'API', group: 'Admin', icon: 'M10 13a5 5 0 0 0 7.07 0l1.41-1.41a5 5 0 0 0-7.07-7.07L10 5.93M14 11a5 5 0 0 0-7.07 0L5.52 12.4a5 5 0 0 0 7.07 7.07L14 18.07' },
       { id: 'admin', label: 'Admin', group: 'Admin', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8' },
       { id: 'audit', label: 'Journal d’audit', group: 'Admin', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4' },
@@ -1138,18 +1140,10 @@ if (needsCompanySettings && loading && !settings) return (
         )}
 
 
-      {activeTab === 'profile' && (typeof getRole === 'function' ? getRole() : '') === 'owner' && (
-        <div className="ac-panel" data-settings-anchor="db-migration">
-          <DbMigrationPanel />
-        </div>
-      )}
+      {activeTab === 'database' && isOwner && <DatabaseHealth />}
 
-
-      
       {activeTab === 'profile' && (
         <div>
-          <div className="ac-panel"><AgentDataExport /></div>
-          {(canAccessAdminSettings() || isOwner) && <div className="ac-panel"><AgentStorageProbe /></div>}
           {!isFeatureEnabled('editProfileModal') && (
         <div className="ac-panel">
             <div className="ac-settings-panel-head">
@@ -3269,6 +3263,7 @@ if (needsCompanySettings && loading && !settings) return (
       {/* v0.7.7 — onglet dédié : TOUT ce qui concerne l'Atlas Agent au même endroit */}
       {activeTab === 'agent' && (
         <div>
+          <div className="ac-panel"><AgentDataExport /></div>
           <AgentKnowledgePanel />
           <AgentSecurityPanel
             isOwner={(typeof getRole === 'function' ? getRole() : '') === 'owner'}
@@ -3966,11 +3961,16 @@ if (needsCompanySettings && loading && !settings) return (
           <div className="card" style={{ marginBottom: 16 }}>
             <h2 style={{ fontSize: 16, marginBottom: 8 }}>Équipe &amp; rôles</h2>
             <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              Droits effectifs par rôle (contrôlés côté serveur). Invitez des utilisateurs ci-dessus, puis consultez la matrice.
-              Le propriétaire dispose de tous les droits.
+              Aperçu des permissions par rôle. Les autorisations sont contrôlées par le serveur et peuvent dépendre de l’action et de la configuration. Le propriétaire dispose des droits administrateur.
             </p>
+            <div className="settings-role-summary" aria-label="Présentation des rôles">
+              <div><strong>Utilisateur</strong><span>Consultation selon les droits de son compte.</span></div>
+              <div><strong>Magasinier</strong><span>Stock, scan et demandes liées aux produits.</span></div>
+              <div><strong>Secrétaire</strong><span>Opérations commerciales et suivi quotidien.</span></div>
+              <div><strong>Admin</strong><span>Gestion et configuration administratives.</span></div>
+            </div>
             <div className="table-wrap">
-              <table className="data-table ac-role-matrix" style={{ width: '100%', fontSize: 13 }}>
+              <table className="data-table ac-role-matrix" aria-label="Aperçu des permissions par rôle" style={{ width: '100%', fontSize: 13 }}>
                 <thead>
                   <tr>
                     <th>Action</th>
@@ -3998,10 +3998,7 @@ if (needsCompanySettings && loading && !settings) return (
                   ].map((row) => (
                     <tr key={row[0]}>
                       <td>{row[0]}</td>
-                      <td style={{ textAlign: 'center', color: row[1] === 'Oui' ? 'var(--ok, #0a7)' : 'var(--muted)' }}>{row[1]}</td>
-                      <td style={{ textAlign: 'center', color: row[2] === 'Oui' ? 'var(--ok, #0a7)' : 'var(--muted)' }}>{row[2]}</td>
-                      <td style={{ textAlign: 'center', color: row[3] === 'Oui' ? 'var(--ok, #0a7)' : 'var(--muted)' }}>{row[3]}</td>
-                      <td style={{ textAlign: 'center', color: row[4] === 'Oui' ? 'var(--ok, #0a7)' : 'var(--muted)' }}>{row[4]}</td>
+                      {row.slice(1).map((value, index) => <td key={index} style={{ textAlign: 'center' }}><span className={`settings-role-access ${value === 'Oui' ? 'is-allowed' : 'is-unavailable'}`} aria-label={value === 'Oui' ? 'Autorisé' : 'Non indiqué'}>{value === 'Oui' ? '✓ Oui' : '—'}</span></td>)}
                     </tr>
                   ))}
                 </tbody>

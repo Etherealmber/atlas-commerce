@@ -31,26 +31,27 @@ describe('welcome capture steps', () => {
     expect(WELCOME_STEP_COUNT).toBe(WELCOME_FINAL_STEP + 1);
   });
 
-  it('renders only the current capture with a title, progress and previous/next controls', () => {
+  it('renders an interactive fictional preview with navigation for every step', () => {
     for (let index = 0; index < WELCOME_PREVIEWS.length; index++) {
       const html = renderToStaticMarkup(createElement(WelcomePreview, { index, onPrevious() {}, onNext() {} }));
-      expect((html.match(/<img /g) || []).length).toBe(1);
-      expect(html).toContain(`src="${WELCOME_PREVIEWS[index].src}"`);
       expect(html).toContain(`Aperçu ${index + 1} sur 7`);
-      expect(html).toContain('Précédent');
-      expect(html).toContain('Suivant');
-      expect(html).toContain('aria-labelledby="welcome-preview-title"');
-      for (const other of WELCOME_PREVIEWS.filter((_, i) => i !== index)) {
-        expect(html).not.toContain(`src="${other.src}"`);
-      }
+      expect(html).toContain('APERÇU FICTIF');
+      expect(html).toContain('aria-pressed="true"');
+      expect(html).toContain('Aucune donnée réelle');
+      expect(html).toContain('Précédent'); expect(html).toContain('Suivant');
     }
   });
 
-  it('uses real still screenshots (no animated demo, no SVG mock-up)', () => {
-    const html = renderToStaticMarkup(createElement(WelcomePreview, { index: 0, onPrevious() {}, onNext() {} }));
-    expect(html).toContain('src="/shots/site-dashboard-light.webp"');
-    expect(html).not.toContain('<svg viewBox="0 0 180 112"');
-    for (const preview of WELCOME_PREVIEWS) expect(preview.src).toMatch(/^\/shots\/[a-z0-9-]+\.webp$/);
+  it('updates the preview when another function is tapped', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const node = document.createElement('div'); document.body.appendChild(node);
+    const root = createRoot(node);
+    await act(async () => root.render(createElement(WelcomePreview, { index: 0, onPrevious() {}, onNext() {} })));
+    const button = [...node.querySelectorAll<HTMLButtonElement>('.welcome-interactive__options button')][1];
+    await act(async () => button.click());
+    expect(button.getAttribute('aria-pressed')).toBe('true');
+    expect(node.querySelector('[role="status"]')?.textContent).toContain('entrées et les sorties');
+    await act(async () => root.unmount()); node.remove();
   });
 
   it('persists each new step including the inserted previews across refreshes', () => {
@@ -89,7 +90,7 @@ describe('welcome capture steps', () => {
     const root = createRoot(container as unknown as Element);
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     act(() => root.render(createElement(WelcomePreview, { index: 0, onPrevious: previous, onNext: next })));
-    const buttons = container.querySelectorAll('button');
+    const buttons = container.querySelectorAll<HTMLButtonElement>('.welcome-nav button');
     act(() => buttons[0].click());
     expect(previous).toHaveBeenCalledTimes(1);
     expect(next).not.toHaveBeenCalled();

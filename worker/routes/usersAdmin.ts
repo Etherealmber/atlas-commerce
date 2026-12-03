@@ -407,6 +407,15 @@ app.get('/api/admin/audit', async (c) => {
   });
 });
 
+/** Owner-only read probe: unlike the general health endpoint, never repairs indexes. */
+app.get('/api/admin/database-health', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  let d1 = false;
+  try { d1 = !!(await c.env.DB.prepare('SELECT 1 AS ok').first()); } catch { /* reported as unavailable */ }
+  return c.json({ success: true, data: { d1 } }, 200, { 'Cache-Control': 'private, no-store' });
+});
+
 /** Report the journal view without accessing either D1 journal table. */
 app.get('/api/admin/journal-mode', async (c) => {
   const gate = requireOwner(c);

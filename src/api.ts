@@ -397,6 +397,7 @@ export type GithubReportsStatus = GithubChannelStatus & {
 };
 
 export const api = {
+  getSystemHealth: () => request<{ data: { d1: boolean } }>('/api/admin/database-health', { silent: true }),
   getEmployees: (opts?: { status?: string; q?: string; category?: string }) => {
     const p = new URLSearchParams();
     if (opts?.status) p.set('status', opts.status);
