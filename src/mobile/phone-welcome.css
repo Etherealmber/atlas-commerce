@@ -420,3 +420,8 @@ html body .po-card button.po-close:not(#po-b) {
   -webkit-text-fill-color: var(--po-muted) !important;
   border: 0 !important;
 }
+.pw-preview-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+html body .pw-stage .pw-preview-options button { min-width: 0; padding: 13px; border: 1px solid var(--pw-line) !important; border-radius: 12px; background: var(--pw-card) !important; color: var(--pw-fg) !important; -webkit-text-fill-color: var(--pw-fg) !important; text-align: start; }
+html body .pw-stage .pw-preview-options button[aria-pressed="true"] { border-color: #6487dc !important; box-shadow: 0 0 0 2px #6487dc30; }
+.pw-preview-detail { margin-top: 12px; padding: 18px; border: 1px solid var(--pw-line); background: var(--pw-card); border-radius: 14px; }
+.pw-preview-detail p, .pw-preview-detail small { color: var(--pw-muted); line-height: 1.5; }

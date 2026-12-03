@@ -1,18 +1,20 @@
+import DemoWelcomeOption from '../components/DemoWelcomeOption';
+import { startDemoFromRealSession } from '../lib/demoSwitch';
 /**
  * v0.9.3 — Guide de bienvenue « mobile web » (téléphones et écrans ≤ 900 px).
  *
- * Distinct du guide bureau (src/pages/Welcome.tsx, 12 étapes, captures larges) :
+ * Distinct du guide bureau (src/pages/Welcome.tsx, 12 étapes, aperçus larges) :
  * 5 écrans plein format pensés pour le pouce — gros boutons en bas, balayage
  * gauche / droite, zones sûres iOS/Android, thème clair / sombre / système.
  *
  *   0. Bonjour            — accueil personnalisé
  *   1. Thème              — Clair / Sombre / Système (appliqué immédiatement)
  *   2. Sur votre téléphone — ce que fait Atlas mobile, selon le rôle
- *   3. Captures réelles    — carrousel des écrans mobiles
+ *   3. Aperçu interactif  — fonctions mobiles fictives
  *   4. Prêt                — récapitulatif + visite guidée (démonstration)
  *
  * Terminer → markWelcomeCompleted() + restartPhoneOnboarding() (étape 1) → /m, où
- * PhoneOnboarding lance la visite mobile. Rien n’est envoyé au serveur.
+ * PhoneOnboarding lance la visite mobile. Le mode démo reste facultatif.
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -22,16 +24,15 @@ import { getTheme, setTheme, type ThemeChoice } from '../theme';
 import { isWelcomeCompleted, markWelcomeCompleted, saveWelcomePrefs } from '../lib/welcome';
 import { finishPhoneOnboarding, restartPhoneOnboarding } from '../lib/onboarding';
 import { APP_NAME, APP_VERSION } from '../version';
-import { themedShotSrc, useDocTheme } from '../lib/useDocTheme';
 import './phone-welcome.css';
 
 export const PHONE_WELCOME_STEP_KEY = 'atlas_phone_welcome_step';
 
 export const PHONE_WELCOME_SHOTS = [
-  { src: '/shots/phone-home-demo.webp', title: 'Accueil', text: 'Trésorerie, stock et alertes en un coup d’œil.' },
-  { src: '/shots/phone-products-demo.webp', title: 'Produits', text: 'Catalogue, seuils bas et réapprovisionnement.' },
-  { src: '/shots/android-scan-demo.webp', title: 'Scan', text: 'Code-barres → fiche produit en une seconde.' },
-  { src: '/shots/phone-balance-demo.webp', title: 'Balance', text: 'Recettes, dépenses et caisse au même endroit.' },
+  { title: 'Accueil', text: 'Trésorerie, stock et alertes en un coup d’œil.' },
+  { title: 'Produits', text: 'Catalogue, seuils bas et réapprovisionnement.' },
+  { title: 'Scan', text: 'Code-barres → fiche produit en une seconde.' },
+  { title: 'Balance', text: 'Recettes, dépenses et caisse au même endroit.' },
 ] as const;
 
 export const PHONE_WELCOME_STEPS = ['hello', 'theme', 'features', 'shots', 'ready'] as const;
@@ -73,14 +74,14 @@ const THEMES: { id: ThemeChoice; label: string; hint: string; icon: typeof Sun }
 ];
 
 export default function PhoneWelcome() {
-  const docTheme = useDocTheme();
   const navigate = useNavigate();
   const [step, setStep] = useState(readStep);
   const [theme, setThemeState] = useState<ThemeChoice>(() => getTheme());
   const [shot, setShot] = useState(0);
   const [leaving, setLeaving] = useState(false);
+  const [demoSelected, setDemoSelected] = useState(false);
+  const [demoError, setDemoError] = useState('');
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const shotsRef = useRef<HTMLDivElement | null>(null);
   const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
   const name = firstName();
   const features = phoneWelcomeFeatures();
@@ -103,19 +104,20 @@ export default function PhoneWelcome() {
     saveWelcomePrefs({ theme: t });
   };
 
-  const finish = useCallback((withTour: boolean) => {
+  const finish = useCallback(async (withTour: boolean) => {
     if (leaving) return;
-    setLeaving(true);
+    setLeaving(true); setDemoError('');
+    if (demoSelected) { try { await startDemoFromRealSession('/m'); } catch (error: any) { setDemoError(error?.message || 'Mode démo indisponible.'); setLeaving(false); return; } }
     markWelcomeCompleted();
     if (withTour) restartPhoneOnboarding();
     else finishPhoneOnboarding();
     try { sessionStorage.removeItem(PHONE_WELCOME_STEP_KEY); } catch { /* */ }
-    window.setTimeout(() => navigate('/m', { replace: true }), 220);
-  }, [leaving, navigate]);
+    window.setTimeout(() => { if (demoSelected) window.location.assign('/m'); else navigate('/m', { replace: true }); }, 220);
+  }, [leaving, navigate, demoSelected]);
 
-  // Swipe left / right anywhere except inside the screenshot carousel.
+  // Swipe left / right outside interactive controls.
   const onPointerDown = (e: ReactPointerEvent) => {
-    if ((e.target as HTMLElement).closest('.pw-shots, button, a, input')) return;
+    if ((e.target as HTMLElement).closest('button, a, input')) return;
     swipe.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
   };
   const onPointerUp = (e: ReactPointerEvent) => {
@@ -126,12 +128,6 @@ export default function PhoneWelcome() {
     const dy = e.clientY - s.y;
     if (Math.abs(dx) < 60 || Math.abs(dy) > 50) return;
     go(dx < 0 ? step + 1 : step - 1);
-  };
-
-  const onShotsScroll = () => {
-    const el = shotsRef.current;
-    if (!el || !el.clientWidth) return;
-    setShot(Math.max(0, Math.min(PHONE_WELCOME_SHOTS.length - 1, Math.round(el.scrollLeft / (el.clientWidth * 0.78)))));
   };
 
   const themeLabel = THEMES.find((t) => t.id === theme)?.label || 'Système';
@@ -210,19 +206,13 @@ export default function PhoneWelcome() {
 
         {step === 3 && (
           <section className="pw-panel pw-panel--shots">
-            <p className="pw-kicker">Captures réelles</p>
-            <h1 ref={headingRef} tabIndex={-1}>Voici à quoi ça ressemble</h1>
-            <div className="pw-shots" ref={shotsRef} onScroll={onShotsScroll} aria-label="Captures de l’application mobile">
-              {PHONE_WELCOME_SHOTS.map((s) => (
-                <figure key={s.src} className="pw-shot">
-                  <img src={themedShotSrc(s.src, docTheme)} alt={`Capture réelle : ${s.title} sur mobile`} loading="lazy" decoding="async" width={300} height={600} />
-                  <figcaption><strong>{s.title}</strong><small>{s.text}</small></figcaption>
-                </figure>
-              ))}
+            <p className="pw-kicker">Aperçu interactif</p>
+            <h1 ref={headingRef} tabIndex={-1}>Explorez Atlas sur téléphone</h1>
+            <p className="pw-lead">Choisissez une fonction : cet aperçu ne modifie aucune donnée.</p>
+            <div className="pw-preview-options" role="group" aria-label="Fonctions mobiles">
+              {PHONE_WELCOME_SHOTS.map((item, i) => <button type="button" key={item.title} aria-pressed={shot === i} onClick={() => setShot(i)}>{item.title}</button>)}
             </div>
-            <div className="pw-shot-dots" aria-hidden="true">
-              {PHONE_WELCOME_SHOTS.map((s, i) => <i key={s.src} className={i === shot ? 'is-active' : ''} />)}
-            </div>
+            <div className="pw-preview-detail" role="status"><strong>{PHONE_WELCOME_SHOTS[shot].title}</strong><p>{PHONE_WELCOME_SHOTS[shot].text}</p><small>Aperçu fictif · aucune donnée réelle</small></div>
           </section>
         )}
 
@@ -238,7 +228,8 @@ export default function PhoneWelcome() {
                 <small>Elle démarre à l’ouverture : accueil, barre du bas, scan, menu rapide, Atlas Agent et profil. C’est une simple démonstration : elle n’ajoute rien à votre base de données et vous pouvez la passer à tout moment.</small>
               </span>
             </div>
-            <button type="button" className="pw-skip-tour" onClick={() => finish(false)}>Ouvrir sans la visite</button>
+            <DemoWelcomeOption selected={demoSelected} onChange={setDemoSelected} busy={leaving} error={demoError} />
+            <button type="button" className="pw-skip-tour" disabled={leaving} onClick={() => finish(false)}>Ouvrir sans la visite</button>
           </section>
         )}
       </main>
@@ -254,7 +245,7 @@ export default function PhoneWelcome() {
             {step === 0 ? 'Commencer' : 'Continuer'} <ArrowRight size={18} aria-hidden="true" />
           </button>
         ) : (
-          <button type="button" className="pw-btn pw-btn--primary" onClick={() => finish(true)}>
+          <button type="button" className="pw-btn pw-btn--primary" disabled={leaving} onClick={() => finish(true)}>
             Ouvrir Atlas <ArrowRight size={18} aria-hidden="true" />
           </button>
         )}

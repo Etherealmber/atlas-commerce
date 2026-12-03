@@ -70,6 +70,7 @@ export function setToken(token: string, ip?: string, username?: string, role?: s
   // Demo sandbox tokens expire after 1 hour: never keep them in the
   // account switcher, and leave demo mode as soon as a real session starts.
   if (isDemoToken(token)) return;
+  try { localStorage.removeItem('atlas_demo_return_session_v1'); } catch { /* */ }
   clearDemoSession();
   // v0.7.5 — switch de comptes façon app Android : chaque session réussie est
   // conservée (token + profil) pour pouvoir basculer sans se re-authentifier.
@@ -204,6 +205,7 @@ export function getDisplayInitials(): string {
 }
 
 export function clearToken() {
+  try { localStorage.removeItem('atlas_demo_return_session_v1'); } catch { /* */ }
   // Session drafts can contain private text and attachments. Clear them when
   // logging out, without touching unrelated browser session data.
   try {

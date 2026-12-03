@@ -631,3 +631,16 @@ it('streams Groq demo replies into encrypted expiring sandbox storage', async ()
   expect(new TextDecoder().decode(bytes)).not.toContain('Réponse démo');
   vi.unstubAllGlobals();
 });
+
+describe('authenticated demo entry', () => {
+  it('rejects missing, demo and invalid credentials before allocating a sandbox', async () => {
+    const app = vi.fn(); const verify = vi.fn(async () => false);
+    const env = {} as any, ctx = {} as ExecutionContext;
+    for (const auth of ['', 'Bearer atlasdemo.fake', 'Bearer invalid']) {
+      const response = await handleDemoRequest(new Request('https://example.test/api/demo/start', { method: 'POST', headers: auth ? { Authorization: auth } : {} }), env, ctx, app, async () => ({ ok: true }), verify);
+      expect(response?.status).toBe(401);
+    }
+    expect(verify).toHaveBeenCalledTimes(1);
+    expect(app).not.toHaveBeenCalled();
+  });
+});

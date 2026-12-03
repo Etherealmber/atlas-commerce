@@ -2951,6 +2951,7 @@ export default {
           ctx,
           (req, demoEnv, demoCtx) => app.fetch(req, demoEnv, demoCtx),
           (e, token, ip, native) => verifyTurnstile(e, token, ip, { native }),
+          async (req) => (await authFailReason(req.headers.get('Authorization') || undefined, env, env.DB, (req.headers.get('CF-Connecting-IP') || 'unknown').trim(), req.headers.get('X-Device-Fingerprint') || undefined)) === 'ok',
         );
         if (demo) return demo;
         return await app.fetch(request, env, ctx);

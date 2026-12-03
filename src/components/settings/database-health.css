@@ -1,0 +1,21 @@
+.database-health { padding: 22px; border: 1px solid var(--border, #e3e6ed); border-radius: 16px; background: var(--card, #fff); }
+.database-health > header { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between; }
+.database-health h2 { margin: 2px 0 6px; }
+.database-health p { color: var(--muted, #64748b); font-size: 13px; line-height: 1.55; }
+.database-health__eyebrow { font-size: 10px !important; letter-spacing: .1em; font-weight: 700; }
+.database-health header button { display: inline-flex; align-items: center; gap: 7px; }
+.database-health__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; margin-top: 16px; }
+.database-health__card { border: 1px solid var(--border, #e3e6ed); border-radius: 12px; padding: 15px; }
+.database-health__card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 700; }
+.database-health__card-head span { display: inline-flex; gap: 8px; align-items: center; }
+.database-health__card-head strong { border-radius: 999px; background: var(--surface-2, #f2f5f9); padding: 4px 8px; font-size: 11px; }
+.database-health__card p { margin-bottom: 0; }
+.database-health__note { margin-bottom: 0; }
+.settings-role-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 8px; margin: 12px 0 16px; }
+.settings-role-summary > div { padding: 12px; border: 1px solid var(--border, #e3e6ed); border-radius: 10px; }
+.settings-role-summary strong, .settings-role-summary span { display: block; }
+.settings-role-summary strong { font-size: 13px; }
+.settings-role-summary span { margin-top: 4px; color: var(--muted, #64748b); font-size: 12px; line-height: 1.4; }
+.settings-role-access { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; }
+.settings-role-access.is-allowed { color: var(--ok, #087c58); background: #10b98118; }
+.settings-role-access.is-unavailable { color: var(--muted, #64748b); }

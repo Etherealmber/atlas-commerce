@@ -1,3 +1,6 @@
+import { WelcomeThemePreview } from '../components/WelcomeThemePreview';
+import DemoWelcomeOption from '../components/DemoWelcomeOption';
+import { startDemoFromRealSession } from '../lib/demoSwitch';
 import { WelcomePreview } from '../components/WelcomePreview';
 import {
   ArrowLeft,
@@ -20,7 +23,7 @@ import {
 } from 'lucide-react';
 /**
  * Full-screen Atlas Commerce welcome — Bento UI onboarding, theme & density,
- * real captures, comparisons, and optional interactive feature tour.
+ * fictional interactive previews, comparisons, and an optional feature tour.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -63,23 +66,6 @@ function applyThemeMode(mode: WelcomeTheme) {
         : 'light'
       : mode;
   document.documentElement.setAttribute('data-theme', resolved);
-}
-
-/** Real dashboard screenshot for each theme choice (system = light | dark split). */
-function ThemePreview({ mode }: { mode: WelcomeTheme }) {
-  if (mode === 'system') {
-    return (
-      <div className="welcome-pick-preview welcome-pick-preview--split" data-theme-preview="system" aria-hidden>
-        <img src="/shots/site-theme-light.webp" alt="" width={480} height={300} loading="lazy" decoding="async" />
-        <img className="welcome-pick-preview-dark-half" src="/shots/site-theme-dark.webp" alt="" width={480} height={300} loading="lazy" decoding="async" />
-      </div>
-    );
-  }
-  return (
-    <div className="welcome-pick-preview" data-theme-preview={mode} aria-hidden>
-      <img src={`/shots/site-theme-${mode}.webp`} alt="" width={480} height={300} loading="lazy" decoding="async" />
-    </div>
-  );
 }
 
 const WELCOME_FEATURES = [
@@ -331,6 +317,8 @@ export default function Welcome() {
   const [showNext, setShowNext] = useState(step !== 0);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [demoSelected, setDemoSelected] = useState(false);
+  const [demoError, setDemoError] = useState('');
   const [compareTab, setCompareTab] = useState<'paper' | 'erp'>('paper');
 
   useEffect(() => {
@@ -422,18 +410,19 @@ export default function Welcome() {
     setDensity(density);
   };
 
-  const finish = useCallback(() => {
+  const finish = useCallback(async () => {
     if (leaving) return;
-    setLeaving(true);
+    setLeaving(true); setDemoError('');
+    if (demoSelected) { try { await startDemoFromRealSession('/dashboard'); } catch (error: any) { setDemoError(error?.message || 'Mode démo indisponible.'); setLeaving(false); return; } }
     applyThemeMode(prefs.theme);
     setDensity(prefs.density);
     setGlassEnabled(false);
     markWelcomeCompleted();
     restartOnboarding();
     window.setTimeout(() => {
-      navigate('/dashboard', { replace: true });
+      if (demoSelected) window.location.assign('/dashboard'); else navigate('/dashboard', { replace: true });
     }, 260);
-  }, [leaving, navigate, prefs.density, prefs.theme]);
+  }, [leaving, navigate, prefs.density, prefs.theme, demoSelected]);
 
   const progress = useMemo(() => ((step + 1) / WELCOME_STEP_COUNT) * 100, [step]);
   const themeLabel = prefs.theme === 'dark' ? 'Sombre' : prefs.theme === 'light' ? 'Clair' : 'Système';
@@ -513,7 +502,7 @@ export default function Welcome() {
                   onClick={() => pickTheme(opt.id)}
                   style={{ animationDelay: `${0.05 + i * 0.06}s` }}
                 >
-                  <ThemePreview mode={opt.id} />
+                  <WelcomeThemePreview mode={opt.id} />
                   <span className="welcome-pick-meta">
                     <span className="welcome-pick-label">{opt.label}</span>
                     <span className="welcome-pick-hint">{opt.hint}</span>
@@ -708,6 +697,7 @@ export default function Welcome() {
               </div>
             </div>
 
+            <DemoWelcomeOption selected={demoSelected} onChange={setDemoSelected} busy={leaving} error={demoError} />
             <div className="welcome-nav">
               <button type="button" className="welcome-btn-ghost" onClick={() => go(WELCOME_COMPARE_STEP)}>
                 <ArrowLeft size={16} aria-hidden="true" /> Retour

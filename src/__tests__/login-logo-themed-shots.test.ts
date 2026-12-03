@@ -35,11 +35,10 @@ describe('demo captures follow the theme', () => {
     await act(async () => { root.unmount(); });
   });
 
-  it('is used by the home page, the download/desktop previews and the phone welcome', () => {
+  it('is used by the home page, the download/desktop previews', () => {
     expect(read('src/pages/Home.tsx')).toContain("useThemedShot('/shots/phone-products-demo.webp')");
     expect(read('src/components/DownloadPreview.tsx')).toContain("shot('/shots/desktop-products-demo.webp')");
     expect(read('src/components/DownloadHeroVisual.tsx')).toContain('useThemedShot(');
-    expect(read('src/mobile/PhoneWelcome.tsx')).toContain('themedShotSrc(');
   });
 });
 

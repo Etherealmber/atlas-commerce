@@ -1,0 +1,14 @@
+# Example only. Create a separate Worker and separate D1 database before deployment.
+name = "atlas-github-issue-agent"
+main = "worker.ts"
+compatibility_date = "2026-01-01"
+[[d1_databases]]
+binding = "DB"
+database_name = "atlas-github-agent"
+database_id = "REPLACE_WITH_DEDICATED_D1_ID"
+[vars]
+GITHUB_REPOSITORY = "Etherealmber/atlas-commerce"
+GITHUB_INSTALLATION_ID = "REPLACE_WITH_INSTALLATION_ID"
+GITHUB_APP_ID = "REPLACE_WITH_APP_ID"
+GITHUB_AGENT_MENTION = "@atlas-agent"
+GITHUB_ALLOWED_AUTHORS = "REPLACE_WITH_TRUSTED_LOGINS"

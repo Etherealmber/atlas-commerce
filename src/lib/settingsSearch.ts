@@ -57,6 +57,7 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchHit[] = [
   { id: 'agent_knowledge', tab: 'agent', label: 'Mémoire & savoir de l’Agent (mémoire, contexte, garde-fous, outils, RAG)', keywords: 'memoire memory rag connaissances outils garde-fous contexte agent knowledge docs documents' },
   { id: 'agent_permissions', tab: 'agent', label: 'Permissions Atlas Agent', keywords: 'permissions outils agent modes acces complet lecture seule' },
   { id: 'agent_security', tab: 'agent', label: 'Atlas Agent & Sécurité (quotas, 2FA, accès utilisateurs, appareils)', keywords: 'securite quota jetons 2fa otp appareils acces suspendre retablir comptes agent' },
+  { id: 'database-health', tab: 'database', label: 'Santé des bases de données', keywords: 'd1 supabase journal agent base données etat santé' },
   { id: 'backup', tab: 'admin', label: 'Sauvegarde et restauration', keywords: 'sauvegarde restore backup' },
   { id: 'users', tab: 'admin', label: 'Utilisateurs et rôles', keywords: 'utilisateur role equipe admin' },
   { id: 'danger', tab: 'admin', label: 'Zone sensible', keywords: 'danger export reset parametres' },
