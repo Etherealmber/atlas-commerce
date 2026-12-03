@@ -45,17 +45,17 @@ const byText = (sel: string, text: string) =>
   Array.from(document.body.querySelectorAll(sel)).find((b) => (b.textContent || '').includes(text));
 
 describe('mobile web welcome (PhoneWelcome)', () => {
-  it('walks 5 thumb-sized steps and finishing queues the separate mobile tour', async () => {
-    expect(PHONE_WELCOME_STEPS).toEqual(['hello', 'theme', 'features', 'shots', 'ready']);
+  it('walks 4 thumb-sized steps and finishing queues the separate mobile tour', async () => {
+    expect(PHONE_WELCOME_STEPS).toEqual(['hello', 'theme', 'preview', 'ready']);
     await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/welcome'] }, createElement(PhoneWelcome))));
     expect(document.querySelector('.pw-stage')?.getAttribute('data-step')).toBe('hello');
     await click(byText('button.pw-btn--primary', 'Commencer'));
     expect(document.querySelector('.pw-stage')?.getAttribute('data-step')).toBe('theme');
     await click(byText('button.pw-theme', 'Sombre'));
     expect(localStorage.getItem('atlas-theme')).toBe('dark');
-    for (let i = 0; i < 3; i += 1) await click(document.querySelector('button.pw-btn--primary'));
+    for (let i = 0; i < 2; i += 1) await click(document.querySelector('button.pw-btn--primary'));
     expect(document.querySelector('.pw-stage')?.getAttribute('data-step')).toBe('ready');
-    expect(document.body.textContent).toContain('elle n’ajoute rien à votre base de données et vous pouvez la passer à tout moment');
+    expect(document.body.textContent).toContain('sans modifier vos données');
     await click(byText('button.pw-btn--primary', 'Ouvrir Atlas'));
     expect(localStorage.getItem('atlas_welcome_completed')).toBe('true');
     expect(getPhoneOnboarding()).toEqual({ status: 'pending', step: 0 });

@@ -425,3 +425,12 @@ html body .pw-stage .pw-preview-options button { min-width: 0; padding: 13px; bo
 html body .pw-stage .pw-preview-options button[aria-pressed="true"] { border-color: #6487dc !important; box-shadow: 0 0 0 2px #6487dc30; }
 .pw-preview-detail { margin-top: 12px; padding: 18px; border: 1px solid var(--pw-line); background: var(--pw-card); border-radius: 14px; }
 .pw-preview-detail p, .pw-preview-detail small { color: var(--pw-muted); line-height: 1.5; }
+/* Persistent controls stay in the same location while content scrolls above. */
+.pw-stage { padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px)); }
+.pw-foot { position: fixed; z-index: 30; bottom: 0; left: 0; right: 0; max-width: none; padding: 10px max(18px, calc((100vw - 460px) / 2)) calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--pw-bg); border-top: 1px solid var(--pw-line); }
+html body .pw-stage button.pw-btn:disabled { opacity: .4; }
+html body .pw-stage button.pw-theme.is-on:not(#pw-b) { border: 2px solid #6088e4 !important; box-shadow: 0 0 0 2px #6088e4 !important; }
+html[data-theme="dark"] body .pw-stage button.pw-theme.is-on:not(#pw-b) { background: #29384f !important; border-color: #a4bfff !important; box-shadow: 0 0 0 2px #a4bfff !important; }
+.pw-panel--preview { max-width: 600px; }
+.pw-stage .demo-welcome-option { background: var(--pw-card); border-color: var(--pw-line); color: var(--pw-fg); }
+.pw-stage .demo-welcome-option small { color: var(--pw-muted); }
