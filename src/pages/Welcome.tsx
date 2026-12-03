@@ -1,3 +1,5 @@
+import DemoWelcomeOption from '../components/DemoWelcomeOption';
+import { startDemoFromRealSession } from '../lib/demoSwitch';
 import { WelcomePreview } from '../components/WelcomePreview';
 import {
   ArrowLeft,
@@ -331,6 +333,8 @@ export default function Welcome() {
   const [showNext, setShowNext] = useState(step !== 0);
   const [avatar, setAvatar] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [demoSelected, setDemoSelected] = useState(false);
+  const [demoError, setDemoError] = useState('');
   const [compareTab, setCompareTab] = useState<'paper' | 'erp'>('paper');
 
   useEffect(() => {
@@ -422,18 +426,19 @@ export default function Welcome() {
     setDensity(density);
   };
 
-  const finish = useCallback(() => {
+  const finish = useCallback(async () => {
     if (leaving) return;
-    setLeaving(true);
+    setLeaving(true); setDemoError('');
+    if (demoSelected) { try { await startDemoFromRealSession('/dashboard'); } catch (error: any) { setDemoError(error?.message || 'Mode démo indisponible.'); setLeaving(false); return; } }
     applyThemeMode(prefs.theme);
     setDensity(prefs.density);
     setGlassEnabled(false);
     markWelcomeCompleted();
     restartOnboarding();
     window.setTimeout(() => {
-      navigate('/dashboard', { replace: true });
+      if (demoSelected) window.location.assign('/dashboard'); else navigate('/dashboard', { replace: true });
     }, 260);
-  }, [leaving, navigate, prefs.density, prefs.theme]);
+  }, [leaving, navigate, prefs.density, prefs.theme, demoSelected]);
 
   const progress = useMemo(() => ((step + 1) / WELCOME_STEP_COUNT) * 100, [step]);
   const themeLabel = prefs.theme === 'dark' ? 'Sombre' : prefs.theme === 'light' ? 'Clair' : 'Système';
@@ -708,6 +713,7 @@ export default function Welcome() {
               </div>
             </div>
 
+            <DemoWelcomeOption selected={demoSelected} onChange={setDemoSelected} busy={leaving} error={demoError} />
             <div className="welcome-nav">
               <button type="button" className="welcome-btn-ghost" onClick={() => go(WELCOME_COMPARE_STEP)}>
                 <ArrowLeft size={16} aria-hidden="true" /> Retour

@@ -418,6 +418,7 @@ export async function handleDemoRequest(
   ctx: ExecutionContext,
   app: AppFetch,
   verifyTurnstile: TurnstileCheck,
+  verifyRealSession?: (request: Request) => Promise<boolean>,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (!url.pathname.startsWith('/api/')) return null;
@@ -435,6 +436,20 @@ export async function handleDemoRequest(
         message: demoIntroMessage(),
       },
     });
+  }
+
+  // Authenticated opt-in: a real, device-bound session replaces public captcha,
+  // but the same device/network sandbox quotas and isolation still apply.
+  if (url.pathname === '/api/demo/start' && request.method === 'POST') {
+    const auth = request.headers.get('Authorization') || '';
+    if (!auth.startsWith('Bearer ') || auth.slice(7).startsWith(DEMO_TOKEN_PREFIX) || !verifyRealSession || !await verifyRealSession(request)) {
+      return json({ success: false, code: 'UNAUTHORIZED', error: 'Session réelle valide requise.' }, 401);
+    }
+    const loginUrl = new URL('/api/auth/login', request.url);
+    const headers = new Headers(request.headers);
+    headers.delete('Authorization'); headers.delete('Content-Length');
+    const loginRequest = new Request(loginUrl, { method: 'POST', headers });
+    return handleDemoLogin(app, loginRequest, env, ctx, {}, async () => ({ ok: true }));
   }
 
   if (url.pathname === '/api/auth/login' && request.method === 'POST') {

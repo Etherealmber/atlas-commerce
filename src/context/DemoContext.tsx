@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { useLocation } from 'react-router-dom';
 import { clearToken, getToken } from '../auth';
 import { getApiBase } from '../config';
+import { returnFromDemo } from '../lib/demoSwitch';
 import {
   DEMO_EVENT,
   DEMO_STORAGE_KEY,
@@ -32,7 +33,10 @@ function readActive(): DemoSessionInfo | null {
   return s && isDemoToken(getToken()) ? s : null;
 }
 
-function leaveDemo(reason: 'DEMO_EXPIRED' | 'DEMO_LEFT') {
+async function leaveDemo(reason: 'DEMO_EXPIRED' | 'DEMO_LEFT') {
+  const token = getToken();
+  if (await returnFromDemo()) return;
+  if (getToken() !== token) return;
   clearToken();
   window.location.href = `/login?reason=${reason}`;
 }

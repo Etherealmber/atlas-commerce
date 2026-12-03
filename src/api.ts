@@ -8,6 +8,7 @@ export type WorkStatusSource = {
 import { journalDeviceContext } from './lib/journalDeviceContext';
 import { reportCrash } from './lib/crashReporter';
 import { isDemoToken } from './lib/demoSession';
+import { returnFromDemo } from './lib/demoSwitch';
 import { readAgentStream } from './lib/agentStream';
 import { getToken, clearToken, refreshSessionRole, getRefreshedTokenFor } from './auth';
 import { getLang } from './i18n/core';
@@ -218,6 +219,8 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
       err.body = data;
       throw err;
     }
+    if (code === 'DEMO_EXPIRED' && isDemoToken(requestToken) && await returnFromDemo()) throw new Error('Session de démo terminée. Retour au compte.');
+    assertRequestIdentity();
     clearToken();
     try {
       sessionStorage.setItem('atlas_session_toast', data.error || 'Session expirée. Reconnectez-vous.');

@@ -33,7 +33,7 @@ it('posts one synthetic issue reply through mocked Groq and GitHub without expos
  const db:any={prepare(){return {bind(){return this;},async run(){return {meta:{changes:1}};}};}};
  const env={...cfg,DB:db,WEBHOOK_SECRET:'secret',GITHUB_APP_ID:'9',GITHUB_APP_PRIVATE_KEY:privateKey,GROQ_API_KEY:'fake-key'} as Env;
  const requests:any[]=[];
- vi.stubGlobal('fetch',vi.fn(async (url:any,init:any)=>{ requests.push({url,init}); if(String(url).includes('api.groq.com')) return Response.json({choices:[{message:{content:'Voici une piste à vérifier.'}}]}); if(String(url).includes('/access_tokens')) return Response.json({token:'fake-installation-token'}); return Response.json({id:42}); }));
+ vi.stubGlobal('fetch',vi.fn(async (url:any,init:any)=>{ requests.push({url,init}); if(new URL(String(url)).hostname === 'api.groq.com') return Response.json({choices:[{message:{content:'Voici une piste à vérifier.'}}]}); if(new URL(String(url)).hostname === 'api.github.com' && new URL(String(url)).pathname === '/app/installations/12/access_tokens') return Response.json({token:'fake-installation-token'}); return Response.json({id:42}); }));
  try {
   const body=JSON.stringify(payload()), sign=await signature('secret',body), pending:Promise<unknown>[]=[];
   const request=new Request('https://example.test/github/webhook',{method:'POST',body,headers:{'x-github-event':'issue_comment','x-github-delivery':'cccccccc-cccc-cccc-cccc-cccccccccccc','x-hub-signature-256':sign}});
