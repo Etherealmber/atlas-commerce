@@ -104,10 +104,9 @@ describe('welcome', () => {
     expect(css).toMatch(/h1\[tabindex="-1"\]:focus:not\(#ac-h\)[\s\S]{0,200}outline: none !important/);
   });
 
-  it('keeps the step 11 comparison and réflexes content', () => {
+  it('keeps onboarding focused on the interactive preview', () => {
     const src = readFileSync('src/pages/Welcome.tsx', 'utf8');
-    expect(src).toContain('WELCOME_COMPARE_STEP');
-    expect(src).toContain("setCompareTab");
+    expect(src).toContain('<WelcomePreview />');
   });
 
   it('« Visite rapide des modules » is informative only, and finishing queues the guided tour', () => {

@@ -20,24 +20,12 @@ export type WelcomePrefs = {
   liquidGlass: boolean;
 };
 
-/** Real captures are individual welcome steps, never a stacked gallery. */
-export const WELCOME_PREVIEWS = [
-  { src: '/shots/site-dashboard-light.webp', title: 'Tableau de bord Bento en direct', description: 'Pilotez trésorerie, ventes du jour, alertes stock et profit en un coup d’œil.', alt: 'Capture réelle du tableau de bord Atlas Commerce en thème clair' },
-  { src: '/shots/site-widgets-light.webp', title: 'Indicateurs et graphiques interactifs', description: 'Suivez créances, dettes fournisseurs et santé du stock sur chaque période.', alt: 'Capture réelle des widgets créances, dettes et santé du stock' },
-  { src: '/shots/desktop-products-demo.webp', title: 'Catalogue, stock & dock adaptatif', description: 'Gérez produits, seuils bas, étiquettes et actions rapides depuis une table épurée.', alt: 'Capture réelle de la liste des produits Atlas Commerce en thème clair' },
-  { src: '/shots/phone-home-demo.webp', title: 'Votre activité sur téléphone', description: 'Consultez trésorerie, alertes et ventes rapides depuis l’interface mobile.', alt: 'Accueil mobile Atlas Commerce en thème clair' },
-  { src: '/shots/phone-products-demo.webp', title: 'Catalogue et réapprovisionnement mobile', description: 'Filtrez les articles à réapprovisionner ou à valider directement depuis le magasin.', alt: 'Produits sur mobile Atlas Commerce en thème clair' },
-  { src: '/shots/phone-balance-demo.webp', title: 'Solde, caisse et mouvements en direct', description: 'Saisissez recettes, dépenses et apports avec suivi caisse et banque séparé.', alt: 'Solde et mouvements sur mobile Atlas Commerce en thème clair' },
-  { src: '/shots/android-scan-demo.webp', title: 'Scan code-barres & terrain', description: 'Scannez les références produit et proposez les ajustements vers le bureau.', alt: 'Écran de scan code-barres Atlas Commerce en thème clair' },
-] as const;
-
+/** Four focused steps: introduction, appearance, interactive preview, finish. */
 export const WELCOME_PREVIEW_START = 2;
-export const WELCOME_FEATURES_STEP = WELCOME_PREVIEW_START + WELCOME_PREVIEWS.length;
-export const WELCOME_COMPARE_STEP = WELCOME_FEATURES_STEP + 1;
-export const WELCOME_FINAL_STEP = WELCOME_COMPARE_STEP + 1;
-export const WELCOME_STEP_COUNT = WELCOME_FINAL_STEP + 1;
+export const WELCOME_FINAL_STEP = 3;
+export const WELCOME_STEP_COUNT = 4;
 const WELCOME_LAYOUT_KEY = 'atlas_welcome_layout';
-const WELCOME_LAYOUT = 'capture-steps-v2';
+const WELCOME_LAYOUT = 'focused-v3';
 
 export function isWelcomeCompleted(): boolean {
   try {
@@ -84,23 +72,19 @@ export function resetWelcome(): void {
   } catch {
     /* */
   }
-  try { sessionStorage.removeItem('atlas_phone_welcome_step'); } catch { /* */ }
+  try { sessionStorage.removeItem('atlas_phone_welcome_step'); sessionStorage.removeItem('atlas_phone_welcome_layout'); } catch { /* */ }
   resetAllOnboarding();
 }
 
 export function getWelcomeStep(): number {
   try {
     const n = parseInt(localStorage.getItem(WELCOME_STEP_KEY) || '0', 10);
-    if (Number.isFinite(n) && n >= 0 && n < WELCOME_STEP_COUNT) {
-      // Keep existing in-progress users on comparison / final screens after
-      // inserting previews. Completed installs are not forced through again.
-      if (localStorage.getItem(WELCOME_LAYOUT_KEY) !== WELCOME_LAYOUT) {
-        if (n === 3) return WELCOME_COMPARE_STEP;
-        if (n === 4) return WELCOME_FINAL_STEP;
-        if (n > 4) return 0;
-      }
-      return n;
-    }
+    if (!Number.isFinite(n) || n < 0) return 0;
+    const layout = localStorage.getItem(WELCOME_LAYOUT_KEY);
+    if (layout === WELCOME_LAYOUT) return Math.min(n, WELCOME_FINAL_STEP);
+    // Preserve the closest screen for users who were midway through either old guide.
+    if (layout === 'capture-steps-v2') return n <= 1 ? n : n <= 8 ? WELCOME_PREVIEW_START : WELCOME_FINAL_STEP;
+    return n <= 1 ? n : n === 2 ? WELCOME_PREVIEW_START : WELCOME_FINAL_STEP;
   } catch {
     /* */
   }

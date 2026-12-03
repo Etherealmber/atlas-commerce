@@ -53,7 +53,7 @@ describe('guided tour is a demonstration only', () => {
   });
 
   it('Welcome and Settings explain the tour adds nothing', () => {
-    expect(readFileSync('src/pages/Welcome.tsx', 'utf8')).toContain('elle n’ajoute rien à votre base de données et vous pouvez la passer à tout moment');
+    expect(readFileSync('src/pages/Welcome.tsx', 'utf8')).toContain('Une visite facultative vous guide à l’ouverture, sans modifier vos données.');
     expect(readFileSync('src/pages/Settings.tsx', 'utf8')).toContain('Démonstration uniquement : rien n’est ajouté à vos données.');
   });
 });

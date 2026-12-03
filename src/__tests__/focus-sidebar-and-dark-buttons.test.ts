@@ -706,7 +706,6 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(welcomeSrc).toContain('welcome-top-bar');
     expect(welcomeSrc).toContain('welcome-density-row');
     expect(welcomeSrc).toContain('welcome-summary-bento');
-    expect(welcomeSrc).toContain('welcome-seg-btn');
     expect(welcomeSrc).toContain('Visite rapide des modules');
     expect(welcomeSrc).toContain('welcome-tour-note');
     expect(welcomeSrc).toContain('restartOnboarding()');
