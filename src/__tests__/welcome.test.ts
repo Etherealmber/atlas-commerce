@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { WelcomePreview } from '../components/WelcomePreview';
+import Welcome from '../pages/Welcome';
+import { MemoryRouter } from 'react-router-dom';
 import { WelcomeThemePreview } from '../components/WelcomeThemePreview';
 import { WELCOME_FINAL_STEP, WELCOME_PREVIEW_START, WELCOME_STEP_COUNT, WELCOME_STEP_KEY, getWelcomeStep, setWelcomeStep, resetWelcome, markWelcomeCompleted, isWelcomeCompleted } from '../lib/welcome';
 
@@ -28,6 +30,25 @@ describe('focused welcome', () => {
     }
     for (const file of ['src/pages/Welcome.tsx','src/components/WelcomePreview.tsx','src/components/WelcomeThemePreview.tsx','src/mobile/PhoneWelcome.tsx']) expect(readFileSync(file, 'utf8')).not.toContain('/shots/');
     expect(WELCOME_PREVIEW_START).toBe(2);
+  });
+  it('keeps the same footer while choosing theme, density and preview', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    localStorage.setItem('atlas_welcome_completed', 'false');
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const node = document.createElement('div'); document.body.appendChild(node); const root = createRoot(node);
+    await act(async () => root.render(createElement(MemoryRouter, null, createElement(Welcome))));
+    const next = node.querySelector<HTMLButtonElement>('.wf-next')!;
+    await act(async () => next.click());
+    expect(node.querySelector('.wf-next')).toBe(next);
+    const dark = [...node.querySelectorAll<HTMLButtonElement>('.wf-theme')].find(b => b.textContent?.includes('Sombre'))!;
+    await act(async () => dark.click());
+    expect(dark.getAttribute('aria-pressed')).toBe('true');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    const compact = [...node.querySelectorAll<HTMLButtonElement>('.wf-density-options button')].find(b => b.textContent?.includes('Compacte'))!;
+    await act(async () => compact.click()); expect(compact.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => next.click()); expect(node.querySelector('.wf-next')).toBe(next);
+    expect(node.textContent).toContain('DONNÉES FICTIVES');
+    await act(async () => root.unmount()); node.remove(); document.documentElement.removeAttribute('data-theme');
   });
   it('lets users explore fictitious dashboard, products, search, filters and details without network access', async () => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
