@@ -65,9 +65,13 @@ export async function normalizeAgentPreviewImage(dataUrl:string):Promise<string>
   const input=Uint8Array.from(binary,c=>c.charCodeAt(0));
   let info:ReturnType<typeof imageSize>;
   try {info=imageSize(input);} catch {return fail('dimensions');}
-  const type=match![1]==='jpeg'?'jpg':match![1];
-  if(info.type!==type || !info.width || !info.height || info.width>MAX_EDGE || info.height>MAX_EDGE || info.width*info.height>MAX_PIXELS) fail('dimensions');
-  const exif=checkContainer(input,type);
+  // File extensions and browser-supplied MIME types are not authoritative.
+  // Detect the actual container from bounded bytes, then validate and fully
+  // decode it before emitting a new metadata-free WebP.
+  const type=info.type;
+  if(!type || !['png', 'jpg', 'webp'].includes(type)) fail('format');
+  if(!info.width || !info.height || info.width>MAX_EDGE || info.height>MAX_EDGE || info.width*info.height>MAX_PIXELS) fail('dimensions');
+  const exif=checkContainer(input,type!);
   let orientation=1;
   try {orientation=Number(await readOrientation(exif||input))||1;} catch { /* no usable metadata */ }
   if(!Number.isInteger(orientation) || orientation<1 || orientation>8) orientation=1;

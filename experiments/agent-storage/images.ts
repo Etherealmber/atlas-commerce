@@ -31,19 +31,17 @@ function checkDataUrl(dataUrl: string, verifySignature = false): void {
   if (verifySignature) {
     // A signature is a first filter, not proof of a complete or safe image.
     const starts = (prefix: number[]) => prefix.every((n, i) => bytes.charCodeAt(i) === n);
-    const valid = match[1] === 'image/png' ? starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-      : match[1] === 'image/jpeg' ? starts([0xff, 0xd8, 0xff])
-      : match[1] === 'image/gif' ? (bytes.startsWith('GIF87a') || bytes.startsWith('GIF89a'))
-      : match[1] === 'image/webp' ? (bytes.length >= 12 && bytes.startsWith('RIFF') && bytes.slice(8, 12) === 'WEBP')
-      : false;
-    if (!valid) throw new Error('Invalid image signature');
+    const actual = starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) ? 'png'
+      : starts([0xff, 0xd8, 0xff]) ? 'jpg'
+      : bytes.length >= 12 && bytes.startsWith('RIFF') && bytes.slice(8, 12) === 'WEBP' ? 'webp'
+      : null;
+    if (!actual) throw new Error('Invalid image signature');
     // Header limits reduce exposure to decompression bombs but are not a full
     // decoder: payloads can still be truncated, animated or otherwise unsafe.
     const input = Uint8Array.from(bytes, c => c.charCodeAt(0));
     try {
       const info = imageSize(input);
-      const expected = match[1] === 'image/jpeg' ? 'jpg' : match[1].slice(6);
-      if (info.type !== expected || !info.width || !info.height || info.width > 4096 || info.height > 4096 || info.width * info.height > 4_000_000) throw new Error('dimensions');
+      if (info.type !== actual || !info.width || !info.height || info.width > 4096 || info.height > 4096 || info.width * info.height > 4_000_000) throw new Error('dimensions');
     } catch { throw new Error('Invalid image dimensions or header'); }
   }
 }
