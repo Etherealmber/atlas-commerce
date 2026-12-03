@@ -1,3 +1,4 @@
+import { WelcomeThemePreview } from '../components/WelcomeThemePreview';
 import DemoWelcomeOption from '../components/DemoWelcomeOption';
 import { startDemoFromRealSession } from '../lib/demoSwitch';
 import { WelcomePreview } from '../components/WelcomePreview';
@@ -22,7 +23,7 @@ import {
 } from 'lucide-react';
 /**
  * Full-screen Atlas Commerce welcome — Bento UI onboarding, theme & density,
- * real captures, comparisons, and optional interactive feature tour.
+ * fictional interactive previews, comparisons, and an optional feature tour.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -65,23 +66,6 @@ function applyThemeMode(mode: WelcomeTheme) {
         : 'light'
       : mode;
   document.documentElement.setAttribute('data-theme', resolved);
-}
-
-/** Real dashboard screenshot for each theme choice (system = light | dark split). */
-function ThemePreview({ mode }: { mode: WelcomeTheme }) {
-  if (mode === 'system') {
-    return (
-      <div className="welcome-pick-preview welcome-pick-preview--split" data-theme-preview="system" aria-hidden>
-        <img src="/shots/site-theme-light.webp" alt="" width={480} height={300} loading="lazy" decoding="async" />
-        <img className="welcome-pick-preview-dark-half" src="/shots/site-theme-dark.webp" alt="" width={480} height={300} loading="lazy" decoding="async" />
-      </div>
-    );
-  }
-  return (
-    <div className="welcome-pick-preview" data-theme-preview={mode} aria-hidden>
-      <img src={`/shots/site-theme-${mode}.webp`} alt="" width={480} height={300} loading="lazy" decoding="async" />
-    </div>
-  );
 }
 
 const WELCOME_FEATURES = [
@@ -518,7 +502,7 @@ export default function Welcome() {
                   onClick={() => pickTheme(opt.id)}
                   style={{ animationDelay: `${0.05 + i * 0.06}s` }}
                 >
-                  <ThemePreview mode={opt.id} />
+                  <WelcomeThemePreview mode={opt.id} />
                   <span className="welcome-pick-meta">
                     <span className="welcome-pick-label">{opt.label}</span>
                     <span className="welcome-pick-hint">{opt.hint}</span>

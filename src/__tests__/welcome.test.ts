@@ -4,6 +4,8 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { WelcomePreview } from '../components/WelcomePreview';
+import { WelcomeThemePreview } from '../components/WelcomeThemePreview';
+import { readFileSync } from 'node:fs';
 import {
   WELCOME_PREVIEWS, WELCOME_PREVIEW_START, WELCOME_FEATURES_STEP,
   WELCOME_COMPARE_STEP, WELCOME_FINAL_STEP, WELCOME_STEP_COUNT,
@@ -20,6 +22,26 @@ beforeEach(() => {
   });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe('welcome theme previews', () => {
+  it('renders fictional light, dark and split system interfaces without images', () => {
+    for (const mode of ['light', 'dark', 'system'] as const) {
+      const html = renderToStaticMarkup(createElement(WelcomeThemePreview, { mode }));
+      expect(html).toContain(`data-theme-preview="${mode}"`);
+      expect(html).toContain('Tableau de bord');
+      expect(html).not.toContain('<img');
+      expect(html).toContain(mode === 'dark' ? 'welcome-theme-mock--dark' : 'welcome-theme-mock--light');
+      if (mode === 'system') expect(html).toContain('welcome-theme-mock--dark');
+    }
+  });
+  it('does not use screenshot paths in desktop or phone welcome UI', () => {
+    for (const file of ['src/pages/Welcome.tsx', 'src/components/WelcomePreview.tsx', 'src/components/WelcomeThemePreview.tsx', 'src/mobile/PhoneWelcome.tsx']) {
+      expect(readFileSync(file, 'utf8')).not.toContain('/shots/');
+    }
+    // The profile avatar remains intentional user content, not an app screenshot.
+    expect(readFileSync('src/pages/Welcome.tsx', 'utf8')).toContain('onClick={() => pickTheme(opt.id)}');
+  });
+});
 
 describe('welcome capture steps', () => {
   it('gives each of the seven captures its own screen before overview and comparison', () => {

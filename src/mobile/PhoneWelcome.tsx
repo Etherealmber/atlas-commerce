@@ -3,7 +3,7 @@ import { startDemoFromRealSession } from '../lib/demoSwitch';
 /**
  * v0.9.3 — Guide de bienvenue « mobile web » (téléphones et écrans ≤ 900 px).
  *
- * Distinct du guide bureau (src/pages/Welcome.tsx, 12 étapes, captures larges) :
+ * Distinct du guide bureau (src/pages/Welcome.tsx, 12 étapes, aperçus larges) :
  * 5 écrans plein format pensés pour le pouce — gros boutons en bas, balayage
  * gauche / droite, zones sûres iOS/Android, thème clair / sombre / système.
  *
@@ -29,10 +29,10 @@ import './phone-welcome.css';
 export const PHONE_WELCOME_STEP_KEY = 'atlas_phone_welcome_step';
 
 export const PHONE_WELCOME_SHOTS = [
-  { src: '/shots/phone-home-demo.webp', title: 'Accueil', text: 'Trésorerie, stock et alertes en un coup d’œil.' },
-  { src: '/shots/phone-products-demo.webp', title: 'Produits', text: 'Catalogue, seuils bas et réapprovisionnement.' },
-  { src: '/shots/android-scan-demo.webp', title: 'Scan', text: 'Code-barres → fiche produit en une seconde.' },
-  { src: '/shots/phone-balance-demo.webp', title: 'Balance', text: 'Recettes, dépenses et caisse au même endroit.' },
+  { title: 'Accueil', text: 'Trésorerie, stock et alertes en un coup d’œil.' },
+  { title: 'Produits', text: 'Catalogue, seuils bas et réapprovisionnement.' },
+  { title: 'Scan', text: 'Code-barres → fiche produit en une seconde.' },
+  { title: 'Balance', text: 'Recettes, dépenses et caisse au même endroit.' },
 ] as const;
 
 export const PHONE_WELCOME_STEPS = ['hello', 'theme', 'features', 'shots', 'ready'] as const;
@@ -115,9 +115,9 @@ export default function PhoneWelcome() {
     window.setTimeout(() => { if (demoSelected) window.location.assign('/m'); else navigate('/m', { replace: true }); }, 220);
   }, [leaving, navigate, demoSelected]);
 
-  // Swipe left / right anywhere except inside the screenshot carousel.
+  // Swipe left / right outside interactive controls.
   const onPointerDown = (e: ReactPointerEvent) => {
-    if ((e.target as HTMLElement).closest('.pw-shots, button, a, input')) return;
+    if ((e.target as HTMLElement).closest('button, a, input')) return;
     swipe.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
   };
   const onPointerUp = (e: ReactPointerEvent) => {
