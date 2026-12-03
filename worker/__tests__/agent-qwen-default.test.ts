@@ -20,3 +20,17 @@ it('uses Qwen for text, tools, streaming and vision without dropping images or c
  expect(calls.length).toBe(before+1);expect(calls.at(-1).messages[1].content[1].type).toBe('image_url');
  await expect(groqChat({apiKey:'x',model:DEFAULT_AGENT_MODEL,system:'s',message:'m',images:Array(4).fill('data:image/png;base64,AAA='),fetchImpl:fetcher})).rejects.toThrow('trois images');
 });
+
+it('classifies provider failures safely even with quota guards', async () => {
+ const { AgentProviderError,agentFailureDetails } = await import('../lib/assist');
+ const fetcher:typeof fetch = async()=>new Response('secret upstream response', {status:429});
+ const roundGuard:any = async (_request:any,dispatch:any) => (await dispatch()).value;
+ let caught:unknown;
+ try { await groqChat({apiKey:'x',system:'s',message:'m',images:['data:image/png;base64,AAA='],fetchImpl:fetcher,roundGuard}); } catch(e) { caught=e; }
+ expect(caught).toBeInstanceOf(AgentProviderError);
+ expect(agentFailureDetails(caught,'provider')).toMatchObject({code:'AGENT_PROVIDER_RATE_LIMIT'});
+ expect(JSON.stringify(agentFailureDetails(caught,'provider'))).not.toContain('secret');
+ expect(agentFailureDetails(new Error('x'),'history').code).toBe('AGENT_STORAGE_UNAVAILABLE');
+ expect(agentFailureDetails(new Error('x'),'transcript').code).toBe('AGENT_STORAGE_UNAVAILABLE');
+ expect(agentFailureDetails(new Error('x'),'audit').code).toBe('AGENT_AUDIT_UNAVAILABLE');
+});

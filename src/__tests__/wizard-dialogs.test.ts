@@ -139,6 +139,7 @@ it('Invoice wizard matches employee look and blocks advancing when client name i
 });
 
 it('Bill wizard blocks skipping steps via top step pills when required fields are empty and renders OCR failure inside the dialog', async () => {
+  vi.spyOn(await import('../lib/documentVisionInput'), 'prepareDocumentVisionInput').mockResolvedValue(['data:image/jpeg;base64,YWJj']);
   vi.spyOn(api, 'parseBillDocument').mockRejectedValueOnce(
     Object.assign(new Error('Échec de la lecture OCR (modèle indisponible).'), {
       body: {

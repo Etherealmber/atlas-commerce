@@ -1,3 +1,4 @@
+import { prepareDocumentVisionInput } from '../lib/documentVisionInput';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
 import { Ban, CheckCircle2, CreditCard, FileDown, PackageCheck, Plus, Printer } from 'lucide-react';
@@ -6,7 +7,7 @@ import ListPager from '../components/ui/ListPager';
 import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { DeltaChip } from '../components/DeltaChip';
 import { MetricSpark } from '../components/MetricSpark';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import DatePicker from '../components/DatePicker';
 import { api, BASE } from '../api';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
@@ -70,12 +71,14 @@ export default function Bills() {
   const [pwTitle, setPwTitle] = useState('');
   const [pwDesc, setPwDesc] = useState('');
   const [ocrBusy, setOcrBusy] = useState(false);
-  const [ocrStatus, setOcrStatus] = useState<'idle' | 'running' | 'ok' | 'error'>('idle');
+  const [ocrStatus, setOcrStatus] = useState<'idle' | 'running' | 'ok' | 'empty' | 'error'>('idle');
   const [ocrMessage, setOcrMessage] = useState('');
   const [ocrFailingStep, setOcrFailingStep] = useState('');
   const [ocrSteps, setOcrSteps] = useState<{ id: string; label: string; status: 'ok' | 'error' | 'running' | 'skipped'; detail?: string }[]>([]);
 
+  const ocrGeneration = useRef(0);
   const resetOcrState = () => {
+    ocrGeneration.current++; setOcrBusy(false);
     setOcrStatus('idle');
     setOcrMessage('');
     setOcrFailingStep('');
@@ -88,7 +91,7 @@ export default function Bills() {
     if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
       setOcrStatus('error');
       setOcrFailingStep('Validation du fichier');
-      setOcrMessage('Format non pris en charge — image (PNG, JPG, WebP) uniquement.');
+      setOcrMessage('Format non pris en charge — PDF, JPEG, PNG ou WebP.');
       setOcrSteps([
         { id: 'validation_fichier', label: 'Validation du fichier', status: 'error', detail: 'Format non pris en charge' },
       ]);
@@ -103,10 +106,11 @@ export default function Bills() {
       ]);
       return;
     }
+    const generation = ++ocrGeneration.current;
     setOcrBusy(true);
     setOcrStatus('running');
     setOcrFailingStep('');
-    setOcrMessage('Lecture du document et extraction OCR (Qwen)…');
+    setOcrMessage('Analyse du document par Groq (Qwen)…');
     setOcrSteps([
       { id: 'validation_fichier', label: 'Validation du fichier', status: 'ok' },
       { id: 'moteur_ocr', label: 'Moteur OCR (Qwen)', status: 'running' },
@@ -114,13 +118,10 @@ export default function Bills() {
       { id: 'extraction_champs', label: 'Extraction des champs', status: 'running' },
     ]);
     try {
-      const dataUrl: string = await new Promise((res, rej) => {
-        const fr = new FileReader();
-        fr.onload = () => res(String(fr.result || ''));
-        fr.onerror = () => rej(new Error('Lecture locale du fichier impossible.'));
-        fr.readAsDataURL(file);
-      });
-      const r: any = await api.parseBillDocument({ data_url: dataUrl });
+      const images = await prepareDocumentVisionInput(file);
+      if (generation !== ocrGeneration.current) return;
+      const r: any = await api.parseBillDocument({ images });
+      if (generation !== ocrGeneration.current) return;
       const serverSteps = Array.isArray(r?.data?.steps) ? r.data.steps : [];
       const f = r?.data?.fields || {};
       const its = Array.isArray(r?.data?.items) ? r.data.items : [];
@@ -150,13 +151,15 @@ export default function Bills() {
         setOcrFailingStep('');
         setOcrMessage(r?.data?.review_message || 'Champs pré-remplis — vérifiez avant d’enregistrer.');
         // Scan done: move on to the pre-filled supplier step for review.
-        window.setTimeout(() => wz.go(2), 700);
+        window.setTimeout(() => { if (generation === ocrGeneration.current) wz.go(2); }, 700);
       } else {
-        setOcrStatus('error');
-        setOcrFailingStep('Extraction des champs');
-        setOcrMessage('Aucun champ exploitable détecté — vérifiez que la photo est nette, puis saisissez les champs.');
+        setOcrStatus('empty');
+        setOcrSteps([]);
+        setOcrFailingStep('');
+        setOcrMessage(r?.data?.review_message || 'Aucune donnée de facture d’achat reconnue. Vérifiez le document ou saisissez les champs manuellement.');
       }
     } catch (e: any) {
+      if (generation !== ocrGeneration.current) return;
       const body = e?.body || {};
       const serverSteps = Array.isArray(body.steps) ? body.steps : [];
       const failed = serverSteps.find((s: any) => s.status === 'error');
@@ -183,7 +186,7 @@ export default function Bills() {
       }
       setOcrMessage(e?.message || 'OCR indisponible pour le moment.');
     } finally {
-      setOcrBusy(false);
+      if (generation === ocrGeneration.current) setOcrBusy(false);
     }
   };
   const [pendingAction, setPendingAction] = useState<null | ((password: string) => Promise<void>)>(null);
@@ -270,6 +273,7 @@ export default function Bills() {
   };
 
   const create = async () => {
+    if (ocrBusy) { setModalError('Attendez la fin de l’analyse avant d’enregistrer.'); return; }
     const fe = validateBillForm({ vendor_name: vendorName, items });
     setFieldErrors(fe);
     if (Object.keys(fe).length) return; // erreurs affichées sous chaque champ
@@ -657,8 +661,8 @@ export default function Bills() {
               }}
             >
               <span className="dropzone-ico" aria-hidden>📷</span>
-              <span className="dropzone-title">Scanner une facture (OCR Qwen) — photo ou capture</span>
-              <span className="dropzone-hint">Glissez une image ici ou cliquez pour pré-remplir automatiquement</span>
+              <span className="dropzone-title">Analyser une facture — image ou PDF</span>
+              <span className="dropzone-hint">Glissez un document ici ou cliquez pour l’analyser. Les pages sont envoyées à Groq (prestataire externe) ; vérifiez les champs proposés.</span>
               <input
                 type="file"
                 accept="image/*,application/pdf"
@@ -686,7 +690,7 @@ export default function Bills() {
                       ? 'Analyse OCR en cours…'
                       : ocrStatus === 'ok'
                         ? 'OCR terminé — vérifiez les champs extraits'
-                        : `Échec OCR${ocrFailingStep ? ` · Étape : ${ocrFailingStep}` : ''}`}
+                        : ocrStatus === 'empty' ? 'Aucune donnée reconnue' : `Échec OCR${ocrFailingStep ? ` · Étape : ${ocrFailingStep}` : ''}`}
                   </strong>
                   {ocrStatus !== 'running' && (
                     <button

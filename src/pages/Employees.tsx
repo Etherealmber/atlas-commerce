@@ -3,7 +3,8 @@ import { AlertTriangle, BarChart3, CheckCircle2, FileText, Info, Printer, Shield
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { onAgentDraft } from '../lib/agentDraft';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { prepareDocumentVisionInput } from '../lib/documentVisionInput';
 import { api } from '../api';
 import { getToken } from '../auth';
 import { openReport, openPrintDoc } from '../lib/reports';
@@ -157,6 +158,9 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
   const [advanceBusy, setAdvanceBusy] = useState(false);
   const [detail, setDetail] = useState<Emp | null>(null);
   const [idFile, setIdFile] = useState<File | null>(null);
+  const [idAnalysisBusy, setIdAnalysisBusy] = useState(false);
+  const [idAnalysisMessage, setIdAnalysisMessage] = useState('');
+  const idAnalysisGeneration = useRef(0);
   const [idUploading, setIdUploading] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [pwTitle, setPwTitle] = useState('');
@@ -221,7 +225,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
     setForm({ ...emptyForm });
     setNatOther(false);
     setStep(0);
-    setIdFile(null);
+    idAnalysisGeneration.current++; setIdAnalysisBusy(false); setIdAnalysisMessage(''); setIdFile(null);
     setModalError(''); setFieldErrors({}); setShowModal(true);
   };
 
@@ -272,7 +276,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
     });
     setNatOther(!!(e.nationality && e.nationality !== 'Marocaine'));
     setStep(0);
-    setIdFile(null);
+    idAnalysisGeneration.current++; setIdAnalysisBusy(false); setIdAnalysisMessage(''); setIdFile(null);
     setModalError(''); setFieldErrors({}); setShowModal(true);
   };
 
@@ -298,6 +302,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
       setStep(0);
       return;
     }
+    if (idAnalysisBusy || reviewOpen) { setModalError('Terminez la vérification du document avant d’enregistrer.'); return; }
     setModalError('');
     setSaving(true);
     try {
@@ -888,7 +893,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
       )}
 
       {showModal && (
-        <FloatingPortal><div className="modal-overlay" onClick={() => { setShowModal(false); setEditing(null); setForm({ ...emptyForm }); setNatOther(false); setStep(0); setModalError(''); setFieldErrors({}); }}>
+        <FloatingPortal><div className="modal-overlay" onClick={() => { idAnalysisGeneration.current++; setIdAnalysisBusy(false); setShowModal(false); setEditing(null); setForm({ ...emptyForm }); setNatOther(false); setStep(0); setModalError(''); setFieldErrors({}); }}>
           <div className="modal employee-wizard" role="dialog" aria-modal="true" aria-labelledby="employee-wizard-title" onClick={(ev) => ev.stopPropagation()}>
             <header className="employee-wizard__header">
               <div><p className="employee-wizard__eyebrow">FICHE EMPLOYÉ</p><h2 id="employee-wizard-title">{editing ? 'Modifier l’employé' : 'Nouvel employé'}</h2></div>
@@ -1013,26 +1018,23 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   <input
                     type="file"
                     accept="image/*,application/pdf"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0] || null;
-                      setIdFile(f);
-                      if (!f || !f.type.startsWith('image/')) return;
-                      try {
-                        const data_url = await fileToDataUrl(f);
-                        const r: any = await api.parseEmployeeId({ data_url });
-                        setReviewFields(r?.data?.fields || {});
-                        setReviewMsg(
-                          r?.data?.review_message ||
-                            'Veuillez vérifier que les informations lues sont correctes.',
-                        );
-                        setReviewOpen(true);
-                      } catch {
-                        setReviewFields({});
-                        setReviewMsg('Vérifiez et saisissez les champs manuellement.');
-                        setReviewOpen(true);
-                      }
-                    }}
+                    onChange={(e) => { idAnalysisGeneration.current++; setIdAnalysisBusy(false); setIdAnalysisMessage(''); setIdFile(e.target.files?.[0] || null); }}
                   />
+                  <p className="muted">L’analyse facultative envoie les pages de ce document à Groq (prestataire externe). Vérifiez les données avant de les appliquer.</p>
+                  <button type="button" className="secondary" disabled={!idFile || idAnalysisBusy} onClick={async () => {
+                    if (!idFile || idAnalysisBusy) return;
+                    const generation = ++idAnalysisGeneration.current; setIdAnalysisBusy(true); setIdAnalysisMessage('Analyse du document en cours…');
+                    try {
+                      const images = await prepareDocumentVisionInput(idFile);
+                      const r = await api.parseEmployeeId({ images });
+                      if (generation !== idAnalysisGeneration.current) return;
+                      const fields = r?.data?.fields || {};
+                      if (!r?.data?.found || !Object.values(fields).some(Boolean)) { setIdAnalysisMessage(r?.data?.review_message || 'Aucune donnée de CIN ou pièce d’identité reconnue.'); return; }
+                      setReviewFields(fields); setReviewMsg(r?.data?.review_message || 'Vérifiez les informations avant de les appliquer.'); setReviewOpen(true); setIdAnalysisMessage('Analyse terminée : vérifiez les informations proposées.');
+                    } catch (error: any) { if (generation === idAnalysisGeneration.current) setIdAnalysisMessage(error?.message || 'Analyse indisponible. Réessayez ou saisissez les champs manuellement.'); }
+                    finally { if (generation === idAnalysisGeneration.current) setIdAnalysisBusy(false); }
+                  }}>{idAnalysisBusy ? 'Analyse en cours…' : 'Analyser avec l’IA'}</button>
+                  {idAnalysisMessage && <p role="status">{idAnalysisMessage}</p>}
                   <FieldHint hint={idFile ? `Fichier sélectionné : ${idFile.name}` : 'PDF ou image. Vous pourrez ajouter une pièce plus tard.'} />
                 </div>
               </>
@@ -1393,7 +1395,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   {editing ? 'Modifier l’employé' : 'Nouvel employé'}
                 </span>
                 <div className="wizard-foot-actions">
-                  <button type="button" className="secondary" onClick={() => { setModalError(''); setShowModal(false); }}>
+                  <button type="button" className="secondary" onClick={() => { idAnalysisGeneration.current++; setIdAnalysisBusy(false); setModalError(''); setShowModal(false); }}>
                     Annuler
                   </button>
                   {step > 0 && (

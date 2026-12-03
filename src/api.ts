@@ -452,8 +452,8 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ confirm_password }),
     }),
-  parseEmployeeId: (body: { data_url?: string; text?: string }) =>
-    request<{ data: { fields: Record<string, string>; source: string; review_message: string } }>(
+  parseEmployeeId: (body: { data_url?: string; text?: string; images?: string[] }) =>
+    request<{ data: { fields: Record<string, string>; found: boolean; source: string; review_message: string } }>(
       '/api/employees/parse-id',
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -1036,7 +1036,7 @@ export const api = {
       headers: { 'Idempotency-Key': idempotency_key },
     });
   },
-  parseBillDocument: (body: { data_url?: string; text?: string }) =>
+  parseBillDocument: (body: { data_url?: string; text?: string; images?: string[] }) =>
     request<{ data: { fields: Record<string, string>; items: any[]; source: string; review_message: string } }>(
       '/api/bills/parse-document',
       { method: 'POST', body: JSON.stringify(body) },
