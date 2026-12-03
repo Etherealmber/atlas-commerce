@@ -1,3 +1,4 @@
+import { findReplyTarget, replyExcerpt, type AgentReplyReference } from '../lib/agentReplies';
 import { agentSnapshotImages } from '../lib/agentSnapshotImages';
 import { preparePreviewImageExport } from '../lib/agentPreviewImageExport';
 import { uploadPreviewImageReferences } from '../lib/agentPreviewImageUpload';
@@ -74,7 +75,8 @@ function toolLabel(name: string): string { return TOOL_LABELS[name] || name.repl
 type Msg = {
   role: 'user' | 'assistant';
   text: string;
-  replyTo?: { role: 'user' | 'assistant'; text: string };
+  messageId?: string;
+  replyTo?: AgentReplyReference;
   ms?: number;
   tools?: ToolTrace[];
   proposals?: Array<Record<string, any>>;
@@ -735,6 +737,7 @@ export default function AtlasAgent() {
   const [textDraftError, setTextDraftError] = useState(false);
   const [fileDraftError, setFileDraftError] = useState(false);
   const [replyTo, setReplyTo] = useState<Msg['replyTo']>();
+  const replyTarget = useRef<{ message: Msg; id: string } | null>(null);
   const saveDraftText = useCallback((text: string) => {
     if (!identityInvalidRef.current) setTextDraftError(!saveComposerDraft(threadId, 'text', text));
   }, [threadId]);
@@ -1021,6 +1024,24 @@ export default function AtlasAgent() {
 
   // A completed server response is authoritative. Replace a retry placeholder
   // at its actual position instead of animating only the final message.
+  const beginReply = (message: Msg) => {
+    const targetId = message.messageId || crypto.randomUUID();
+    // Do not mutate history here: doing so starts a save that blocks sending.
+    replyTarget.current = { message, id: targetId };
+    setReplyTo({ role: message.role, text: message.text.slice(0, 1000), targetId });
+  };
+
+  const jumpToReply = (reply: AgentReplyReference, before: number) => {
+    const index = findReplyTarget(msgs, reply, before);
+    const container = conversationRef.current;
+    if (index < 0 || !container) return;
+    const target = container.querySelector<HTMLElement>(`[data-agent-message-index="${index}"]`);
+    if (!target) return;
+    const top = container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top - 12;
+    container.scrollTop = Math.max(0, top);
+    target.focus({ preventScroll: true });
+  };
+
   const finishReply = (reply: Msg) => {
     setMsgs((messages) => finishAgentReply(messages, reply));
   };
@@ -1352,7 +1373,13 @@ export default function AtlasAgent() {
       const userText = (q || 'Voir les pièces jointes') + attachNote;
       const bubbleText = q || '';
       if (!isRetry) {
-        setMsgs((m) => [...m, { role: 'user', text: bubbleText, ...(quoted ? { replyTo: quoted } : {}), fileNames: namedFiles.map((f) => f.name).slice(0, 5), images: files.filter((f) => (f.type || '').startsWith('image/')).map((f) => sanitizeImageDataUrl(f.data_url)).filter(Boolean).slice(0, 4), imageUrls: files.filter((f) => (f.type || '').startsWith('image/')).map((f) => f.preview_url || '').filter(Boolean).slice(0, 4) }]);
+        const selected = replyTarget.current;
+        replyTarget.current = null;
+        setMsgs((m) => {
+          const targetIndex = selected && quoted?.targetId === selected.id ? m.indexOf(selected.message) : -1;
+          const messages = targetIndex < 0 ? m : m.map((item, index) => index === targetIndex && !item.messageId ? { ...item, messageId: selected!.id } : item);
+          return [...messages, { role: 'user', text: bubbleText, ...(quoted ? { replyTo: quoted } : {}), fileNames: namedFiles.map((f) => f.name).slice(0, 5), images: files.filter((f) => (f.type || '').startsWith('image/')).map((f) => sanitizeImageDataUrl(f.data_url)).filter(Boolean).slice(0, 4), imageUrls: files.filter((f) => (f.type || '').startsWith('image/')).map((f) => f.preview_url || '').filter(Boolean).slice(0, 4) }];
+        });
         touchThread(userText);
       } else {
         // Remove the assistant message being retried; keep variants of previous text
@@ -1765,7 +1792,7 @@ export default function AtlasAgent() {
           </section>}
           {loadingThread && !msgs.some((m) => m.role === 'user') && <AtlasAgentShimmerBody rows={2} />}
           {!(loadingThread && !msgs.some((m) => m.role === 'user')) && msgs.map((m, i) => ((m.streaming && !String(m.text || '').trim()) || (i === 0 && m.role === 'assistant' && m.text === WELCOME.text)) ? null : (
-            <div key={i} className={`atlas-agent-msg ${m.role}`}>
+            <div key={i} data-agent-message-index={i} tabIndex={-1} className={`atlas-agent-msg ${m.role}`}>
               {m.tools && m.tools.length > 0 && (
                 <div className="atlas-agent-tools">
                   <button
@@ -1790,7 +1817,7 @@ export default function AtlasAgent() {
               )}
 
               <div className="atlas-agent-bubble">
-                {m.replyTo && <blockquote className="atlas-agent-reply-quote"><strong>{m.replyTo.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</strong><span>{m.replyTo.text}</span></blockquote>}
+                {m.replyTo && <button type="button" className="atlas-agent-reply-quote" aria-label="Afficher le message cité" title={findReplyTarget(msgs, m.replyTo, i) < 0 ? 'Message cité indisponible' : 'Afficher le message cité'} disabled={findReplyTarget(msgs, m.replyTo, i) < 0} onClick={() => m.replyTo && jumpToReply(m.replyTo, i)}><strong>{m.replyTo.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</strong><span>{replyExcerpt(m.replyTo.text)}</span></button>}
                 <span className={m.role === 'assistant' ? 'atlas-agent-msg-label' : 'sr-only'}>{m.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</span>
                 {m.role === 'assistant' ? <AgentMarkdown text={m.streaming ? String(m.text || '') : parseClarification(String(m.text || '')).text} /> : m.text}
                 {m.role === 'user' && ((m as any).fileNames || []).length ? (
@@ -1838,7 +1865,7 @@ export default function AtlasAgent() {
                   >
                     <IconCopy />
                   </button>
-                  <button type="button" className="atlas-agent-msg-act" aria-label="Répondre à ce message" title="Répondre" disabled={busy} onClick={() => setReplyTo({ role: m.role, text: m.text.slice(0, 1000) })}><Reply size={14} /></button>
+                  <button type="button" className="atlas-agent-msg-act" aria-label="Répondre à ce message" title="Répondre" disabled={busy} onClick={() => beginReply(m)}><Reply size={14} /></button>
                   <button
                     type="button"
                     className="atlas-agent-msg-act"
@@ -1873,7 +1900,7 @@ export default function AtlasAgent() {
                       <IconRetry />
                     </button>
                   ) : null}
-                  <button type="button" className="atlas-agent-msg-act" aria-label="Répondre à ce message" title="Répondre" disabled={busy} onClick={() => setReplyTo({ role: m.role, text: m.text.slice(0, 1000) })}><Reply size={14} /></button>
+                  <button type="button" className="atlas-agent-msg-act" aria-label="Répondre à ce message" title="Répondre" disabled={busy} onClick={() => beginReply(m)}><Reply size={14} /></button>
                   <button
                     type="button"
                     className="atlas-agent-msg-act"
@@ -2162,7 +2189,7 @@ export default function AtlasAgent() {
           {agentPolicy && !agentPolicy.isAdmin && !agentPolicy.blocked && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)) && <div className="atlas-agent-lock" role="status">Quota atteint ou réservé. Revenez après le changement de cycle indiqué ci-dessus ; une réservation non résolue peut prolonger le blocage.</div>}
           {!agentPolicy?.blocked && !(agentPolicy && !agentPolicy.isAdmin && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) && (
           <>
-          {replyTo && <div className="atlas-agent-reply-preview"><span><strong>Répondre à {replyTo.role === 'assistant' ? 'Atlas Agent' : 'vous'}</strong><span>{replyTo.text}</span></span><button type="button" aria-label="Annuler la réponse" onClick={() => setReplyTo(undefined)}>×</button></div>}
+          {replyTo && <div className="atlas-agent-reply-preview"><span><strong>Répondre à {replyTo.role === 'assistant' ? 'Atlas Agent' : 'vous'}</strong><span>{replyExcerpt(replyTo.text)}</span></span><button type="button" aria-label="Annuler la réponse" onClick={() => setReplyTo(undefined)}>×</button></div>}
           {(textDraftError || fileDraftError) && <p className="atlas-agent-draft-warning" role="status">Brouillon non enregistré sur cet appareil. Gardez cette page ouverte.</p>}
           <PromptBar
             key={threadId}

@@ -859,3 +859,65 @@ it('bounds large browser-compressed images before sending and keeps them as a dr
     if (files) expect(sessionStorage.getItem(files)).toContain('data:image/jpeg;base64,YWJj');
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('keeps reply-to-reply excerpts compact and jumps to the exact quoted message within the conversation', async () => {
+  const long = 'Une réponse très longue '.repeat(40);
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [
+    { role: 'user', text: 'Premier message' },
+    { role: 'assistant', text: long, replyTo: { role: 'user', text: 'Premier message' } },
+  ] }, meta: { storage: 'supabase-preview', version: '1' } } as any);
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Compris' } } as any);
+  await render();
+  const original = host.querySelector<HTMLElement>('[data-agent-message-index="1"]')!;
+  await act(async () => original.querySelector<HTMLButtonElement>('[aria-label="Répondre à ce message"]')!.click());
+  const preview = host.querySelector('.atlas-agent-reply-preview')!;
+  expect(preview.textContent).toContain('Une réponse très longue');
+  expect(preview.textContent!.length).toBeLessThan(130);
+  const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Merci'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await click('button.prompt-bar__send');
+  const quoted = host.querySelector<HTMLButtonElement>('.atlas-agent-msg.user .atlas-agent-reply-quote')!;
+  expect(quoted.textContent!.length).toBeLessThan(110);
+  expect(quoted.disabled).toBe(false);
+  const container = host.querySelector<HTMLElement>('.atlas-agent-body')!;
+  vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({top: 100} as DOMRect);
+  vi.spyOn(original, 'getBoundingClientRect').mockReturnValue({top: 260} as DOMRect);
+  container.scrollTop = 50;
+  await act(async () => quoted.click());
+  expect(container.scrollTop).toBe(198);
+  expect(document.activeElement).toBe(original);
+  expect(original.textContent).toContain('Premier message');
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  // Removing the cited message leaves an unavailable reference, not a jump to another message.
+  await act(async () => original.querySelector<HTMLButtonElement>('button[title="Retirer"]')!.click());
+  expect(host.querySelector<HTMLButtonElement>('.atlas-agent-msg.user .atlas-agent-reply-quote')!.disabled).toBe(true);
+});
+
+it('persists reply targets across a fresh conversation load', async () => {
+  vi.useFakeTimers();
+  try {
+    let stored: any = null;
+    vi.mocked(api.getAgentThread).mockImplementation(async () => stored ? { data: stored.messagesData, meta: { version: 'v2', storage: 'supabase-preview' } } as any : { data: { messages: [{ role: 'user', text: 'Ancien message' }] }, meta: { version: 'v1', storage: 'supabase-preview' } } as any);
+    vi.mocked(api.putAgentThread).mockImplementation(async (id, body) => {
+      stored = { messagesData: { title: body.title, messages: body.messages } };
+      return { data: { id, storage: 'supabase-preview', version: 'v2' } } as any;
+    });
+    vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Bien reçu' } } as any);
+    await render();
+    await click('[aria-label="Répondre à ce message"]');
+    const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Une réponse'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await click('button.prompt-bar__send');
+    await act(async () => { await vi.advanceTimersByTimeAsync(550); });
+    const messages = stored.messagesData.messages;
+    expect(messages[1].replyTo.targetId).toBe(messages[0].messageId);
+    const id = localStorage.getItem(activeKey())!;
+    await act(async () => root.unmount());
+    localStorage.clear(); localStorage.setItem(activeKey(), id);
+    root = createRoot(host); await render();
+    const quote = host.querySelector<HTMLButtonElement>('.atlas-agent-reply-quote')!;
+    expect(quote.disabled).toBe(false);
+    await act(async () => quote.click());
+    expect(document.activeElement?.getAttribute('data-agent-message-index')).toBe('0');
+  } finally { vi.useRealTimers(); }
+});
