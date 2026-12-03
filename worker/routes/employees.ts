@@ -1,3 +1,4 @@
+import { extractDocumentVision, readVisionRequest } from '../lib/documentVision';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
 import { addColumnIfMissing } from '../lib/schema';
@@ -920,67 +921,17 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
   /** Parse ID document text / optional AI vision — returns suggested fields for user review. */
   app.post('/api/employees/parse-id', async (c) => {
     { const denied = await deps.requireEmployeeAdmin(c); if (denied) return denied; }
-    const body = await c.req.json().catch(() => ({}));
-    const dataUrl = String(body.data_url || body.dataUrl || '');
-    const textHint = String(body.text || '');
-    let extracted: Record<string, string> = {};
-    let source = 'none';
-
-    if (textHint.trim()) {
-      extracted = parseIdText(textHint);
-      source = 'text';
-    }
-
-    // Optional Workers AI vision if binding exists
     try {
-      const ai = (c.env as any).AI;
-      if (ai && dataUrl.startsWith('data:image')) {
-        const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-        if (m) {
-          const result = await ai.run('@cf/llava-hf/llava-1.5-7b-hf', {
-            image: [...Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0))],
-            prompt:
-              'Extract from this ID or passport: first name, last name, date of birth YYYY-MM-DD, gender, nationality, national ID number. Reply as JSON only.',
-            max_tokens: 400,
-          });
-          const raw = String(result?.description || result?.response || result || '');
-          const jsonMatch = raw.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            try {
-              const j = JSON.parse(jsonMatch[0]);
-              extracted = {
-                first_name: j.first_name || j.firstName || extracted.first_name || '',
-                last_name: j.last_name || j.lastName || extracted.last_name || '',
-                date_of_birth: j.date_of_birth || j.dob || extracted.date_of_birth || '',
-                gender: j.gender || extracted.gender || '',
-                nationality: j.nationality || extracted.nationality || '',
-                national_id: j.national_id || j.nationalId || j.cin || extracted.national_id || '',
-              };
-              source = 'ai';
-            } catch {
-              extracted = { ...extracted, ...parseIdText(raw) };
-              source = 'ai-text';
-            }
-          } else {
-            extracted = { ...extracted, ...parseIdText(raw) };
-            source = 'ai-text';
-          }
-        }
+      const body = await readVisionRequest(c.req.raw);
+      // Keep the existing text-only API for callers with their own OCR; image requests always use vision.
+      if (!body.images && !body.data_url && typeof body.text === 'string' && body.text.trim()) {
+        const fields = parseIdText(body.text.slice(0, 50000));
+        return c.json({ success: true, data: { fields, items: [], found: Object.keys(fields).length > 0, source: 'text', review_message: 'Vérifiez les champs avant d’enregistrer.' } }, 200, { 'Cache-Control': 'no-store' });
       }
-    } catch (e) {
-      console.log('parse-id ai', e);
-    }
+      const result = await extractDocumentVision(c.env, 'identity', body.images || (body.data_url ? [body.data_url] : []));
+      return c.json({ success: true, data: { ...result, source: 'groq-qwen', review_message: result.found ? 'Vérifiez chaque information avant d’enregistrer.' : 'Aucune donnée de CIN ou pièce d’identité reconnue. Vérifiez le document ou saisissez les champs manuellement.' } }, 200, { 'Cache-Control': 'no-store' });
+    } catch (e: any) { return c.json({ success: false, code: e?.code || 'DOCUMENT_AI_UNAVAILABLE', error: e?.code ? e.message : 'Analyse IA indisponible. Réessayez ou saisissez les champs manuellement.' }, e?.status || 503); }
 
-    // PDF text-ish base64: skip heavy parse — client shows review anyway
-    return c.json({
-      success: true,
-      data: {
-        fields: extracted,
-        source,
-        review_message:
-          'Veuillez vérifier chaque information extraite de la pièce d’identité avant d’enregistrer. Corrigez si nécessaire.',
-      },
-    });
   });
 
   app.post('/api/employees/:id/id-document', async (c) => {
@@ -1050,21 +1001,6 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
       .run();
     await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
 
-    try {
-      if (mime.startsWith('image/') && dataUrl) {
-        await fetch(new URL('/api/employees/parse-id', c.req.url), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: c.req.header('Authorization') || '',
-          },
-          body: JSON.stringify({ data_url: dataUrl }),
-        }).catch(() => null);
-        // skip self-fetch in worker - parse inline
-      }
-    } catch {
-      /* */
-    }
 
     return c.json({
       success: true,

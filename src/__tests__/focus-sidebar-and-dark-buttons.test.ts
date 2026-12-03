@@ -663,10 +663,9 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(balSearchRule).toContain('max-width: none');
     expect(balSearchRule).not.toContain('max-width: 240px');
 
-    // 3. Bill OCR uses Workers AI Qwen vision (never Groq) and emits step trace + failing_step
-    expect(billsWorkerSrc).toContain('@cf/qwen/qwen2.5-vl-32b-instruct');
-    expect(billsWorkerSrc).toContain('failing_step');
-    expect(billsWorkerSrc).not.toContain('groqChat');
+    // 3. Bill OCR routes through the shared document vision extractor.
+    expect(billsWorkerSrc).toContain('extractDocumentVision');
+    expect(billsWorkerSrc).toContain("'invoice'");
     expect(billsSrc).toContain('wz-ocr-panel');
     expect(billsSrc).toContain('onBeforeJump');
     expect(billsSrc).toContain('wz-recap-card');

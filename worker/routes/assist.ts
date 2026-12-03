@@ -20,6 +20,8 @@ import {
 } from '../lib/agent';
 import {
   atlasAgentSystem,
+  agentFailureDetails,
+  AgentProviderError,
   cleanProductDescription,
   extractProductDescriptionInput,
   normalizeResponseLanguage,
@@ -1243,6 +1245,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       }
     }
   
+    let phase: 'history' | 'provider' | 'audit' | 'transcript' = 'history';
     try {
       // v0.7.7 — savoir persistant (mémoire, contexte, garde-fous, RAG) injecté côté serveur
       const knowledge = await requiredAgentKnowledge(c.env, username, role);
@@ -1256,6 +1259,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         ? `Historique récent de la conversation (contexte uniquement — ne pas recopier):\n${history}\n\n${message}`
         : message) + docSection;
       let toolTrace: AgentToolTrace[] = [];
+      phase = 'provider';
       const outGq = images.length
         ? await groqChat({
             apiKey: groqKey,
@@ -1283,10 +1287,13 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       if (usedTokens > 0 && !roundGuard && role !== 'owner' && role !== 'admin') {
         try { await agentQuotaAdd(c.env, c.env.DB, username, usedTokens); } catch { /* quota best-effort */ }
       }
+      phase = 'audit';
       await auditAssist(c.env, { username, role, message, tools: 'groq', ok: true });
+      phase = 'transcript';
       await putAgentChatTurn(c.env, {
         username, role, message, reply: replyGq, tools: 'groq', model: outGq.model, thread_id: threadId, prefetchedPlain: existingPlain, etag,
       });
+      phase = 'audit';
       await writeAudit(c.env.DB, {
         username, role, action: 'assist.chat', entity: 'atlas_agent', detail: 'groq', ip: clientIp(c),
       });
@@ -1308,8 +1315,10 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       if (error instanceof AgentQuotaExceeded) return c.json({ success: false, code: 'AGENT_QUOTA', error: 'Quota Agent atteint.' }, 429);
       if (error instanceof AgentQuotaUnavailable) return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503);
       if (error instanceof AgentKnowledgeUnavailable) return c.json({ success: false, code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' }, 503);
-      await auditAssist(c.env, { username, role, message, tools: 'error', ok: false });
-      return c.json({ success: false, error: tr(uiLang, 'agent_upstream'), code: 'assist_upstream' }, 502);
+      const failure = agentFailureDetails(error, phase);
+      console.error('[agent-chat-failed]', { phase, code: failure.code, ...(error instanceof AgentProviderError ? { status: error.status } : {}) });
+      try { await auditAssist(c.env, { username, role, message, tools: 'error', ok: false }); } catch { /* preserve original failure */ }
+      return c.json({ success: false, ...failure }, 502);
     }
   });
   
@@ -1463,12 +1472,13 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           });
           send('done', { reply, model: usedModel, provider: 'groq', usage: usage || null, documents: docsMeta, thread_id: threadId, tool_trace: toolTrace, proposals: proposalsFromToolTrace(toolTrace), task, history_turns: history ? history.split('\n').length : 0 });
         } catch (error) {
-          console.error('[agent-stream-failed]', { phase });
+          const failure = agentFailureDetails(error, phase);
+          console.error('[agent-stream-failed]', { phase, code: failure.code, ...(error instanceof AgentProviderError ? { status: error.status } : {}) });
           try { await auditAssist(c.env, { username, role, message, tools: 'error', ok: false }); } catch { /* */ }
           if (error instanceof AgentQuotaExceeded) send('error', { code: 'AGENT_QUOTA', error: 'Quota Agent atteint.' });
           else if (error instanceof AgentQuotaUnavailable) send('error', { code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' });
           else if (error instanceof AgentKnowledgeUnavailable) send('error', { code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' });
-          else send('error', { code: 'assist_upstream', error: tr(uiLang, 'agent_upstream') });
+          else send('error', failure);
         } finally {
           try { controller.close(); } catch { /* already closed */ }
         }
