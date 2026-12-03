@@ -79,7 +79,7 @@ it('rejects spoofed image signatures before reserving an upload or writing R2', 
     'data:image/gif;base64,/9j/',
     'data:image/webp;base64,UklGRgAAAAA=',
   ];
-  for (const value of bad) await expect(putAgentImageDraft(bucket, guarded, key, account, 'thread', value)).rejects.toThrow('signature');
+  for (const value of bad) await expect(putAgentImageDraft(bucket, guarded, key, account, 'thread', value)).rejects.toThrow();
   expect(guarded.begin).not.toHaveBeenCalled(); expect(mock.put).not.toHaveBeenCalled();
 });
 

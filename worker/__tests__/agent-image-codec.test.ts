@@ -42,3 +42,19 @@ it('keeps a valid noisy JPEG when its first WebP encoding expands past the byte 
  expect(bytes.length).toBeLessThanOrEqual(1_000_000);
  expect(await sharp(bytes).metadata()).toMatchObject({ format: 'webp', width: 1280, height: 1280 });
 });
+
+it('recognizes valid JPEG bytes labelled as PNG and still encrypts only the re-encoded result', async () => {
+ const jpeg = await sharp({create:{width:828,height:1124,channels:3,background:'#08bc68'}}).jpeg({ progressive: true }).toBuffer();
+ const mislabeled = url('png', jpeg);
+ const normalized = await normalizeAgentPreviewImage(mislabeled);
+ expect(await sharp(Buffer.from(normalized.split(',')[1], 'base64')).metadata()).toMatchObject({format:'webp',width:828,height:1124});
+ const saved = new Map<string,string>();
+ const bucket:any = { put: async (key:string, value:string) => { saved.set(key,value); return {}; }, get: async (key:string) => { const value=saved.get(key); return value ? {size:value.length,text:async()=>value} : null; }, list:async()=>({objects:[]}),delete:async()=>{} };
+ const fence={begin:async()=>true,finish:async()=>true};
+ const key=btoa(String.fromCharCode(...new Uint8Array(32).fill(42)));
+ const id=await putAgentImageDraft(bucket,fence,key,'a'.repeat(64),'thread',mislabeled);
+ const {getAgentImageDraft}=await import('../../experiments/agent-storage/images');
+ const restored=await getAgentImageDraft(bucket,key,'a'.repeat(64),'thread',id);
+ expect(restored).toMatch(/^data:image\/webp;base64,/);
+ expect([...saved.values()][0]).not.toContain(jpeg.toString('base64'));
+});
