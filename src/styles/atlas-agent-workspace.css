@@ -270,3 +270,22 @@ html body aside.atlas-agent-panel :is(.atlas-agent-reply-preview, .atlas-agent-r
 html body aside.atlas-agent-panel .atlas-agent-reply-quote { flex-direction: column; gap: 3px; }
 html body aside.atlas-agent-panel .atlas-agent-reply-preview button { flex: none; cursor: pointer; }
 html body aside.atlas-agent-panel .atlas-agent-draft-warning { margin: 0 0 8px; color: var(--agent-ink); font-size: 12px; }
+
+/* Reply references stay compact even when the quoted message is long or unbroken. */
+html body aside.atlas-agent-panel .atlas-agent-bubble { min-width: 0; max-width: 100%; }
+html body aside.atlas-agent-panel button.atlas-agent-reply-quote:not(#agent-reply-override) {
+  display: flex !important; flex-direction: column; align-items: flex-start; gap: 2px;
+  width: min(100%, 220px) !important; min-width: 0 !important; max-width: 100%; height: auto !important; min-height: 0 !important;
+  margin: 0 0 7px !important; padding: 6px 9px !important; overflow: hidden;
+  border: 0 !important; border-inline-start: 3px solid #6687dd !important; border-radius: 8px !important;
+  background: var(--agent-surface) !important; color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important;
+  box-shadow: none !important; text-align: start !important; white-space: normal; cursor: pointer;
+}
+html body aside.atlas-agent-panel button.atlas-agent-reply-quote span,
+html body aside.atlas-agent-panel .atlas-agent-reply-preview > span > span {
+  display: block; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html body aside.atlas-agent-panel button.atlas-agent-reply-quote:disabled { opacity: .65; cursor: default; }
+html body aside.atlas-agent-panel button.atlas-agent-reply-quote:focus-visible,
+html body aside.atlas-agent-panel .atlas-agent-msg:focus { outline: 2px solid #6687dd; outline-offset: 3px; border-radius: 10px; }
+html body aside.atlas-agent-panel .atlas-agent-reply-preview { max-width: 100%; overflow: hidden; }
