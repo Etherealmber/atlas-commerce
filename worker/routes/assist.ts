@@ -1309,7 +1309,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
     if (images.length && !isVisionModel(model) && !(await readDiscoveredModels(c.env.DB)).some(m => m.id === model && m.vision)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
     const reasoningEffort = body.reasoning_effort;
-    if (reasoningEffort != null && !['low', 'medium', 'high'].includes(reasoningEffort)) return c.json({ success: false, code: 'REASONING_UNSUPPORTED', error: 'Réglage de raisonnement invalide.' }, 422);
+    if (reasoningEffort != null && !['none', 'low', 'medium', 'high'].includes(reasoningEffort)) return c.json({ success: false, code: 'REASONING_UNSUPPORTED', error: 'Réglage de raisonnement invalide.' }, 422);
 
     if (task === 'catalog_translation') {
       let input: any;
@@ -1557,7 +1557,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
     if (images.length && !isVisionModel(model) && !(await readDiscoveredModels(c.env.DB)).some(m => m.id === model && m.vision)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
     const reasoningEffort = body.reasoning_effort;
-    if (reasoningEffort != null && !['low', 'medium', 'high'].includes(reasoningEffort)) return c.json({ success: false, code: 'REASONING_UNSUPPORTED', error: 'Réglage de raisonnement invalide.' }, 422);
+    if (reasoningEffort != null && !['none', 'low', 'medium', 'high'].includes(reasoningEffort)) return c.json({ success: false, code: 'REASONING_UNSUPPORTED', error: 'Réglage de raisonnement invalide.' }, 422);
     // v0.7 — same allowlisted response_language as the buffered twin (stream +
     // vision fallback share this `system` prompt).
     const responseLanguage = normalizeResponseLanguage(body.response_language ?? body.responseLanguage);

@@ -747,7 +747,6 @@ export default function PromptBar({
                 setPlusOpen(false);
                 setModelOpen(false);
                 setEffortOpen((v) => !v);
-                focusInput();
               }}
             >
               <span>{level}</span>

@@ -1509,26 +1509,37 @@ if (needsCompanySettings && loading && !settings) return (
           </div>
 
           <h3 className="ac-settings-section-title" style={{ marginTop: 4, paddingTop: 0, borderTop: 0 }}>Module</h3>
-          <div className="form-row" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <label style={{ margin: 0 }}>Présence activée</label>
-            <input
-              type="checkbox"
-              checked={!!Number((settings as any)?.attendance_enabled)}
-              onChange={(e) =>
-                editSettings((prev: any) => ({ ...prev, attendance_enabled: e.target.checked ? 1 : 0 }))
-              }
-            />
-          </div>
-          <div className="form-row" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <label style={{ margin: 0 }}>Paie liée à la présence</label>
-            <input
-              type="checkbox"
-              checked={Number((settings as any)?.attendance_pay_use_presence ?? 1) === 1}
-              onChange={(e) =>
-                editSettings((prev: any) => ({ ...prev, attendance_pay_use_presence: e.target.checked ? 1 : 0 }))
-              }
-            />
-            <span className="muted" style={{ fontSize: 12 }}>Pénalités retard sur la paie suggérée</span>
+          <div className="atlas-settings-switches">
+            <label className="atlas-settings-switch-row">
+              <span className="atlas-settings-switch-copy"><strong id="attendance-enabled-title">Présence activée</strong></span>
+              <input
+                className="atlas-switch"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="attendance-enabled-title"
+                checked={!!Number((settings as any)?.attendance_enabled)}
+                onChange={(e) =>
+                  editSettings((prev: any) => ({ ...prev, attendance_enabled: e.target.checked ? 1 : 0 }))
+                }
+              />
+            </label>
+            <label className="atlas-settings-switch-row">
+              <span className="atlas-settings-switch-copy">
+                <strong id="attendance-pay-title">Paie liée à la présence</strong>
+                <span id="attendance-pay-description">Pénalités retard sur la paie suggérée</span>
+              </span>
+              <input
+                className="atlas-switch"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="attendance-pay-title"
+                aria-describedby="attendance-pay-description"
+                checked={Number((settings as any)?.attendance_pay_use_presence ?? 1) === 1}
+                onChange={(e) =>
+                  editSettings((prev: any) => ({ ...prev, attendance_pay_use_presence: e.target.checked ? 1 : 0 }))
+                }
+              />
+            </label>
           </div>
           <h3 style={{ fontSize: 15, marginTop: 24 }}>Horaires & pointage</h3>
           <div className="grid grid-2">
@@ -1632,10 +1643,18 @@ if (needsCompanySettings && loading && !settings) return (
                 Présent et retard = 1 jour · Demi = 0,5 · Absent = 0. Pas de retenue automatique « % retard ».
               </span>
             </div>
-            <div className="form-row" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flexDirection: 'column' }}>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div className="form-row">
+              <label className="atlas-settings-switch-row">
+                <span className="atlas-settings-switch-copy">
+                  <strong id="attendance-deduct-title">Retenir les minutes de retard (optionnel)</strong>
+                  <span id="attendance-deduct-description">Après le seuil, les minutes sont converties en fraction de jour ouvrable (temps non travaillé).</span>
+                </span>
                 <input
+                  className="atlas-switch"
                   type="checkbox"
+                  role="switch"
+                  aria-labelledby="attendance-deduct-title"
+                  aria-describedby="attendance-deduct-description"
                   checked={Number((settings as any)?.attendance_minute_deduct) === 1}
                   onChange={(e) =>
                     editSettings((prev: any) => ({
@@ -1644,11 +1663,7 @@ if (needsCompanySettings && loading && !settings) return (
                     }))
                   }
                 />
-                Retenir les minutes de retard (optionnel)
               </label>
-              <span className="muted" style={{ fontSize: 11 }}>
-                Après le seuil, les minutes sont converties en fraction de jour ouvrable (temps non travaillé).
-              </span>
             </div>
           </div>
 

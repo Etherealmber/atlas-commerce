@@ -11,8 +11,12 @@ export function joinSpeechWav(files: Uint8Array[]): string | null {
     let fmt: Uint8Array | null = null;
     let data: Uint8Array | null = null;
     for (let i = 12; i + 8 <= bytes.length;) {
-      const n = v.getUint32(i + 4, true);
-      if (n > bytes.length - i - 8) return null;
+      const declared = v.getUint32(i + 4, true);
+      // Groq Orpheus may stream a final data chunk with unknown RIFF/data
+      // lengths. Its bounded response body supplies the actual length.
+      const streamingData = tag(i) === 'data' && declared === 0xffffffff && v.getUint32(4, true) === 0xffffffff;
+      const n = streamingData ? bytes.length - i - 8 : declared;
+      if (n > bytes.length - i - 8 || (!streamingData && i + 8 + n + (n & 1) > bytes.length)) return null;
       if (tag(i) === 'fmt ') fmt = bytes.subarray(i + 8, i + 8 + n);
       if (tag(i) === 'data') data = bytes.subarray(i + 8, i + 8 + n);
       i += 8 + n + (n & 1);
@@ -20,7 +24,7 @@ export function joinSpeechWav(files: Uint8Array[]): string | null {
     if (!fmt || fmt.length < 16 || !data?.length) return null;
     const f = new DataView(fmt.buffer, fmt.byteOffset, fmt.byteLength);
     // Groq provides uncompressed PCM. Reject incompatible streams.
-    if (f.getUint16(0, true) !== 1 || f.getUint16(14, true) !== 16) return null;
+    if (f.getUint16(0, true) !== 1 || f.getUint16(14, true) !== 16 || !f.getUint16(12, true) || data.length % f.getUint16(12, true)) return null;
     if (format && (format.length !== fmt.length || format.some((x, i) => x !== fmt![i]))) return null;
     format = fmt;
     total += data.length;

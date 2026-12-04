@@ -48,6 +48,22 @@ describe('Agent speech', () => {
     const limited = await synthesizeSpeech({ apiKey: 'k', model: speechModelFor('en')!, voice: 'autumn', chunks: ['Hello'], fetchImpl: (async () => new Response('{}', { status: 429 })) as unknown as typeof fetch });
     expect(limited).toEqual({ ok: false, status: 429, code: 'SPEECH_RATE_LIMITED' });
   });
+  it('repairs bounded Groq streaming WAV lengths and rejects incomplete frames', async () => {
+    const bytes = wav(); const view = new DataView(bytes.buffer);
+    view.setUint32(4, 0xffffffff, true); view.setUint32(40, 0xffffffff, true);
+    const opts = { apiKey: 'secret', model: speechModelFor('en')!, voice: 'autumn', chunks: ['Hello'], fetchImpl: (async () => new Response(bytes as unknown as BodyInit, { headers: { 'content-type': 'audio/wav' } })) as typeof fetch };
+    const result = await synthesizeSpeech(opts);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const binary = atob(result.audio); const out = Uint8Array.from(binary, ch => ch.charCodeAt(0));
+      const header = new DataView(out.buffer);
+      expect(header.getUint32(4, true)).toBe(out.length - 8);
+      expect(header.getUint32(40, true)).toBe(bytes.length - 44);
+    }
+    const truncated = bytes.subarray(0, bytes.length - 1);
+    const bad = await synthesizeSpeech({ ...opts, fetchImpl: (async () => new Response(truncated as unknown as BodyInit, { headers: { 'content-type': 'audio/wav' } })) as typeof fetch });
+    expect(bad).toMatchObject({ ok: false, code: 'SPEECH_AUDIO_INVALID' });
+  });
   it('distinguishes network, malformed responses and malformed audio without leaking provider details', async () => {
     const opts = { apiKey: 'secret', model: speechModelFor('en')!, voice: 'autumn', chunks: ['Hello'] };
     const failed = await synthesizeSpeech({ ...opts, fetchImpl: (async () => { throw new Error('secret'); }) as typeof fetch });

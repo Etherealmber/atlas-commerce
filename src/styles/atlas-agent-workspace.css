@@ -289,3 +289,11 @@ html body aside.atlas-agent-panel .prompt-bar button.prompt-bar__pick:not(#agent
 .agent-voice-setting label { font-weight: 600; }
 .agent-voice-setting__controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .agent-voice-setting__controls select { max-width: 100%; }
+
+/* Ultra hard remains visible on both the closed mascot and open workspace. */
+html body :is(.atlas-agent-panel.atlas-agent-ultra, .atlas-agent-fab.atlas-agent-ultra) .ph-mascot {
+  background: linear-gradient(135deg, #18181b, #7c3a22, #d6a449) !important;
+  box-shadow: 0 0 0 2px #d6a44988, 0 0 18px #b77b3a66;
+}
+html body aside.atlas-agent-panel.atlas-agent-ultra { --agent-line: #c59c68; box-shadow: 0 0 0 1px #c59c68, 0 20px 55px #50331635 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel.atlas-agent-ultra { --agent-line: #8c6841; box-shadow: 0 0 0 1px #8c6841, 0 20px 55px #0009 !important; }

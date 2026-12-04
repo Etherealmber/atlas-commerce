@@ -206,10 +206,11 @@ export function extractProductDescriptionInput(
 }
 
 /** Apply only the parameters documented for each reasoning model family. */
-function reasoningParams(model: string, effort?: 'low' | 'medium' | 'high', streaming = false): Record<string, unknown> {
+function reasoningParams(model: string, effort?: 'none' | 'low' | 'medium' | 'high', streaming = false): Record<string, unknown> {
+  if (model === DEFAULT_AGENT_MODEL && effort === 'none') return { reasoning_effort: 'none' };
   if (model === DEFAULT_AGENT_MODEL) return effort ? { reasoning_effort: effort, reasoning_format: 'hidden' } : { reasoning_effort: 'none' };
   if (/^openai\/gpt-oss-(20b|120b)$/.test(model)) {
-    if (effort || streaming) return { reasoning_effort: effort || 'low', include_reasoning: false };
+    if (effort || streaming) return { reasoning_effort: effort === 'none' ? 'low' : effort || 'low', include_reasoning: false };
   }
   return {};
 }
@@ -221,7 +222,7 @@ export async function groqChat(opts: {
   message: string;
   maxTokens?: number;
   temperature?: number;
-  reasoningEffort?: 'low' | 'medium' | 'high';
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   images?: string[];
   messages?: any[];
   fetchImpl?: typeof fetch;
@@ -331,7 +332,7 @@ export async function groqChatWithTools(opts: {
   system: string;
   message: string;
   maxTokens?: number;
-  reasoningEffort?: 'low' | 'medium' | 'high';
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   tools: unknown[];
   executor: (name: string, args: Record<string, unknown>) => Promise<AgentToolResult>;
   maxRounds?: number;
@@ -425,7 +426,7 @@ export async function groqChatStreamWithTools(opts: {
   system: string;
   message: string;
   maxTokens?: number;
-  reasoningEffort?: 'low' | 'medium' | 'high';
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   tools: unknown[];
   executor: (name: string, args: Record<string, unknown>) => Promise<AgentToolResult>;
   maxRounds?: number;

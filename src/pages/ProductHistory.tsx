@@ -14,6 +14,7 @@ import ProductArtwork, { productImageUrl } from '../components/ProductArtwork';
 import NumberField from '../components/NumberField';
 import './product-history.css';
 import Select from '../components/ui/Select';
+import TopPageActions from '../components/TopPageActions';
 
 const PH_EDIT_STEPS: readonly WizardStepDef[] = [
   { id: 'identity', label: 'Identité', hint: 'Nom, catégorie, références et description catalogue.' },
@@ -319,6 +320,12 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
 
   return <div className={`product-history${mobile ? ' product-history--phone' : ''}`}>
     {!mobile && <h1 className="sr-only">Historique du produit</h1>}
+    {!mobile && <TopPageActions>
+      {product && canSell() && Number(product.track_inventory) !== 0 && <button type="button" className="secondary product-history-action-stock" aria-label="Ajuster le stock" onClick={openAdjustModal}><SlidersHorizontal size={14} aria-hidden="true" /><span>Ajuster le stock</span></button>}
+      {product && canSell() && <button type="button" className="secondary product-history-action-edit" aria-label="Modifier les détails" onClick={openEditModal}><Pencil size={14} aria-hidden="true" /><span>Modifier les détails</span></button>}
+      {product && canSell() && <button type="button" className="secondary product-history-action-label" aria-label="Étiquette" onClick={() => setLabelOpen(true)}><Tags size={14} aria-hidden="true" /><span>Étiquette</span></button>}
+      <button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={15} aria-hidden="true" /><span>Actualiser</span></button>
+    </TopPageActions>}
     {productError && <div className="product-history-card" role="alert">{productError} {valid && <button type="button" onClick={() => void load()}>Réessayer</button>}</div>}
     {!product && !productError && <ProductHeroSkeleton withActions={!mobile && canSell()} />}
     {product && <section className="product-history-card"><div className="product-history-header"><div className="product-history-hero"><div className="product-history-photo">{productImageUrl(product.image_url) ? <button type="button" className="product-history-photo-zoom" aria-label="Agrandir la photo du produit" title="Agrandir la photo" onClick={() => setLightboxOpen(true)}><ProductArtwork url={product.image_url} alt={product.name || ''} priority /><span className="product-history-photo-zoom-badge" aria-hidden="true"><Maximize2 size={12} strokeWidth={2.3} /></span></button> : <ProductArtwork url={product.image_url} />}{canSell() && <><input ref={imageInput} type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden onChange={changePhoto} /><button type="button" className="secondary product-history-photo-action" aria-label="Modifier la photo du produit" title="Modifier la photo du produit" disabled={imageBusy} onClick={() => imageInput.current?.click()}><Camera size={16} /></button></>}</div><div><span className="product-history-tag">Fiche produit</span><h2 translate="no" dir="auto">{product.name}</h2><p>{[product.sku, product.barcode, product.category].filter(Boolean).join(' · ') || 'Sans référence'}</p></div></div>
@@ -328,14 +335,9 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
       {imageMessage && <p role="status">{imageMessage}</p>}
       <div className="product-history-footer">
       <div className="product-history-chips"><span className={product.track_inventory != null && !Number(product.track_inventory) ? '' : `product-history-stock product-history-stock--${phoneStockQuantity(product) <= 0 ? 'out' : phoneStockIsLow(product) ? 'low' : 'ok'}`}>{product.track_inventory != null && !Number(product.track_inventory) ? 'Stock non suivi' : <><span>Stock</span> <bdi dir="auto">{dualStockLabel(product)}</bdi></>}</span>{canSell() && typeof product.price === 'number' && <span>{product.price.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} MAD</span>}</div>
-      {!mobile && canSell() && <div className="product-history-actions">
-        {Number(product.track_inventory) !== 0 && <button type="button" className="secondary product-history-action-stock" onClick={openAdjustModal}><SlidersHorizontal size={14} aria-hidden="true" />Ajuster le stock</button>}
-        <button type="button" className="secondary product-history-action-edit" onClick={openEditModal}><Pencil size={14} aria-hidden="true" />Modifier les détails</button>
-        <button type="button" className="secondary product-history-action-label" onClick={() => setLabelOpen(true)}><Tags size={14} aria-hidden="true" />Étiquette</button>
-      </div>}
       </div>
     </section>}
-    <section className={`product-history-card product-history-movements${loading && rows.length ? ' is-refreshing' : ''}`} aria-busy={loading || undefined}><div className="product-history-section-head"><History size={20} /><h2>Historique des mouvements</h2>{!loading && !error && <span className="product-history-tag">{rows.length}{hasMore ? '+' : ''}</span>}<button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={19} /></button></div>
+    <section className={`product-history-card product-history-movements${loading && rows.length ? ' is-refreshing' : ''}`} aria-busy={loading || undefined}><div className="product-history-section-head"><History size={20} /><h2>Historique des mouvements</h2>{!loading && !error && <span className="product-history-tag">{rows.length}{hasMore ? '+' : ''}</span>}{mobile && <button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={19} /></button>}</div>
       {loading && !rows.length && <MovementSkeleton rows={mobile ? 3 : 4} />}
       {error && <p role="alert">{error} <button type="button" onClick={() => void refreshMovements()}>Réessayer</button></p>}
       {!loading && !error && rows.length === 0 && <p>Aucun mouvement enregistré pour ce produit.</p>}

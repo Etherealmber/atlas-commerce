@@ -1,3 +1,4 @@
+import { pickThinkingLabel } from '../lib/agentThinking';
 import { detectSpeechLanguage } from '../../shared/speechLanguage';
 import { findReplyTarget, replyExcerpt, type AgentReplyReference } from '../lib/agentReplies';
 import { agentSnapshotImages } from '../lib/agentSnapshotImages';
@@ -688,7 +689,9 @@ export default function AtlasAgent() {
   }, [location.pathname, isPhoneShell, open]);
   const [annotator, setAnnotator] = useState<{ index: number; src: string; name: string } | null>(null);
   const [execMode] = useState<ExecMode>('ask');
-  const [reasoningEffort, setReasoningEffort] = useState<'low' | 'medium' | 'high'>('low');
+  const [effortMode, setEffortMode] = useState<'Très rapide' | 'Rapide' | 'Normal' | 'Moyenne' | 'Hard' | 'Ultra Hard'>('Normal');
+  const reasoningEffort = effortMode === 'Très rapide' ? 'none' : effortMode === 'Moyenne' ? 'medium' : effortMode === 'Hard' || effortMode === 'Ultra Hard' ? 'high' : 'low';
+  const ultraMode = effortMode === 'Ultra Hard';
   const [speechFrench, setSpeechFrench] = useState<false | 'selfhosted'>(false);
   const [speaking, setSpeaking] = useState<{ at: string } | null>(null);
   const [speakingBusy, setSpeakingBusy] = useState<string | null>(null);
@@ -717,6 +720,13 @@ export default function AtlasAgent() {
   const [pendingAction, setPendingAction] = useState<LocalAction | null>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [thinkingLabel, setThinkingLabel] = useState('Réflexion');
+  useEffect(() => {
+    if (!busy) return;
+    const update = () => setThinkingLabel(pickThinkingLabel(effortMode === 'Hard' || effortMode === 'Ultra Hard'));
+    update(); const timer = setInterval(update, 5000);
+    return () => clearInterval(timer);
+  }, [busy, effortMode]);
   // Remote (R2) hydration blocks edits until the saved version is known.
   // Cached conversations remain visible; empty threads show a shimmer.
   const [loadingThread, setLoadingThread] = useState(false);
@@ -1743,7 +1753,7 @@ export default function AtlasAgent() {
 {!isPhoneShell && !open && (
             <button
         type="button"
-        className="atlas-agent-fab atlas-agent-fab-premium"
+        className={`atlas-agent-fab atlas-agent-fab-premium${ultraMode ? ' atlas-agent-ultra' : ''}`}
         aria-label="Ouvrir Atlas Agent"
         title="Atlas Agent"
         onClick={openAgent}
@@ -1752,7 +1762,7 @@ export default function AtlasAgent() {
       </button>
       )}
 
-      <aside className={`atlas-agent-panel ${open ? 'open' : ''}${expanded ? ' atlas-agent-panel--expanded' : ''}${expanded && !isPhoneShell ? ' atlas-agent-has-sidebar' : ''}`} aria-hidden={!open} aria-label="Atlas Agent" style={{ width: expanded ? '100vw' : panelWidth }}>
+      <aside className={`atlas-agent-panel ${open ? 'open' : ''}${expanded ? ' atlas-agent-panel--expanded' : ''}${expanded && !isPhoneShell ? ' atlas-agent-has-sidebar' : ''}${ultraMode ? ' atlas-agent-ultra' : ''}`} aria-hidden={!open} aria-label="Atlas Agent" style={{ width: expanded ? '100vw' : panelWidth }}>
         <div
           className="atlas-agent-resize"
           role="separator"
@@ -2117,7 +2127,7 @@ export default function AtlasAgent() {
 
                 <LatticeLoader
                   status="working"
-                  label={receivingReply ? 'Préparation de la réponse' : 'Réflexion'}
+                  label={receivingReply ? 'Préparation de la réponse' : thinkingLabel}
                   doneLabel="Terminé en"
                   errorLabel="Échec après"
                   pattern="orbit"
@@ -2308,9 +2318,9 @@ export default function AtlasAgent() {
               { key: 'explain', name: '/expliquer', description: 'En langage simple' },
             ]}
             models={[]}
-            efforts={['Rapide', 'Équilibré', 'Approfondi']}
-            defaultEffort={reasoningEffort === 'low' ? 'Rapide' : reasoningEffort === 'medium' ? 'Équilibré' : 'Approfondi'}
-            onEffortChange={value => setReasoningEffort(value === 'Approfondi' ? 'high' : value === 'Équilibré' ? 'medium' : 'low')}
+            efforts={['Très rapide', 'Rapide', 'Normal', 'Moyenne', 'Hard', 'Ultra Hard']}
+            defaultEffort={effortMode}
+            onEffortChange={value => setEffortMode(value as typeof effortMode)}
             busy={busy || loadingThread || !!agentPolicy?.blocked}
             sendDisabled={msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}
             onSend={(text) => {

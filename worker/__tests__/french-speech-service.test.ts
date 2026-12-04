@@ -15,6 +15,23 @@ describe('Speechify French speech', () => {
     expect(JSON.parse(String(init.body))).toEqual({ input: text, voice_id: 'isabelle-agent', language: 'fr-FR', model: 'simba-3.0', audio_format: 'wav' });
     expect(frenchSpeechChars(text)).toBe(Array.from(text).length);
   });
+  it('repairs streaming WAV sentinel lengths without accepting truncated frames or finite bad headers', async () => {
+    const bytes = wav(); const header = new DataView(bytes.buffer);
+    header.setUint32(4, 0xffffffff, true); header.setUint32(40, 0xffffffff, true);
+    const env = { SPEECHIFY_API_KEY: 'secret' };
+    const run = (data: Uint8Array) => synthesizeFrench(env, 'Bonjour', '', (async () => Response.json({ audio_format: 'wav', audio_data: btoa(String.fromCharCode(...data)) })) as typeof fetch);
+    const result = await run(bytes);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const out = Uint8Array.from(atob(result.audio), ch => ch.charCodeAt(0));
+      const v = new DataView(out.buffer);
+      expect(v.getUint32(4, true)).toBe(out.length - 8);
+      expect(v.getUint32(40, true)).toBe(bytes.length - 44);
+    }
+    expect(await run(bytes.subarray(0, bytes.length - 1))).toMatchObject({ ok: false, code: 'SPEECH_AUDIO_INVALID' });
+    const bad = wav(); new DataView(bad.buffer).setUint32(4, bad.length + 10, true);
+    expect(await run(bad)).toMatchObject({ ok: false, code: 'SPEECH_AUDIO_INVALID' });
+  });
   it('fails closed without a key, on rate limits, invalid audio, and network errors', async () => {
     expect(frenchSpeechMode({})).toBeNull();
     expect(await synthesizeFrench({}, 'Bonjour', '')).toMatchObject({ ok: false });

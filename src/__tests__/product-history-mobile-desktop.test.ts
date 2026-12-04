@@ -58,8 +58,8 @@ describe('product history', () => {
     expect(host.querySelector('.product-history-action-edit svg')).not.toBeNull();
     expect(host.textContent).not.toContain('Approuvé par');
     expect(host.querySelectorAll('.product-history-movement')).toHaveLength(25);
-    expect(host.querySelector('.product-history-footer .product-history-actions')).not.toBeNull();
-    expect(host.querySelector('.product-history-section-head .product-history-refresh')).not.toBeNull();
+    expect(host.querySelector('.top-page-actions .product-history-action-stock')).not.toBeNull();
+    expect(host.querySelector('.top-page-actions .product-history-refresh')).not.toBeNull();
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Suivant')!.click());
     expect(getMovements).toHaveBeenLastCalledWith(7, 26, { full: true, offset: 25 }); expect(host.textContent).toContain('Vente'); expect(host.textContent).toContain('Page 2');
     expect(host.querySelectorAll('.product-history-movement')).toHaveLength(1);

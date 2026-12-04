@@ -148,3 +148,9 @@ html[data-theme="dark"] body .product-history-chips .product-history-stock--out 
 .product-history-pagination { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--border, #e2e8f0); padding-top: 12px; }
 .product-history-pagination span { font-size: 13px; color: var(--muted, #64748b); }
 @media (max-width: 600px) { .product-history-footer .product-history-actions { margin-inline-start: 0; justify-content: flex-start; } }
+/* When the shell dock has no room, keep the action bar above the card. */
+html body .product-history .top-page-actions button.product-history-refresh {
+  display: inline-flex !important; width: auto !important; min-width: 0 !important;
+  height: 36px !important; min-height: 36px !important; padding: 0 12px !important;
+  gap: 6px; border-radius: 999px !important;
+}

@@ -2,7 +2,7 @@
  * v0.9.3 — Shared form controls: checkbox + login « remember » box.
  * Loaded last (after dark-force / rtl) so the 70+ older checkbox rules
  * (accent-color, native black squares) all give way to one look:
- * 18 px rounded square, warm-grey border, ink fill + white tick when checked
+ * 20 px rounded square, neutral border, ink fill + white tick when checked
  * (inverted in dark mode), soft focus ring, 44 px touch target via the label.
  * Switches (role="switch") and visually-hidden inputs keep their own styling.
  */
@@ -10,19 +10,19 @@ html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input)
   -webkit-appearance: none !important;
   appearance: none !important;
   box-sizing: border-box !important;
-  width: 18px !important;
-  height: 18px !important;
-  min-width: 18px !important;
-  min-height: 18px !important;
-  max-width: 18px !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
+  min-height: 20px !important;
+  max-width: 20px !important;
   padding: 0 !important;
   margin: 0 !important;
   flex: none !important;
   display: inline-block !important;
   vertical-align: middle !important;
-  border: 1.5px solid #cfc9bf !important;
+  border: 1.5px solid #a1a1aa !important;
   border-radius: 6px !important;
-  background: #ffffff no-repeat center / 12px 12px !important;
+  background: #ffffff no-repeat center / 13px 13px !important;
   box-shadow: 0 1px 1px rgba(17, 17, 17, 0.04) !important;
   cursor: pointer !important;
   accent-color: auto !important;
@@ -30,19 +30,19 @@ html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input)
   transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.08s ease !important;
 }
 html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):hover {
-  border-color: #9c958a !important;
+  border-color: #71717a !important;
 }
 html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):active {
   transform: scale(0.92);
 }
 html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):checked {
-  border-color: #16130f !important;
-  background-color: #16130f !important;
+  border-color: #18181b !important;
+  background-color: #18181b !important;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") !important;
 }
 html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):indeterminate {
-  border-color: #16130f !important;
-  background-color: #16130f !important;
+  border-color: #18181b !important;
+  background-color: #18181b !important;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='3.4' stroke-linecap='round'%3E%3Cline x1='6' y1='12' x2='18' y2='12'/%3E%3C/svg%3E") !important;
 }
 html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):focus-visible {
@@ -56,22 +56,22 @@ html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input)
 
 /* Dark theme: inverted (light fill, dark tick). */
 html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h) {
-  border-color: #4d4943 !important;
-  background-color: #1d1c1a !important;
+  border-color: #71717a !important;
+  background-color: #27272a !important;
   box-shadow: none !important;
 }
 html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):hover {
   border-color: #7b756b !important;
 }
 html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):checked {
-  border-color: #f5f2eb !important;
-  background-color: #f5f2eb !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2316130f' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") !important;
+  border-color: #f4f4f5 !important;
+  background-color: #f4f4f5 !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2318181b' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") !important;
 }
 html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):indeterminate {
-  border-color: #f5f2eb !important;
-  background-color: #f5f2eb !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2316130f' stroke-width='3.4' stroke-linecap='round'%3E%3Cline x1='6' y1='12' x2='18' y2='12'/%3E%3C/svg%3E") !important;
+  border-color: #f4f4f5 !important;
+  background-color: #f4f4f5 !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2318181b' stroke-width='3.4' stroke-linecap='round'%3E%3Cline x1='6' y1='12' x2='18' y2='12'/%3E%3C/svg%3E") !important;
 }
 html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):focus-visible {
   box-shadow: 0 0 0 3px rgba(245, 242, 235, 0.18) !important;
@@ -84,11 +84,11 @@ html body label:has(> input[type="checkbox"]:not([role="switch"])) {
 
 /* Login « Se souvenir 30 jours » — same box on desktop (dark card) and phone. */
 html body .atlas-login .atlas-remember-box:not(#ctl-g):not(#ctl-h) {
-  width: 18px !important;
-  height: 18px !important;
-  min-width: 18px !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-width: 20px !important;
   border-radius: 6px !important;
-  border: 1.5px solid #cfc9bf !important;
+  border: 1.5px solid #a1a1aa !important;
   background: #ffffff !important;
   box-shadow: 0 1px 1px rgba(17, 17, 17, 0.04) !important;
   display: inline-grid !important;
@@ -102,8 +102,8 @@ html body .atlas-login .atlas-remember-box:not(#ctl-g):not(#ctl-h) svg {
   stroke-width: 3.4 !important;
 }
 html body .atlas-login .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) {
-  background: #16130f !important;
-  border-color: #16130f !important;
+  background: #18181b !important;
+  border-color: #18181b !important;
 }
 html body .atlas-login .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) svg {
   opacity: 1 !important;
@@ -115,29 +115,29 @@ html body .atlas-login .atlas-remember-input:focus-visible + .atlas-remember-box
 /* Desktop login card is dark: invert. */
 @media (min-width: 900px) {
   html.atlas-login-page body .atlas-login:not(.atlas-login--phone) .atlas-remember-box:not(#ctl-g):not(#ctl-h) {
-    background: #1d1c1a !important;
-    border-color: #4d4943 !important;
+    background: #27272a !important;
+    border-color: #71717a !important;
     box-shadow: none !important;
   }
   html.atlas-login-page body .atlas-login:not(.atlas-login--phone) .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) {
-    background: #f5f2eb !important;
-    border-color: #f5f2eb !important;
+    background: #f4f4f5 !important;
+    border-color: #f4f4f5 !important;
   }
   html.atlas-login-page body .atlas-login:not(.atlas-login--phone) .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) svg {
-    stroke: #16130f !important;
+    stroke: #18181b !important;
   }
 }
 html[data-theme="dark"] body .atlas-login .atlas-remember-box:not(#ctl-g):not(#ctl-h) {
-  background: #1d1c1a !important;
-  border-color: #4d4943 !important;
+  background: #27272a !important;
+  border-color: #71717a !important;
   box-shadow: none !important;
 }
 html[data-theme="dark"] body .atlas-login .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) {
-  background: #f5f2eb !important;
-  border-color: #f5f2eb !important;
+  background: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
 }
 html[data-theme="dark"] body .atlas-login .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) svg {
-  stroke: #16130f !important;
+  stroke: #18181b !important;
 }
 
 /* ── <Select> (src/components/ui/Select.tsx) ─────────────────────────────
@@ -247,3 +247,146 @@ html[data-theme="dark"] body select.ac-sel.is-open:not(#ctl-g):not(#ctl-h) {
 .qs-bl-toggle small { color: #78716c; font-size: 12px; }
 html[data-theme="dark"] .qs-bl-toggle { background: #1c1c1f; border-color: #2f2f35; }
 html[data-theme="dark"] .qs-bl-toggle small { color: #a1a1aa; }
+
+/* Atlas option controls: a switch for settings, a checkbox for selections. */
+html body .atlas-settings-switches {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 4px;
+  max-width: 680px;
+}
+html body .atlas-settings-switch-row {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 64px;
+  padding: 12px 16px;
+  border: 1px solid #e4e4e7;
+  border-radius: 16px;
+  background: #fafafa;
+  cursor: pointer;
+}
+html body .atlas-settings-switch-copy { display: grid; gap: 4px; min-width: 0; }
+html body .atlas-settings-switch-copy strong { color: #18181b; font-size: 14px; line-height: 1.35; }
+html body .atlas-settings-switch-copy > span { color: #71717a; font-size: 12px; line-height: 1.4; }
+html body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h) {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  position: relative !important;
+  flex: 0 0 44px !important;
+  width: 44px !important;
+  min-width: 44px !important;
+  max-width: 44px !important;
+  height: 26px !important;
+  min-height: 26px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 1px solid #a1a1aa !important;
+  border-radius: 999px !important;
+  background: #e4e4e7 !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background-color .16s ease, border-color .16s ease;
+}
+html body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h)::before {
+  content: '' !important;
+  display: block !important;
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px #0003;
+  transition: transform .16s ease;
+}
+html body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h):checked { background: #18181b !important; border-color: #18181b !important; }
+html body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h):checked::before { transform: translateX(18px); }
+html body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h):focus-visible { outline: 2px solid #71717a !important; outline-offset: 3px !important; }
+html body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h):disabled { opacity: .5; cursor: not-allowed; }
+html[data-theme="dark"] body .atlas-settings-switch-row { border-color: #3f3f46; background: #27272a; }
+html[data-theme="dark"] body .atlas-settings-switch-copy strong { color: #f4f4f5; }
+html[data-theme="dark"] body .atlas-settings-switch-copy > span { color: #a1a1aa; }
+html[data-theme="dark"] body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h) { background: #3f3f46 !important; border-color: #71717a !important; }
+html[data-theme="dark"] body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h):checked { background: #f4f4f5 !important; border-color: #f4f4f5 !important; }
+html[data-theme="dark"] body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h):checked::before { background: #18181b; }
+@media (prefers-reduced-motion: reduce) {
+  html body input.atlas-switch[type="checkbox"][role="switch"],
+  html body input.atlas-switch[type="checkbox"][role="switch"]::before { transition: none; }
+}
+
+/* Older global checkmarks must not overlay the SVG tick or switch thumb. */
+html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h)::after,
+html body input.atlas-switch[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h)::after,
+html body .ph-setting-toggle input[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h)::after { content: none !important; display: none !important; }
+html body .ph-setting-toggle input[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h)::before { content: '' !important; display: block !important; }
+html[data-theme="dark"] body .atlas-login .atlas-remember-input:focus-visible + .atlas-remember-box:not(#ctl-g):not(#ctl-h),
+html.atlas-login-page body .atlas-login:not(.atlas-login--phone) .atlas-remember-input:focus-visible + .atlas-remember-box:not(#ctl-g):not(#ctl-h) { outline: 2px solid #a1a1aa !important; outline-offset: 3px !important; }
+
+/* Agent clarification radios retain native input semantics without OS artwork. */
+html body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h) {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  box-sizing: border-box !important;
+  flex: 0 0 20px !important;
+  width: 20px !important;
+  height: 20px !important;
+  margin: 0 !important;
+  border: 1.5px solid #a1a1aa !important;
+  border-radius: 50% !important;
+  background: #fff !important;
+  cursor: pointer;
+}
+html body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h):checked { border: 6px solid #18181b !important; }
+html body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h):focus-visible { outline: 2px solid #71717a !important; outline-offset: 3px !important; }
+html[data-theme="dark"] body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h) { background: #27272a !important; border-color: #a1a1aa !important; }
+html[data-theme="dark"] body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h):checked { background: #18181b !important; border-color: #f4f4f5 !important; }
+html body .ph-setting-toggle input[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h):focus-visible { outline: 2px solid #71717a !important; outline-offset: 3px !important; }
+
+/* Compact toggle-shaped checkboxes keep their native checkbox semantics,
+   including an explicit mixed state for select-all controls. */
+html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h) {
+  position: relative !important;
+  width: 38px !important; min-width: 38px !important; max-width: 38px !important;
+  height: 22px !important; min-height: 22px !important;
+  border-radius: 999px !important; background: #e4e4e7 !important;
+  border: 1px solid #a1a1aa !important;
+}
+html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h)::after {
+  content: '' !important; display: block !important; position: absolute !important;
+  left: 2px !important; top: 2px !important; width: 16px !important; height: 16px !important;
+  border: 0 !important; border-radius: 50% !important; background: white !important;
+  opacity: 1 !important; transform: none !important; box-shadow: 0 1px 3px #0003;
+  transition: transform .16s ease !important;
+}
+html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):checked { background: #18181b !important; border-color: #18181b !important; }
+html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):checked::after { transform: translateX(16px) !important; }
+html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):indeterminate { background: #71717a !important; border-color: #71717a !important; }
+html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):indeterminate::after { transform: translateX(8px) !important; background: #fff linear-gradient(#71717a, #71717a) center / 8px 2px no-repeat !important; }
+html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h) { background: #3f3f46 !important; border-color: #71717a !important; }
+html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):checked { background: #f4f4f5 !important; border-color: #f4f4f5 !important; }
+html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):checked::after { background: #18181b !important; }
+html[data-theme="dark"] body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h):indeterminate { background: #a1a1aa !important; border-color: #a1a1aa !important; }
+html body .atlas-login .atlas-remember-box:not(#ctl-g):not(#ctl-h) { position: relative; width: 38px !important; min-width: 38px !important; height: 22px !important; border-radius: 999px !important; background: #e4e4e7 !important; border-color: #a1a1aa !important; }
+html body .atlas-login .atlas-remember-box:not(#ctl-g):not(#ctl-h) svg { display: none !important; }
+html body .atlas-login .atlas-remember-box:not(#ctl-g):not(#ctl-h)::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #0003; transition: transform .16s ease; }
+html body .atlas-login .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) { background: #18181b !important; border-color: #18181b !important; }
+html body .atlas-login .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h)::after { transform: translateX(16px); }
+@media (min-width: 900px) {
+  html.atlas-login-page body .atlas-login:not(.atlas-login--phone) .atlas-remember-box:not(#ctl-g):not(#ctl-h) { background: #3f3f46 !important; border-color: #71717a !important; }
+  html.atlas-login-page body .atlas-login:not(.atlas-login--phone) .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) { background: #f4f4f5 !important; border-color: #f4f4f5 !important; }
+  html.atlas-login-page body .atlas-login:not(.atlas-login--phone) .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h)::after { background: #18181b; }
+}
+html[data-theme="dark"] body .atlas-login .atlas-remember-box:not(#ctl-g):not(#ctl-h) { background: #3f3f46 !important; border-color: #71717a !important; }
+html[data-theme="dark"] body .atlas-login .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h) { background: #f4f4f5 !important; border-color: #f4f4f5 !important; }
+html[data-theme="dark"] body .atlas-login .atlas-remember-input:checked + .atlas-remember-box:not(#ctl-g):not(#ctl-h)::after { background: #18181b; }
+@media (prefers-reduced-motion: reduce) {
+  html body input[type="checkbox"]:not(#ctl-g):not(#ctl-h)::after,
+  html body .atlas-login .atlas-remember-box:not(#ctl-g):not(#ctl-h)::after { transition: none !important; }
+}
+@media (forced-colors: active) {
+  html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h) { appearance: auto !important; -webkit-appearance: auto !important; width: 20px !important; min-width: 20px !important; height: 20px !important; }
+  html body input[type="checkbox"]:not([role="switch"]):not(.atlas-remember-input):not(.sr-only):not(.visually-hidden):not(#ctl-g):not(#ctl-h)::after { display: none !important; }
+}

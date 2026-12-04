@@ -23,6 +23,15 @@ describe('Agent reasoning effort', () => {
     expect(body).toMatchObject({ reasoning_effort: 'medium', include_reasoning: false });
     expect(body).not.toHaveProperty('reasoning_format');
   });
+  it('uses non-reasoning mode for the fastest Qwen choice, but a supported low setting for GPT-OSS', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Done' } }] }), { status: 200 }));
+    for (const model of ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b']) {
+      await groqChat({ apiKey: 'test', model, system: 's', message: 'm', reasoningEffort: 'none', fetchImpl: fetchImpl as typeof fetch });
+    }
+    const calls = fetchImpl.mock.calls as unknown as [string, RequestInit][];
+    expect(JSON.parse(String(calls[0][1].body)).reasoning_effort).toBe('none');
+    expect(JSON.parse(String(calls[1][1].body)).reasoning_effort).toBe('low');
+  });
   it('does not assume discovered models support reasoning controls', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'Done' } }] }), { status: 200 }));
     await groqChat({ apiKey: 'test', model: 'new/model', system: 'system', message: 'hello', reasoningEffort: 'high', fetchImpl: fetchImpl as typeof fetch });

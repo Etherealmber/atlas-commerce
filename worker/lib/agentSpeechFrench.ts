@@ -1,3 +1,4 @@
+import { joinSpeechWav } from './speechWav';
 import { speechProviderFailure, speechStageFailure, type SpeechProviderFailure } from './speechProviderErrors';
 import { speechChunkResult } from './agentSpeech';
 
@@ -55,7 +56,26 @@ export async function synthesizeFrench(env: any, text: string, voice: string, fe
     let decoded: string;
     try { decoded = atob(payload.audio_data); } catch { return speechStageFailure('speechify', 'audio'); }
     if (decoded.length < 44 || decoded.length > 9_000_000 || decoded.slice(0, 4) !== 'RIFF' || decoded.slice(8, 12) !== 'WAVE') return speechStageFailure('speechify', 'audio');
-    if (!validWav(Uint8Array.from(decoded, char => char.charCodeAt(0)))) return speechStageFailure('speechify', 'audio');
-    return { ok: true, audio: payload.audio_data, mime: 'audio/wav', chunks: 1, truncated, voice: resolveFrenchVoice(env, voice) };
+    const bytes = Uint8Array.from(decoded, char => char.charCodeAt(0));
+    let audio = payload.audio_data;
+    if (!validWav(bytes)) {
+      // Some streaming WAV encoders use unknown RIFF and final data lengths.
+      // Only repair this explicit sentinel pair; finite malformed WAVs stay invalid.
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let dataSentinel = false;
+      if (view.getUint32(4, true) === 0xffffffff) {
+        for (let i = 12; i + 8 <= bytes.length;) {
+          const size = view.getUint32(i + 4, true);
+          const tag = String.fromCharCode(...bytes.subarray(i, i + 4));
+          if (tag === 'data' && size === 0xffffffff) { dataSentinel = true; break; }
+          if (size > bytes.length - i - 8 || i + 8 + size + (size & 1) > bytes.length) break;
+          i += 8 + size + (size & 1);
+        }
+      }
+      const repaired = dataSentinel ? joinSpeechWav([bytes]) : null;
+      if (!repaired) return speechStageFailure('speechify', 'audio');
+      audio = repaired;
+    }
+    return { ok: true, audio, mime: 'audio/wav', chunks: 1, truncated, voice: resolveFrenchVoice(env, voice) };
   } catch { return speechStageFailure('speechify', 'network'); }
 }

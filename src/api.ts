@@ -564,7 +564,7 @@ export const api = {
       page_title?: string;
       exec_mode?: string;
       agent_perm_mode?: string;
-      reasoning_effort?: 'low' | 'medium' | 'high';
+      reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
       signal?: AbortSignal;
       onAgentEvent?: (event: string, data: any) => void;
       images?: string[];
