@@ -8,7 +8,6 @@ on:
   pull_request:
     paths:
       - 'worker/**'
-      - 'services/french-speech/**'
       - 'shared/**'
       - 'rust/**'
       - 'rust-toolchain.toml'
@@ -22,7 +21,6 @@ on:
     branches: [main]
     paths:
       - 'worker/**'
-      - 'services/french-speech/**'
       - 'shared/**'
       - 'rust/**'
       - 'rust-toolchain.toml'
@@ -70,8 +68,6 @@ jobs:
 
       - name: unit tests (vitest — android release pipeline)
         run: npm test
-      - name: private Piper server tests
-        run: python3 -m unittest discover -s services/french-speech -p "test_*.py"
 
   worker-bundle:
     name: Worker bundles + wrangler config validates (dry-run only)

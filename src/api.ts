@@ -1295,7 +1295,7 @@ export const api = {
 
   updateMe: (body: any) => request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(body) }),
 
-  getAgentSpeech: () => request<{ data: { voices: Record<string, string>; max_chars: number; french_available: boolean; french_mode: 'selfhosted' | null; self_hosted_french: boolean; models: Array<{ id: string; language: string; label: string; voices: readonly string[] }> } }>('/api/agent/speech', { silent: true }),
+  getAgentSpeech: () => request<{ data: { voices: Record<string, string>; max_chars: number; french_available: boolean; french_mode: 'speechify' | null; self_hosted_french: boolean; models: Array<{ id: string; language: string; label: string; voices: readonly string[] }> } }>('/api/agent/speech', { silent: true }),
   saveAgentSpeech: (body: Record<string, string>) => request<{ data: Record<string, string>; audit_recorded: boolean }>('/api/admin/agent/speech', { method: 'PUT', body: JSON.stringify(body), silent: true }),
   agentSpeech: (body: { text: string; language?: string }) => request<{ data: { audio: string; mime: string; chunks: number; truncated: boolean; language: string; voice: string; self_hosted?: boolean } }>('/api/agent/speech', { method: 'POST', body: JSON.stringify(body), silent: true }),
   getAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models', { silent: true }),

@@ -19,7 +19,7 @@ export function joinSpeechWav(files: Uint8Array[]): string | null {
     }
     if (!fmt || fmt.length < 16 || !data?.length) return null;
     const f = new DataView(fmt.buffer, fmt.byteOffset, fmt.byteLength);
-    // Piper and Groq provide uncompressed PCM. Reject incompatible streams.
+    // Groq provides uncompressed PCM. Reject incompatible streams.
     if (f.getUint16(0, true) !== 1 || f.getUint16(14, true) !== 16) return null;
     if (format && (format.length !== fmt.length || format.some((x, i) => x !== fmt![i]))) return null;
     format = fmt;

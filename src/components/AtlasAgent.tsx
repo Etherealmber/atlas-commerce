@@ -1592,7 +1592,7 @@ export default function AtlasAgent() {
   }, []);
   useEffect(() => {
     let active = true;
-    // French needs the private Piper container binding;
+    // French needs the server-side Speechify key;
     // until it is known, French replies simply hide the speaker button.
     void api.getAgentSpeech().then(r => { if (active) setSpeechFrench(r.data.french_available ? 'selfhosted' : false); }).catch(() => { if (active) setSpeechFrench(false); });
     return () => { active = false; };
