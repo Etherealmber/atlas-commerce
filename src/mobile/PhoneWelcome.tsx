@@ -1,3 +1,4 @@
+import { AtlasLockup } from '../components/brand/AtlasLockup';
 import { WelcomeCredits } from '../components/WelcomeCredits';
 import DemoWelcomeOption from '../components/DemoWelcomeOption';
 import { startDemoFromRealSession } from '../lib/demoSwitch';
@@ -97,7 +98,7 @@ export default function PhoneWelcome() {
 
   // Swipe left / right outside interactive controls.
   const onPointerDown = (e: ReactPointerEvent) => {
-    if ((e.target as HTMLElement).closest('button, a, input')) return;
+    if ((e.target as HTMLElement).closest('button, a, input, .wp-demo')) return;
     swipe.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
   };
   const onPointerUp = (e: ReactPointerEvent) => {
@@ -120,7 +121,7 @@ export default function PhoneWelcome() {
       onPointerUp={onPointerUp}
     >
       <header className="pw-top">
-        <span className="pw-brand"><Sparkles size={13} strokeWidth={2.2} aria-hidden="true" />{APP_NAME}</span>
+        <span className="pw-brand"><AtlasLockup markOnly height={20} label="" idle />{APP_NAME}</span>
         <div className="pw-dots" role="progressbar" aria-label="Progression du guide" aria-valuemin={1} aria-valuemax={LAST + 1} aria-valuenow={step + 1}>
           {PHONE_WELCOME_STEPS.map((id, i) => <i key={id} className={i === step ? 'is-active' : i < step ? 'is-done' : ''} />)}
         </div>
@@ -173,7 +174,7 @@ export default function PhoneWelcome() {
             <p className="pw-kicker">Aperçu interactif</p>
             <h1 ref={headingRef} tabIndex={-1}>Découvrez votre espace</h1>
             <p className="pw-lead">Explorez librement avec des exemples fictifs.</p>
-            <WelcomePreview />
+            <WelcomePreview phone />
           </section>
         )}
 

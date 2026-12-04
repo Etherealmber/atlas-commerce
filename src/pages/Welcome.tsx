@@ -1,7 +1,8 @@
+import { AtlasLockup } from '../components/brand/AtlasLockup';
 import { WelcomeCredits } from '../components/WelcomeCredits';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Check, Compass, Sparkles, Boxes, ShoppingCart, BarChart3 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Compass, Boxes, ShoppingCart, BarChart3 } from 'lucide-react';
 import DemoWelcomeOption from '../components/DemoWelcomeOption';
 import { WelcomePreview } from '../components/WelcomePreview';
 import { WelcomeThemePreview } from '../components/WelcomeThemePreview';
@@ -46,7 +47,7 @@ export default function Welcome() {
     if (demoSelected) window.location.assign('/dashboard'); else navigate('/dashboard', { replace: true });
   }, [leaving, navigate, prefs.density, prefs.theme, demoSelected]);
   return <div ref={stageRef} className="welcome-focused welcome-stage" data-step={step}>
-    <header className="wf-header welcome-top-bar"><span className="wf-brand"><Sparkles size={16} /> {APP_NAME} <small>v{APP_VERSION}</small></span><span className="wf-progress" aria-live="polite">Étape {step + 1} / {WELCOME_STEP_COUNT}</span><button type="button" className="wf-skip" disabled={leaving} onClick={finish}>Passer l’intro</button></header>
+    <header className="wf-header welcome-top-bar"><span className="wf-brand"><AtlasLockup markOnly height={20} label="" idle /> {APP_NAME} <small>v{APP_VERSION}</small></span><span className="wf-progress" aria-live="polite">Étape {step + 1} / {WELCOME_STEP_COUNT}</span><button type="button" className="wf-skip" disabled={leaving} onClick={finish}>Passer l’intro</button></header>
     <main className="wf-content" key={step}>
       {step === 0 && <section className="wf-intro"><p className="wf-kicker">Bienvenue sur Atlas Commerce</p><h1 ref={headingRef} tabIndex={-1}>Votre activité, plus simple.</h1><p>Stock, ventes et trésorerie réunis dans un espace clair, sur ordinateur et téléphone.</p><div className="wf-intro-cards"><span><Boxes size={20} /><b>Suivez votre stock</b></span><span><ShoppingCart size={20} /><b>Gérez vos ventes</b></span><span><BarChart3 size={20} /><b>Gardez une vue d’ensemble</b></span></div></section>}
       {step === 1 && <section><p className="wf-kicker">PERSONNALISEZ ATLAS</p><h1 ref={headingRef} tabIndex={-1}>Choisissez votre apparence</h1><p className="wf-sub">Vous pourrez modifier ces choix à tout moment.</p><div className="wf-themes" role="group" aria-label="Thème">

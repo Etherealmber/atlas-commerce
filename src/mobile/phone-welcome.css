@@ -434,3 +434,7 @@ html[data-theme="dark"] body .pw-stage button.pw-theme.is-on:not(#pw-b) { backgr
 .pw-panel--preview { max-width: 600px; }
 .pw-stage .demo-welcome-option { background: var(--pw-card); border-color: var(--pw-line); color: var(--pw-fg); }
 .pw-stage .demo-welcome-option small { color: var(--pw-muted); }
+/* Keep the footer and header still; short screens scroll the content region. */
+.pw-stage { position:fixed; inset:0; height:100dvh; min-height:0; overflow:hidden; }
+.pw-body { min-height:0; overflow:auto; overscroll-behavior:contain; justify-content:safe center; }
+html body .pw-stage button.pw-theme.is-on:not(#pw-b), html[data-theme="dark"] body .pw-stage button.pw-theme.is-on:not(#pw-b) { background:var(--pw-soft) !important; border-color:var(--pw-fg) !important; box-shadow:0 0 0 1px var(--pw-fg) !important; }

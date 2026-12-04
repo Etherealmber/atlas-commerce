@@ -71,4 +71,24 @@ describe('focused welcome', () => {
     await act(async () => button('FA-2026-048').click()); expect(node.querySelector('[role=status]')?.textContent).toContain('Facture fictive');
     expect(fetch).not.toHaveBeenCalled(); fetch.mockRestore(); await act(async () => root.unmount()); node.remove();
   });
+  it('keeps phone preview theme and account interactions isolated', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    document.documentElement.setAttribute('data-theme', 'light');
+    const node = document.createElement('div'); document.body.appendChild(node); const root = createRoot(node);
+    await act(async () => root.render(createElement(WelcomePreview, { phone: true })));
+    const click = async (selector: string) => { await act(async () => node.querySelector<HTMLButtonElement>(selector)!.click()); };
+    expect(node.querySelector('.wp-phone-dock')).not.toBeNull();
+    await click('[aria-label="Mode sombre de l’aperçu"]');
+    expect(node.querySelector('.wp-demo')?.getAttribute('data-preview-theme')).toBe('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    await click('[aria-label="Notifications fictives"]');
+    expect(node.textContent).toContain('Stock bas · Carrelage sable');
+    await click('.wp-popup-item'); expect(node.textContent).toContain('Vous êtes à jour');
+    await click('[aria-label="Menu utilisateur fictif"]'); await click('.wp-popup-item');
+    expect(node.querySelector('.wp-demo-page-name')?.textContent).toBe('Paramètres');
+    await click('.wp-phone-dock [aria-label="Produits"]');
+    expect(node.querySelector('.wp-demo-page-name')?.textContent).toBe('Produits');
+    await act(async () => root.unmount()); node.remove(); document.documentElement.removeAttribute('data-theme');
+  });
+
 });
