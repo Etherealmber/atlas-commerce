@@ -9,9 +9,9 @@ import { classifyAgentSafety } from '../lib/agentSafetyModeration';
 import { agentImageFailure, prepareAgentChatImages } from '../lib/agentChatImages';
 import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '../lib/agentStorageProbe';
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
-import { detectReplyLanguage, normalizeSpeechSettings, SPEECH_MAX_CHARS, SPEECH_MODELS, speechChunks, speechModelFor, synthesizeSpeech } from '../lib/agentSpeech';
+import { detectReplyLanguage, normalizeSpeechSettings, SPEECH_MAX_CHARS, SPEECH_MODELS, speechChunkResult, speechModelFor, synthesizeSpeech } from '../lib/agentSpeech';
 import { frenchSpeechChars, frenchSpeechMode, frenchVoices, resolveFrenchVoice, synthesizeFrench } from '../lib/agentSpeechFrench';
-import { readSpeechUsage, releaseSpeechChars, reserveSpeechChars, SPEECH_DAILY_CHARS } from '../lib/agentSpeechUsage';
+import { releaseSpeechChars, reserveSpeechChars } from '../lib/agentSpeechUsage';
 import { useProductionAgentQuota, productionAgentQuotaStatus, productionAgentQuotaGuard } from '../lib/agentQuotaProduction';
 import { AgentQuotaExceeded, AgentQuotaUnavailable, readAgentAdminUsageSummary, readAgentQuotaStatus, readAgentUsageSummary } from '../lib/agentQuotaSupabase';
 import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentScheduledCleanup, useAgentReceiptsPreview, useAgentStoragePreview, useAgentImageStorage } from '../lib/agentSupabaseDraft';
@@ -685,33 +685,40 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const model = speechModelFor(language);
     const verdict = await agentAccessVerdict(c.env, c.env.DB, username, role);
     if (!verdict.ok) return c.json(verdict.payload, verdict.status as any);
-    const minute = await rateLimit(c.env.CACHE, `agent-speech-min:${username}`, 6, 60);
-    if (!minute.ok) return c.json({ success: false, code: 'SPEECH_RATE_LIMITED' }, 429, { 'Retry-After': String(minute.retryAfter || 60) });
-    const daily = await rateLimit(c.env.CACHE, `agent-speech-day:${username}`, 40, 86400);
-    if (!daily.ok) return c.json({ success: false, code: 'SPEECH_RATE_LIMITED' }, 429, { 'Retry-After': String(daily.retryAfter || 3600) });
     const hosted = language === 'fr' ? frenchSpeechMode(c.env) : null;
     if (language === 'fr' && !hosted) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED', error: 'Lecture vocale française indisponible : le service privé Piper n’est pas disponible.' }, 422);
     if (language !== 'fr' && !groqKey) return c.json({ success: false, code: 'no_key', error: 'Lecture vocale indisponible : clé Groq absente.' }, 503);
     if (language !== 'fr' && !model) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED' }, 422);
-    const chunks = language === 'fr' ? [] : speechChunks(text, SPEECH_MAX_CHARS);
+    const chunksResult = language === 'fr' ? { chunks: [], truncated: false } : speechChunkResult(text, SPEECH_MAX_CHARS);
+    const chunks = chunksResult.chunks;
     const chars = language === 'fr' ? frenchSpeechChars(text) : chunks.reduce((sum, chunk) => sum + Array.from(chunk).length, 0);
     if (!chars) return c.json({ success: false, code: 'INVALID_SPEECH' }, 400);
-    try {
-      const usage = await readSpeechUsage(c.env.DB);
-      if ((usage.byUser[username] || 0) + chars > SPEECH_DAILY_CHARS) return c.json({ success: false, code: 'SPEECH_QUOTA', error: 'Budget quotidien de lecture vocale atteint pour ce compte.' }, 429);
-    } catch { return c.json({ success: false, code: 'SPEECH_UNAVAILABLE' }, 503); }
-    if (!await reserveSpeechChars(c.env, username, chars)) return c.json({ success: false, code: 'SPEECH_QUOTA', error: 'Budget quotidien de lecture vocale atteint. Réessayez demain.' }, 429);
-    if (language === 'fr') {
-      const frVoice = await frenchVoice(c.env, body?.voice);
-      const french = await synthesizeFrench(c.env, text, frVoice);
-      if (!french.ok) { await releaseSpeechChars(c.env, username, chars); return c.json({ success: false, code: french.code }, french.status as any, french.status === 429 ? { 'Retry-After': '30' } : {}); }
-      return c.json({ success: true, data: { audio: french.audio, mime: french.mime, chunks: french.chunks, truncated: french.truncated, language: 'fr', voice: french.voice, self_hosted: hosted === 'selfhosted' } });
+    const reservation = await reserveSpeechChars(c.env, username, chars);
+    if (!reservation.ok) {
+      if (reservation.reason === 'unavailable') return c.json({ success: false, code: 'SPEECH_UNAVAILABLE' }, 503);
+      if (reservation.reason === 'rate') return c.json({ success: false, code: 'SPEECH_RATE_LIMITED' }, 429, { 'Retry-After': String(reservation.retryAfter || 60) });
+      return c.json({ success: false, code: 'SPEECH_QUOTA', error: 'Budget quotidien de lecture vocale atteint. Réessayez demain.' }, 429);
     }
-    const stored = await storedSpeechVoices(c.env);
-    const voice = normalizeSpeechSettings(model!.language, body?.voice || stored?.[model!.language])?.voice || model!.voices[0];
-    const result = await synthesizeSpeech({ apiKey: groqKey, model: model!, voice, chunks });
-    if (!result.ok) { await releaseSpeechChars(c.env, username, chars); return c.json({ success: false, code: result.code }, result.status as any, result.status === 429 ? { 'Retry-After': '30' } : {}); }
-    return c.json({ success: true, data: { audio: result.audio, mime: 'audio/wav', chunks: result.chunks, truncated: result.chunks * (SPEECH_MAX_CHARS - 3) < Array.from(text).length, language: model!.language, voice } });
+    let success = false;
+    try {
+      if (language === 'fr') {
+        const frVoice = await frenchVoice(c.env, body?.voice);
+        const french = await synthesizeFrench(c.env, text, frVoice);
+        if (!french.ok) return c.json({ success: false, code: french.code }, french.status as any, french.status === 429 ? { 'Retry-After': '30' } : {});
+        success = true;
+        return c.json({ success: true, data: { audio: french.audio, mime: french.mime, chunks: french.chunks, truncated: french.truncated, language: 'fr', voice: french.voice, self_hosted: true } });
+      }
+      const stored = await storedSpeechVoices(c.env);
+      const voice = normalizeSpeechSettings(model!.language, body?.voice || stored?.[model!.language])?.voice || model!.voices[0];
+      const result = await synthesizeSpeech({ apiKey: groqKey, model: model!, voice, chunks });
+      if (!result.ok) return c.json({ success: false, code: result.code }, result.status as any, result.status === 429 ? { 'Retry-After': '30' } : {});
+      success = true;
+      return c.json({ success: true, data: { audio: result.audio, mime: 'audio/wav', chunks: result.chunks, truncated: chunksResult.truncated, language: model!.language, voice } });
+    } catch {
+      return c.json({ success: false, code: 'SPEECH_UNAVAILABLE' }, 503);
+    } finally {
+      if (!success) await releaseSpeechChars(c.env, username, chars, reservation.day).catch(() => console.error('[agent-speech] refund failed'));
+    }
   });
 
   // A catalog check is a snapshot; explicit refresh can probe and replace unavailable models.

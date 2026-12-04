@@ -702,6 +702,15 @@ export default function AtlasAgent() {
   const [speaking, setSpeaking] = useState<{ at: string } | null>(null);
   const [speakingBusy, setSpeakingBusy] = useState<string | null>(null);
   const speechAudio = useRef<{ audio: HTMLAudioElement; url: string; at: string } | null>(null);
+  const speechRequest = useRef(0);
+  const speechTarget = useRef<Msg | null>(null);
+  const speechIds = useRef(new WeakMap<Msg, string>());
+  const nextSpeechId = useRef(0);
+  const speechKey = (message: Msg) => {
+    let key = speechIds.current.get(message);
+    if (!key) { key = `speech-${++nextSpeechId.current}`; speechIds.current.set(message, key); }
+    return key;
+  };
   /** Server agent_perm_mode: full | read_only | custom */
   const [agentPermMode, setAgentPermMode] = useState<'full' | 'read_only' | 'custom'>('full');
 
@@ -1571,6 +1580,8 @@ export default function AtlasAgent() {
   );
 
   const stopSpeaking = useCallback(() => {
+    speechRequest.current += 1;
+    speechTarget.current = null;
     const current = speechAudio.current;
     speechAudio.current = null;
     if (current) {
@@ -1595,9 +1606,12 @@ export default function AtlasAgent() {
     stopSpeaking();
     const language = speechFor(String(message.text || ''));
     if (!language) return;
+    speechTarget.current = message;
+    const token = speechRequest.current;
     setSpeakingBusy(at);
     try {
       const res = await api.agentSpeech({ text: String(message.text || ''), language });
+      if (speechRequest.current !== token) return;
       const bytes = Uint8Array.from(atob(res.data.audio), ch => ch.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: res.data.mime || 'audio/wav' }));
       const audio = new Audio(url);
@@ -1605,9 +1619,12 @@ export default function AtlasAgent() {
       setSpeaking({ at }); setSpeakingBusy(null);
       audio.onended = () => { if (speechAudio.current?.audio === audio) stopSpeaking(); };
       audio.onerror = () => { if (speechAudio.current?.audio === audio) stopSpeaking(); };
-      try { await audio.play(); } catch { stopSpeaking(); try { uiToast('Lecture audio bloquée par le navigateur. Touchez de nouveau le bouton.', 'error'); } catch { /* */ } }
+      try { await audio.play(); } catch { if (speechRequest.current !== token) return; stopSpeaking(); try { uiToast('Lecture audio bloquée par le navigateur. Touchez de nouveau le bouton.', 'error'); } catch { /* */ } }
+      if (speechRequest.current !== token) return;
       if (res.data.truncated) { try { uiToast('Réponse longue : seule une partie a été lue.', 'info'); } catch { /* */ } }
     } catch (err: any) {
+      if (speechRequest.current !== token) return;
+      speechTarget.current = null;
       setSpeakingBusy(null); setSpeaking(null);
       const code = err?.code as string | undefined;
       const toastMessage = code === 'SPEECH_QUOTA' ? 'Budget de lecture vocale atteint. Réessayez demain.'
@@ -1617,7 +1634,8 @@ export default function AtlasAgent() {
       try { uiToast(toastMessage, 'error'); } catch { /* */ }
     }
   }, [speaking, stopSpeaking, speechFor]);
-  useEffect(() => () => { const current = speechAudio.current; if (current) { try { current.audio.pause(); } catch { /* */ } try { URL.revokeObjectURL(current.url); } catch { /* */ } } }, []);
+  useEffect(() => () => { speechRequest.current += 1; speechTarget.current = null; const current = speechAudio.current; speechAudio.current = null; if (current) { try { current.audio.pause(); } catch { /* */ } try { URL.revokeObjectURL(current.url); } catch { /* */ } } }, []);
+  useEffect(() => { if (speechTarget.current && !msgs.includes(speechTarget.current)) stopSpeaking(); }, [msgs, stopSpeaking]);
   useEffect(() => { stopSpeaking(); }, [threadId, stopSpeaking]);
 
   const stop = () => {
@@ -1962,13 +1980,13 @@ export default function AtlasAgent() {
                   <button
                     type="button"
                     className="atlas-agent-msg-act"
-                    aria-label={speaking?.at === `${threadId}-${i}` ? 'Arrêter la lecture' : 'Écouter la réponse'}
-                    title={speechFor(m.text) === null ? 'Lecture vocale française indisponible' : speaking?.at === `${threadId}-${i}` ? 'Arrêter la lecture' : 'Écouter la réponse'}
-                    aria-pressed={speaking?.at === `${threadId}-${i}`}
-                    disabled={speechFor(m.text) === null || speakingBusy === `${threadId}-${i}`}
-                    onClick={() => void speak(m, `${threadId}-${i}`)}
+                    aria-label={speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
+                    title={speechFor(m.text) === null ? 'Lecture vocale française indisponible' : speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
+                    aria-pressed={speaking?.at === speechKey(m)}
+                    disabled={speechFor(m.text) === null || speakingBusy === speechKey(m)}
+                    onClick={() => void speak(m, speechKey(m))}
                   >
-                    <IconSpeech active={speaking?.at === `${threadId}-${i}`} />
+                    <IconSpeech active={speaking?.at === speechKey(m)} />
                   </button>
                   {m.prompt && !m.partial ? (
                     <button

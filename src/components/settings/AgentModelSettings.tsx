@@ -45,10 +45,6 @@ export default function AgentModelSettings() {
     setBusy(true); setMessage('');
     try {
       const result = await api.saveAgentModels(values);
-      if (speech && JSON.stringify(speechValues) !== JSON.stringify(savedSpeech)) {
-        const savedVoices = await api.saveAgentSpeech(speechValues);
-        setSavedSpeech(savedVoices.data);
-      }
       setSaved(result.data);
       setMessage(result.audit_recorded ? 'Modèles enregistrés.' : 'Modèles enregistrés, mais le journal d’audit est indisponible.');
       await refresh();
@@ -56,7 +52,18 @@ export default function AgentModelSettings() {
     } catch (err: any) { setMessage(err?.code === 'MODEL_NOT_AVAILABLE' ? 'Un modèle choisi n’est plus disponible. Vérifiez la liste.' : 'Enregistrement impossible. Vérifiez la connexion et réessayez.'); }
     finally { setBusy(false); }
   };
-  const changed = !!values && (JSON.stringify(values) !== JSON.stringify(saved) || (!!speech && JSON.stringify(speechValues) !== JSON.stringify(savedSpeech)));
+  const saveVoices = async () => {
+    if (!speech) return;
+    setBusy(true); setMessage('');
+    try {
+      const result = await api.saveAgentSpeech(speechValues);
+      setSavedSpeech(result.data);
+      setMessage(result.audit_recorded ? 'Voix enregistrées.' : 'Voix enregistrées, mais le journal d’audit est indisponible.');
+    } catch { setMessage('Enregistrement des voix impossible. Vérifiez la connexion et réessayez.'); }
+    finally { setBusy(false); }
+  };
+  const changed = !!values && JSON.stringify(values) !== JSON.stringify(saved);
+  const voicesChanged = !!speech && JSON.stringify(speechValues) !== JSON.stringify(savedSpeech);
   return <div className="ac-panel" data-settings-anchor="agent-models">
     <div className="ac-settings-panel-head"><div><h2>Modèles Agent et analyse de documents</h2><span className="ac-settings-panel-sub">Trois réglages indépendants pour Groq. Les prix et limites dépendent du modèle et de votre compte.</span></div></div>
     <p className="muted">Cette liste ne contient pas tous les modèles Groq : seuls les modèles compatibles avec chaque usage y figurent. La disponibilité est vérifiée à l’ouverture. Le bouton et la récupération après retrait testent jusqu’à deux nouveaux modèles avec des données fictives : ces tests consomment du quota Groq et peuvent être facturés. Un modèle absent peut être retiré ou inaccessible à ce compte.</p>
@@ -78,6 +85,7 @@ export default function AgentModelSettings() {
       </div>)}
       {speech && !speech.frenchOk && <p className="muted" role="status">Français : le conteneur privé Piper est indisponible dans ce déploiement.</p>}
       {!speech && <p className="muted" role="status">Réglages de voix indisponibles. La lecture vocale reste désactivée tant que la liste n’est pas chargée.</p>}
+      <button type="button" className="secondary" disabled={busy || !voicesChanged} onClick={() => void saveVoices()}>Enregistrer les voix</button>
     </div>
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
       <button type="button" className="secondary" disabled={busy} onClick={() => void refresh(true)}>{busy ? 'Vérification…' : 'Vérifier les modèles'}</button>

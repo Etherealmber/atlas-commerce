@@ -39,9 +39,9 @@ export function speechText(raw: unknown): string {
 }
 
 /** Split on sentence/language boundaries so every request stays under Groq's limit. */
-export function speechChunks(text: string, limit = SPEECH_MAX_CHARS, maxRequests = SPEECH_MAX_REQUESTS): string[] {
+export function speechChunkResult(text: string, limit = SPEECH_MAX_CHARS, maxRequests = SPEECH_MAX_REQUESTS): { chunks: string[]; truncated: boolean } {
   const clean = speechText(text);
-  if (!clean) return [];
+  if (!clean) return { chunks: [], truncated: false };
   const budget = (limit - 3) * maxRequests;
   let clipped = false;
   let source = clean;
@@ -57,8 +57,7 @@ export function speechChunks(text: string, limit = SPEECH_MAX_CHARS, maxRequests
       if (Array.from(rest).length <= limit) { out.push(rest); break; }
       const chars = Array.from(rest);
       let cut = limit;
-      const window = chars.slice(0, limit).join('');
-      const space = window.lastIndexOf(' ');
+      const space = chars.slice(0, limit).lastIndexOf(' ');
       if (space >= limit / 2) cut = space;
       out.push(chars.slice(0, cut).join('').trim());
       rest = chars.slice(cut).join('').trim();
@@ -78,7 +77,11 @@ export function speechChunks(text: string, limit = SPEECH_MAX_CHARS, maxRequests
     const room = limit - Array.from(tail).length;
     kept[kept.length - 1] = last.length > room ? last.slice(0, Math.max(MIN_REQUEST_CHARS, room)).join('').trim() + tail.trimEnd() : last.join('') + tail;
   }
-  return kept;
+  return { chunks: kept, truncated: clipped };
+}
+
+export function speechChunks(text: string, limit = SPEECH_MAX_CHARS, maxRequests = SPEECH_MAX_REQUESTS): string[] {
+  return speechChunkResult(text, limit, maxRequests).chunks;
 }
 
 /** Language of an Agent reply, from explicit code or conservative French detection. */

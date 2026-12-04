@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { wav } from './helpers/speechWav';
-import { detectReplyLanguage, normalizeSpeechSettings, SPEECH_MAX_CHARS, speechChunks, speechModelFor, synthesizeSpeech } from '../lib/agentSpeech';
+import { detectReplyLanguage, normalizeSpeechSettings, SPEECH_MAX_CHARS, speechChunkResult, speechChunks, speechModelFor, synthesizeSpeech } from '../lib/agentSpeech';
 
 describe('Agent speech', () => {
   it('only accepts documented models and voices', () => {
@@ -18,6 +18,13 @@ describe('Agent speech', () => {
     expect(chunks.length).toBeLessThanOrEqual(6);
     for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(SPEECH_MAX_CHARS);
     expect(chunks[chunks.length - 1]).toContain('Réponse abrégée');
+  });
+  it('reports actual clipping and keeps mixed Unicode requests within the bound', () => {
+    const paragraphs = Array.from({ length: 7 }, () => 'a'.repeat(119) + '.').join(' ');
+    expect(speechChunkResult(paragraphs).truncated).toBe(true);
+    expect(speechChunkResult('Bonjour. Merci.').truncated).toBe(false);
+    const chunks = speechChunks('😀'.repeat(110) + ' ' + 'a'.repeat(200));
+    for (const chunk of chunks) expect(Array.from(chunk).length).toBeLessThanOrEqual(200);
   });
   it('removes markdown before speaking', () => {
     expect(speechChunks('## Titre\n**Gras** et `code` — [lien](https://example.com)')).toEqual(['Titre Gras et code — lien']);

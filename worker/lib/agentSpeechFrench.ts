@@ -1,5 +1,4 @@
-import { selfHostedSpeechChunks, normalizeFrenchVoice, FRENCH_VOICES } from './agentSpeechSelfHosted';
-import { speechText } from './agentSpeech';
+import { selfHostedSpeechChunks, selfHostedSpeechResult, normalizeFrenchVoice, FRENCH_VOICES } from './agentSpeechSelfHosted';
 import { joinSpeechWav } from './speechWav';
 
 export type FrenchMode = 'selfhosted';
@@ -19,7 +18,7 @@ export function frenchSpeechChars(text: string): number {
 /** Only the Worker's private Durable Object binding can reach the Piper container. */
 export async function synthesizeFrench(env: any, text: string, voice: string): Promise<FrenchResult> {
   if (!frenchSpeechMode(env)) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
-  const chunks = selfHostedSpeechChunks(text);
+  const { chunks, truncated } = selfHostedSpeechResult(text);
   if (!chunks.length) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
   const parts: Uint8Array[] = [];
   let service: any;
@@ -46,6 +45,5 @@ export async function synthesizeFrench(env: any, text: string, voice: string): P
   }
   const audio = joinSpeechWav(parts);
   if (!audio) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
-  const clipped = Array.from(speechText(text)).length > ((200 - 3) * 6) || chunks[chunks.length - 1].endsWith('Réponse abrégée.');
-  return { ok: true, audio, mime: 'audio/wav', chunks: parts.length, truncated: clipped, voice: normalizeFrenchVoice(voice) };
+  return { ok: true, audio, mime: 'audio/wav', chunks: parts.length, truncated, voice: normalizeFrenchVoice(voice) };
 }

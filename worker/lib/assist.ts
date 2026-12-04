@@ -205,6 +205,15 @@ export function extractProductDescriptionInput(
   return { name, prompt: lines.join('\n') };
 }
 
+/** Apply only the parameters documented for each reasoning model family. */
+function reasoningParams(model: string, effort?: 'low' | 'medium' | 'high', streaming = false): Record<string, unknown> {
+  if (model === DEFAULT_AGENT_MODEL) return effort ? { reasoning_effort: effort, reasoning_format: 'hidden' } : { reasoning_effort: 'none' };
+  if (/^openai\/gpt-oss-(20b|120b)$/.test(model)) {
+    if (effort || streaming) return { reasoning_effort: effort || 'low', include_reasoning: false };
+  }
+  return {};
+}
+
 export async function groqChat(opts: {
   apiKey: string;
   model?: string;
@@ -241,7 +250,7 @@ export async function groqChat(opts: {
         model,
         temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.55,
         max_tokens: maxTokens,
-        ...((model === DEFAULT_AGENT_MODEL || /^openai\/gpt-oss-(20b|120b)$/.test(model)) && opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort, reasoning_format: 'hidden' } : model === DEFAULT_AGENT_MODEL ? { reasoning_effort: 'none' } : {}),
+        ...reasoningParams(model, opts.reasoningEffort),
         messages: opts.messages || [
           { role: 'system', content: opts.system },
           activeImages.length
@@ -346,7 +355,7 @@ export async function groqChatWithTools(opts: {
   let lastModel = '';
   for (let round = 0; round < maxRounds; round++) {
     const model = opts.model || MODELS[0];
-    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...((model === DEFAULT_AGENT_MODEL || /^openai\/gpt-oss-(20b|120b)$/.test(model)) && opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort, reasoning_format: 'hidden' } : model === DEFAULT_AGENT_MODEL ? { reasoning_effort: 'none' } : {}), tools: opts.tools, tool_choice: 'auto', messages });
+    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...reasoningParams(model, opts.reasoningEffort), tools: opts.tools, tool_choice: 'auto', messages });
     const { res, data } = await runProviderRound(opts.roundGuard, { model, body }, async () => {
       const request = { method: 'POST', headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' }, body };
       const upstream = opts.fetchImpl ? await opts.fetchImpl('https://api.groq.com/openai/v1/chat/completions', request)
@@ -444,7 +453,7 @@ export async function groqChatStreamWithTools(opts: {
   let completionTokens = 0;
   let lastModel = model;
   for (let round = 0; round < maxRounds; round++) {
-    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...((model === DEFAULT_AGENT_MODEL || /^openai\/gpt-oss-(20b|120b)$/.test(model)) && opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort, reasoning_format: 'hidden' } : model === DEFAULT_AGENT_MODEL ? { reasoning_effort: 'none' } : model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}), stream: true, stream_options: { include_usage: true }, tools: opts.tools, tool_choice: 'auto', messages });
+    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...reasoningParams(model, opts.reasoningEffort, true), stream: true, stream_options: { include_usage: true }, tools: opts.tools, tool_choice: 'auto', messages });
     const roundResult = await runProviderRound(opts.roundGuard, { model, body }, async () => {
       const res = await f('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
