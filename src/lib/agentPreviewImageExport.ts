@@ -45,7 +45,7 @@ export async function preparePreviewImageExport(client: ImageExportClient, threa
 }
 
 /** Extract only explicit preview references from saved visible messages. */
-export function collectPreviewImageReferences(messages: unknown): { messages: Array<{ role: 'user' | 'assistant'; text: string; image_refs?: string[] }>; ids: string[] } {
+export function collectPreviewImageReferences(messages: unknown, allowNoImages = false): { messages: Array<{ role: 'user' | 'assistant'; text: string; image_refs?: string[] }>; ids: string[] } {
   if (!Array.isArray(messages) || messages.length > 500) throw new Error('Conversation invalide. Aucun fichier téléchargé.');
   const ids = new Set<string>();
   const visible = messages.filter((m: any) => m && !m.streaming && !m.partial && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: any) => {
@@ -57,6 +57,6 @@ export function collectPreviewImageReferences(messages: unknown): { messages: Ar
     if (ids.size > MAX_IMAGES) throw new Error('Trop d’images. Aucun fichier téléchargé.');
     return { role: m.role as 'user' | 'assistant', text: m.text as string, ...(refs.length ? { image_refs: refs } : {}) };
   });
-  if (!visible.some(m => m.role === 'user') || !ids.size) throw new Error('Aucune image référencée dans cette conversation.');
+  if (!visible.some(m => m.role === 'user') || (!allowNoImages && !ids.size)) throw new Error('Aucune image référencée dans cette conversation.');
   return { messages: visible, ids: [...ids] };
 }

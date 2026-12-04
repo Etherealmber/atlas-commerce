@@ -49,3 +49,20 @@ it('saves voices even when model verification is unavailable', async () => {
   expect(saveModels).not.toHaveBeenCalled();
  } finally { await act(async () => root.unmount()); host.remove(); getModels.mockRestore(); getSpeech.mockRestore(); saveSpeech.mockRestore(); saveModels.mockRestore(); }
 });
+
+it('tests the currently selected voice without saving it', async () => {
+ (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+ const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+ vi.spyOn(api, 'getAgentModels').mockRejectedValue(new Error('offline'));
+ vi.spyOn(api, 'getAgentSpeech').mockResolvedValue({ data: { voices: { en: 'autumn' }, max_chars: 200, french_available: false, french_mode: null, self_hosted_french: false, models: [{ id: 'voice', language: 'en', label: 'English', voices: ['autumn', 'troy'] }] } });
+ const test = vi.spyOn(api, 'agentSpeech').mockRejectedValue(Object.assign(new Error('unavailable'), { code: 'SPEECH_AUDIO_INVALID' }));
+ const save = vi.spyOn(api, 'saveAgentSpeech');
+ try {
+  await act(async () => root.render(createElement(AgentModelSettings)));
+  const select = host.querySelector('#speech-en') as unknown as HTMLSelectElement;
+  await act(async () => { select.value = 'troy'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Tester la voix')!.click());
+  expect(test).toHaveBeenCalledWith({ text: 'Hello, this is a sample of the Atlas Agent voice.', language: 'en', voice: 'troy' });
+  expect(host.textContent).toContain('audio invalide'); expect(save).not.toHaveBeenCalled();
+ } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});

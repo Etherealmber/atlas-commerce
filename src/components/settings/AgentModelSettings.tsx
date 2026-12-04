@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import Select from '../ui/Select';
 
@@ -20,6 +20,10 @@ export default function AgentModelSettings() {
   const [savedSpeech, setSavedSpeech] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const mounted = useRef(true);
+  const playback = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
+  const stopPlayback = () => { if (playback.current) { playback.current.audio.pause(); URL.revokeObjectURL(playback.current.url); playback.current = null; } };
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; stopPlayback(); }; }, []);
   const refresh = useCallback(async (keepChanges = false) => {
     setBusy(true); setMessage('');
     try {
@@ -62,6 +66,25 @@ export default function AgentModelSettings() {
     } catch { setMessage('Enregistrement des voix impossible. Vérifiez la connexion et réessayez.'); }
     finally { setBusy(false); }
   };
+  const testVoice = async (language: string) => {
+    const text: Record<string, string> = { fr: 'Bonjour, voici un exemple de la voix d’Atlas Agent.', en: 'Hello, this is a sample of the Atlas Agent voice.', ar: 'مرحباً، هذا مثال على صوت مساعد أطلس.' };
+    if (!speech || !text[language]) return;
+    setBusy(true); setMessage(''); stopPlayback();
+    try {
+      const result = await api.agentSpeech({ text: text[language], language, voice: speechValues[language] || speech.voices[language] });
+      if (!mounted.current) return;
+      const bytes = Uint8Array.from(atob(result.data.audio), c => c.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: result.data.mime }));
+      const audio = new Audio(url); playback.current = { audio, url };
+      audio.onended = () => stopPlayback();
+      await audio.play();
+      setMessage('Test vocal en cours.');
+    } catch (err: any) {
+      stopPlayback();
+      const messages: Record<string, string> = { SPEECH_PROVIDER_AUTH: 'Le fournisseur refuse la clé ou l’accès au modèle.', SPEECH_PROVIDER_QUOTA: 'Quota du fournisseur vocal épuisé.', SPEECH_PROVIDER_REQUEST: 'Le fournisseur refuse cette voix ou cette demande.', SPEECH_RATE_LIMITED: 'Limite vocale atteinte. Réessayez plus tard.', SPEECH_AUDIO_INVALID: 'Le fournisseur a renvoyé un audio invalide.', SPEECH_PROVIDER_NETWORK: 'Le fournisseur vocal est inaccessible ou a dépassé le délai.', SPEECH_PROVIDER_RESPONSE: 'Réponse du fournisseur vocal invalide.' };
+      if (mounted.current) setMessage(messages[err?.code] || 'Test vocal impossible. Vérifiez la configuration et réessayez.');
+    } finally { if (mounted.current) setBusy(false); }
+  };
   const changed = !!values && JSON.stringify(values) !== JSON.stringify(saved);
   const voicesChanged = !!speech && JSON.stringify(speechValues) !== JSON.stringify(savedSpeech);
   return <div className="ac-panel" data-settings-anchor="agent-models">
@@ -77,12 +100,13 @@ export default function AgentModelSettings() {
     <div style={{ marginTop: 20 }}>
       <h3 style={{ marginBottom: 4 }}>Lecture vocale des réponses Atlas Agent</h3>
       <p className="muted">Groq Orpheus lit les réponses à la demande, après chaque réponse terminée. L’audio est facturé au caractère (environ 22 $ par million de caractères en anglais, 40 $ en arabe saoudien) et chaque requête est limitée à 200 caractères. Le français utilise Speechify : le texte est envoyé à ce prestataire et une clé API configurée côté serveur est nécessaire. Aucune traduction ni voix du navigateur n’est utilisée. Une limite quotidienne protège le compte.</p>
-      {speech?.models.map(model => <div key={model.language} style={{ margin: '12px 0' }}>
+      {speech?.models.map(model => <div key={model.language} className="agent-voice-setting">
         <label htmlFor={`speech-${model.language}`}>{model.label}</label>
-        <Select id={`speech-${model.language}`} value={speechValues[model.language] || speech.voices[model.language]} disabled={busy} onChange={e => setSpeechValues({ ...speechValues, [model.language]: e.target.value })}>
+        <div className="agent-voice-setting__controls"><Select id={`speech-${model.language}`} value={speechValues[model.language] || speech.voices[model.language]} disabled={busy} onChange={e => setSpeechValues({ ...speechValues, [model.language]: e.target.value })}>
           {model.voices.map(voice => <option key={voice} value={voice}>{voice}</option>)}
-        </Select>
+        </Select><button type="button" className="secondary" disabled={busy || (model.language === 'fr' && !speech.frenchOk)} onClick={() => void testVoice(model.language)}>Tester la voix</button></div>
       </div>)}
+      <p className="muted">Chaque test envoie une courte phrase au fournisseur et consomme du quota. Il teste la voix sélectionnée, même avant son enregistrement.</p>
       {speech && !speech.frenchOk && <p className="muted" role="status">Français : la clé Speechify est absente dans ce déploiement.</p>}
       {!speech && <p className="muted" role="status">Réglages de voix indisponibles. La lecture vocale reste désactivée tant que la liste n’est pas chargée.</p>}
       <button type="button" className="secondary" disabled={busy || !voicesChanged} onClick={() => void saveVoices()}>Enregistrer les voix</button>

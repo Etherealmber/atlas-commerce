@@ -1624,6 +1624,9 @@ export default function AtlasAgent() {
         : code === 'SPEECH_PROVIDER_AUTH' ? 'Le fournisseur vocal refuse la clé ou l’accès au modèle. Vérifiez sa configuration côté serveur.'
         : code === 'SPEECH_PROVIDER_QUOTA' ? 'Le quota du fournisseur vocal est épuisé ou le modèle n’est pas disponible sur ce forfait.'
         : code === 'SPEECH_PROVIDER_REQUEST' ? 'Le fournisseur vocal refuse cette demande. Vérifiez le modèle et la voix configurés.'
+        : code === 'SPEECH_PROVIDER_NETWORK' ? 'Le fournisseur vocal est inaccessible ou a dépassé le délai.'
+        : code === 'SPEECH_PROVIDER_RESPONSE' ? 'Réponse du fournisseur vocal invalide.'
+        : code === 'SPEECH_AUDIO_INVALID' ? 'Le fournisseur vocal a renvoyé un audio invalide.'
         : code === 'SPEECH_UNAVAILABLE' ? 'Le fournisseur vocal est indisponible ou a renvoyé un audio invalide. Réessayez plus tard.'
         : err?.message || 'Lecture vocale indisponible.';
       try { uiToast(toastMessage, 'error'); } catch { /* */ }

@@ -1,4 +1,4 @@
-import { speechProviderFailure, type SpeechProviderFailure } from './speechProviderErrors';
+import { speechProviderFailure, speechStageFailure, type SpeechProviderFailure } from './speechProviderErrors';
 import { detectSpeechLanguage } from '../../shared/speechLanguage';
 import { joinSpeechWav } from './speechWav';
 /** Groq Orpheus text-to-speech: fixed catalogue, bounded chunks, no client URLs. */
@@ -111,18 +111,18 @@ export async function synthesizeSpeech(opts: {
         headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: opts.model.id, input: chunk, voice: opts.voice, response_format: 'wav' }),
       });
-    } catch { return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' }; }
+    } catch { return speechStageFailure('groq', 'network'); }
     if (!response.ok) return speechProviderFailure('groq', response.status);
-    if (!response.body) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
+    if (!response.body) return speechStageFailure('groq', 'response');
     const type = response.headers.get('content-type') || '';
-    if (!/audio|octet-stream/i.test(type)) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
+    if (!/audio|octet-stream/i.test(type)) return speechStageFailure('groq', 'response');
     let buffer: Uint8Array;
     try { buffer = new Uint8Array(await response.arrayBuffer()); }
-    catch { return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' }; }
-    if (buffer.length < 64 || buffer.length > 2_000_000) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
+    catch { return speechStageFailure('groq', 'network'); }
+    if (buffer.length < 44 || buffer.length > 2_000_000) return speechStageFailure('groq', 'audio');
     parts.push(buffer);
   }
   const audio = joinSpeechWav(parts);
-  if (!audio) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
+  if (!audio) return speechStageFailure('groq', 'audio');
   return { ok: true, audio, mime: 'audio/wav', chunks: parts.length, chars };
 }
