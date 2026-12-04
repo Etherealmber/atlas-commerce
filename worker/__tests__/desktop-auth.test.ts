@@ -497,7 +497,8 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
     const qr = legacy.body.data.token;
     expect((await call(`/api/auth/qr/session/${qr}/phone-bind`, { fingerprint: BROWSER_FP, confirm: true }, { web: true })).status).toBe(200);
     const originalPrepare = db.prepare.bind(db);
-    const contested = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+    const contested = vi.spyOn(db, 'prepare').mockImplementation((...args: unknown[]) => {
+      const sql = String(args[0]);
       if (sql.includes("SET status = 'consumed'") && sql.includes('qr_login_sessions')) {
         const statement = { bind: () => ({ run: async () => ({ success: true, meta: { changes: 0 } }) }) };
         return statement;
