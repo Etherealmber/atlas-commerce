@@ -67,10 +67,13 @@
       "preview_id": "local-company-stock-cache"
     }
   ],
-  // Optional Workers AI (vision OCR for /api/bills/parse-document and
-  // /api/employees/parse-id): routes use env.AI when present and degrade
-  // gracefully when absent. To enable, uncomment and redeploy:
-  // "ai": { "binding": "AI" },
+  // Workers AI (vision OCR for /api/bills/parse-document and
+  // /api/employees/parse-id, plus French Agent speech). Enabled so text-to-speech
+  // works without any extra secret or self-hosted server: the binding is created
+  // by `wrangler deploy`. Routes still degrade gracefully if it is missing
+  // (e.g. an account without Workers AI access). Usage is metered in Neurons
+  // with a free daily allowance; set a Workers AI spending limit in the dashboard.
+  "ai": { "binding": "AI" },
   "r2_buckets": [
     {
       "binding": "IMAGES",

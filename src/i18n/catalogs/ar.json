@@ -2921,5 +2921,6 @@
   "Bienvenue : parcours raccourci, aperçu interactif et interface adaptée au téléphone.": "الترحيب: مقدمة أقصر ومعاينة تفاعلية وواجهة ملائمة للهاتف.",
   "Profils et produits : avatars par défaut et aperçu des images améliorés.": "الملفات الشخصية والمنتجات: صور افتراضية ومعاينات محسّنة.",
   "Paramètres et sécurité : contrôles de santé, QR des reçus et journal améliorés.": "الإعدادات والأمان: تحسين فحوصات الحالة ورموز الإيصالات وسجل التدقيق.",
-  "Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.": "Atlas Agent والصيانة: تحسين الردود وأتمتة GitHub."
+  "Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.": "Atlas Agent والصيانة: تحسين الردود وأتمتة GitHub.",
+  "Atlas Agent : niveaux d’effort de raisonnement nommés, lecture vocale Groq à la demande des réponses terminées en anglais, arabe saoudien et français via Workers AI, avec limites de caractères et de quota.": "أطلس إيجنت: مستويات مسماة لجهد التفكير وقراءة صوتية عبر Groq عند الطلب للردود المكتملة بالإنجليزية والعربية السعودية، بالإضافة إلى الفرنسية عبر Workers AI، مع حدود للأحرف والحصة."
 }

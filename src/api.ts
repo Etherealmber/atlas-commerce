@@ -562,6 +562,7 @@ export const api = {
       page_title?: string;
       exec_mode?: string;
       agent_perm_mode?: string;
+      reasoning_effort?: 'low' | 'medium' | 'high';
       signal?: AbortSignal;
       onAgentEvent?: (event: string, data: any) => void;
       images?: string[];
@@ -604,6 +605,7 @@ export const api = {
         page_title: opts?.page_title,
         exec_mode: opts?.exec_mode,
         agent_perm_mode: opts?.agent_perm_mode,
+        reasoning_effort: opts?.reasoning_effort,
       }),
     }),
   assistNextActions: () =>
@@ -1293,6 +1295,9 @@ export const api = {
 
   updateMe: (body: any) => request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(body) }),
 
+  getAgentSpeech: () => request<{ data: { voices: Record<string, string>; max_chars: number; french_available: boolean; french_mode: 'ai' | 'selfhosted' | null; self_hosted_french: boolean; models: Array<{ id: string; language: string; label: string; voices: readonly string[] }> } }>('/api/agent/speech', { silent: true }),
+  saveAgentSpeech: (body: Record<string, string>) => request<{ data: Record<string, string>; audit_recorded: boolean }>('/api/admin/agent/speech', { method: 'PUT', body: JSON.stringify(body), silent: true }),
+  agentSpeech: (body: { text: string; language?: string }) => request<{ data: { audio: string; mime: string; chunks: number; truncated: boolean; language: string; voice: string; self_hosted?: boolean } }>('/api/agent/speech', { method: 'POST', body: JSON.stringify(body), silent: true }),
   getAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models', { silent: true }),
   refreshAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models/refresh', { method: 'POST', silent: true }),
   saveAgentModels: (body: { agent: string; identity: string; invoice: string }) => request<{ data: typeof body; audit_recorded: boolean }>('/api/admin/agent/models', { method: 'PUT', body: JSON.stringify(body), silent: true }),

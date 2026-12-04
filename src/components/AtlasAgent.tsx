@@ -5,7 +5,7 @@ import { uploadPreviewImageReferences } from '../lib/agentPreviewImageUpload';
 import { agentScopedActiveThreadKey, agentScopedCacheKey } from '../lib/agentCacheScope';
 import { demoAgentPrefix } from '../lib/demoAgentCache';
 import { failAgentReply, finishAgentReply } from '../lib/agentMessages';
-import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2, Reply } from 'lucide-react';
+import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2, Reply, Volume2, Square } from 'lucide-react';
 /**
  * Atlas Agent — dock + P0/P1/P2: citations, tools, drafts, stream UX, history, voice, role chips.
  */
@@ -42,6 +42,20 @@ function IconCopy({ size = 14 }: { size?: number }) {
       <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
     </svg>
   );
+}
+function speechLanguageOf(text: string): 'fr' | 'en' | 'ar' | null {
+  const latin = (text.match(/[A-Za-zÀ-ÿ]/g) || []).length;
+  const arabic = (text.match(/[\u0600-\u06FF]/g) || []).length;
+  if (arabic > 2 && arabic >= latin * 0.2) return 'ar';
+  const french = (text.match(/(?:[éèêëàâîïôûùçœ]|\b(?:le|la|les|des|une|vous|nous|est|sont|pour|avec|dans|pas|votre)\b)/gi) || []).length;
+  const english = (text.match(/\b(?:the|and|you|your|with|this|that|is|are|for|from|have)\b/gi) || []).length;
+  if (latin < 3) return null;
+  if (french >= 3 && french > english) return 'fr';
+  return english >= 2 && english > french ? 'en' : null;
+}
+
+function IconSpeech({ active = false, size = 14 }: { active?: boolean; size?: number }) {
+  return active ? <Square size={size} /> : <Volume2 size={size} />;
 }
 function IconRetry({ size = 14 }: { size?: number }) {
   return (
@@ -683,6 +697,11 @@ export default function AtlasAgent() {
   }, [location.pathname, isPhoneShell, open]);
   const [annotator, setAnnotator] = useState<{ index: number; src: string; name: string } | null>(null);
   const [execMode] = useState<ExecMode>('ask');
+  const [reasoningEffort, setReasoningEffort] = useState<'low' | 'medium' | 'high'>('low');
+  const [speechFrench, setSpeechFrench] = useState<false | 'ai' | 'selfhosted'>(false);
+  const [speaking, setSpeaking] = useState<{ at: string } | null>(null);
+  const [speakingBusy, setSpeakingBusy] = useState<string | null>(null);
+  const speechAudio = useRef<{ audio: HTMLAudioElement; url: string; at: string } | null>(null);
   /** Server agent_perm_mode: full | read_only | custom */
   const [agentPermMode, setAgentPermMode] = useState<'full' | 'read_only' | 'custom'>('full');
 
@@ -1494,6 +1513,7 @@ export default function AtlasAgent() {
           images: files.filter((f) => (f.type || '').startsWith('image/')).map((f) => sanitizeImageDataUrl(f.data_url)).filter(Boolean).slice(0, 4),
           exec_mode: execMode,
           agent_perm_mode: agentPermMode,
+          reasoning_effort: reasoningEffort,
           signal: ac.signal,
           onAgentEvent: (event, data) => {
             if (ac.signal.aborted || !currentStorage.sameSession()) return;
@@ -1549,6 +1569,56 @@ export default function AtlasAgent() {
     },
     [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo],
   );
+
+  const stopSpeaking = useCallback(() => {
+    const current = speechAudio.current;
+    speechAudio.current = null;
+    if (current) {
+      try { current.audio.pause(); } catch { /* */ }
+      try { URL.revokeObjectURL(current.url); } catch { /* */ }
+    }
+    setSpeaking(null); setSpeakingBusy(null);
+  }, []);
+  useEffect(() => {
+    let active = true;
+    // French needs a configured backend (Workers AI binding or self-hosted);
+    // until it is known, French replies simply hide the speaker button.
+    void api.getAgentSpeech().then(r => { if (active) setSpeechFrench(r.data.french_available ? (r.data.french_mode || 'ai') : false); }).catch(() => { if (active) setSpeechFrench(false); });
+    return () => { active = false; };
+  }, []);
+  const speechFor = useCallback((text: string) => {
+    const language = speechLanguageOf(String(text || ''));
+    return language === 'fr' && !speechFrench ? null : language;
+  }, [speechFrench]);
+  const speak = useCallback(async (message: Msg, at: string) => {
+    if (speaking?.at === at) { stopSpeaking(); return; }
+    stopSpeaking();
+    const language = speechFor(String(message.text || ''));
+    if (!language) return;
+    setSpeakingBusy(at);
+    try {
+      const res = await api.agentSpeech({ text: String(message.text || ''), language });
+      const bytes = Uint8Array.from(atob(res.data.audio), ch => ch.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes], { type: res.data.mime || 'audio/wav' }));
+      const audio = new Audio(url);
+      speechAudio.current = { audio, url, at };
+      setSpeaking({ at }); setSpeakingBusy(null);
+      audio.onended = () => { if (speechAudio.current?.audio === audio) stopSpeaking(); };
+      audio.onerror = () => { if (speechAudio.current?.audio === audio) stopSpeaking(); };
+      try { await audio.play(); } catch { stopSpeaking(); try { uiToast('Lecture audio bloquée par le navigateur. Touchez de nouveau le bouton.', 'error'); } catch { /* */ } }
+      if (res.data.truncated) { try { uiToast('Réponse longue : seule une partie a été lue.', 'info'); } catch { /* */ } }
+    } catch (err: any) {
+      setSpeakingBusy(null); setSpeaking(null);
+      const code = err?.code as string | undefined;
+      const toastMessage = code === 'SPEECH_QUOTA' ? 'Budget de lecture vocale atteint. Réessayez demain.'
+        : code === 'SPEECH_RATE_LIMITED' ? 'Trop de demandes de lecture. Réessayez dans quelques instants.'
+        : code === 'SPEECH_LANGUAGE_UNSUPPORTED' ? 'La lecture vocale française n’est pas configurée sur ce serveur.'
+        : err?.message || 'Lecture vocale indisponible.';
+      try { uiToast(toastMessage, 'error'); } catch { /* */ }
+    }
+  }, [speaking, stopSpeaking, speechFor]);
+  useEffect(() => () => { const current = speechAudio.current; if (current) { try { current.audio.pause(); } catch { /* */ } try { URL.revokeObjectURL(current.url); } catch { /* */ } } }, []);
+  useEffect(() => { stopSpeaking(); }, [threadId, stopSpeaking]);
 
   const stop = () => {
     abortRef.current?.abort();
@@ -1889,6 +1959,17 @@ export default function AtlasAgent() {
                   >
                     <IconCopy />
                   </button>
+                  <button
+                    type="button"
+                    className="atlas-agent-msg-act"
+                    aria-label={speaking?.at === `${threadId}-${i}` ? 'Arrêter la lecture' : 'Écouter la réponse'}
+                    title={speechFor(m.text) === null ? 'Lecture vocale française indisponible' : speaking?.at === `${threadId}-${i}` ? 'Arrêter la lecture' : 'Écouter la réponse'}
+                    aria-pressed={speaking?.at === `${threadId}-${i}`}
+                    disabled={speechFor(m.text) === null || speakingBusy === `${threadId}-${i}`}
+                    onClick={() => void speak(m, `${threadId}-${i}`)}
+                  >
+                    <IconSpeech active={speaking?.at === `${threadId}-${i}`} />
+                  </button>
                   {m.prompt && !m.partial ? (
                     <button
                       type="button"
@@ -2220,7 +2301,9 @@ export default function AtlasAgent() {
               { key: 'explain', name: '/expliquer', description: 'En langage simple' },
             ]}
             models={[]}
-            efforts={[]}
+            efforts={['Rapide', 'Équilibré', 'Approfondi']}
+            defaultEffort={reasoningEffort === 'low' ? 'Rapide' : reasoningEffort === 'medium' ? 'Équilibré' : 'Approfondi'}
+            onEffortChange={value => setReasoningEffort(value === 'Approfondi' ? 'high' : value === 'Équilibré' ? 'medium' : 'low')}
             busy={busy || loadingThread || !!agentPolicy?.blocked}
             sendDisabled={msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}
             onSend={(text) => {

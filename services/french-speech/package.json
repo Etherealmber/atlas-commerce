@@ -1,0 +1,10 @@
+{
+  "name": "atlas-french-speech",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Self-hosted French speech service for Atlas Agent (Piper, voices pulled from R2).",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

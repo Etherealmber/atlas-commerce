@@ -7,6 +7,9 @@ import { classifyAgentSafety } from '../lib/agentSafetyModeration';
 import { agentImageFailure, prepareAgentChatImages } from '../lib/agentChatImages';
 import { probeAgentStorage, probeExistingAgentKey, probeAgentKnowledge } from '../lib/agentStorageProbe';
 import { resolveAgentQuotaIdentity } from '../lib/agentQuotaIdentity';
+import { detectReplyLanguage, normalizeSpeechSettings, SPEECH_MAX_CHARS, SPEECH_MODELS, speechChunks, speechModelFor, synthesizeSpeech } from '../lib/agentSpeech';
+import { frenchSpeechChars, frenchSpeechMode, frenchVoices, resolveFrenchVoice, synthesizeFrench } from '../lib/agentSpeechFrench';
+import { readSpeechUsage, releaseSpeechChars, reserveSpeechChars, SPEECH_DAILY_CHARS } from '../lib/agentSpeechUsage';
 import { useProductionAgentQuota, productionAgentQuotaStatus, productionAgentQuotaGuard } from '../lib/agentQuotaProduction';
 import { AgentQuotaExceeded, AgentQuotaUnavailable, readAgentAdminUsageSummary, readAgentQuotaStatus, readAgentUsageSummary } from '../lib/agentQuotaSupabase';
 import { agentSupabaseStorageLabel, getAgentDraft, getAgentTranscriptDraft, putAgentTranscriptDraft, useAgentSupabaseStorage, useAgentScheduledCleanup, useAgentReceiptsPreview, useAgentStoragePreview, useAgentImageStorage } from '../lib/agentSupabaseDraft';
@@ -610,6 +613,105 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     notifyAssistApproval,
   } = deps;
 
+  const SPEECH_KEY = 'agent_speech_settings_v1';
+  const storedSpeechVoices = async (env: any): Promise<Record<string, string>> => {
+    const row = await env.DB.prepare('SELECT value FROM app_config WHERE key = ?').bind(SPEECH_KEY).first() as { value?: string } | null;
+    try { const parsed = row ? JSON.parse(String(row.value)) : {}; return parsed && typeof parsed === 'object' ? parsed : {}; } catch { return {}; }
+  };
+  const frenchVoice = async (env: any, requested: unknown): Promise<string> => {
+    const stored = await storedSpeechVoices(env).catch((): Record<string, string> => ({}));
+    return resolveFrenchVoice(env, requested || stored.fr);
+  };
+  // Groq speech is paid per character: fixed documented models, 200-character
+  // requests, per-account limits and a deployment-wide daily cap. French uses
+  // the Workers AI binding (no secret to configure) or an optional self-hosted
+  // service; the browser never receives either credential or address.
+  app.get('/api/agent/speech', async (c) => {
+    const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
+    if (reason !== 'ok') return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
+    c.header('Cache-Control', 'no-store');
+    try {
+      const stored = await storedSpeechVoices(c.env);
+      const voices: Record<string, string> = {};
+      for (const model of SPEECH_MODELS) voices[model.language] = normalizeSpeechSettings(model.language, stored?.[model.language])?.voice || model.voices[0];
+      const frenchMode = frenchSpeechMode(c.env);
+      voices.fr = resolveFrenchVoice(c.env, stored?.fr);
+      return c.json({ success: true, data: {
+        voices, max_chars: SPEECH_MAX_CHARS, french_mode: frenchMode,
+        self_hosted_french: frenchMode === 'selfhosted', french_available: frenchMode !== null,
+        models: [
+          { id: frenchMode === 'selfhosted' ? 'self-hosted-piper' : 'workers-ai-melotts', language: 'fr', label: frenchMode === 'selfhosted' ? 'Français (auto-hébergé)' : 'Français (Workers AI)', voices: frenchVoices(c.env) },
+          ...SPEECH_MODELS.map(m => ({ id: m.id, language: m.language, label: m.label, voices: m.voices })),
+        ] } });
+    } catch { return c.json({ success: false, code: 'SPEECH_UNAVAILABLE' }, 503); }
+  });
+  app.put('/api/admin/agent/speech', async (c) => {
+    const gate = await requireOwnerOrAdmin(c); if (!gate.ok) return gate.response;
+    c.header('Cache-Control', 'no-store');
+    let body: any; try { body = await c.req.json(); } catch { return c.json({ success: false, code: 'INVALID_SPEECH' }, 400); }
+    const voices: Record<string, string> = {};
+    for (const model of SPEECH_MODELS) {
+      const chosen = normalizeSpeechSettings(model.language, body?.[model.language]);
+      if (!chosen || chosen.voice !== body?.[model.language]) return c.json({ success: false, code: 'INVALID_SPEECH' }, 400);
+      voices[model.language] = chosen.voice;
+    }
+    if (!frenchVoices(c.env).includes(String(body?.fr))) return c.json({ success: false, code: 'INVALID_SPEECH' }, 400);
+    voices.fr = String(body.fr);
+    try {
+      await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(SPEECH_KEY, JSON.stringify(voices)).run();
+      const session = sessionUserFromHeader(c.req.header('Authorization'));
+      let auditRecorded = true;
+      try { await writeAudit(c.env.DB, { username: session.username, role: session.role, action: 'agent.speech_update', entity: 'atlas_agent', detail: JSON.stringify(voices), ip: clientIp(c) }); } catch { auditRecorded = false; }
+      return c.json({ success: true, data: voices, audit_recorded: auditRecorded });
+    } catch { return c.json({ success: false, code: 'SPEECH_UNAVAILABLE' }, 503); }
+  });
+  app.post('/api/agent/speech', async (c) => {
+    const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
+    if (reason !== 'ok') return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
+    const username = String(session.username || '').trim();
+    const role = normalizeRole(session.role || 'user');
+    if (!username) return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
+    c.header('Cache-Control', 'no-store');
+    const groqKey = String(c.env.GROQ_API_KEY || '').trim();
+    let body: any; try { body = await c.req.json(); } catch { return c.json({ success: false, code: 'INVALID_SPEECH' }, 400); }
+    const text = String(body?.text ?? '');
+    if (!text.trim() || text.length > 6000) return c.json({ success: false, code: 'INVALID_SPEECH' }, 400);
+    const requestedLanguage = body?.language;
+    const language = requestedLanguage === undefined ? detectReplyLanguage(text) : requestedLanguage;
+    if (language !== 'en' && language !== 'ar' && language !== 'fr') return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED', error: 'Lecture vocale disponible en anglais, en arabe saoudien et en français.' }, 422);
+    const model = speechModelFor(language);
+    const verdict = await agentAccessVerdict(c.env, c.env.DB, username, role);
+    if (!verdict.ok) return c.json(verdict.payload, verdict.status as any);
+    const minute = await rateLimit(c.env.CACHE, `agent-speech-min:${username}`, 6, 60);
+    if (!minute.ok) return c.json({ success: false, code: 'SPEECH_RATE_LIMITED' }, 429, { 'Retry-After': String(minute.retryAfter || 60) });
+    const daily = await rateLimit(c.env.CACHE, `agent-speech-day:${username}`, 40, 86400);
+    if (!daily.ok) return c.json({ success: false, code: 'SPEECH_RATE_LIMITED' }, 429, { 'Retry-After': String(daily.retryAfter || 3600) });
+    const hosted = language === 'fr' ? frenchSpeechMode(c.env) : null;
+    if (language === 'fr' && !hosted) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED', error: 'Lecture vocale française indisponible : ajoutez le binding Workers AI (AI) dans wrangler.jsonc.' }, 422);
+    if (language !== 'fr' && !groqKey) return c.json({ success: false, code: 'no_key', error: 'Lecture vocale indisponible : clé Groq absente.' }, 503);
+    if (language !== 'fr' && !model) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED' }, 422);
+    const chunks = language === 'fr' ? [] : speechChunks(text, SPEECH_MAX_CHARS);
+    const chars = language === 'fr' ? frenchSpeechChars(text) : chunks.reduce((sum, chunk) => sum + Array.from(chunk).length, 0);
+    if (!chars) return c.json({ success: false, code: 'INVALID_SPEECH' }, 400);
+    try {
+      const usage = await readSpeechUsage(c.env.DB);
+      if ((usage.byUser[username] || 0) + chars > SPEECH_DAILY_CHARS) return c.json({ success: false, code: 'SPEECH_QUOTA', error: 'Budget quotidien de lecture vocale atteint pour ce compte.' }, 429);
+    } catch { return c.json({ success: false, code: 'SPEECH_UNAVAILABLE' }, 503); }
+    if (!await reserveSpeechChars(c.env, username, chars)) return c.json({ success: false, code: 'SPEECH_QUOTA', error: 'Budget quotidien de lecture vocale atteint. Réessayez demain.' }, 429);
+    if (language === 'fr') {
+      const frVoice = await frenchVoice(c.env, body?.voice);
+      const french = await synthesizeFrench(c.env, text, frVoice);
+      if (!french.ok) { await releaseSpeechChars(c.env, username, chars); return c.json({ success: false, code: french.code }, french.status as any, french.status === 429 ? { 'Retry-After': '30' } : {}); }
+      return c.json({ success: true, data: { audio: french.audio, mime: french.mime, chunks: french.chunks, truncated: french.truncated, language: 'fr', voice: french.voice, self_hosted: hosted === 'selfhosted' } });
+    }
+    const stored = await storedSpeechVoices(c.env);
+    const voice = normalizeSpeechSettings(model!.language, body?.voice || stored?.[model!.language])?.voice || model!.voices[0];
+    const result = await synthesizeSpeech({ apiKey: groqKey, model: model!, voice, chunks });
+    if (!result.ok) { await releaseSpeechChars(c.env, username, chars); return c.json({ success: false, code: result.code }, result.status as any, result.status === 429 ? { 'Retry-After': '30' } : {}); }
+    return c.json({ success: true, data: { audio: result.audio, mime: 'audio/wav', chunks: result.chunks, truncated: result.chunks * (SPEECH_MAX_CHARS - 3) < Array.from(text).length, language: model!.language, voice } });
+  });
+
   // A catalog check is a snapshot; explicit refresh can probe and replace unavailable models.
   app.get('/api/admin/agent/models', async (c) => {
     const gate = await requireOwnerOrAdmin(c); if (!gate.ok) return gate.response;
@@ -1197,6 +1299,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     try { model = (await readModelSelections(c.env.DB)).agent; }
     catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
     if (images.length && !isVisionModel(model) && !(await readDiscoveredModels(c.env.DB)).some(m => m.id === model && m.vision)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
+    const reasoningEffort = body.reasoning_effort;
+    if (reasoningEffort != null && !['low', 'medium', 'high'].includes(reasoningEffort)) return c.json({ success: false, code: 'REASONING_UNSUPPORTED', error: 'Réglage de raisonnement invalide.' }, 422);
 
     if (task === 'catalog_translation') {
       let input: any;
@@ -1321,7 +1425,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
             apiKey: groqKey,
             model,
             system,
-            message: finalMessage,
+            message: finalMessage, reasoningEffort,
             maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200,
             images, roundGuard,
           })
@@ -1329,7 +1433,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
             apiKey: groqKey,
             model,
             system,
-            message: finalMessage,
+            message: finalMessage, reasoningEffort,
             maxTokens: c.env.ATLAS_DEMO === '1' ? 512 : isGreeting ? 768 : 1600,
             maxRounds: c.env.ATLAS_DEMO === '1' ? 1 : undefined,
             tools: chatTools,
@@ -1443,6 +1547,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     try { model = (await readModelSelections(c.env.DB)).agent; }
     catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
     if (images.length && !isVisionModel(model) && !(await readDiscoveredModels(c.env.DB)).some(m => m.id === model && m.vision)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
+    const reasoningEffort = body.reasoning_effort;
+    if (reasoningEffort != null && !['low', 'medium', 'high'].includes(reasoningEffort)) return c.json({ success: false, code: 'REASONING_UNSUPPORTED', error: 'Réglage de raisonnement invalide.' }, 422);
     // v0.7 — same allowlisted response_language as the buffered twin (stream +
     // vision fallback share this `system` prompt).
     const responseLanguage = normalizeResponseLanguage(body.response_language ?? body.responseLanguage);
@@ -1488,7 +1594,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           phase = 'provider';
           if (images.length) {
             // Buffered vision fallback — the whole reply arrives as one token event.
-            const out = await groqChat({ apiKey: groqKey, model, system, message: finalMessage, maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200, images, roundGuard });
+            const out = await groqChat({ apiKey: groqKey, model, system, message: finalMessage, reasoningEffort, maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200, images, roundGuard });
             reply = scrubVendorNames(String(out.reply || '').trim());
             usedModel = out.model;
             usage = out.usage;
@@ -1501,7 +1607,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
               apiKey: groqKey,
               model,
               system,
-              message: finalMessage,
+              message: finalMessage, reasoningEffort,
               maxTokens: c.env.ATLAS_DEMO === '1' ? 512 : isGreeting ? 768 : 1600,
               maxRounds: c.env.ATLAS_DEMO === '1' ? 1 : undefined,
               tools: chatTools,

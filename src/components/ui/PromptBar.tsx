@@ -7,7 +7,6 @@ import { animate, useMotionValue, useMotionValueEvent, useReducedMotion } from '
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, Attachment01Icon, File02Icon, HelpCircleIcon, PlusSignIcon, SparklesIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import './PromptBar.css';
-import ModelComingSoon from './ModelComingSoon';
 
 const ARROW_UP = [12, 4.5, 18.5, 11, 14.25, 11, 14.25, 19.5, 9.75, 19.5, 9.75, 11, 5.5, 11];
 const SQUARE = [12, 6, 18, 6, 18, 12, 18, 18, 6, 18, 6, 12, 6, 6];
@@ -545,13 +544,13 @@ export default function PromptBar({
               <div className="prompt-bar__effort-head">
                 <span className="prompt-bar__effort-title">Effort</span>
                 <span className="prompt-bar__effort-level">{level}</span>
-                <span className="prompt-bar__effort-help" title="Un effort plus élevé réfléchit plus longtemps">
+                <span className="prompt-bar__effort-help" title="Un effort plus élevé peut prendre plus de temps et consommer plus de quota, sans garantir un meilleur résultat">
                   <HugeiconsIcon icon={HelpCircleIcon} size={14} strokeWidth={1.8} />
                 </span>
               </div>
               <div className="prompt-bar__effort-ends">
                 <span>Plus vite</span>
-                <span>Plus précis</span>
+                <span>Plus d’effort</span>
               </div>
               <div
                 className="prompt-bar__effort-track"
@@ -756,7 +755,6 @@ export default function PromptBar({
             </button>
           ) : null}
           <span className="prompt-bar__spacer" />
-          {models.length === 0 && <ModelComingSoon />}
           {onDictate ? (
             <button
               type="button"
