@@ -1,20 +1,6 @@
 import React, { useEffect, useState, type ComponentType } from 'react';
 import { motion, AnimatePresence, type Transition } from 'motion/react';
-import {
-  Zap,
-  Inbox,
-  Sparkles,
-  Tags,
-  Clock,
-  FileText,
-  Send,
-  BadgeCheck,
-  X,
-  Download,
-  Database,
-  Table,
-  Package,
-} from 'lucide-react';
+import { Zap, Inbox, Sparkles, Tags, Clock, FileText, Send, BadgeCheck, X, Download } from 'lucide-react';
 
 function AnimatedText({
   text,
@@ -64,7 +50,7 @@ const spring: Transition = {
   mass: 0.8,
 };
 
-export type RunStep = {
+type RunStep = {
   id: number;
   label: string;
   icon: ComponentType<{ className?: string; size?: number; strokeWidth?: number }>;
@@ -79,14 +65,6 @@ const DEFAULT_STEPS: RunStep[] = [
   { id: 6, label: 'Prêt à télécharger', icon: Send },
 ];
 
-/** Steps for CSV / JSON product & report exports */
-export const EXPORT_CSV_STEPS: RunStep[] = [
-  { id: 1, label: 'Lecture catalogue', icon: Database },
-  { id: 2, label: 'Calcul des stocks', icon: Package },
-  { id: 3, label: 'Mise en tableau', icon: Table },
-  { id: 4, label: 'Génération CSV', icon: FileText },
-  { id: 5, label: 'Téléchargement', icon: Download },
-];
 
 export const EXPORT_REPORT_STEPS: RunStep[] = [
   { id: 1, label: 'Collecte des écritures', icon: Inbox },
@@ -104,7 +82,10 @@ type RunActionButtonProps = {
   /** Auto-advance step interval while waiting (ms) */
   stepMs?: number;
   className?: string;
-  size?: 'sm' | 'md';
+  /** xs = 36px, sits next to the standard 36px header pills. */
+  size?: 'xs' | 'sm' | 'md';
+  /** Idle glyph (defaults to Zap). */
+  icon?: ComponentType<{ size?: number; strokeWidth?: number }>;
 };
 
 export function RunActionButton({
@@ -115,17 +96,19 @@ export function RunActionButton({
   stepMs = 900,
   className = '',
   size = 'sm',
+  icon: IdleIcon = Zap,
 }: RunActionButtonProps) {
   const [status, setStatus] = useState<'idle' | 'running' | 'done'>('idle');
   const [currentStep, setCurrentStep] = useState(0);
 
-  const h = size === 'sm' ? 40 : 52;
-  const fontSize = size === 'sm' ? 13 : 16;
-  const iconSz = size === 'sm' ? 16 : 22;
+  const h = size === 'xs' ? 36 : size === 'sm' ? 40 : 52;
+  const fontSize = size === 'md' ? 16 : 13;
+  const iconSz = size === 'xs' ? 15 : size === 'sm' ? 16 : 22;
   const widths = {
-    idle: size === 'sm' ? 132 : 180,
-    running: size === 'sm' ? 280 : 340,
-    done: size === 'sm' ? 148 : 200,
+    // xs hugs its label so it lines up with neighbouring pills.
+    idle: size === 'xs' ? Math.round(52 + idleLabel.length * 7.4) : size === 'sm' ? 132 : 180,
+    running: size === 'md' ? 340 : 280,
+    done: size === 'xs' ? 140 : size === 'sm' ? 148 : 200,
   };
 
   const reset = () => {
@@ -201,21 +184,21 @@ export function RunActionButton({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 8,
-                border: '1px solid #e5e0d6',
-                background: '#ffffff',
+                border: '1px solid var(--ac-ui-border, #e5e0d6)',
+                background: 'var(--ac-ui-surface, #ffffff)',
                 cursor: 'pointer',
                 padding: '0 16px',
                 whiteSpace: 'nowrap',
                 fontWeight: 600,
                 fontSize,
-                color: '#0a0a0a',
+                color: 'var(--ac-ui-ink, #0a0a0a)',
                 borderRadius: 9999,
                 minHeight: h,
                 height: h,
                 boxShadow: 'none',
               }}
             >
-              <Zap size={iconSz} strokeWidth={2.2} />
+              <IdleIcon size={iconSz} strokeWidth={2.2} />
               <AnimatedText text={idleLabel} className="" />
             </motion.button>
           )}
@@ -264,7 +247,7 @@ export function RunActionButton({
                 style={{
                   border: 'none',
                   borderRadius: 999,
-                  background: '#d6d5e2',
+                  background: 'var(--ac-ui-hover, #d6d5e2)',
                   width: 28,
                   height: 28,
                   display: 'inline-flex',
@@ -275,7 +258,7 @@ export function RunActionButton({
                   padding: 0,
                 }}
               >
-                <X size={14} color="#fff" strokeWidth={2.5} />
+                <X size={14} color="var(--ac-ui-ink, #fff)" strokeWidth={2.5} />
               </motion.button>
             </motion.div>
           )}
@@ -301,10 +284,10 @@ export function RunActionButton({
                 whiteSpace: 'nowrap',
                 fontWeight: 700,
                 fontSize,
-                color: '#3f3f46',
+                color: 'var(--ac-ui-ink-2, #3f3f46)',
               }}
             >
-              <BadgeCheck size={iconSz + 2} color="#71717a" />
+              <BadgeCheck size={iconSz + 2} color="var(--ac-ui-muted, #71717a)" />
               <AnimatedText text={doneLabel} className="" />
             </motion.button>
           )}
@@ -314,4 +297,3 @@ export function RunActionButton({
   );
 }
 
-export default RunActionButton;

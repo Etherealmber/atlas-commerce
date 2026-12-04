@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { getLang, intlLocale, useLang } from '../i18n/core';
 
-export type SeriesPoint = {
+type SeriesPoint = {
   key: string;
   label?: string;
   [k: string]: any;
 };
 
-export type ChartSeriesKey = {
+type ChartSeriesKey = {
   key: string;
   label: string;
   color: string;
 };
 
 /** Short axis label: always "MM/YY" so dense multi-month axes stay aligned and readable. */
-export function shortMonthLabel(s: { key?: string; label?: string }) {
+function shortMonthLabel(s: { key?: string; label?: string }) {
   const k = String(s.key || '');
   if (/^\d{4}-\d{2}/.test(k)) {
     return `${k.slice(5, 7)}/${k.slice(2, 4)}`;
@@ -28,13 +29,13 @@ function longMonthLabel(s: { key?: string; label?: string }) {
   const k = String(s.key || '');
   if (/^\d{4}-\d{2}/.test(k)) {
     const [y, m] = k.split('-').map(Number);
-    const fr = [
-      'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
-      'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
-    ];
-    if (m >= 1 && m <= 12) return `${fr[m - 1]} ${y}`;
+    if (m >= 1 && m <= 12) return new Intl.DateTimeFormat(intlLocale(), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, 1)));
   }
   return String(s.label || k || '—');
+}
+
+function suffix(kind: 'k' | 'M' | 'B'): string {
+  return getLang() === 'ar' ? ({ k: ' ألف', M: ' مليون', B: ' مليار' } as const)[kind] : kind;
 }
 
 function trimCompactDecimal(num: number): string {
@@ -46,19 +47,20 @@ function trimCompactDecimal(num: number): string {
  * or space is tight, keeping full exact numbers when there is plenty of room.
  */
 export function formatCompactNum(v: number, unit = '', compactFrom = 100_000): string {
+  if (/^(MAD|DH)$/i.test(unit)) unit = getLang() === 'ar' ? 'درهم' : getLang() === 'en' ? 'MAD' : 'DH';
   const n = Number(v || 0);
   if (!Number.isFinite(n) || n === 0) return unit ? `0 ${unit}` : '0';
   const sign = n < 0 ? '-' : '';
   const abs = Math.abs(n);
   let body: string;
   if (abs >= compactFrom && abs >= 1_000_000_000) {
-    body = `${sign}${trimCompactDecimal(abs / 1_000_000_000)}B`;
+    body = `${sign}${trimCompactDecimal(abs / 1_000_000_000)}${suffix('B')}`;
   } else if (abs >= compactFrom && abs >= 1_000_000) {
-    body = `${sign}${trimCompactDecimal(abs / 1_000_000)}M`;
+    body = `${sign}${trimCompactDecimal(abs / 1_000_000)}${suffix('M')}`;
   } else if (abs >= compactFrom && abs >= 1_000) {
-    body = `${sign}${trimCompactDecimal(abs / 1_000)}k`;
+    body = `${sign}${trimCompactDecimal(abs / 1_000)}${suffix('k')}`;
   } else {
-    body = Math.round(n).toLocaleString('fr-FR');
+    body = Math.round(n).toLocaleString(intlLocale());
   }
   return unit ? `${body} ${unit}` : body;
 }
@@ -68,14 +70,23 @@ export function formatAxisVal(v: number, span: number) {
   const abs = Math.abs(v);
   if (abs === 0) return '0';
   const sign = v < 0 ? '-' : '';
-  if (span >= 1_000_000_000) return `${sign}${trimCompactDecimal(abs / 1_000_000_000)}B`;
-  if (span >= 1_000_000) return `${sign}${trimCompactDecimal(abs / 1_000_000)}M`;
-  if (span >= 20_000) return `${sign}${Math.round(abs / 1000)}k`;
+  if (span >= 1_000_000_000) return `${sign}${trimCompactDecimal(abs / 1_000_000_000)}${suffix('B')}`;
+  if (span >= 1_000_000) return `${sign}${trimCompactDecimal(abs / 1_000_000)}${suffix('M')}`;
+  if (span >= 20_000) return `${sign}${Math.round(abs / 1000)}${suffix('k')}`;
   if (span >= 1000) {
     const k = abs / 1000;
-    return `${sign}${Number.isInteger(k) ? k : k.toFixed(1)}k`;
+    return `${sign}${Number.isInteger(k) ? k : k.toFixed(1)}${suffix('k')}`;
   }
   return `${sign}${Math.round(abs)}`;
+}
+
+/** SVG is skipped by the DOM translator: isolate the numeric run explicitly. */
+function AxisText({ value, span }: { value: number; span: number }) {
+  const label = formatAxisVal(value, span);
+  if (getLang() !== 'ar') return <>{label}</>;
+  const parts = /^([-+]?\d[\d.,]*)(.*)$/.exec(label);
+  if (!parts) return <>{label}</>;
+  return <><tspan direction="ltr" style={{ unicodeBidi: 'isolate' }}>{parts[1]}</tspan><tspan>{parts[2]}</tspan></>;
 }
 
 function nicePositiveScale(rawMax: number, emptyFallback = 1000) {
@@ -224,6 +235,7 @@ export function AreaChart({
   showNetDelta?: boolean;
   emptyLabel?: string;
 }) {
+  useLang();
   const { ref, width } = useChartWidth(740);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -247,7 +259,7 @@ export function AreaChart({
   const span = Math.max(1, scale.max - scale.min);
   const n = safeSeries.length;
   const minW = n > 16 ? Math.max(width, n * 44) : width;
-  const leftPad = 48;
+  const leftPad = getLang() === 'ar' ? 82 : 48;
   const rightPad = 18;
   const topPad = 16;
   const bottomPad = 30;
@@ -342,10 +354,10 @@ export function AreaChart({
                   x2={w - rightPad}
                   y1={y}
                   y2={y}
-                  stroke={isZero ? 'var(--ac-line)' : 'var(--ac-line)'}
+                  stroke={isZero ? 'var(--ac-chart-zero, var(--ac-line))' : 'var(--ac-chart-grid, var(--ac-line))'}
                   strokeWidth={isZero ? 1.25 : 1}
                   strokeDasharray={isZero ? undefined : '3 4'}
-                  opacity={isZero ? 0.95 : 0.65}
+                  opacity={isZero ? 0.95 : 0.85}
                 />
                 <text
                   x={leftPad - 8}
@@ -353,9 +365,10 @@ export function AreaChart({
                   fontSize="11"
                   fill="var(--ac-muted)"
                   textAnchor="end"
-                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                  direction={getLang() === 'ar' ? 'rtl' : 'ltr'}
+                  style={{ fontVariantNumeric: 'tabular-nums', unicodeBidi: 'isolate' }}
                 >
-                  {formatAxisVal(v, span)}
+                  <AxisText value={v} span={span} />
                 </text>
               </g>
             );
@@ -462,8 +475,8 @@ export function AreaChart({
                     style={{
                       color:
                         Number(activePoint[keys[0].key] || 0) - Number(activePoint[keys[1].key] || 0) >= 0
-                          ? '#10b981'
-                          : '#ef4444',
+                          ? 'var(--ac-chart-green, #10b981)'
+                          : 'var(--ac-chart-red, #ef4444)',
                     }}
                   >
                     {Number(activePoint[keys[0].key] || 0) - Number(activePoint[keys[1].key] || 0) >= 0 ? '+' : ''}
@@ -498,6 +511,7 @@ export function BarChart({
   unit?: string;
   secondaryUnit?: string;
 }) {
+  useLang();
   const { ref, width } = useChartWidth(620);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -521,7 +535,7 @@ export function BarChart({
 
   const n = series.length;
   const minW = n > 14 ? Math.max(width, n * 44) : width;
-  const leftPad = 46;
+  const leftPad = getLang() === 'ar' ? 82 : 46;
   const rightPad = secondaryLineKey ? 36 : 14;
   const topPad = 14;
   const bottomPad = 28;
@@ -604,10 +618,10 @@ export function BarChart({
                   x2={w - rightPad}
                   y1={y}
                   y2={y}
-                  stroke="var(--ac-line)"
+                  stroke={isZero ? 'var(--ac-chart-zero, var(--ac-line))' : 'var(--ac-chart-grid, var(--ac-line))'}
                   strokeWidth={isZero ? 1.2 : 1}
                   strokeDasharray={isZero ? undefined : '3 4'}
-                  opacity={isZero ? 0.95 : 0.6}
+                  opacity={isZero ? 0.95 : 0.85}
                 />
                 <text
                   x={leftPad - 8}
@@ -615,9 +629,10 @@ export function BarChart({
                   fontSize="11"
                   fill="var(--ac-muted)"
                   textAnchor="end"
-                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                  direction={getLang() === 'ar' ? 'rtl' : 'ltr'}
+                  style={{ fontVariantNumeric: 'tabular-nums', unicodeBidi: 'isolate' }}
                 >
-                  {formatAxisVal(v, scale.max)}
+                  <AxisText value={v} span={scale.max} />
                 </text>
               </g>
             );
@@ -773,18 +788,40 @@ export function BarChart({
 
 export function HBarChart({
   items,
-  color = '#d97706',
+  color = 'var(--ac-chart-amber, #d97706)',
   unit = 'MAD',
+  placeholder,
 }: {
   items: { label: string; value: number }[];
   color?: string;
   unit?: string;
+  /** Categories drawn at 0 when there is no data yet, so the chart always shows. */
+  placeholder?: string[];
 }) {
+  useLang();
   const { ref, width } = useChartWidth(420);
   if (!items.length) {
+    if (!placeholder?.length) {
+      return (
+        <div className="ac-dash-empty" style={{ minHeight: 110 }} ref={ref}>
+          <p>Aucune catégorie.</p>
+        </div>
+      );
+    }
     return (
-      <div className="ac-dash-empty" style={{ minHeight: 110 }} ref={ref}>
-        <p>Aucune catégorie.</p>
+      <div className="ac-hbar-list" ref={ref}>
+        {placeholder.map((label) => (
+          <div key={label} className="ac-hbar-row">
+            <div className="ac-hbar-top">
+              <span className="ac-hbar-label">{label}</span>
+              <span className="ac-hbar-val">
+                <strong>{formatCompactNum(0, unit, 100_000)}</strong>
+                <em>0%</em>
+              </span>
+            </div>
+            <div className="ac-hbar-track" />
+          </div>
+        ))}
       </div>
     );
   }
@@ -828,6 +865,7 @@ export function DonutChart({
   centerValue: string;
   unit?: string;
 }) {
+  useLang();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const sum = segments.reduce((a, s) => a + Math.max(0, s.value), 0);
   const hasValues = sum > 0;
@@ -838,7 +876,13 @@ export function DonutChart({
   const size = 152;
   const cx = size / 2;
   const cy = size / 2;
-  const fallbackPalette = ['#2563eb', '#0ea5e9', '#f59e0b', '#ef4444', '#71717a'];
+  const fallbackPalette = [
+    'var(--ac-chart-blue, #2563eb)',
+    'var(--ac-chart-sky, #0ea5e9)',
+    'var(--ac-chart-amber-bright, #f59e0b)',
+    'var(--ac-chart-red, #ef4444)',
+    'var(--ac-chart-zinc, #71717a)',
+  ];
 
   const activeSeg = hoverIdx != null && segments[hoverIdx] ? segments[hoverIdx] : null;
   const displayValue = activeSeg
@@ -852,7 +896,7 @@ export function DonutChart({
     <div className="ac-donut">
       <div className="ac-donut-ring" style={{ width: size, height: size }}>
         <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-          <circle cx={cx} cy={cy} r={r} fill="none" stroke="var(--ac-line, #e4e4e7)" strokeWidth="13" opacity="0.55" />
+          <circle cx={cx} cy={cy} r={r} fill="none" stroke="var(--ac-chart-track, var(--ac-line, #e4e4e7))" strokeWidth="13" opacity="0.9" />
           {hasValues &&
             segments.map((seg, i) => {
               const val = Math.max(0, seg.value);

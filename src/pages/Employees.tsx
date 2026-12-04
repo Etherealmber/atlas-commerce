@@ -1,24 +1,31 @@
 import TopPageActions from '../components/TopPageActions';
-import { BarChart3, CheckCircle2, FileText, Printer, UserCheck, UserMinus, UserPlus, Wallet } from 'lucide-react';
+import { AlertTriangle, BarChart3, CheckCircle2, FileText, Info, Printer, ShieldCheck, ShieldOff, UserCheck, UserMinus, UserPlus, Wallet } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { onAgentDraft } from '../lib/agentDraft';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { prepareDocumentVisionInput } from '../lib/documentVisionInput';
 import { api } from '../api';
 import { getToken } from '../auth';
 import { openReport, openPrintDoc } from '../lib/reports';
 import RefreshIconButton from '../components/RefreshIconButton';
+import { DesktopTableSkeleton } from '../components/PageSkeleton';
 import NumberField from '../components/NumberField';
 import SaveFeedback from '../components/SaveFeedback';
 import DatePicker from '../components/DatePicker';
-import PasswordConfirm from '../components/PasswordConfirm';
 import { FloatingPortal } from '../components/FloatingPortal';
 import { ModalFormError, FieldHint } from '../components/ModalFormFeedback';
 import { isEmail } from '../lib/formValidate';
 import { round2 } from '../lib/money';
 import './employee-wizard.css';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+import Select from '../components/ui/Select';
+import { useLang } from '../i18n/core';
 
 type Emp = Record<string, any>;
+
+/** CNSS caps the declared days at 26 per month (bordereau DAMANCOM). */
+const CNSS_MAX_DAYS = 26;
 
 const emptyForm = {
   emp_number: '',
@@ -57,6 +64,8 @@ const emptyForm = {
   job_description: '',
   rib: '',
   cnss_number: '',
+  cnss_declared: true,
+  cnss_days: CNSS_MAX_DAYS,
   notes: '',
   // v256 — compte de connexion lié (permet à l'employé de voir SA date de paie)
   user_username: '',
@@ -69,8 +78,16 @@ const STEPS = [
   { id: 'work', label: 'Poste', hint: 'Son rôle et sa date d’arrivée.' },
   { id: 'contact', label: 'Contact', hint: 'Ses coordonnées et son adresse.' },
   { id: 'pay', label: 'Salaire', hint: 'Définissez le montant et la fréquence de paiement.' },
+  { id: 'cnss', label: 'Déclaration CNSS', hint: 'Est-il déclaré à la CNSS, et combien de jours par mois ?' },
   { id: 'contract', label: 'Contrat', hint: 'Les conditions de travail et les coordonnées bancaires.' },
   { id: 'details', label: 'Détails', hint: 'Complétez les informations utiles à la fiche.' },
+] as const;
+type StepId = (typeof STEPS)[number]['id'];
+
+const CNSS_DAY_PRESETS = [
+  { days: 26, label: 'Mois complet' },
+  { days: 22, label: '22 j' },
+  { days: 13, label: 'Mi-temps' },
 ] as const;
 
 function fmt(n: number) {
@@ -101,6 +118,8 @@ function empShort(e: Emp, max = 22): string {
 }
 
 export default function Employees({ phone = false }: { phone?: boolean }) {
+  const lang = useLang();
+  const employeeCategoryLabel = (value: string) => value === 'Bureau' ? (lang === 'ar' ? 'المكتب' : lang === 'en' ? 'Office' : value) : value;
   const [deleteArmId, setDeleteArmId] = useState<string | number | null>(null);
   const [list, setList] = useState<Emp[]>([]);
   const [loading, setLoading] = useState(true);
@@ -115,6 +134,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
   const [categories, setCategories] = useState<string[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [step, setStep] = useState(0);
+  const stepId: StepId = STEPS[Math.min(step, STEPS.length - 1)].id;
   const [editing, setEditing] = useState<Emp | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
   // v0.7.4 — « Autre nationalité » explicite : plus de confusion avec une valeur vide.
@@ -123,7 +143,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
   const [msg, setMsg] = useState('');
   const [msgType, setMsgType] = useState<'success' | 'error'>('success');
   const [modalError, setModalError] = useState('');
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [, setFieldErrors] = useState<Record<string, string>>({});
   const [payTarget, setPayTarget] = useState<Emp | null>(null);
   const [payAmount, setPayAmount] = useState(0);
   const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -138,6 +158,9 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
   const [advanceBusy, setAdvanceBusy] = useState(false);
   const [detail, setDetail] = useState<Emp | null>(null);
   const [idFile, setIdFile] = useState<File | null>(null);
+  const [idAnalysisBusy, setIdAnalysisBusy] = useState(false);
+  const [idAnalysisMessage, setIdAnalysisMessage] = useState('');
+  const idAnalysisGeneration = useRef(0);
   const [idUploading, setIdUploading] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
   const [pwTitle, setPwTitle] = useState('');
@@ -202,7 +225,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
     setForm({ ...emptyForm });
     setNatOther(false);
     setStep(0);
-    setIdFile(null);
+    idAnalysisGeneration.current++; setIdAnalysisBusy(false); setIdAnalysisMessage(''); setIdFile(null);
     setModalError(''); setFieldErrors({}); setShowModal(true);
   };
 
@@ -246,12 +269,14 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
       job_description: e.job_description || '',
       rib: e.rib || '',
       cnss_number: e.cnss_number || e.social_insurance || '',
+      cnss_declared: e.cnss_declared === undefined || e.cnss_declared === null ? true : Number(e.cnss_declared) !== 0,
+      cnss_days: e.cnss_days === undefined || e.cnss_days === null ? CNSS_MAX_DAYS : Math.max(0, Math.min(CNSS_MAX_DAYS, Number(e.cnss_days))),
       notes: e.notes || '',
       user_username: e.user_username || '',
     });
     setNatOther(!!(e.nationality && e.nationality !== 'Marocaine'));
     setStep(0);
-    setIdFile(null);
+    idAnalysisGeneration.current++; setIdAnalysisBusy(false); setIdAnalysisMessage(''); setIdFile(null);
     setModalError(''); setFieldErrors({}); setShowModal(true);
   };
 
@@ -277,6 +302,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
       setStep(0);
       return;
     }
+    if (idAnalysisBusy || reviewOpen) { setModalError('Terminez la vérification du document avant d’enregistrer.'); return; }
     setModalError('');
     setSaving(true);
     try {
@@ -291,6 +317,8 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
         rib: form.rib || '',
         cnss_number: form.cnss_number || form.social_insurance || '',
         social_insurance: form.cnss_number || form.social_insurance || '',
+        cnss_declared: form.cnss_declared ? 1 : 0,
+        cnss_days: form.cnss_declared ? Math.max(0, Math.min(CNSS_MAX_DAYS, Number(form.cnss_days) || 0)) : 0,
         user_username: (form.user_username || '').trim().toLowerCase(),
       };
       let id = editing?.id;
@@ -342,7 +370,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
     return m[String(tier || '')] || String(tier || '—');
   };
 
-  const openAdvanceForm = (e: Emp, opts?: { forceHalfCap?: boolean }) => {
+  const openAdvanceForm = (e: Emp, _opts?: { forceHalfCap?: boolean }) => {
     const salary = Number(e.pay_amount || 0);
     const half = Number((e as any).half_cycle_cap ?? salary * 0.5);
     const already = Number(e.advances_in_period || 0);
@@ -409,7 +437,46 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
         window.dispatchEvent(new CustomEvent('atlas-lists-refresh', { detail: { source: 'employee-advance' } }));
       } catch { /* */ }
     } catch (e: any) {
-      flash(e?.message || 'Acompte impossible', 'error');
+      const code = e?.code || e?.body?.code;
+      const capData = e?.body?.data || {};
+      if (code === 'ADVANCE_CAP_EXCEEDED' || code === 'ADVANCE_CAP') {
+        // The server never shrinks the amount on its own (a concurrent advance may
+        // have used part of the cap). Show the real remaining allowance and let the
+        // user confirm it explicitly.
+        const left = code === 'ADVANCE_CAP' ? 0 : Math.max(0, Number(capData.max_advance ?? 0));
+        const target = advanceTarget;
+        const already = capData.already != null ? Number(capData.already) : undefined;
+        const half = capData.half_cycle_cap != null ? Number(capData.half_cycle_cap) : undefined;
+        setList((prev: Emp[]) =>
+          prev.map((x) =>
+            x.id === target.id
+              ? {
+                  ...x,
+                  max_advance: left,
+                  ...(already != null ? { advances_in_period: already } : {}),
+                  ...(half != null ? { half_cycle_cap: half } : {}),
+                }
+              : x,
+          ),
+        );
+        if (left > 0) {
+          setAdvanceAmount(left);
+          flash(`${e?.message || 'Plafond d’acompte dépassé.'} Montant ajusté à ${fmt(left)} : vérifiez puis confirmez.`, 'error');
+        } else {
+          setAdvanceTarget(null);
+          setPlafondWarn({
+            ...target,
+            ...(already != null ? { advances_in_period: already } : {}),
+            ...(half != null ? { half_cycle_cap: half } : {}),
+          } as Emp);
+        }
+        void load(true);
+      } else if (code === 'ADVANCE_CONFLICT') {
+        flash(e?.message || 'Opération concurrente détectée. Actualisez et réessayez.', 'error');
+        void load(true);
+      } else {
+        flash(e?.message || 'Acompte impossible', 'error');
+      }
     } finally {
       setAdvanceBusy(false);
     }
@@ -621,10 +688,10 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
             <span>Réactiver</span>
           </button>
           {deleteArmId === e.id ? (
-            <TimedUndoDelete autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
+            <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
               onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
           ) : (
-            <TimedUndoDelete deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
+            <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
           )}
         </>
       )}
@@ -664,8 +731,9 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
           <div className="as-label">Actifs</div>
           <div className="as-value" style={{ fontSize: '1.35rem' }}>
             {activeCount}
-          </div>
+          <MetricTrend k="employees_active" /></div>
           <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>dans la liste</div>
+          <MetricSpark k="employees_active" />
         </div>
         <div className="ac-metric">
           <div className="as-label">À payer</div>
@@ -692,7 +760,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
             style={{ flex: '1 1 240px', minWidth: 0, width: '100%' }}
             aria-label="Recherche employés"
           />
-          <select
+          <Select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
             style={{ flex: '0 1 160px', minWidth: 140 }}
@@ -701,15 +769,15 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
             <option value="">Toutes catégories</option>
             {categories.map((c) => (
               <option key={c} value={c}>
-                {c}
+                {employeeCategoryLabel(c)}
               </option>
             ))}
             <option value="Magasin">Magasin</option>
-            <option value="Bureau">Bureau</option>
+            <option value="Bureau">{employeeCategoryLabel('Bureau')}</option>
             <option value="Chantier">Chantier</option>
             <option value="Direction">Direction</option>
-          </select>
-          <select
+          </Select>
+          <Select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as any)}
             style={{ flex: '0 1 140px', minWidth: 120 }}
@@ -718,12 +786,14 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
             <option value="active">Actifs</option>
             <option value="resigned">Démissionnaires</option>
             <option value="all">Tous</option>
-          </select>
+          </Select>
         </div>
       </div>
 
       {loading ? (
-        <div className="empty">Chargement…</div>
+        <div style={{ padding: '8px 0' }}>
+          <DesktopTableSkeleton rows={6} cols={5} />
+        </div>
       ) : list.length === 0 ? (
         <div className="ac-panel" style={{ padding: '48px 24px', textAlign: 'center' }}>
           <h2 style={{ margin: '0 0 8px', fontSize: 18 }}>Aucun enregistrement</h2>
@@ -748,7 +818,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
           {pagedList.map((e) => <article className="ph-employee-card" key={e.id}>
             <div className="ph-employee-head"><div className="ph-employee-avatar" aria-hidden="true">{empName(e).split(/\s+/).filter(Boolean).slice(0, 2).map((part: string) => part[0]?.toUpperCase()).join('')}</div><div className="ph-employee-name"><h3>{empName(e)}</h3><span>{e.role_title || 'Poste non renseigné'} · {e.emp_number || 'N° non renseigné'}</span></div><span className="ph-employee-status">{Number(e.active) === 0 ? 'Inactif' : 'Actif'}</span></div>
             <dl className="ph-employee-info"><div><dt>Salaire</dt><dd>{fmt(Number(e.pay_amount || 0))}</dd></div><div><dt>Cycle</dt><dd>{cycleLabel(e)}</dd></div><div><dt>Dernier paiement</dt><dd>{e.last_paid_at ? String(e.last_paid_at).slice(0, 10) : 'Jamais'}</dd></div><div><dt>Prochaine échéance</dt><dd>{e.next_due || '—'}{e.pay_overdue ? ' · à payer' : ''}</dd></div>{e.phone && <div><dt>Téléphone</dt><dd>{e.phone}</dd></div>}{e.national_id && <div><dt>Pièce ID</dt><dd>{e.national_id}</dd></div>}</dl>
-            <div className="ph-employee-links"><button type="button" className="secondary" onClick={() => openEdit(e)}>Modifier</button><button type="button" className="secondary" onClick={() => void openDetail(e)}>Détails &amp; historique</button>{e.has_id_doc && <button type="button" className="secondary" onClick={() => void downloadId(e.id)}>Voir pièce</button>}</div>
+            <div className="ph-employee-links"><button type="button" className="secondary" onClick={() => openEdit(e)}>Modifier</button><button type="button" className="secondary" onClick={() => void openDetail(e)}>Détails &amp; historique</button>{!!e.has_id_doc && <button type="button" className="secondary" onClick={() => void downloadId(e.id)}>Voir pièce</button>}</div>
             <details className="ph-employee-more"><summary>Actions de la fiche</summary>{employeeActions(e)}</details>
           </article>)}
         </section>
@@ -823,7 +893,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
       )}
 
       {showModal && (
-        <FloatingPortal><div className="modal-overlay" onClick={() => { setShowModal(false); setEditing(null); setForm({ ...emptyForm }); setNatOther(false); setStep(0); setModalError(''); setFieldErrors({}); }}>
+        <FloatingPortal><div className="modal-overlay" onClick={() => { idAnalysisGeneration.current++; setIdAnalysisBusy(false); setShowModal(false); setEditing(null); setForm({ ...emptyForm }); setNatOther(false); setStep(0); setModalError(''); setFieldErrors({}); }}>
           <div className="modal employee-wizard" role="dialog" aria-modal="true" aria-labelledby="employee-wizard-title" onClick={(ev) => ev.stopPropagation()}>
             <header className="employee-wizard__header">
               <div><p className="employee-wizard__eyebrow">FICHE EMPLOYÉ</p><h2 id="employee-wizard-title">{editing ? 'Modifier l’employé' : 'Nouvel employé'}</h2></div>
@@ -856,7 +926,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
             </ol>
             <div className="wz-step employee-wizard__body">
               <div className="employee-wizard__intro" aria-live="polite"><h3>{STEPS[step].label}</h3><p>{STEPS[step].hint}</p></div>
-            {step === 0 && (
+            {stepId === 'personal' && (
               <div className="grid grid-2">
                 <div className="form-row">
                   <label htmlFor="employee-first-name">Prénom</label>
@@ -873,15 +943,15 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                 </div>
                 <div className="form-row">
                   <label>Genre</label>
-                  <select value={form.gender} onChange={(e) => setF('gender', e.target.value)}>
+                  <Select value={form.gender} onChange={(e) => setF('gender', e.target.value)}>
                     <option value="">—</option>
                     <option value="Homme">Homme</option>
                     <option value="Femme">Femme</option>
-                  </select>
+                  </Select>
                 </div>
                 <div className="form-row">
                   <label>Nationalité</label>
-                  <select
+                  <Select
                     value={natOther || (form.nationality !== '' && form.nationality !== 'Marocaine') ? '__other__' : 'Marocaine'}
                     onChange={(e) => {
                       if (e.target.value === 'Marocaine') { setNatOther(false); setF('nationality', 'Marocaine'); }
@@ -890,7 +960,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   >
                     <option value="Marocaine">Marocaine</option>
                     <option value="__other__">Autre</option>
-                  </select>
+                  </Select>
                 </div>
                 {(natOther || (form.nationality !== '' && form.nationality !== 'Marocaine')) && (
                   <div className="form-row">
@@ -904,27 +974,27 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                 )}
                 <div className="form-row">
                   <label>Situation familiale</label>
-                  <select value={form.marital_status} onChange={(e) => setF('marital_status', e.target.value)}>
+                  <Select value={form.marital_status} onChange={(e) => setF('marital_status', e.target.value)}>
                     <option value="">—</option>
                     <option value="Célibataire">Célibataire</option>
                     <option value="Marié(e)">Marié(e)</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
             )}
 
-            {step === 1 && (
+            {stepId === 'identity' && (
               <>
                 <div className="grid grid-2">
                   <div className="form-row">
                     <label>Statut d’identité / séjour</label>
-                    <select value={form.immigration_status} onChange={(e) => setF('immigration_status', e.target.value)}>
+                    <Select value={form.immigration_status} onChange={(e) => setF('immigration_status', e.target.value)}>
                       <option value="">— Choisir —</option>
                       <option value="citizen">Citoyen (CIN)</option>
                       <option value="resident">Résident permanent</option>
                       <option value="work_permit">Titulaire de permis de travail</option>
                       <option value="other">Autre / document de voyage</option>
-                    </select>
+                    </Select>
                   </div>
                   <div className="form-row">
                     <label>
@@ -948,32 +1018,29 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   <input
                     type="file"
                     accept="image/*,application/pdf"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0] || null;
-                      setIdFile(f);
-                      if (!f || !f.type.startsWith('image/')) return;
-                      try {
-                        const data_url = await fileToDataUrl(f);
-                        const r: any = await api.parseEmployeeId({ data_url });
-                        setReviewFields(r?.data?.fields || {});
-                        setReviewMsg(
-                          r?.data?.review_message ||
-                            'Veuillez vérifier que les informations lues sont correctes.',
-                        );
-                        setReviewOpen(true);
-                      } catch {
-                        setReviewFields({});
-                        setReviewMsg('Vérifiez et saisissez les champs manuellement.');
-                        setReviewOpen(true);
-                      }
-                    }}
+                    onChange={(e) => { idAnalysisGeneration.current++; setIdAnalysisBusy(false); setIdAnalysisMessage(''); setIdFile(e.target.files?.[0] || null); }}
                   />
+                  <p className="muted">L’analyse facultative envoie les pages de ce document à Groq (prestataire externe). Vérifiez les données avant de les appliquer.</p>
+                  <button type="button" className="secondary" disabled={!idFile || idAnalysisBusy} onClick={async () => {
+                    if (!idFile || idAnalysisBusy) return;
+                    const generation = ++idAnalysisGeneration.current; setIdAnalysisBusy(true); setIdAnalysisMessage('Analyse du document en cours…');
+                    try {
+                      const images = await prepareDocumentVisionInput(idFile);
+                      const r = await api.parseEmployeeId({ images });
+                      if (generation !== idAnalysisGeneration.current) return;
+                      const fields = r?.data?.fields || {};
+                      if (!r?.data?.found || !Object.values(fields).some(Boolean)) { setIdAnalysisMessage(r?.data?.review_message || 'Aucune donnée de CIN ou pièce d’identité reconnue.'); return; }
+                      setReviewFields(fields); setReviewMsg(r?.data?.review_message || 'Vérifiez les informations avant de les appliquer.'); setReviewOpen(true); setIdAnalysisMessage('Analyse terminée : vérifiez les informations proposées.');
+                    } catch (error: any) { if (generation === idAnalysisGeneration.current) setIdAnalysisMessage(error?.message || 'Analyse indisponible. Réessayez ou saisissez les champs manuellement.'); }
+                    finally { if (generation === idAnalysisGeneration.current) setIdAnalysisBusy(false); }
+                  }}>{idAnalysisBusy ? 'Analyse en cours…' : 'Analyser avec l’IA'}</button>
+                  {idAnalysisMessage && <p role="status">{idAnalysisMessage}</p>}
                   <FieldHint hint={idFile ? `Fichier sélectionné : ${idFile.name}` : 'PDF ou image. Vous pourrez ajouter une pièce plus tard.'} />
                 </div>
               </>
             )}
 
-            {step === 2 && (
+            {stepId === 'coverage' && (
               <div className="grid grid-2">
                 <div className="form-row">
                   <label>Identifiant fiscal</label>
@@ -1006,7 +1073,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
               </div>
             )}
 
-            {step === 3 && (
+            {stepId === 'work' && (
               <div className="grid grid-2">
                 <div className="form-row">
                   <label>Intitulé du poste</label>
@@ -1018,23 +1085,23 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                 </div>
                 <div className="form-row">
                   <label>Catégorie</label>
-                  <select value={form.category} onChange={(e) => setF('category', e.target.value)}>
+                  <Select value={form.category} onChange={(e) => setF('category', e.target.value)}>
                     <option value="">—</option>
                     <option value="Magasin">Magasin</option>
-                    <option value="Bureau">Bureau</option>
+                    <option value="Bureau">{employeeCategoryLabel('Bureau')}</option>
                     <option value="Chantier">Chantier</option>
                     <option value="Direction">Direction</option>
-                  </select>
+                  </Select>
                 </div>
                 <div className="form-row">
                   <label>Statut d’emploi</label>
-                  <select value={form.employment_status} onChange={(e) => setF('employment_status', e.target.value)}>
+                  <Select value={form.employment_status} onChange={(e) => setF('employment_status', e.target.value)}>
                     <option value="">—</option>
                     <option value="CDI">CDI</option>
                     <option value="CDI_TP">CDI temps plein</option>
                     <option value="CDD">CDD</option>
                     <option value="Stage">Stage</option>
-                  </select>
+                  </Select>
                 </div>
                 <div className="form-row">
                   <label>Date d’embauche</label>
@@ -1043,7 +1110,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
               </div>
             )}
 
-            {step === 4 && (
+            {stepId === 'contact' && (
               <>
                 <div className="form-row">
                   <label>Adresse</label>
@@ -1070,7 +1137,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
               </>
             )}
 
-            {step === 5 && (
+            {stepId === 'pay' && (
               <>
                 <div className="form-row">
                   <label>Montant (MAD)</label>
@@ -1115,19 +1182,135 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                 )}
               </>
             )}
-            {step === 6 && (
+            {stepId === 'cnss' && (
+              <div className="emp-cnss">
+                <div className="emp-cnss-choice" role="radiogroup" aria-label="Déclaration CNSS">
+                  <label className={`emp-cnss-option${form.cnss_declared ? ' is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="emp-cnss-declared"
+                      checked={form.cnss_declared}
+                      onChange={() => setForm((f) => ({ ...f, cnss_declared: true, cnss_days: f.cnss_days > 0 ? f.cnss_days : CNSS_MAX_DAYS }))}
+                    />
+                    <span className="emp-cnss-option__ico" aria-hidden="true"><ShieldCheck size={18} /></span>
+                    <span className="emp-cnss-option__copy">
+                      <strong>Déclaré à la CNSS</strong>
+                      <em>Cotisations CNSS et AMO retenues chaque mois.</em>
+                    </span>
+                    <span className="emp-cnss-option__dot" aria-hidden="true" />
+                  </label>
+                  <label className={`emp-cnss-option${!form.cnss_declared ? ' is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="emp-cnss-declared"
+                      checked={!form.cnss_declared}
+                      onChange={() => setForm((f) => ({ ...f, cnss_declared: false }))}
+                    />
+                    <span className="emp-cnss-option__ico is-off" aria-hidden="true"><ShieldOff size={18} /></span>
+                    <span className="emp-cnss-option__copy">
+                      <strong>Non déclaré</strong>
+                      <em>0 jour au bordereau, aucune cotisation CNSS / AMO.</em>
+                    </span>
+                    <span className="emp-cnss-option__dot" aria-hidden="true" />
+                  </label>
+                </div>
+
+                {form.cnss_declared && (
+                  <div className="emp-cnss-days">
+                    <div className="emp-cnss-days__head">
+                      <label htmlFor="emp-cnss-days-input">Jours déclarés par mois</label>
+                      <span className="emp-cnss-days__max">max {CNSS_MAX_DAYS} j</span>
+                    </div>
+                    <div className="emp-cnss-days__row">
+                      <div className="emp-cnss-days__input">
+                        <NumberField
+                          id="emp-cnss-days-input"
+                          value={form.cnss_days}
+                          onValueChange={(n) => setF('cnss_days', Math.max(0, Math.min(CNSS_MAX_DAYS, Math.round((Number(n) || 0) * 2) / 2)))}
+                          min={0}
+                          max={CNSS_MAX_DAYS}
+                          step="0.5"
+                        />
+                        <span>jours</span>
+                      </div>
+                      <div className="emp-cnss-presets" role="radiogroup" aria-label="Raccourcis">
+                        {CNSS_DAY_PRESETS.map((p) => (
+                          <label key={p.days} className={`emp-cnss-chip${Number(form.cnss_days) === p.days ? ' is-selected' : ''}`}>
+                            <input
+                              type="radio"
+                              name="emp-cnss-preset"
+                              checked={Number(form.cnss_days) === p.days}
+                              onChange={() => setF('cnss_days', p.days)}
+                            />
+                            <b>{p.days} j</b>
+                            {p.label !== `${p.days} j` && <span>{p.label}</span>}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                    <div
+                      className="emp-cnss-meter"
+                      role="meter"
+                      aria-valuemin={0}
+                      aria-valuemax={CNSS_MAX_DAYS}
+                      aria-valuenow={Number(form.cnss_days) || 0}
+                      aria-label="Jours déclarés"
+                    >
+                      <i style={{ width: `${Math.round(((Number(form.cnss_days) || 0) / CNSS_MAX_DAYS) * 100)}%` }} />
+                    </div>
+                  </div>
+                )}
+
+                <div className="emp-cnss-note">
+                  <Info size={16} aria-hidden="true" />
+                  <p>
+                    {form.cnss_declared ? (
+                      <>
+                        Chaque lot de paie proposera <strong>{Number(form.cnss_days) || 0} j</strong> pour ce salarié (réduits
+                        automatiquement en cas d’absence pointée). Vous pouvez toujours corriger le nombre de jours ligne par
+                        ligne dans <strong>Paie CNSS / AMO</strong>.
+                      </>
+                    ) : (
+                      <>
+                        Ce salarié apparaîtra avec <strong>0 jour</strong> dans la déclaration et sans retenue CNSS / AMO. Vous
+                        pourrez le déclarer plus tard depuis sa fiche ou directement dans un lot de paie.
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                {form.cnss_declared && !(form.cnss_number || form.social_insurance) && (
+                  <div className="emp-cnss-warn" role="status">
+                    <AlertTriangle size={16} aria-hidden="true" />
+                    <p>
+                      N° d’immatriculation CNSS manquant.{' '}
+                      <a
+                        href="#cnss-number"
+                        onClick={(ev) => {
+                          ev.preventDefault();
+                          setStep(STEPS.findIndex((x) => x.id === 'coverage'));
+                        }}
+                      >
+                        Le compléter à l’étape Social &amp; fiscal
+                      </a>
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+            {stepId === 'contract' && (
               <>
                 <div className="grid grid-2">
                   <div className="form-row">
                     <label>Type de contrat</label>
-                    <select value={form.contract_type || 'CDI'} onChange={(e) => setF('contract_type', e.target.value)}>
+                    <Select value={form.contract_type || 'CDI'} onChange={(e) => setF('contract_type', e.target.value)}>
                       <option value="CDI">CDI — Contrat à durée indéterminée</option>
                       <option value="CDI_TP">CDI temps plein (signé avec la société)</option>
                       <option value="CDD">CDD — Contrat à durée déterminée</option>
                       <option value="Anapec">ANAPEC / insertion</option>
                       <option value="Stage">Stage</option>
                       <option value="Autre">Autre</option>
-                    </select>
+                    </Select>
                   </div>
                   <div className="form-row">
                     <label>Période d’essai (jours)</label>
@@ -1162,7 +1345,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                 </div>
               </>
             )}
-            {step === 7 && (
+            {stepId === 'details' && (
               <>
                 <div className="form-row">
                   <label>Compte lié (identifiant de connexion)</label>
@@ -1212,7 +1395,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   {editing ? 'Modifier l’employé' : 'Nouvel employé'}
                 </span>
                 <div className="wizard-foot-actions">
-                  <button type="button" className="secondary" onClick={() => { setModalError(''); setShowModal(false); }}>
+                  <button type="button" className="secondary" onClick={() => { idAnalysisGeneration.current++; setIdAnalysisBusy(false); setModalError(''); setShowModal(false); }}>
                     Annuler
                   </button>
                   {step > 0 && (
@@ -1222,15 +1405,15 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   )}
                   {step < STEPS.length - 1 ? (
                     <button type="button" onClick={() => {
-                      if (step === 0 && !`${form.first_name} ${form.last_name}`.trim()) {
+                      if (stepId === 'personal' && !`${form.first_name} ${form.last_name}`.trim()) {
                         setModalError('Indiquez le prénom ou le nom de famille.');
                         return;
                       }
-                      if (step === 4 && form.email.trim() && !isEmail(form.email)) {
+                      if (stepId === 'contact' && form.email.trim() && !isEmail(form.email)) {
                         setModalError('Adresse e-mail invalide.');
                         return;
                       }
-                      if (step === 5 && (!Number.isFinite(Number(form.pay_amount)) || Number(form.pay_amount) < 0)) {
+                      if (stepId === 'pay' && (!Number.isFinite(Number(form.pay_amount)) || Number(form.pay_amount) < 0)) {
                         setModalError('Indiquez un salaire valide (≥ 0).');
                         return;
                       }
@@ -1430,11 +1613,11 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
             </div>
             <div className="form-row">
               <label>Mode de paiement</label>
-              <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
+              <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
                 <option value="cash">Espèces (caisse)</option>
                 <option value="bank">Virement / banque</option>
                 <option value="card">Carte</option>
-              </select>
+              </Select>
             </div>
             <div className="form-row">
               <label>Note</label>
@@ -1595,13 +1778,13 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
             </p>
             <div className="form-row">
               <label>Motif</label>
-              <select value={resignReason} onChange={(e) => setResignReason(e.target.value)}>
+              <Select value={resignReason} onChange={(e) => setResignReason(e.target.value)}>
                 <option value="Démission">Démission</option>
                 <option value="Fin de contrat">Fin de contrat</option>
                 <option value="Licenciement">Licenciement</option>
                 <option value="Rupture conventionnelle">Rupture conventionnelle</option>
                 <option value="Autre">Autre</option>
-              </select>
+              </Select>
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
               <button

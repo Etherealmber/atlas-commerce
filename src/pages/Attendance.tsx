@@ -1,16 +1,35 @@
 import TopPageActions from '../components/TopPageActions';
-import { Download, FileText, LogIn, LogOut, Pencil, Users, UserX } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  Download,
+  FileText,
+  Info,
+  LogIn,
+  LogOut,
+  Pencil,
+  QrCode,
+  Settings,
+  Smartphone,
+  Users,
+  UserX,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, BASE } from '../api';
 import { getToken } from '../auth';
-import DatePicker from '../components/DatePicker';
+import DatePicker, { MonthPicker } from '../components/DatePicker';
 import TimePicker from '../components/TimePicker';
 import RefreshIconButton from '../components/RefreshIconButton';
+import { FloatingPortal } from '../components/FloatingPortal';
 import SaveFeedback from '../components/SaveFeedback';
+import PageSkeleton, { DesktopTableSkeleton } from '../components/PageSkeleton';
 import { getCachedFingerprint } from '../fingerprint';
 import { openReport } from '../lib/reports';
 import ListPager from '../components/ui/ListPager';
+import Select from '../components/ui/Select';
 
 type Row = {
   employee_id: number;
@@ -25,7 +44,20 @@ type Row = {
   note?: string;
   month_rate_pct: number | null;
   suggested_pay: number | null;
+  worked_hours?: number;
+  overtime_hours?: number;
+  is_late?: boolean;
+  is_early_leave?: boolean;
+  early_minutes?: number;
+  source?: string;
+  badge_code?: string;
 };
+
+function sourceLabel(s?: string) {
+  if (s === 'badge') return 'Badge';
+  if (s === 'mobile') return 'Mobile';
+  return 'Manuel';
+}
 
 type Summary = { present: number; absent: number; late: number; excused: number; total: number };
 
@@ -35,6 +67,20 @@ function todayMA(): string {
   } catch {
     return new Date().toISOString().slice(0, 10);
   }
+}
+
+function offsetDateISO(days: number): string {
+  const base = todayMA();
+  const [y, m, d] = base.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function statusPillClass(s: string): string {
+  if (s === 'present') return 'is-ok';
+  if (s === 'late' || s === 'half') return 'is-warn';
+  if (s === 'absent') return 'is-danger';
+  return '';
 }
 
 async function attFetch(path: string, init?: RequestInit) {
@@ -88,6 +134,17 @@ export default function Attendance() {
   const [editStatus, setEditStatus] = useState('present');
   const [editNote, setEditNote] = useState('');
 
+  // Part 3 — badge input, monthly recap view, employee & month filters
+  const [viewMode, setViewMode] = useState<'daily' | 'monthly'>('daily');
+  const [badgeInput, setBadgeInput] = useState('');
+  const [badgeBusy, setBadgeBusy] = useState(false);
+  const [badgeBanner, setBadgeBanner] = useState<string | null>(null);
+  const [monthFilter, setMonthFilter] = useState(() => todayMA().slice(0, 7));
+  const [employeeFilter, setEmployeeFilter] = useState<string>('all');
+  const [monthlyData, setMonthlyData] = useState<{ recap: any[]; entries: any[]; rules?: any } | null>(null);
+  const [monthlyLoading, setMonthlyLoading] = useState(false);
+  const [attRules, setAttRules] = useState<any>(null);
+
   const [absentOpen, setAbsentOpen] = useState(false);
   const [exportFrom, setExportFrom] = useState(() => todayMA().slice(0, 8) + '01');
   const [exportTo, setExportTo] = useState(todayMA());
@@ -124,6 +181,7 @@ export default function Attendance() {
       const j = await attFetch(`/api/attendance?date=${encodeURIComponent(date)}`);
       setRows(j?.data?.rows || []);
       setSummary(j?.data?.summary || null);
+      setAttRules(j?.data?.rules || null);
       setSelected([]);
     } catch (e: any) {
       flash(e?.message || 'Chargement impossible', 'error');
@@ -181,12 +239,104 @@ export default function Attendance() {
     );
   };
 
+  const loadMonthly = useCallback(async () => {
+    if (!enabled) return;
+    setMonthlyLoading(true);
+    try {
+      const empId = employeeFilter !== 'all' ? Number(employeeFilter) : undefined;
+      const res = await api.getMonthlyAttendance({ month: monthFilter, employee_id: empId });
+      setMonthlyData(res.data || { recap: [], entries: [] });
+    } catch (e: any) {
+      flash(e?.message || 'Impossible de charger le récapitulatif mensuel', 'error');
+    } finally {
+      setMonthlyLoading(false);
+    }
+  }, [enabled, monthFilter, employeeFilter]);
+
+  useEffect(() => {
+    if (viewMode === 'monthly' && enabled) {
+      void loadMonthly();
+    }
+  }, [viewMode, enabled, loadMonthly]);
+
+  const handleBadgeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = badgeInput.trim();
+    if (!code) return;
+    setBadgeBusy(true);
+    setBadgeBanner(null);
+    try {
+      const res = await api.attendanceBadgeCheck({ badge_code: code, date });
+      const d = res.data;
+      setBadgeInput('');
+      const label =
+        d.action === 'in'
+          ? `Entrée badge enregistrée : ${d.name} (${d.check_in})`
+          : d.action === 'out'
+            ? `Sortie badge enregistrée : ${d.name} (${d.check_out} · ${d.worked_hours ?? 0} h)`
+            : `${d.name} déjà pointé entrée/sortie aujourd’hui`;
+      setBadgeBanner(label);
+      flash(label);
+      await load(true);
+      if (viewMode === 'monthly') await loadMonthly();
+    } catch (err: any) {
+      flash(err?.message || 'Badge introuvable', 'error');
+    } finally {
+      setBadgeBusy(false);
+    }
+  };
+
+  const handleMobileSelfCheck = async (employee_id: number, action: 'in' | 'out') => {
+    setBusyId(employee_id);
+    try {
+      await api.attendanceSelfCheck({ employee_id, action, source: 'mobile' });
+      flash(action === 'in' ? 'Entrée mobile enregistrée' : 'Sortie mobile enregistrée');
+      await load(true);
+    } catch (e: any) {
+      flash(e?.message || 'Erreur pointage mobile', 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const downloadMonthlyCsv = async () => {
+    const token = getToken() || '';
+    const fp = await getCachedFingerprint();
+    const q = new URLSearchParams({ month: monthFilter, format: 'csv' });
+    if (employeeFilter !== 'all') q.set('employee_id', employeeFilter);
+    const url = `${BASE}/api/attendance/export?${q.toString()}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, 'X-Device-Fingerprint': fp || '' },
+    });
+    if (!res.ok) {
+      flash('Export CSV impossible', 'error');
+      return;
+    }
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `presence_${monthFilter}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    flash('CSV mensuel téléchargé');
+  };
+
+  const enableAttendanceNow = async () => {
+    try {
+      await api.updateSettings({ attendance_enabled: 1 });
+      flash('Module Présence activé');
+      await load();
+    } catch (e: any) {
+      flash(e?.message || 'Impossible d’activer le module', 'error');
+    }
+  };
+
   const checkIn = async (employee_id: number) => {
     setBusyId(employee_id);
     try {
       await attFetch('/api/attendance/check-in', {
         method: 'POST',
-        body: JSON.stringify({ employee_id, date }),
+        body: JSON.stringify({ employee_id, date, source: 'manual' }),
       });
       flash('Entrée enregistrée');
       await load(true);
@@ -219,7 +369,6 @@ export default function Attendance() {
     setRecordLoading(true);
     setRecordData(null);
     try {
-      const { getToken } = await import('../auth');
       const { getApiBase } = await import('../config');
       const token = getToken() || '';
       const base = getApiBase();
@@ -332,9 +481,7 @@ export default function Attendance() {
         <div className="page-header dock-page-header">
           <h1 className="sr-only">Présence</h1>
         </div>
-        <div className="ac-panel" style={{ padding: 24 }}>
-          <p className="muted" style={{ margin: 0 }}>Chargement…</p>
-        </div>
+        <PageSkeleton variant="attendance" />
       </div>
     );
   }
@@ -344,28 +491,44 @@ export default function Attendance() {
       <div className="atlas-crm attendance-page">
         <div className="page-header dock-page-header">
           <h1 className="sr-only">Présence</h1>
+          <TopPageActions>
+            <button type="button" className="btn ac-disabled-module-cta" onClick={() => void enableAttendanceNow()}>
+              <Clock size={16} aria-hidden="true" />
+              <span className="tpa-label">Activer maintenant</span>
+            </button>
+            <Link to="/settings?tab=attendance" className="btn secondary ac-disabled-module-cta">
+              <Settings size={16} aria-hidden="true" />
+              <span className="tpa-label">Ouvrir les paramètres Présence</span>
+            </Link>
+          </TopPageActions>
         </div>
-        <div className="ac-panel" style={{ padding: 24 }}>
-          <p style={{ margin: '0 0 14px' }}>
-            Le module présence est <strong>désactivé</strong> (réglage enregistré en base).
-            Activez-le dans <strong>Paramètres → Présence</strong> pour charger le pointage.
-          </p>
-          <Link to="/settings?tab=attendance" className="btn" style={{ display: 'inline-flex' }}>
-            Ouvrir les paramètres Présence
-          </Link>
-        </div>
+        <section className="ac-panel ac-disabled-module-card" aria-label="Module Présence désactivé">
+          <div className="ac-disabled-module-body">
+            <div className="ac-disabled-module-icon" aria-hidden="true">
+              <Clock size={22} strokeWidth={1.9} />
+            </div>
+            <div className="ac-disabled-module-copy">
+              <span className="ac-disabled-module-badge">Module inactif</span>
+              <h2 className="ac-disabled-module-title">Module Présence désactivé</h2>
+              <p className="ac-disabled-module-desc">
+                Le module présence est <strong>désactivé</strong> (réglage enregistré en base).
+                Activez-le dans <strong>Paramètres → Présence</strong> pour charger et enregistrer le pointage de l’équipe.
+              </p>
+            </div>
+          </div>
+        </section>
       </div>
     );
   }
+
+  const todayIso = todayMA();
+  const yesterdayIso = offsetDateISO(-1);
 
   return (
     <div className="atlas-crm attendance-page">
       <div className="page-header dock-page-header">
         <h1 className="sr-only">Présence / pointage</h1>
         <TopPageActions>
-          <div className="tpa-date-wrap" style={{ minWidth: 150 }}>
-            <DatePicker value={date} onChange={setDate} />
-          </div>
           <RefreshIconButton onClick={() => load(true)} loading={refreshing} />
           <button type="button" className="secondary" onClick={() => setExportOpen(true)} title="Export CSV / PDF">
             <Download size={16} aria-hidden="true" />
@@ -383,15 +546,14 @@ export default function Attendance() {
           </button>
           <Link
             to="/employees"
+            className="btn"
             title="Employés / paie"
             style={{
               textDecoration: 'none',
-              padding: '8px 14px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
               borderRadius: 999,
-              background: 'var(--atlas-primary, #71717a)',
-              color: '#fff',
-              fontWeight: 600,
-              fontSize: 14,
             }}
           >
             <Users size={16} aria-hidden="true" />
@@ -400,6 +562,198 @@ export default function Attendance() {
         </TopPageActions>
       </div>
       <SaveFeedback message={msg} type={msgType} />
+
+      {/* Onglets vue journalière / récapitulatif mensuel + DatePicker style Dashboard + lecteur badge */}
+      <div className="ac-panel ac-att-toolbar" style={{ marginBottom: 12 }}>
+        <div className="ac-att-toolbar-row">
+          <div className="ac-dash-period-pills" role="group" aria-label="Vue présence">
+            <button
+              type="button"
+              className="ac-seg-btn"
+              aria-pressed={viewMode === 'daily'}
+              onClick={() => setViewMode('daily')}
+            >
+              Pointage du jour
+            </button>
+            <button
+              type="button"
+              className="ac-seg-btn"
+              aria-pressed={viewMode === 'monthly'}
+              onClick={() => setViewMode('monthly')}
+            >
+              Récapitulatif mensuel
+            </button>
+          </div>
+
+          <div className="ac-dash-hero-controls">
+            <div className="ac-dash-period-pills" role="group" aria-label="Date rapide">
+              <button
+                type="button"
+                className="ac-seg-btn"
+                aria-pressed={date === yesterdayIso}
+                onClick={() => setDate(yesterdayIso)}
+              >
+                Hier
+              </button>
+              <button
+                type="button"
+                className="ac-seg-btn"
+                aria-pressed={date === todayIso}
+                onClick={() => setDate(todayIso)}
+              >
+                Aujourd&apos;hui
+              </button>
+            </div>
+            <div className="ac-dash-hero-picker">
+              <DatePicker size="sm" value={date} onChange={setDate} />
+            </div>
+          </div>
+
+          <form onSubmit={handleBadgeSubmit} className="ac-att-badge-form">
+            <QrCode size={16} aria-hidden="true" />
+            <input
+              value={badgeInput}
+              onChange={(e) => setBadgeInput(e.target.value)}
+              placeholder="Scanner ou saisir code badge / N°"
+              aria-label="Code badge ou numéro employé"
+              style={{ minWidth: 210 }}
+            />
+            <button type="submit" disabled={badgeBusy || !badgeInput.trim()}>
+              {badgeBusy ? 'Pointage…' : 'Pointer badge'}
+            </button>
+          </form>
+        </div>
+      </div>
+
+      {badgeBanner && (
+        <div className="ac-panel" style={{ marginBottom: 12, padding: '10px 14px', fontWeight: 600 }}>
+          {badgeBanner}
+        </div>
+      )}
+
+      {attRules && (
+        <p className="muted" style={{ fontSize: 12, margin: '0 0 10px' }}>
+          Règles actives : retard après {attRules.late_threshold} · départ anticipé avant {attRules.early_threshold || '18:00'} · heures sup. au-delà de {attRules.overtime_after_hours ?? attRules.workday_hours} h/j (×{attRules.overtime_multiplier ?? 1.25}).
+        </p>
+      )}
+
+      {viewMode === 'monthly' ? (
+        <div className="ac-panel" style={{ overflow: 'auto' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span>Mois</span>
+                <MonthPicker size="sm" value={monthFilter} onChange={setMonthFilter} aria-label="Filtrer par mois" />
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span>Employé</span>
+                <Select
+                  className="ac-filter-select"
+                  value={employeeFilter}
+                  onChange={(e) => setEmployeeFilter(e.target.value)}
+                  aria-label="Filtrer par employé"
+                >
+                  <option value="all">Tous les employés</option>
+                  {rows.map((r) => (
+                    <option key={r.employee_id} value={String(r.employee_id)}>
+                      {r.name} {r.emp_number ? `(${r.emp_number})` : ''}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="secondary" onClick={() => void loadMonthly()}>
+                Actualiser
+              </button>
+              <button type="button" onClick={() => void downloadMonthlyCsv()}>
+                <Download size={14} aria-hidden="true" />
+                <span>Export CSV ({monthFilter})</span>
+              </button>
+            </div>
+          </div>
+
+          {monthlyLoading ? (
+            <DesktopTableSkeleton rows={5} cols={6} />
+          ) : (
+            <>
+              <h3 style={{ marginTop: 4 }}>Récapitulatif par employé — {monthFilter}</h3>
+              <table className="data-dense ac-products-table" style={{ marginBottom: 18 }}>
+                <thead>
+                  <tr>
+                    <th>N°</th>
+                    <th>Employé</th>
+                    <th>Jours travaillés</th>
+                    <th>Heures</th>
+                    <th>Heures sup.</th>
+                    <th>Retards</th>
+                    <th>Départs anticipés</th>
+                    <th>Absences</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(monthlyData?.recap || []).map((rec: any) => (
+                    <tr key={rec.employee_id}>
+                      <td>{rec.emp_number || '—'}</td>
+                      <td>{rec.name}</td>
+                      <td>{rec.worked_days} j ({rec.days_logged} pointés)</td>
+                      <td>{rec.worked_hours} h</td>
+                      <td>{rec.overtime_hours > 0 ? `${rec.overtime_hours} h` : '—'}</td>
+                      <td>{rec.late_days} ({rec.late_minutes} min)</td>
+                      <td>{rec.early_leave_days} ({rec.early_minutes} min)</td>
+                      <td>{rec.absent_days}</td>
+                    </tr>
+                  ))}
+                  {!(monthlyData?.recap || []).length && (
+                    <tr>
+                      <td colSpan={8} className="muted">Aucune donnée pour ce mois.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+
+              <h3>Détail journalier ({(monthlyData?.entries || []).length} pointage(s))</h3>
+              <table className="data-dense ac-products-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Employé</th>
+                    <th>Entrée</th>
+                    <th>Sortie</th>
+                    <th>Heures</th>
+                    <th>H. sup.</th>
+                    <th>Statut & alertes</th>
+                    <th>Source</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(monthlyData?.entries || []).map((en: any) => (
+                    <tr key={`${en.employee_id}-${en.work_date}`}>
+                      <td>{en.work_date}</td>
+                      <td>{en.name}</td>
+                      <td>{en.check_in || '—'}</td>
+                      <td>{en.check_out || '—'}</td>
+                      <td>{en.worked_hours} h</td>
+                      <td>{en.overtime_hours > 0 ? `${en.overtime_hours} h` : '—'}</td>
+                      <td>
+                        {statusLabel(en.status)}
+                        {en.is_early_leave ? ' · Départ anticipé' : ''}
+                      </td>
+                      <td>{sourceLabel(en.source)}</td>
+                    </tr>
+                  ))}
+                  {!(monthlyData?.entries || []).length && (
+                    <tr>
+                      <td colSpan={8} className="muted">Aucun pointage sur la période.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </>
+          )}
+        </div>
+      ) : (
+        <>
 
       {summary && (
         <div
@@ -441,20 +795,20 @@ export default function Attendance() {
               aria-label="Rechercher présence"
             />
           </div>
-          <select className="ac-filter-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Statut">
+          <Select className="ac-filter-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Statut">
             <option value="all">Tous statuts</option>
             <option value="present">Présent</option>
             <option value="late">Retard</option>
             <option value="half">Demi</option>
             <option value="excused">Excusé</option>
             <option value="absent">Absent</option>
-          </select>
-          <select className="ac-filter-select" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)} aria-label="Équipe">
+          </Select>
+          <Select className="ac-filter-select" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)} aria-label="Équipe">
             <option value="all">Toutes équipes</option>
             {teams.map((tm) => (
               <option key={tm} value={tm}>{tm}</option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -464,7 +818,7 @@ export default function Attendance() {
           <ListPager page={safePage} pageSize={PAGE_SIZE} total={filtered.length} onPageChange={setPage} />
         </div>
         {loading ? (
-          <div style={{ padding: 24 }}>Chargement…</div>
+          <DesktopTableSkeleton rows={5} cols={6} />
         ) : filtered.length === 0 ? (
           <div className="empty" style={{ padding: 24 }}>
             Aucun résultat.
@@ -486,6 +840,8 @@ export default function Attendance() {
                 <th>Statut</th>
                 <th>Entrée</th>
                 <th>Sortie</th>
+                <th>Heures</th>
+                <th>Source</th>
                 <th>Taux</th>
                 <th>Paie*</th>
                 <th>Actions</th>
@@ -510,9 +866,25 @@ export default function Attendance() {
                       {r.team ? ` · ${r.team}` : ''}
                     </div>
                   </td>
-                  <td>{statusLabel(r.status)}</td>
+                  <td>
+                    <div>{statusLabel(r.status)}</div>
+                    {r.is_early_leave && (
+                      <div className="muted" style={{ fontSize: 10, color: 'var(--warn, #b45309)' }}>
+                        Départ anticipé ({r.early_minutes} min)
+                      </div>
+                    )}
+                  </td>
                   <td>{r.check_in || '—'}</td>
                   <td>{r.check_out || '—'}</td>
+                  <td>
+                    <div>{r.worked_hours ? `${r.worked_hours} h` : '—'}</div>
+                    {Number(r.overtime_hours || 0) > 0 && (
+                      <div className="muted" style={{ fontSize: 10 }}>
+                        +{r.overtime_hours} h sup.
+                      </div>
+                    )}
+                  </td>
+                  <td>{r.check_in || r.check_out ? sourceLabel(r.source) : '—'}</td>
                   <td>{r.month_rate_pct != null ? `${r.month_rate_pct} %` : '—'}</td>
                   <td>
                     <div>{`${Number(r.suggested_pay || 0).toLocaleString('fr-FR')} MAD`}</div>
@@ -548,6 +920,16 @@ export default function Attendance() {
                         <LogOut size={14} aria-hidden="true" />
                         <span>Sortie</span>
                       </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={!!r.check_out || busyId === r.employee_id}
+                        title="Pointage mobile (Entrée / Sortie)"
+                        onClick={() => void handleMobileSelfCheck(r.employee_id, r.check_in ? 'out' : 'in')}
+                      >
+                        <Smartphone size={14} aria-hidden="true" />
+                        <span>Mobile</span>
+                      </button>
                       <button type="button" className="secondary" onClick={() => openEdit(r)}>
                         <Pencil size={14} aria-hidden="true" />
                         <span>Modifier</span>
@@ -567,9 +949,11 @@ export default function Attendance() {
       <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>
         Cochez les lignes pour marquer absents en groupe. Export = plage de dates (CSV ou rapport).
       </p>
+        </>
+      )}
 
       {editId != null && (
-        <div className="modal-backdrop" onClick={() => setEditId(null)} role="presentation">
+        <FloatingPortal><div className="modal-backdrop" onClick={() => setEditId(null)} role="presentation">
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420 }}>
             <h2 style={{ marginTop: 0 }}>Corriger le pointage</h2>
             <div className="form-row">
@@ -582,11 +966,11 @@ export default function Attendance() {
             </div>
             <div className="form-row">
               <label>Statut (auto si heures saisies)</label>
-              <select value={editStatus} onChange={(e) => setEditStatus(e.target.value)}>
+              <Select value={editStatus} onChange={(e) => setEditStatus(e.target.value)}>
                 <option value="auto">Automatique (heures)</option>
                 <option value="excused">Excusé (forcé)</option>
                 <option value="absent">Absent (forcé)</option>
-              </select>
+              </Select>
               <span className="muted" style={{ fontSize: 11 }}>
                 Après 09:15 → retard · 09:00–13:00 ou 14:00–18:00 → demi-journée
               </span>
@@ -604,11 +988,11 @@ export default function Attendance() {
               </button>
             </div>
           </div>
-        </div>
+        </div></FloatingPortal>
       )}
 
       {absentOpen && (
-        <div className="modal-backdrop" onClick={() => setAbsentOpen(false)} role="presentation">
+        <FloatingPortal><div className="modal-backdrop" onClick={() => setAbsentOpen(false)} role="presentation">
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400 }}>
             <h2 style={{ marginTop: 0 }}>Marquer absents</h2>
             <p>
@@ -623,134 +1007,182 @@ export default function Attendance() {
               </button>
             </div>
           </div>
-        </div>
+        </div></FloatingPortal>
       )}
 
       
       {recordTarget && (
-        <div className="modal-backdrop" onClick={() => setRecordTarget(null)} role="presentation">
+        <FloatingPortal><div className="modal-backdrop" onClick={() => setRecordTarget(null)} role="presentation">
           <div
-            className="modal-card"
+            className="modal-card ac-att-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="attendance-record-title"
             onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: 560, maxHeight: '90vh', overflow: 'auto' }}
+            style={{ maxWidth: 640, width: '94vw', maxHeight: '90vh', overflow: 'auto' }}
           >
-            <h2 style={{ marginTop: 0 }}>
-              Fiche présence (cycle de paie) — {recordTarget.name}
-            </h2>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+            <div className="ac-att-modal-head">
+              <div>
+                <span className="ac-att-modal-eyebrow">
+                  Fiche présence · {recordTarget.emp_number || `#${recordTarget.employee_id}`}
+                </span>
+                <h2 id="attendance-record-title" className="ac-att-modal-title">
+                  {recordTarget.name}
+                </h2>
+              </div>
               <button
                 type="button"
-                className={recordScope === 'cycle' ? '' : 'secondary'}
-                onClick={() => void loadRecord(recordTarget, 'cycle')}
+                className="ac-att-modal-close"
+                aria-label="Fermer la fiche"
+                onClick={() => setRecordTarget(null)}
               >
-                Cycle de paie
-              </button>
-              <button
-                type="button"
-                className={recordScope === 'career' ? '' : 'secondary'}
-                onClick={() => void loadRecord(recordTarget, 'career')}
-              >
-                Toute la carrière
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
-            {recordLoading && <p className="muted">Chargement…</p>}
+
+            <div className="ac-att-modal-controls">
+              <div className="ac-dash-period-pills" role="group" aria-label="Périmètre historique">
+                <button
+                  type="button"
+                  className="ac-seg-btn"
+                  aria-pressed={recordScope === 'cycle'}
+                  onClick={() => void loadRecord(recordTarget, 'cycle')}
+                >
+                  Cycle de paie
+                </button>
+                <button
+                  type="button"
+                  className="ac-seg-btn"
+                  aria-pressed={recordScope === 'career'}
+                  onClick={() => void loadRecord(recordTarget, 'career')}
+                >
+                  Toute la carrière
+                </button>
+              </div>
+              {recordData && (
+                <span className="ac-status-pill">
+                  <Clock size={12} aria-hidden="true" />
+                  {recordData.from} → {recordData.to} · {recordData.summary?.logged || 0} jour(s)
+                </span>
+              )}
+            </div>
+
+            {recordLoading && (
+              <div style={{ display: 'grid', gap: 10, margin: '10px 0 14px' }} aria-busy="true" aria-label="Chargement de l'historique">
+                <div className="ac-att-modal-metrics">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div key={idx} className="ac-skeleton-bento-card" style={{ padding: 12 }}>
+                      <div className="skeleton skeleton-line" style={{ width: '58%', height: 10, marginBottom: 8 }} />
+                      <div className="skeleton skeleton-line" style={{ width: '42%', height: 18, marginBottom: 0 }} />
+                    </div>
+                  ))}
+                </div>
+                <div className="ac-skeleton-bento-card" style={{ padding: 14 }}>
+                  <div className="skeleton skeleton-line" style={{ width: '85%', height: 12, marginBottom: 10 }} />
+                  <div className="skeleton skeleton-line" style={{ width: '72%', height: 12, marginBottom: 0 }} />
+                </div>
+              </div>
+            )}
+
             {recordData && (
               <>
-                <p className="muted" style={{ fontSize: 13 }}>
-                  {recordData.from} → {recordData.to} · {recordData.summary?.logged || 0} jour(s)
-                </p>
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(100px, 1fr))',
-                    gap: 8,
-                    marginBottom: 12,
-                  }}
-                >
-                  <div className="card" style={{ padding: 10 }}>
-                    <div className="muted" style={{ fontSize: 11 }}>Présent</div>
-                    <strong>{recordData.summary?.present ?? 0}</strong>
+                <div className="ac-att-modal-metrics">
+                  <div className="ac-metric">
+                    <span className="ac-metric-label">
+                      <CheckCircle2 size={12} aria-hidden="true" /> Présent
+                    </span>
+                    <strong className="ac-metric-val">{recordData.summary?.present ?? 0}</strong>
+                    <span className="ac-metric-meta">Taux {recordData.summary?.rate_pct ?? 0}%</span>
                   </div>
-                  <div className="card" style={{ padding: 10 }}>
-                    <div className="muted" style={{ fontSize: 11 }}>Retard</div>
-                    <strong>{recordData.summary?.late ?? 0}</strong>
+                  <div className="ac-metric">
+                    <span className="ac-metric-label">
+                      <Clock size={12} aria-hidden="true" /> Retard
+                    </span>
+                    <strong className="ac-metric-val">{recordData.summary?.late ?? 0}</strong>
+                    <span className="ac-metric-meta">{recordData.summary?.late_pct ?? 0}% des jours</span>
                   </div>
-                  <div className="card" style={{ padding: 10 }}>
-                    <div className="muted" style={{ fontSize: 11 }}>Absent</div>
-                    <strong>{recordData.summary?.absent ?? 0}</strong>
-                  </div>
-                  <div className="card" style={{ padding: 10 }}>
-                    <div className="muted" style={{ fontSize: 11 }}>Taux</div>
-                    <strong>{recordData.summary?.rate_pct ?? 0}%</strong>
-                  </div>
-                  <div className="card" style={{ padding: 10 }}>
-                    <div className="muted" style={{ fontSize: 11 }}>% retard</div>
-                    <strong>{recordData.summary?.late_pct ?? 0}%</strong>
-                  </div>
-                  <div className="card" style={{ padding: 10 }}>
-                    <div className="muted" style={{ fontSize: 11 }}>Paie suggérée</div>
-                    <strong>
-                      {recordData.summary?.net_suggested ?? 0} MAD
-                    </strong>
-                  </div>
-                  <div className="card" style={{ padding: 10 }}>
-                    <div className="muted" style={{ fontSize: 11 }}>Discipline</div>
-                    <strong>
+                  <div className="ac-metric">
+                    <span className="ac-metric-label">
+                      <UserX size={12} aria-hidden="true" /> Absent
+                    </span>
+                    <strong className="ac-metric-val">{recordData.summary?.absent ?? 0}</strong>
+                    <span className="ac-metric-meta">
+                      Discipline :{' '}
                       {recordData.summary?.discipline_hint === 'blame'
                         ? 'Blâme'
                         : recordData.summary?.discipline_hint === 'avertissement'
                           ? 'Avertissement'
-                          : '—'}
-                    </strong>
+                          : 'RAS'}
+                    </span>
+                  </div>
+                  <div className="ac-metric">
+                    <span className="ac-metric-label">
+                      <Wallet size={12} aria-hidden="true" /> Paie suggérée
+                    </span>
+                    <strong className="ac-metric-val">{recordData.summary?.net_suggested ?? 0} MAD</strong>
+                    <span className="ac-metric-meta">{recordData.summary?.daily_rate ?? 0} MAD / jour</span>
                   </div>
                 </div>
-                <p style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  Paie = jours travaillés × {recordData.summary?.daily_rate ?? 0} MAD/j.
-                  {recordData.rules?.minute_deduct
-                    ? ` Minutes de retard retenues: ${recordData.summary?.late_minutes ?? 0} min (−${recordData.summary?.late_penalty ?? 0} MAD).`
-                    : ' Aucune retenue automatique sur les retards.'}
-                  {' '}
-                  Seuils discipline: avertissement à {recordData.rules?.warn_late_count ?? 3} retards, blâme à{' '}
-                  {recordData.rules?.blame_late_count ?? 6}.
-                </p>
-                <table className="data-dense ac-products-table" style={{ fontSize: 13 }}>
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Statut</th>
-                      <th>Entrée</th>
-                      <th>Sortie</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(recordData.days || []).map((d: any) => (
-                      <tr key={d.work_date}>
-                        <td>{d.work_date}</td>
-                        <td>{d.status}</td>
-                        <td>{d.check_in || '—'}</td>
-                        <td>{d.check_out || '—'}</td>
-                      </tr>
-                    ))}
-                    {!(recordData.days || []).length && (
+
+                <div className="ac-att-modal-note">
+                  <Info size={14} aria-hidden="true" />
+                  <span>
+                    Paie = jours travaillés × {recordData.summary?.daily_rate ?? 0} MAD/j.
+                    {recordData.rules?.minute_deduct
+                      ? ` Minutes de retard retenues : ${recordData.summary?.late_minutes ?? 0} min (−${recordData.summary?.late_penalty ?? 0} MAD).`
+                      : ' Aucune retenue automatique sur les retards.'}
+                    {' '}
+                    Seuils discipline : avertissement à {recordData.rules?.warn_late_count ?? 3} retards, blâme à{' '}
+                    {recordData.rules?.blame_late_count ?? 6}.
+                  </span>
+                </div>
+
+                <div className="table-wrap" style={{ marginTop: 12 }}>
+                  <table className="data-dense ac-products-table" style={{ fontSize: 13 }}>
+                    <thead>
                       <tr>
-                        <td colSpan={4}>Aucun pointage</td>
+                        <th>Date</th>
+                        <th>Statut</th>
+                        <th>Entrée</th>
+                        <th>Sortie</th>
                       </tr>
-                    )}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {(recordData.days || []).map((d: any) => (
+                        <tr key={d.work_date}>
+                          <td>{d.work_date}</td>
+                          <td>
+                            <span className={`ac-status-pill ${statusPillClass(d.status)}`}>
+                              {statusLabel(d.status)}
+                            </span>
+                          </td>
+                          <td>{d.check_in || '—'}</td>
+                          <td>{d.check_out || '—'}</td>
+                        </tr>
+                      ))}
+                      {!(recordData.days || []).length && (
+                        <tr>
+                          <td colSpan={4} style={{ color: 'var(--muted)' }}>Aucun pointage enregistré</td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </>
             )}
-            <div style={{ marginTop: 12, textAlign: 'right' }}>
+
+            <div className="ac-att-modal-foot">
               <button type="button" className="secondary" onClick={() => setRecordTarget(null)}>
-                Fermer
+                <X size={14} aria-hidden="true" />
+                <span>Fermer</span>
               </button>
             </div>
           </div>
-        </div>
+        </div></FloatingPortal>
       )}
 
 {exportOpen && (
-        <div className="modal-backdrop" onClick={() => setExportOpen(false)} role="presentation">
+        <FloatingPortal><div className="modal-backdrop" onClick={() => setExportOpen(false)} role="presentation">
           <div className="modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400 }}>
             <h2 style={{ marginTop: 0 }}>Export présence</h2>
             <div className="form-row">
@@ -773,7 +1205,7 @@ export default function Attendance() {
               </button>
             </div>
           </div>
-        </div>
+        </div></FloatingPortal>
       )}
 
       <style>{`

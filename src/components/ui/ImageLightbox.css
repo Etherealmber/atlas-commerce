@@ -129,7 +129,8 @@ html[data-theme='dark'] .atlas-lightbox-overlay {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #f4f4f5;
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
   font-size: 13px;
   font-weight: 600;
   background: rgba(24, 24, 27, 0.84);

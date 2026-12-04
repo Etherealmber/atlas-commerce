@@ -14,7 +14,9 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
 
     const env = {
       IMAGES: {
-        list: vi.fn(async ({ prefix, cursor }: { prefix: string; cursor?: string }) => {
+        list: vi.fn(async (options: { prefix: string; cursor?: string }) => {
+          const { prefix, cursor } = options;
+          if (cursor === undefined) expect(Object.hasOwn(options, 'cursor')).toBe(false);
           listCursors.push(cursor);
           expect(typeof cursor === 'string' || cursor === undefined).toBe(true);
           if (prefix === 'agent/' && !cursor) {
@@ -63,7 +65,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const r2Get = vi.fn(async (key: string) => {
       const bytes = store.get(key);
       if (!bytes) return null;
-      return { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+      return { etag: Buffer.from(bytes).toString('base64'), arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
     });
     const r2List = vi.fn(async ({ prefix }: { prefix: string }) => {
       const objects = [...store.keys()]
@@ -71,8 +73,13 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         .map((k) => ({ key: k }));
       return { objects, truncated: false };
     });
-    const r2Put = vi.fn(async (key: string, data: Uint8Array) => {
+    const r2Put = vi.fn(async (key: string, data: Uint8Array, options: any) => {
+      const current = store.get(key);
+      const condition = options?.onlyIf;
+      if (condition instanceof Headers && condition.get('If-None-Match') === '*' && current) return null;
+      if (condition?.etagMatches && (!current || Buffer.from(current).toString('base64') !== condition.etagMatches)) return null;
       store.set(key, new Uint8Array(data));
+      return { etag: Buffer.from(data).toString('base64') };
     });
 
     const { registerAssistRoutes } = await import('../routes/assist');
@@ -95,9 +102,10 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       GROQ_API_KEY: 'gsk-test',
       BACKUP_ENCRYPTION_KEY: 'secret-test-key',
       DB: {
-        prepare: () => ({
+        batch: async () => [],
+        prepare: (sql: string) => ({
           bind: () => ({
-            first: async () => null,
+            first: async () => sql.includes('FROM agent_controls') ? {blocked:0,daily_tokens:0,weekly_tokens:0} : null,
             all: async () => ({ results: [] }),
             run: async () => ({ success: true }),
           }),
@@ -136,6 +144,84 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     // Existing thread: 1 r2_get call for loadCompactHistoryWithTranscript, reused by putAgentChatTurn
     expect(r2Get).toHaveBeenCalledTimes(1);
     expect(r2Put).toHaveBeenCalledTimes(2);
+    // Reject legacy plaintext, corrupted ciphertext, and storage failures without
+    // replacing the existing bytes or sending a prompt without its history.
+    const key = 'agent-chats/v2/admin/mobile-thread-1.conv';
+    for (const bytes of [new TextEncoder().encode('U|old|private history\n'), new TextEncoder().encode('ACH2broken ciphertext value')]) {
+      store.set(key, bytes);
+      const response = await app.request('/api/assist/chat', {
+        method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Nouveau tour', thread_id: 'mobile-thread-1' }),
+      }, env as any);
+      expect(response.status).toBe(502);
+      expect(store.get(key)).toEqual(bytes);
+      expect(r2Put).toHaveBeenCalledTimes(2);
+    }
+    const legacy = 'U|2025-01-01T12:00:00.000Z|Private old question\nA|2025-01-01T12:00:01.000Z|Private old answer\n';
+    store.set(key, new TextEncoder().encode(legacy));
+    const noSecret = await app.request('/api/assist/chat', {
+      method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Bonjour', thread_id: 'mobile-thread-1' }),
+    }, { ...env, BACKUP_ENCRYPTION_KEY: '' } as any);
+    expect(noSecret.status).toBe(502);
+    expect(new TextDecoder().decode(store.get(key))).toBe(legacy);
+    r2Put.mockResolvedValueOnce(null); // failed conditional migration
+    const conflict = await app.request('/api/assist/chat', {
+      method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Bonjour', thread_id: 'mobile-thread-1' }),
+    }, env as any);
+    expect(conflict.status).toBe(502);
+    expect(new TextDecoder().decode(store.get(key))).toBe(legacy);
+    const migrated = await app.request('/api/assist/chat', {
+      method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Bonjour', thread_id: 'mobile-thread-1' }),
+    }, env as any);
+    expect(migrated.status).toBe(200);
+    const encrypted = store.get(key)!;
+    expect(new TextDecoder().decode(encrypted.slice(0, 4))).toBe('ACH2');
+    expect(new TextDecoder().decode(encrypted)).not.toContain('Private old');
+    const read = await app.request('/api/assist/transcripts/get?key=' + encodeURIComponent(key), {
+      headers: { Authorization: 'Bearer tok' },
+    }, env as any);
+    const readData: any = await read.json();
+    expect(readData.data.raw).toContain(legacy);
+    expect(readData.data.raw).toContain('Bonjour');
+    // Wrong key must not reinterpret ciphertext as legacy or replace it.
+    const wrongKey = await app.request('/api/assist/chat', {
+      method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Bonjour', thread_id: 'mobile-thread-1' }),
+    }, { ...env, BACKUP_ENCRYPTION_KEY: 'different-secret' } as any);
+    expect(wrongKey.status).toBe(502);
+    expect(store.get(key)).toEqual(encrypted);
+    // A concurrent change after the read refuses the append rather than overwriting it.
+    r2Put.mockResolvedValueOnce(null);
+    const appendConflict = await app.request('/api/assist/chat', {
+      method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Bonjour', thread_id: 'mobile-thread-1' }),
+    }, env as any);
+    expect(appendConflict.status).toBe(502);
+    expect(store.get(key)).toEqual(encrypted);
+    // A streaming reply uses the same migration and appends the new turn.
+    const streamKey = 'agent-chats/v2/admin/stream-legacy.conv';
+    store.set(streamKey, new TextEncoder().encode(legacy));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('data: {"choices":[{"delta":{"content":"Stream answer"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } })));
+    const stream = await app.request('/api/assist/chat/stream', {
+      method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Bonjour', thread_id: 'stream-legacy' }),
+    }, env as any);
+    expect(await stream.text()).toContain('event: done');
+    const streamRead = await app.request('/api/assist/transcripts/get?key=' + encodeURIComponent(streamKey), { headers: { Authorization: 'Bearer tok' } }, env as any);
+    const streamData: any = await streamRead.json();
+    expect(streamData.data.raw).toContain(legacy);
+    expect(streamData.data.raw).toContain('Stream answer');
+    const putCount = r2Put.mock.calls.length;
+    r2List.mockRejectedValueOnce(new Error('storage unavailable'));
+    const failedRead = await app.request('/api/assist/chat', {
+      method: 'POST', headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Nouveau tour', thread_id: 'mobile-thread-1' }),
+    }, env as any);
+    expect(failedRead.status).toBe(502);
+    expect(r2Put).toHaveBeenCalledTimes(putCount);
   });
 
   it('POST /api/cron/backup-execute skips redundant D1 table dumps when no business mutation occurred', async () => {
@@ -149,6 +235,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     });
 
     const kvStore = new Map<string, string>();
+    const uploads = new Map<string, Date>();
     let d1Queries = 0;
     const env = {
       CRON_SECRET: 'cron-secret',
@@ -165,7 +252,8 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       },
       IMAGES: {
         list: async () => ({ objects: [], truncated: false }),
-        put: async () => {},
+        put: async (k: string) => { uploads.set(k, new Date()); },
+        head: async (k: string) => (uploads.has(k) ? { key: k, uploaded: uploads.get(k) } : null),
       },
       DB: {
         prepare: () => {
@@ -192,6 +280,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(run1.status).toBe(200);
     const j1 = (await run1.json()) as any;
     expect(j1.skipped).toBe(false);
+    expect(j1.message).not.toContain('conversations agent');
     const queriesOnFirstRun = d1Queries;
     expect(queriesOnFirstRun).toBeGreaterThan(0);
 
@@ -204,6 +293,28 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const j2 = (await run2.json()) as any;
     expect(j2.skipped).toBe(true);
     expect(d1Queries).toBe(queriesOnFirstRun);
+
+    // A business write wipes the generation-versioned cache; the 12 h cadence
+    // must still hold (it used to re-read every table on the next cron call).
+    const { bumpCacheGen } = await import('../lib/cache');
+    await bumpCacheGen(env.CACHE as any);
+    const run3 = await app.request(
+      '/api/cron/backup-execute',
+      { method: 'POST', headers: { Authorization: 'Bearer cron-secret' } },
+      env as any,
+    );
+    expect(((await run3.json()) as any).skipped).toBe(true);
+    expect(d1Queries).toBe(queriesOnFirstRun);
+
+    // Past the cooldown the next cron call runs again.
+    uploads.set('backups/v5/index.abk', new Date(Date.now() - 12 * 3600 * 1000));
+    const run4 = await app.request(
+      '/api/cron/backup-execute',
+      { method: 'POST', headers: { Authorization: 'Bearer cron-secret' } },
+      env as any,
+    );
+    expect(((await run4.json()) as any).skipped).toBe(false);
+    expect(d1Queries).toBeGreaterThan(queriesOnFirstRun);
   });
 
   it('runDailyBackup uses incremental delta queries for append-only tables and skips unchanged R2 writes', async () => {
@@ -431,5 +542,69 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(snap.ok).toBe(true);
     const latest = r2Store.get('backups/latest.abk')!.bytes;
     expect(new TextDecoder().decode(latest.slice(0, 4))).toBe('ABK2');
+  });
+
+  it('POST /api/cron/backup-execute answers immediately (202) and runs the backup in the Durable Object alarm', async () => {
+    const { registerBackupRoutes } = await import('../routes/backups');
+    const { RestoreHub } = await import('../durable/RestoreHub');
+    const app = new Hono<{ Bindings: any }>();
+    const agentPurge = vi.fn(async () => ({ deleted: 0 }));
+    registerBackupRoutes(app, {
+      requireOwner: () => ({ ok: true, username: 'owner' }),
+      hmacSha256Hex: async () => 'hmac',
+      writeAudit: async () => {},
+      purgeAgentConversationsOlderThan: agentPurge,
+    });
+    const store = new Map<string, unknown>();
+    let alarmAt: number | null = null;
+    const state = {
+      storage: {
+        get: async (k: string) => store.get(k),
+        put: async (k: string, v: unknown) => { store.set(k, structuredClone(v)); },
+        delete: async (k: string) => store.delete(k),
+        setAlarm: async (t: number) => { alarmAt = t; },
+        deleteAlarm: async () => { alarmAt = null; },
+      },
+    };
+    const uploads = new Map<string, Date>();
+    let d1Queries = 0;
+    const stmt = { all: async () => ({ results: [] }), first: async () => null, run: async () => ({ success: true }) };
+    const env: any = {
+      CRON_SECRET: 'cron-secret',
+      BACKUP_ENCRYPTION_KEY: 'bkp-secret',
+      IMAGES: {
+        list: async () => ({ objects: [], truncated: false }),
+        put: async (k: string) => { uploads.set(k, new Date()); },
+        head: async (k: string) => (uploads.has(k) ? { key: k, uploaded: uploads.get(k) } : null),
+        get: async () => null,
+      },
+      DB: { prepare: () => { d1Queries++; return { ...stmt, bind: () => stmt }; } },
+    };
+    const hub = new RestoreHub(state as any, env);
+    env.RESTORE_HUB = {
+      idFromName: (n: string) => n,
+      get: () => ({ fetch: (u: string, init?: RequestInit) => hub.fetch(new Request(u, init)) }),
+    };
+    const headers = { Authorization: 'Bearer cron-secret' };
+
+    const res = await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env);
+    expect(res.status).toBe(202);
+    const j = (await res.json()) as any;
+    expect(j).toMatchObject({ success: true, queued: true, skipped: false });
+    expect(d1Queries).toBe(0); // no table was read while the cron service waited
+    expect(alarmAt).not.toBeNull();
+
+    // A second call while queued does not start another run.
+    const again = (await (await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env)).json()) as any;
+    expect(again.already_running).toBe(true);
+
+    await hub.alarm();
+    expect(d1Queries).toBeGreaterThan(0);
+    const status = (await (await app.request('/api/cron/backup-status', { headers }, env)).json()) as any;
+    expect(status.data).toMatchObject({ status: 'ok', attempts: 1 });
+    expect(status.data.result.success).toBe(true);
+
+    // Unauthorized callers get nothing.
+    expect((await app.request('/api/cron/backup-status', {}, env)).status).toBe(401);
   });
 });

@@ -16,8 +16,8 @@ export function productImageUrl(raw: unknown, base = getApiBase()): string {
   return '';
 }
 
-type Props = { url?: unknown; className?: string; largeImageProductId?: number; alt?: string };
-export default function ProductArtwork({ url, className = '', largeImageProductId, alt = '' }: Props) {
+type Props = { url?: unknown; className?: string; largeImageProductId?: number; alt?: string; priority?: boolean };
+export default function ProductArtwork({ url, className = '', largeImageProductId, alt = '', priority = false }: Props) {
   const [deferredUrl, setDeferredUrl] = useState('');
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -46,7 +46,8 @@ export default function ProductArtwork({ url, className = '', largeImageProductI
         <img
           src={src}
           alt={alt}
-          loading="lazy"
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
           decoding="async"
           referrerPolicy="no-referrer"
           onLoad={() => setLoaded(true)}

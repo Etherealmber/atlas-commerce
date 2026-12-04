@@ -1,6 +1,8 @@
 import type { Env } from '../env';
 import { schemaOnce, addColumnIfMissing } from './schema';
 import { ensureMovementApprover } from './inventory-actors';
+import { creatorsForDocuments } from './documentCreators';
+import { bumpPlacementRevision } from './idempotency';
 import { notifyLowStock as fcmNotifyLowStock } from './fcm';
 import {
   applyBulkDiscount as coreApplyBulkDiscount,
@@ -55,7 +57,7 @@ export async function ensureReceiptsTable(db: D1Database) {
 }
 
 /** Find ledger expenses linked to an invoice (via notes invoice_id:N) */
-export async function expensesLinkedToInvoice(db: D1Database, invoiceId: string | number) {
+async function expensesLinkedToInvoice(db: D1Database, invoiceId: string | number) {
   const { results } = await db.prepare(
     `SELECT * FROM expenses WHERE notes LIKE ? OR reference = (SELECT number FROM invoices WHERE id = ?) ORDER BY id`
   ).bind(`%invoice_id:${invoiceId}%`, invoiceId).all();
@@ -93,7 +95,11 @@ export async function getInvoiceLinks(db: D1Database, invoiceId: string | number
   };
 }
 
-export async function cascadeDeleteInvoice(db: D1Database, invoiceId: string | number) {
+export async function cascadeDeleteInvoice(
+  db: D1Database,
+  invoiceId: string | number,
+  opts?: { createdBy?: string },
+) {
   await ensureInvoiceRefundColumns(db);
   const links = await getInvoiceLinks(db, invoiceId);
   if (!links) return null;
@@ -117,7 +123,7 @@ export async function cascadeDeleteInvoice(db: D1Database, invoiceId: string | n
         -Number(it.quantity || 0),
         'WR deleted (annuler retour stock)',
         inv.number,
-        { type: 'sale' },
+        { type: 'sale', createdBy: opts?.createdBy || undefined },
       );
     }
 
@@ -170,7 +176,14 @@ export async function cascadeDeleteInvoice(db: D1Database, invoiceId: string | n
     // Normal sale invoice: deleting restores stock
     for (const it of (items || []) as any[]) {
       if (it.product_id) {
-        await applyStockDelta(db, it.product_id, Number(it.quantity || 0), 'Ticket / facture supprimé (retour stock)', inv.number);
+        await applyStockDelta(
+          db,
+          it.product_id,
+          Number(it.quantity || 0),
+          'Ticket / facture supprimé (retour stock)',
+          inv.number,
+          { createdBy: opts?.createdBy || undefined },
+        );
       }
     }
   }
@@ -182,6 +195,12 @@ export async function cascadeDeleteInvoice(db: D1Database, invoiceId: string | n
     await db.prepare(`DELETE FROM receipts WHERE id = ?`).bind(r.id).run();
   }
   await db.prepare(`DELETE FROM invoice_payments WHERE invoice_id = ?`).bind(invoiceId).run();
+  // Delivery tables are created lazily on older installations.
+  const hasNotes = await db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'delivery_notes'`).first();
+  if (hasNotes) {
+    await db.prepare(`DELETE FROM delivery_note_items WHERE delivery_note_id IN (SELECT id FROM delivery_notes WHERE invoice_id = ?)`).bind(invoiceId).run();
+    await db.prepare(`DELETE FROM delivery_notes WHERE invoice_id = ?`).bind(invoiceId).run();
+  }
   await db.prepare(`DELETE FROM invoice_items WHERE invoice_id = ?`).bind(invoiceId).run();
   await db.prepare(`DELETE FROM invoices WHERE id = ?`).bind(invoiceId).run();
   return links;
@@ -250,7 +269,7 @@ export function makePublicToken(): string {
  * Env bootstrap (optional): PUBLIC_TOKEN_SECRET / PUBLIC_TOKEN_SECRET_PREVIOUS
  * used only until DB secrets exist.
  */
-export function envBootstrapSecrets(env: Env): { current: string; previous: string | null } {
+function envBootstrapSecrets(env: Env): { current: string; previous: string | null } {
   const current = String(
     (env as any).PUBLIC_TOKEN_SECRET || (env as any).JWT_SECRET || '',
   ).trim();
@@ -259,7 +278,7 @@ export function envBootstrapSecrets(env: Env): { current: string; previous: stri
   return { current, previous };
 }
 
-export function randomHmacSecret(): string {
+function randomHmacSecret(): string {
   const bytes = new Uint8Array(32);
   crypto.getRandomValues(bytes);
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -339,10 +358,6 @@ export async function publicTokenSecretsAsync(
   return { current, previous, rotated, rotatedAt: newRotatedAt };
 }
 
-/** Sync helper for call sites that still expect sync shape — prefer publicTokenSecretsAsync. */
-export function publicTokenSecrets(env: Env): { current: string; previous: string | null } {
-  return envBootstrapSecrets(env);
-}
 
 export async function hmacSha256Hex(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -356,11 +371,11 @@ export async function hmacSha256Hex(secret: string, message: string): Promise<st
   return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function b64urlEncode(str: string): string {
+function b64urlEncode(str: string): string {
   return btoa(unescape(encodeURIComponent(str))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export function b64urlDecode(str: string): string {
+function b64urlDecode(str: string): string {
   let s = str.replace(/-/g, '+').replace(/_/g, '/');
   while (s.length % 4) s += '=';
   return decodeURIComponent(escape(atob(s)));
@@ -390,7 +405,7 @@ type SecureQrParse =
   | { ok: true; type: 'invoice' | 'receipt'; token: string; exp: number; kid?: number }
   | { ok: false; reason: string };
 
-export function timingSafeEqual(a: string, b: string): boolean {
+function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -662,7 +677,7 @@ export async function ensureInvoiceRefundColumns(db: D1Database) {
   });
 }
 
-export const REFUND_REASON_CODES: Record<string, string> = {
+const REFUND_REASON_CODES: Record<string, string> = {
   our_error: 'Erreur de notre part (erreur de commande / facturation)',
   defective_shipped: 'Article cassé ou défectueux à l’envoi — non causé par le client',
   wrong_item: 'Mauvais article / non conforme envoyé',
@@ -803,7 +818,7 @@ export async function ensureStockMovementsTable(db: D1Database) {
   });
 }
 
-export function normalizeMovementType(qtySigned: number, reason: string, explicit?: string): string {
+function normalizeMovementType(qtySigned: number, reason: string, explicit?: string): string {
   if (explicit) {
     const t = String(explicit).toLowerCase().trim();
     if (['sale', 'purchase', 'in', 'out', 'adjustment', 'restock', 'initial', 'refund_restock', 'refund_no_restock'].includes(t)) return t;
@@ -882,7 +897,7 @@ export async function getValuationMethod(db: D1Database): Promise<'average' | 'f
   return 'average';
 }
 
-export async function pushFifoLayer(db: D1Database, productId: number | string, qty: number, unitCost: number, ref: string) {
+async function pushFifoLayer(db: D1Database, productId: number | string, qty: number, unitCost: number, ref: string) {
   await ensureValuationTables(db);
   await db.prepare(
     `INSERT INTO stock_cost_layers (product_id, quantity_remaining, unit_cost, source_ref) VALUES (?, ?, ?, ?)`
@@ -1028,13 +1043,21 @@ export async function applyStockDelta(
 
   const prev = Number(prod.stock_quantity || 0);
   const type = normalizeMovementType(delta, reason, opts?.type);
+  // « Créé par » : a movement generated by a document (VR / FA / DV / receipt / bill)
+  // without a session user inherits that document's creator instead of « Système ».
+  let createdBy = String(opts?.createdBy || '').trim();
+  if (!createdBy && reference && String(reference).trim()) {
+    try {
+      createdBy = (await creatorsForDocuments(db, [String(reference)])).byNumber.get(String(reference).trim()) || '';
+    } catch { /* attribution is best-effort */ }
+  }
 
   // Audit-only (no stock change) — e.g. WR hors stock
   if (Math.abs(delta) < 1e-9) {
     await db.prepare(
       `INSERT INTO stock_movements (product_id, type, quantity, previous_quantity, new_quantity, reason, reference, created_by)
        VALUES (?, ?, 0, ?, ?, ?, ?, ?)`
-    ).bind(productId, type || 'adjustment', prev, prev, reason || '', reference || '', opts?.createdBy || '').run();
+    ).bind(productId, type || 'adjustment', prev, prev, reason || '', reference || '', createdBy).run();
     return { previous_quantity: prev, new_quantity: prev, type: type || 'adjustment', audit_only: true };
   }
 
@@ -1097,10 +1120,17 @@ export async function applyStockDelta(
             `INSERT INTO stock_location_qty (location_id, product_id, quantity) VALUES (?, ?, ?)`
           ).bind(locId, productId, Math.max(0, locNext)).run();
         }
+        try {
+          await bumpPlacementRevision(db, null, productId, locId);
+        } catch { /* */ }
       }
     } catch (e) {
       console.error('location mirror', e);
     }
+  } else if (opts?.locationId) {
+    try {
+      await bumpPlacementRevision(db, null, productId, opts.locationId);
+    } catch { /* */ }
   }
 
   await db.prepare(
@@ -1114,28 +1144,28 @@ export async function applyStockDelta(
     newQty,
     reason || '',
     reference || '',
-    opts?.createdBy || '',
+    createdBy,
     ...(opts?.approvedBy ? [opts.approvedBy] : []),
   ).run();
   // Optional push when crossing into low / rupture
   try {
     const envAny = (opts as any)?.env;
     if (envAny && Number.isFinite(newQty)) {
-      const prod = await db
+      const product = await db
         .prepare(
           `SELECT name, sku, low_stock_threshold, track_inventory FROM products WHERE id = ?`,
         )
         .bind(productId)
         .first() as any;
-      if (prod && Number(prod.track_inventory) === 1) {
-        const th = Number(prod.low_stock_threshold || 0);
+      if (product && Number(product.track_inventory) === 1) {
+        const th = Number(product.low_stock_threshold || 0);
         const wasOk = prev > th;
         const nowLow = newQty <= th;
         if (nowLow && (wasOk || newQty <= 0)) {
           await fcmNotifyLowStock(envAny, {
             id: Number(productId),
-            name: String(prod.name || ''),
-            sku: String(prod.sku || ''),
+            name: String(product.name || ''),
+            sku: String(product.sku || ''),
             stock: newQty,
             threshold: th,
           });
@@ -1370,17 +1400,6 @@ export async function archiveInvoiceSnapshot(env: Env, inv: any, items: any[]): 
   }
 }
 
-export async function ensureClientPricesTable(db: D1Database): Promise<void> {
-  await db.prepare(`
-    CREATE TABLE IF NOT EXISTS client_product_prices (
-      client_id INTEGER NOT NULL,
-      product_id INTEGER NOT NULL,
-      unit_price REAL NOT NULL,
-      updated_at TEXT DEFAULT (datetime('now')),
-      PRIMARY KEY (client_id, product_id)
-    )
-  `).run();
-}
 
 /* nextDocumentNumber → worker/lib/numbering.ts */
 /** Nullable attribution: legacy rows and workflows without approval remain unknown. */

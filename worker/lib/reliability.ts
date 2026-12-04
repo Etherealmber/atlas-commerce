@@ -16,99 +16,17 @@
  * - Shard key helper for future multi-DB tenancy
  */
 
+import { currentDataScope } from './dataScope';
+import { addColumnIfMissing } from './schema';
 import type { Env } from '../env';
-import { circuitAllow, circuitFailure, circuitSuccess } from './circuit-breaker';
-import { fetchWithTimeout, type HttpClientOptions } from './http-client';
-import { AppError } from './errors';
 
-/* ── External call with circuit + timeout + retries ───────────────── */
 
-export async function reliableFetch(
-  name: string,
-  url: string,
-  opts: HttpClientOptions = {},
-): Promise<Response> {
-  if (!circuitAllow(name)) {
-    throw new AppError('SERVICE_UNAVAILABLE', `Service ${name} temporairement coupé`);
-  }
-  try {
-    const res = await fetchWithTimeout(url, {
-      timeoutMs: opts.timeoutMs ?? 12_000,
-      retries: opts.retries ?? 1,
-      label: name,
-      ...opts,
-    });
-    if (res.status >= 500) {
-      circuitFailure(name);
-    } else {
-      circuitSuccess(name);
-    }
-    return res;
-  } catch (e) {
-    circuitFailure(name);
-    throw e;
-  }
-}
 
-/* ── In-isolate message queue (best-effort, per isolate) ──────────── */
 
-type Job = { id: string; type: string; payload: unknown; enqueuedAt: number };
-const localQueue: Job[] = [];
-const MAX_LOCAL = 200;
 
-export function enqueueLocal(type: string, payload: unknown): string {
-  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  if (localQueue.length >= MAX_LOCAL) localQueue.shift();
-  localQueue.push({ id, type, payload, enqueuedAt: Date.now() });
-  return id;
-}
 
-export function drainLocal(max = 20): Job[] {
-  return localQueue.splice(0, max);
-}
 
-/** Prefer Cloudflare Queues when bound; else local buffer. */
-export async function enqueueMessage(
-  env: Env & { QUEUE?: { send: (body: unknown) => Promise<void> } },
-  type: string,
-  payload: unknown,
-): Promise<{ id: string; backend: 'cloudflare_queue' | 'local' }> {
-  const body = { type, payload, ts: Date.now() };
-  if (env.QUEUE && typeof env.QUEUE.send === 'function') {
-    await env.QUEUE.send(body);
-    return { id: `cq-${body.ts}`, backend: 'cloudflare_queue' };
-  }
-  const id = enqueueLocal(type, payload);
-  return { id, backend: 'local' };
-}
 
-/* ── Shard key (future multi-tenant / multi-D1) ───────────────────── */
-
-/**
- * Deterministic shard id for a tenant or entity key.
- * With a single D1 binding today, always returns 0.
- * When multiple D1s are bound (DB_0, DB_1, …), route by shardId.
- */
-export function shardIdFor(key: string, shardCount = 1): number {
-  if (shardCount <= 1) return 0;
-  let h = 0;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return h % shardCount;
-}
-
-export function dbForShard(env: Env, shardId: number): D1Database {
-  const multi = (env as any)[`DB_${shardId}`] as D1Database | undefined;
-  return multi || env.DB;
-}
-
-/* ── Read path: prefer cache, then D1 ─────────────────────────────── */
-
-export type ReadOptions = {
-  cacheKey?: string;
-  ttlSec?: number;
-  /** If true, skip cache (force primary) */
-  primary?: boolean;
-};
 
 /**
  * Note: D1 does not expose a separate read-replica binding in free tier.
@@ -118,12 +36,19 @@ export type ReadOptions = {
 
 /* ── Search index bootstrap (FTS5) ────────────────────────────────── */
 
-let ftsReady: boolean | null = null;
+/** FTS readiness per data scope (production / each demo sandbox). */
+const ftsReadyByScope = new Map<string, boolean>();
 
 /** Ensure products_fts exists (FTS5). Safe to call often. */
 export async function ensureProductSearchIndex(db: D1Database): Promise<boolean> {
-  if (ftsReady === true) return true;
+  if (ftsReadyByScope.get(currentDataScope()) === true) return true;
   try {
+    // `variant_label` used to be added lazily by the scan routes only, so on a
+    // fresh database (new install, every demo sandbox) the FTS triggers and
+    // seed failed with « no such column: T.variant_label » until someone opened
+    // the scanner. Ensure it here too — idempotent, schema-cached (0 reads
+    // once known).
+    await addColumnIfMissing(db, 'products', 'variant_label', `TEXT DEFAULT ''`);
     await db
       .prepare(
         `CREATE VIRTUAL TABLE IF NOT EXISTS products_fts USING fts5(
@@ -159,21 +84,21 @@ export async function ensureProductSearchIndex(db: D1Database): Promise<boolean>
         END`,
       )
       .run();
-    // Seed if empty
-    const cnt = await db.prepare(`SELECT count(*) AS n FROM products_fts`).first<{ n: number }>();
-    if (!cnt || Number(cnt.n) === 0) {
-      await db
-        .prepare(
-          `INSERT INTO products_fts(rowid, name, sku, barcode, category, variant_label)
-           SELECT id, name, sku, barcode, category, variant_label FROM products`,
-        )
-        .run();
+    // Seed if the INDEX is empty. `count(*) FROM products_fts` cannot tell:
+    // with content='products' it reads the content table, so an index created
+    // after products existed (fresh install, demo sandbox) was never filled.
+    // The docsize shadow table holds one row per indexed document; two LIMIT 1
+    // probes keep this at ~2 rows read (it runs once per isolate and scope).
+    const indexed = await db.prepare(`SELECT 1 AS x FROM products_fts_docsize LIMIT 1`).first();
+    if (!indexed) {
+      const anyProduct = await db.prepare(`SELECT 1 AS x FROM products LIMIT 1`).first();
+      if (anyProduct) await db.prepare(`INSERT INTO products_fts(products_fts) VALUES('rebuild')`).run();
     }
-    ftsReady = true;
+    ftsReadyByScope.set(currentDataScope(), true);
     return true;
   } catch (e) {
     console.warn('[search-index] FTS unavailable, LIKE fallback', e);
-    ftsReady = false;
+    ftsReadyByScope.set(currentDataScope(), false);
     if (/SQLITE_CORRUPT|database disk image is malformed/i.test(String((e as any)?.message || e))) {
       void repairProductSearchIndex(db);
     }
@@ -182,16 +107,19 @@ export async function ensureProductSearchIndex(db: D1Database): Promise<boolean>
 }
 
 /** FTS5 integrity probe — true when the virtual-table shadow pages are sound. */
-export async function checkProductSearchIndex(db: D1Database): Promise<boolean> {
+async function checkProductSearchIndex(db: D1Database): Promise<boolean | 'missing'> {
   try {
     await db.prepare(`INSERT INTO products_fts(products_fts, rank) VALUES('integrity-check', 1)`).run();
     return true;
-  } catch {
+  } catch (e) {
+    // A brand-new database (fresh install, demo sandbox) simply has no index
+    // yet — that is not corruption, so skip the noisy rebuild/drop cycle.
+    if (/no such table:\s*products_fts\b/i.test(String((e as any)?.message || e))) return 'missing';
     return false;
   }
 }
 
-let repairInFlight: Promise<'rebuilt' | 'recreated' | 'failed'> | null = null;
+let repairInFlight = false;
 let lastRepairAt = 0;
 let lastFtsProbeAt = 0;
 
@@ -206,6 +134,10 @@ export async function proactiveFtsHealth(db: D1Database): Promise<void> {
   lastFtsProbeAt = now;
   try {
     const ok = await checkProductSearchIndex(db);
+    if (ok === 'missing') {
+      await ensureProductSearchIndex(db);
+      return;
+    }
     if (!ok) {
       console.warn('[search-index] integrity-check failed → automatic repair');
       await repairProductSearchIndex(db, { force: true });
@@ -221,13 +153,15 @@ export async function proactiveFtsHealth(db: D1Database): Promise<void> {
  * ensureProductSearchIndex recreate and reseed it — loses no business data.
  * Cooldown + in-flight guard keep a corruption burst from looping repairs.
  */
-export function repairProductSearchIndex(
+export async function repairProductSearchIndex(
   db: D1Database,
   opts?: { force?: boolean },
 ): Promise<'rebuilt' | 'recreated' | 'failed'> {
-  if (repairInFlight) return repairInFlight;
-  if (!opts?.force && Date.now() - lastRepairAt < 60_000) return Promise.resolve('failed');
-  repairInFlight = (async () => {
+  // Never await another request's I/O; fail closed while a repair is running.
+  if (repairInFlight) return 'failed';
+  if (!opts?.force && Date.now() - lastRepairAt < 60_000) return 'failed';
+  repairInFlight = true;
+  return (async () => {
     lastRepairAt = Date.now();
     try {
       try {
@@ -241,7 +175,7 @@ export function repairProductSearchIndex(
         try { await db.prepare(`DROP TRIGGER IF EXISTS ${t}`).run(); } catch { /* */ }
       }
       try { await db.prepare(`DROP TABLE IF EXISTS products_fts`).run(); } catch { /* */ }
-      ftsReady = null;
+      ftsReadyByScope.delete(currentDataScope());
       const ok = await ensureProductSearchIndex(db);
       console.log('[search-index] products_fts recreated:', ok);
       return ok ? ('recreated' as const) : ('failed' as const);
@@ -249,71 +183,11 @@ export function repairProductSearchIndex(
       console.error('[search-index] repair failed', String((e as any)?.message || e).slice(0, 300));
       return 'failed' as const;
     } finally {
-      repairInFlight = null;
+      repairInFlight = false;
     }
   })();
-  return repairInFlight;
 }
 
-/** Stronger product search: FTS5 MATCH when available, else multi-column LIKE. */
-export async function searchProducts(
-  db: D1Database,
-  q: string,
-  limit = 50,
-): Promise<Record<string, unknown>[]> {
-  const query = (q || '').trim().slice(0, 120);
-  const lim = Math.min(Math.max(1, limit), 200);
-  if (!query) {
-    const { results } = await db
-      .prepare(
-        `SELECT id, name, sku, barcode, quantity, price, category, image_url
-         FROM products ORDER BY name ASC LIMIT ?`,
-      )
-      .bind(lim)
-      .all();
-    return (results || []) as Record<string, unknown>[];
-  }
-
-  const useFts = await ensureProductSearchIndex(db);
-  if (useFts) {
-    try {
-      // Prefix search: token*
-      const ftsQuery = query
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((t) => `"${t.replace(/"/g, '')}"*`)
-        .join(' ');
-      const { results } = await db
-        .prepare(
-          `SELECT p.id, p.name, p.sku, p.barcode, p.quantity, p.price, p.category, p.image_url
-           FROM products_fts f
-           JOIN products p ON p.id = f.rowid
-           WHERE products_fts MATCH ?
-           ORDER BY rank
-           LIMIT ?`,
-        )
-        .bind(ftsQuery, lim)
-        .all();
-      return (results || []) as Record<string, unknown>[];
-    } catch (e) {
-      console.warn('[search-index] FTS query failed, LIKE fallback', e);
-    }
-  }
-
-  const like = `%${query.replace(/[%_]/g, '')}%`;
-  const { results } = await db
-    .prepare(
-      `SELECT id, name, sku, barcode, quantity, price, category, image_url
-       FROM products
-       WHERE name LIKE ? OR IFNULL(sku,'') LIKE ? OR IFNULL(barcode,'') LIKE ?
-          OR IFNULL(category,'') LIKE ? OR IFNULL(variant_label,'') LIKE ?
-       ORDER BY name ASC
-       LIMIT ?`,
-    )
-    .bind(like, like, like, like, like, lim)
-    .all();
-  return (results || []) as Record<string, unknown>[];
-}
 
 /* ── Backup / replication status (informational) ──────────────────── */
 
@@ -324,7 +198,7 @@ export function reliabilityStatus(env: Env) {
     circuit_breaker: true,
     cache: { memory: true, kv: !!env.CACHE },
     queues: { local: true, cloudflare: !!(env as any).QUEUE },
-    search_index: ftsReady === null ? 'unknown' : ftsReady ? 'fts5' : 'like_fallback',
+    search_index: !ftsReadyByScope.has(currentDataScope()) ? 'unknown' : ftsReadyByScope.get(currentDataScope()) ? 'fts5' : 'like_fallback',
     read_acceleration: 'kv_memory_cache',
     d1_replication: 'platform_managed',
     sharding: 'single_db_ready_for_multi',

@@ -1,5 +1,9 @@
 import type { AtlasApp } from './types';
-import type { Env } from '../env';
+import { DEMO_USERNAME } from '../lib/demo/policy';
+import { API_LOG_RETENTION_DAYS, classifyNetwork, ensureApiLogTable, geoForIps } from '../lib/apiLog';
+import { explainLogLine } from '../lib/auditExplain';
+import { listArchivedJournal, readArchivedJournal } from '../lib/journalArchive';
+import { journalRpc, supabaseJournalConfig, JournalConfigurationError, JournalServiceError } from '../lib/journalSupabase';
 import { schemaOnce, addColumnIfMissing } from '../lib/schema';
 import { ensureDocAssetColumns } from '../lib/printTemplates';
 import {
@@ -12,6 +16,7 @@ import {
 import { uploadDataUrlImage } from '../lib/r2';
 import { purgeDeletedAccountFromBackups } from './backups';
 import { listAllToolNames } from '../lib/agent';
+import { useAgentQuotaOnboarding, ensureQuotaOnboardingTable, completeAgentQuotaOnboarding } from '../lib/agentQuotaOnboarding';
 import {
   ensureHmacKeyColumns,
   ensureInvoiceRefundColumns,
@@ -19,8 +24,15 @@ import {
   validateCreditPrefix,
   validateNextCreditNumber,
 } from '../lib/ledgerHelpers';
+import {
+  ensureRevokedWebTokensTable,
+  isNativeV3AuthHeader,
+  parseAuthorizationHeader,
+  revokeWebToken,
+  webTokenHash,
+} from '../lib/authHelpers';
 
-export interface UsersAdminDeps {
+interface UsersAdminDeps {
   authFailReason: any;
   cfGeo: any;
   checkConfirmPassword: any;
@@ -69,7 +81,6 @@ export function registerUsersAdminRoutes(app: AtlasApp, deps: UsersAdminDeps) {
     randomChallenge,
     readProfileFromDo,
     refreshLimitGate,
-    requireBizMutator,
     requireOwner,
     resolveUserProfileAvatar,
     sessionUserFromHeader,
@@ -103,6 +114,9 @@ app.post('/api/admin/users', async (c) => {
   if (!/^[a-z0-9._-]+$/.test(username)) {
     return c.json({ success: false, error: 'Nom d\'utilisateur: lettres minuscules, chiffres, . _ - uniquement' }, 400);
   }
+  if (username === DEMO_USERNAME) {
+    return c.json({ success: false, error: 'Ce nom est réservé au compte de démonstration.', code: 'USERNAME_RESERVED' }, 400);
+  }
   if (username === getOwnerUsername(c.env)) {
     return c.json({ success: false, error: 'Ce nom est réservé à l\'administrateur principal' }, 400);
   }
@@ -116,16 +130,44 @@ app.post('/api/admin/users', async (c) => {
 
   const salt = randomChallenge().slice(0, 16);
   const password_hash = await hashUserPassword(password, salt);
-  await c.env.DB.prepare(
-    `INSERT INTO app_users (username, password_hash, password_salt, role, display_name, created_by, email)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).bind(username, password_hash, salt, role, displayName, gate.username, email).run();
+  if (useAgentQuotaOnboarding(c.env) && role !== 'admin') {
+    // Persist the inactive user and recovery marker together before contacting
+    // Supabase; a lost response never makes an unprovisioned account active.
+    await ensureQuotaOnboardingTable(c.env.DB);
+    await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT INTO app_users (username,password_hash,password_salt,role,display_name,created_by,email,active) VALUES (?,?,?,?,?,?,?,0)`).bind(username,password_hash,salt,role,displayName,gate.username,email),
+      c.env.DB.prepare(`INSERT INTO agent_quota_onboarding(user_id,namespace) SELECT id,? FROM app_users WHERE username=?`).bind(c.env.AGENT_QUOTA_NAMESPACE,username),
+    ]);
+    const created=await c.env.DB.prepare(`SELECT id FROM app_users WHERE username=?`).bind(username).first() as any;
+    try {
+      if (!created || !await completeAgentQuotaOnboarding(c.env,created.id)) throw new Error('Quota onboarding unavailable');
+    } catch {
+      return c.json({success:false,code:'AGENT_QUOTA_PROVISION_PENDING',error:'Compte créé mais inactif : initialisation du quota à réessayer.',userId:created?.id ?? null},503);
+    }
+  } else {
+    await c.env.DB.prepare(
+      `INSERT INTO app_users (username, password_hash, password_salt, role, display_name, created_by, email)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(username, password_hash, salt, role, displayName, gate.username, email).run();
+  }
 
   await writeAudit(c.env.DB, {
     username: gate.username, role: 'owner', action: 'user.create', entity: 'app_users',
     entity_id: username, detail: `role=${role}`, ip: c.req.header('cf-connecting-ip') || '',
   });
   return c.json({ success: true, message: `Utilisateur « ${username} » créé.` });
+});
+
+app.post('/api/admin/users/:id/agent-quota-retry', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  const body = await c.req.json().catch(() => ({}));
+  const pw = await checkConfirmPassword(c.env,c.env.DB,c.req.header('Authorization'),body);
+  if (!pw.ok) return c.json({success:false,error:pw.error,code:pw.code},pw.status);
+  try {
+    if (!await completeAgentQuotaOnboarding(c.env,Number(c.req.param('id')))) return c.json({success:false,code:'NOT_FOUND'},404);
+    return c.json({success:true});
+  } catch { return c.json({success:false,code:'AGENT_QUOTA_PROVISION_PENDING'},503); }
 });
 
 app.delete('/api/admin/users/:id', async (c) => {
@@ -140,7 +182,14 @@ app.delete('/api/admin/users/:id', async (c) => {
   const row = await c.env.DB.prepare(`SELECT * FROM app_users WHERE id = ?`).bind(id).first() as any;
   if (!row) return c.json({ success: false, error: 'Utilisateur introuvable' }, 404);
   const uname = String(row.username || '').trim().toLowerCase();
-  await c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id).run();
+  await ensureQuotaOnboardingTable(c.env.DB);
+  // Never remove the recovery marker unless account deletion also commits.
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id),
+      c.env.DB.prepare(`DELETE FROM agent_quota_onboarding WHERE user_id=?`).bind(id),
+    ]);
+  } catch { return c.json({success:false,code:'USER_DELETE_UNAVAILABLE'},503); }
   if (uname) {
     try { await c.env.DB.prepare(`DELETE FROM trusted_devices WHERE lower(username) = ?`).bind(uname).run(); } catch { /* */ }
     try { await c.env.DB.prepare(`DELETE FROM webauthn_credentials WHERE lower(username) = ?`).bind(uname).run(); } catch { /* */ }
@@ -164,10 +213,20 @@ app.put('/api/admin/users/:id', async (c) => {
   const row = await c.env.DB.prepare(`SELECT * FROM app_users WHERE id = ?`).bind(id).first() as any;
   if (!row) return c.json({ success: false, error: 'Utilisateur introuvable' }, 404);
 
+  // Do not allow an incomplete account to be enabled by a normal edit, even
+  // after the onboarding flag is switched off during rollback.
+  await ensureQuotaOnboardingTable(c.env.DB);
+  if (await c.env.DB.prepare(`SELECT user_id FROM agent_quota_onboarding WHERE user_id=?`).bind(id).first()) return c.json({success:false,code:'AGENT_QUOTA_PROVISION_PENDING'},409);
+
   const display_name = body.display_name != null ? String(body.display_name).trim() : row.display_name;
   let role = row.role;
   if (body.role && ['admin', 'secretaire', 'stock', 'user'].includes(String(body.role))) {
     role = String(body.role);
+  }
+  // A previously exempt admin is not a proven fresh account. Do not silently
+  // seed zero or enable a limited role before a reviewed transition exists.
+  if (useAgentQuotaOnboarding(c.env) && row.role === 'admin' && role !== 'admin') {
+    return c.json({success:false,code:'AGENT_QUOTA_ROLE_TRANSITION_UNAVAILABLE'},409);
   }
   const active = body.active === false || body.active === 0 ? 0 : 1;
   let email = String(row.email || '');
@@ -194,9 +253,41 @@ app.put('/api/admin/users/:id', async (c) => {
 });
 
 
+async function supabasePage(c: any, kind: 'audit' | 'api') {
+  const rawLimit = Number(c.req.query('limit') || 40);
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 40;
+  const cursor = String(c.req.query('cursor') || '');
+  if (cursor && !/^[1-9][0-9]{0,14}$/.test(cursor)) return c.json({ success: false, error: 'Curseur invalide.' }, 400);
+  const range = String(c.req.query('range') || (kind === 'audit' ? '7d' : '24h'));
+  if (!['24h', '7d', '30d', 'all'].includes(range)) return c.json({ success: false, error: 'Période invalide.' }, 400);
+  try {
+    const result = await journalRpc(c.env, 'atlas_journal_page', { p_kind: kind, p_range: range, p_limit: limit, p_cursor: cursor ? Number(cursor) : 0, p_query: String(c.req.query('q') || '').slice(0, 200), p_action: String(c.req.query('action') || '').slice(0, 200), p_status: String(c.req.query('status') || '').slice(0, 16), p_username: String(c.req.query('username') || '').trim().slice(0, 200), p_ip: String(c.req.query('ip') || '').trim().slice(0, 100), p_stats: c.req.query('stats') === '1' });
+    if (!Array.isArray(result?.data) || !result.meta || typeof result.meta.has_more !== 'boolean') throw new Error('Bad response');
+    return c.json({ success: true, data: result.data, meta: result.meta });
+  } catch (err) {
+    // Owner-only, coarse diagnostics: never expose credentials, URLs or upstream bodies.
+    const reason = err instanceof JournalConfigurationError ? 'configuration'
+      : err instanceof JournalServiceError && (err.status === 401 || err.status === 403) ? 'credentials'
+      : err instanceof JournalServiceError && err.status === 404 ? 'schema'
+      : 'service';
+    const messages = {
+      configuration: 'Configuration Supabase du journal absente ou invalide. Vérifiez les secrets du Worker.',
+      credentials: 'Accès Supabase refusé. Vérifiez la clé secrète et les droits du projet.',
+      schema: 'Fonction du journal introuvable. Appliquez le schéma Supabase du journal.',
+      service: 'Journal Supabase indisponible. Vérifiez le projet, son schéma et sa connexion.',
+    };
+    return c.json({ success: false, code: 'JOURNAL_SUPABASE_UNAVAILABLE', reason, error: messages[reason] }, 503);
+  }
+}
+
 app.get('/api/admin/audit', async (c) => {
   const gate = requireOwner(c);
   if (!gate.ok) return gate.response;
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'supabase' && c.env.ATLAS_DEMO !== '1') return supabasePage(c, 'audit');
+  // The legacy endpoint is D1-backed; never silently read it in buffered R2 mode.
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'buffered' && c.env.ATLAS_DEMO !== '1') {
+    return c.json({ success: false, code: 'JOURNAL_R2_ONLY', error: 'Consultez les archives R2. Cette vue historique D1 est désactivée.' }, 409);
+  }
   await ensureSecurityTables(c.env.DB);
 
   // Cursor-based (keyset) pagination — stable and cheap on D1 free tier.
@@ -247,25 +338,35 @@ app.get('/api/admin/audit', async (c) => {
   const has_more = rows.length > limit;
   const page = has_more ? rows.slice(0, limit) : rows;
   const next_cursor = has_more && page.length ? String(page[page.length - 1].id) : null;
+  // City / country / operator / VPN flag for each IP, from what Cloudflare told
+  // us on that IP's latest API call (api_log). No external geo-IP lookup.
+  const geo = await geoForIps(c.env.DB, page.map((r) => String(r.ip || '')));
+  for (const r of page) {
+    const g = geo.get(String(r.ip || ''));
+    if (g) r.geo = g;
+  }
 
   let stats: any = null;
   if (wantStats && cursorId === 0) {
     try {
-      // Cap work on free tier: sample recent window only
-      const rangeSql =
-        range === '24h'
-          ? "created_at >= datetime('now', '-1 day')"
-          : range === '30d'
-            ? "created_at >= datetime('now', '-30 days')"
-            : range === 'all'
-              ? '1=1'
-              : "created_at >= datetime('now', '-7 days')";
-      const totalRow = await c.env.DB.prepare(
-        `SELECT COUNT(*) as n FROM (SELECT id FROM audit_log WHERE ${rangeSql} LIMIT 5000)`,
-      ).first() as any;
-      const actorsRow = await c.env.DB.prepare(
-        `SELECT COUNT(DISTINCT username) as n FROM (SELECT username FROM audit_log WHERE ${rangeSql} LIMIT 2000)`,
-      ).first() as any;
+      // One indexed pass (idx_audit_log_created) gives the current window AND
+      // the previous window of the same length, so the KPIs can show a real
+      // comparison ("14 vs 6 the previous 24 h") instead of a global metric.
+      const span = range === '24h' ? '-1 day' : range === '30d' ? '-30 days' : range === 'all' ? null : '-7 days';
+      const prevSpan = range === '24h' ? '-2 days' : range === '30d' ? '-60 days' : '-14 days';
+      const rangeSql = span ? `created_at >= datetime('now', '${span}')` : '1=1';
+      const kpi = span
+        ? await c.env.DB.prepare(
+          `SELECT
+             SUM(CASE WHEN created_at >= datetime('now', ?) THEN 1 ELSE 0 END) AS cur,
+             SUM(CASE WHEN created_at <  datetime('now', ?) THEN 1 ELSE 0 END) AS prev,
+             COUNT(DISTINCT CASE WHEN created_at >= datetime('now', ?) THEN username END) AS actors,
+             COUNT(DISTINCT CASE WHEN created_at <  datetime('now', ?) THEN username END) AS prev_actors
+           FROM audit_log WHERE created_at >= datetime('now', ?)`,
+        ).bind(span, span, span, span, prevSpan).first() as any
+        : await c.env.DB.prepare(
+          `SELECT COUNT(*) AS cur, COUNT(DISTINCT username) AS actors FROM audit_log`,
+        ).first() as any;
       const { results: topActions } = await c.env.DB.prepare(
         `SELECT action, COUNT(*) as n FROM audit_log WHERE ${rangeSql} GROUP BY action ORDER BY n DESC LIMIT 8`,
       ).all();
@@ -277,12 +378,15 @@ app.get('/api/admin/audit', async (c) => {
          LIMIT 40`,
       ).all();
       stats = {
-        total: Number(totalRow?.n || 0),
-        unique_actors: Number(actorsRow?.n || 0),
+        total: Number(kpi?.cur || 0),
+        unique_actors: Number(kpi?.actors || 0),
+        // null for "all" — there is no previous window to compare with.
+        previous_total: span ? Number(kpi?.prev || 0) : null,
+        previous_actors: span ? Number(kpi?.prev_actors || 0) : null,
         top_actions: topActions || [],
         by_day: byDay || [],
         range,
-        capped: true,
+        capped: false,
       };
     } catch {
       stats = null;
@@ -303,10 +407,235 @@ app.get('/api/admin/audit', async (c) => {
   });
 });
 
+/** Owner-only read probe: unlike the general health endpoint, never repairs indexes. */
+app.get('/api/admin/database-health', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  let d1 = false;
+  try { d1 = !!(await c.env.DB.prepare('SELECT 1 AS ok').first()); } catch { /* reported as unavailable */ }
+  return c.json({ success: true, data: { d1 } }, 200, { 'Cache-Control': 'private, no-store' });
+});
+
+/** Report the journal view without accessing either D1 journal table. */
+app.get('/api/admin/journal-mode', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  c.header('Cache-Control', 'no-store');
+  return c.json({ success: true, data: { mode: c.env.ATLAS_DEMO === '1' ? 'legacy' : c.env.JOURNAL_ARCHIVE_MODE === 'supabase' ? 'supabase' : c.env.JOURNAL_ARCHIVE_MODE === 'buffered' ? 'r2' : 'legacy' } });
+});
+
+/** Owner-only, bounded backlog visibility. No event content or key is returned. */
+app.get('/api/admin/journal-buffer-status', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  c.header('Cache-Control', 'no-store');
+  if (!c.env.JOURNAL_BUFFER || (c.env.JOURNAL_ARCHIVE_MODE !== 'supabase' && (c.env.JOURNAL_ARCHIVE_MODE !== 'buffered' || !c.env.JOURNAL_ARCHIVE || c.env.JOURNAL_ARCHIVE === c.env.IMAGES))) {
+    return c.json({ success: false, code: 'JOURNAL_UNCONFIGURED', error: 'File du journal non configurée.' }, 503);
+  }
+  try {
+    const stub = c.env.JOURNAL_BUFFER.get(c.env.JOURNAL_BUFFER.idFromName('journal-v1'));
+    const res = await stub.fetch('https://journal-buffer/health');
+    if (!res.ok) throw new Error('unavailable');
+    const data = await res.json() as Record<string, unknown>;
+    let configValid = true;
+    if (c.env.JOURNAL_ARCHIVE_MODE === 'supabase') {
+      try { supabaseJournalConfig(c.env); } catch { configValid = false; }
+    }
+    return c.json({ success: true, data: { ...data, config_valid: configValid } });
+  } catch { return c.json({ success: false, code: 'JOURNAL_UNAVAILABLE', error: 'État du journal indisponible.' }, 503); }
+});
+
+/** Owner/admin access to the optional private shadow archive; never expose bucket URLs. */
+app.get('/api/admin/journal-archive', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'supabase' && c.env.ATLAS_DEMO !== '1') return c.json({ success: false, code: 'JOURNAL_SUPABASE_ONLY', error: 'Journal Supabase actif.' }, 409);
+  c.header('Cache-Control', 'no-store');
+  const day = String(c.req.query('day') || '');
+  const cursor = String(c.req.query('cursor') || '');
+  const kind = c.req.query('kind') || 'api';
+  if (kind !== 'api' && kind !== 'audit') return c.json({ success: false, error: 'Type invalide.' }, 400);
+  if (cursor.length > 2048) return c.json({ success: false, error: 'Curseur invalide.' }, 400);
+  try {
+    const includeEntries = c.req.query('include') === 'entries';
+    const result = await listArchivedJournal(c.env, day, cursor || undefined, kind, Date.now(), includeEntries ? 25 : 100);
+    if (!includeEntries) return c.json({ success: true, data: result.keys, meta: { next_cursor: result.cursor, mode: c.env.JOURNAL_ARCHIVE_MODE, invalid_count: result.invalidCount } });
+    // Bounded concurrency and bounded page size: these are private R2 GETs,
+    // never a D1 fallback. Report unreadable objects rather than dropping them.
+    const entries: Array<{ key: string; row: unknown | null; unreadable: boolean }> = [];
+    for (let i = 0; i < result.keys.length; i += 5) {
+      const page = await Promise.all(result.keys.slice(i, i + 5).map(async (key) => {
+        try { const row = await readArchivedJournal(c.env, key, kind); return { key, row, unreadable: row == null }; }
+        catch { return { key, row: null, unreadable: true }; }
+      }));
+      entries.push(...page);
+    }
+    return c.json({ success: true, data: entries, meta: { next_cursor: result.cursor, mode: c.env.JOURNAL_ARCHIVE_MODE, invalid_count: result.invalidCount } });
+  } catch (e) {
+    if (e instanceof Error && e.message === 'Invalid archive date') return c.json({ success: false, error: 'Date invalide.' }, 400);
+    return c.json({ success: false, code: 'JOURNAL_ARCHIVE_UNAVAILABLE', error: 'Archive R2 indisponible ou clé invalide.' }, 503);
+  }
+});
+app.get('/api/admin/journal-archive/item', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'supabase' && c.env.ATLAS_DEMO !== '1') return c.json({ success: false, code: 'JOURNAL_SUPABASE_ONLY', error: 'Journal Supabase actif.' }, 409);
+  c.header('Cache-Control', 'no-store');
+  try {
+    const kind = c.req.query('kind') || 'api';
+    if (kind !== 'api' && kind !== 'audit') return c.json({ success: false, error: 'Type invalide.' }, 400);
+    const row = await readArchivedJournal(c.env, String(c.req.query('key') || ''), kind);
+    if (!row) return c.json({ success: false, error: 'Entrée introuvable.' }, 404);
+    return c.json({ success: true, data: row });
+  } catch { return c.json({ success: false, code: 'JOURNAL_ARCHIVE_UNAVAILABLE', error: 'Archive R2 indisponible ou clé invalide.' }, 503); }
+});
+
+/** Journal des appels API — eligible API calls, including failures, 30 days. */
+app.get('/api/admin/api-log', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'supabase' && c.env.ATLAS_DEMO !== '1') return supabasePage(c, 'api');
+  // The legacy endpoint is D1-backed; never silently read it in buffered R2 mode.
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'buffered' && c.env.ATLAS_DEMO !== '1') {
+    return c.json({ success: false, code: 'JOURNAL_R2_ONLY', error: 'Consultez les archives R2. Cette vue historique D1 est désactivée.' }, 409);
+  }
+  await ensureApiLogTable(c.env.DB);
+  const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') || 40)));
+  const cursorId = Math.max(0, Math.floor(Number(c.req.query('cursor') || 0))) || 0;
+  const range = (c.req.query('range') || '24h').trim();
+  const status = (c.req.query('status') || '').trim(); // '' | ok | error | auth
+  const q = (c.req.query('q') || '').trim();
+  const ip = (c.req.query('ip') || '').trim();
+  const span = range === '7d' ? '-7 days' : range === '30d' ? '-30 days' : '-1 day';
+  let where = `created_at >= datetime('now', '${span}')`;
+  const binds: unknown[] = [];
+  if (cursorId > 0) { where += ' AND id < ?'; binds.push(cursorId); }
+  if (status === 'ok') where += ' AND status < 400';
+  else if (status === 'error') where += ' AND status >= 400';
+  else if (status === 'auth') where += ' AND status IN (401, 403)';
+  if (ip) { where += ' AND ip = ?'; binds.push(ip); }
+  if (q) {
+    where += ' AND (path LIKE ? OR username LIKE ? OR ip LIKE ? OR as_org LIKE ? OR city LIKE ?)';
+    const like = `%${q}%`;
+    binds.push(like, like, like, like, like);
+  }
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, created_at, method, path, status, ms, username, role, ip, country, city, region, asn, as_org, ua, surface
+     FROM api_log WHERE ${where} ORDER BY id DESC LIMIT ?`,
+  ).bind(...binds, limit + 1).all();
+  const rows = (results || []) as any[];
+  const has_more = rows.length > limit;
+  const page = (has_more ? rows.slice(0, limit) : rows).map((r) => ({ ...r, network: classifyNetwork(r.as_org, r.asn, r.ip) }));
+  let stats: unknown = null;
+  if (c.req.query('stats') === '1' && cursorId === 0) {
+    try {
+      const k = await c.env.DB.prepare(
+        `SELECT COUNT(*) AS total,
+                SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END) AS errors,
+                SUM(CASE WHEN status IN (401, 403) THEN 1 ELSE 0 END) AS auth_failures,
+                COUNT(DISTINCT ip) AS ips,
+                CAST(AVG(ms) AS INTEGER) AS avg_ms
+         FROM api_log WHERE created_at >= datetime('now', ?)`,
+      ).bind(span).first() as any;
+      // Aggregate the period once from D1, then derive both charts from the
+      // grouped rows. Avoid a second full period scan just for the daily chart.
+      const { results: chartRows } = await c.env.DB.prepare(
+        `WITH daily_paths AS MATERIALIZED (
+           SELECT substr(created_at, 1, 10) AS day, method, path, COUNT(*) AS n,
+                  SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END) AS errors
+           FROM api_log WHERE created_at >= datetime('now', ?)
+           GROUP BY day, method, path
+         )
+         SELECT 'path' AS kind, method, path, NULL AS day, n, errors FROM (
+           SELECT method, path, SUM(n) AS n, SUM(errors) AS errors
+           FROM daily_paths GROUP BY method, path ORDER BY n DESC, method, path LIMIT 6
+         )
+         UNION ALL
+         SELECT 'day' AS kind, NULL AS method, NULL AS path, day, SUM(n) AS n, SUM(errors) AS errors
+         FROM daily_paths GROUP BY day ORDER BY kind, day, n DESC`,
+      ).bind(span).all();
+      const topPaths = ((chartRows || []) as any[]).filter(row => row.kind === 'path')
+        .map(({ method, path, n, errors }) => ({ method, path, n, errors }))
+        .sort((a, b) => Number(b.n) - Number(a.n) || String(a.method).localeCompare(String(b.method)) || String(a.path).localeCompare(String(b.path)));
+      const byDay = ((chartRows || []) as any[]).filter(row => row.kind === 'day')
+        .map(({ day, n, errors }) => ({ day, n, errors }));
+      const { results: nets } = await c.env.DB.prepare(
+        `SELECT as_org, asn, COUNT(*) AS n FROM api_log WHERE created_at >= datetime('now', ?) AND (as_org IS NOT NULL OR asn IS NOT NULL)
+         GROUP BY as_org, asn ORDER BY n DESC LIMIT 40`,
+      ).bind(span).all();
+      const risky = ((nets || []) as any[]).filter((n) => classifyNetwork(n.as_org, n.asn).risky).reduce((a, n) => a + Number(n.n || 0), 0);
+      stats = {
+        total: Number(k?.total || 0), errors: Number(k?.errors || 0), auth_failures: Number(k?.auth_failures || 0),
+        unique_ips: Number(k?.ips || 0), avg_ms: Number(k?.avg_ms || 0), risky_calls: risky,
+        top_paths: topPaths, by_day: byDay, retention_days: API_LOG_RETENTION_DAYS, range,
+      };
+    } catch { stats = null; }
+  }
+  return c.json({ success: true, data: page, meta: { limit, has_more, next_cursor: has_more && page.length ? String(page[page.length - 1].id) : null, range, stats } });
+});
+
+/** « Expliquer » — plain-French explanation of one audit / API log line (Groq free tier, cached). */
+app.post('/api/admin/audit/explain', async (c) => {
+  const gate = requireOwner(c);
+  if (!gate.ok) return gate.response;
+  // The legacy endpoint is D1-backed; never silently read it in buffered R2 mode.
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'buffered' && c.env.ATLAS_DEMO !== '1') {
+    return c.json({ success: false, code: 'JOURNAL_R2_ONLY', error: 'Consultez les archives R2. Cette vue historique D1 est désactivée.' }, 409);
+  }
+  const body = (await c.req.json().catch(() => ({}))) as { kind?: string; id?: unknown; language?: string };
+  const kind = body.kind === 'api' ? 'api' : 'audit';
+  const id = Math.floor(Number(body.id));
+  if (!Number.isSafeInteger(id) || id <= 0 || id >= Number.MAX_SAFE_INTEGER) return c.json({ success: false, error: 'Ligne introuvable.' }, 400);
+  const supabase = c.env.JOURNAL_ARCHIVE_MODE === 'supabase' && c.env.ATLAS_DEMO !== '1';
+  let row: any = null;
+  if (supabase) {
+    try {
+      // Fetch from the authoritative store, never accept journal contents from
+      // the browser. The existing page RPC orders by id DESC with an exclusive cursor.
+      const result = await journalRpc(c.env, 'atlas_journal_page', { p_kind: kind, p_range: '30d', p_limit: 1, p_cursor: id + 1, p_query: '', p_action: '', p_status: '', p_username: '', p_ip: '', p_stats: false });
+      if (!Array.isArray(result?.data)) throw new Error('Invalid journal response');
+      if (Number(result.data[0]?.id) === id) row = result.data[0];
+    } catch {
+      return c.json({ success: false, code: 'JOURNAL_SUPABASE_UNAVAILABLE', error: 'Journal Supabase indisponible. Réessayez.' }, 503);
+    }
+  } else if (kind === 'api') {
+    await ensureApiLogTable(c.env.DB);
+    row = await c.env.DB.prepare('SELECT * FROM api_log WHERE id = ?').bind(id).first();
+  } else {
+    await ensureSecurityTables(c.env.DB);
+    row = await c.env.DB.prepare('SELECT id, created_at, username, role, action, entity, entity_id, detail, ip FROM audit_log WHERE id = ?').bind(id).first();
+    if (row?.ip) {
+      const g = (await geoForIps(c.env.DB, [String(row.ip)])).get(String(row.ip));
+      if (g) Object.assign(row, { country: g.country, city: g.city, asn: g.asn, as_org: g.as_org });
+    }
+  }
+  if (!row) return c.json({ success: false, error: 'Ligne introuvable.' }, 404);
+  let recent = { failures: 0, users: 0 };
+  if (row.ip && !supabase) {
+    try {
+      await ensureApiLogTable(c.env.DB);
+      const r = await c.env.DB.prepare(
+        `SELECT SUM(CASE WHEN status IN (401, 403) THEN 1 ELSE 0 END) AS f, COUNT(DISTINCT username) AS u
+         FROM api_log WHERE ip = ? AND created_at >= datetime('now', '-1 day')`,
+      ).bind(String(row.ip)).first() as any;
+      recent = { failures: Number(r?.f || 0), users: Number(r?.u || 0) };
+    } catch { /* */ }
+  }
+  const explanation = await explainLogLine(c.env as any, {
+    ...row, kind, id, storage: supabase ? 'supabase' : 'legacy', language: body.language === 'ar' || body.language === 'en' ? body.language : 'fr', ip_recent_failures: supabase ? undefined : recent.failures, ip_recent_users: supabase ? undefined : recent.users,
+  });
+  return c.json({ success: true, data: { ...explanation, network: classifyNetwork(row.as_org, row.asn, row.ip) } });
+});
+
 /** Phase 2: export audit log (CSV or JSON) — owner only, capped to protect free tier. */
 app.get('/api/admin/audit/export', async (c) => {
   const gate = requireOwner(c);
   if (!gate.ok) return gate.response;
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'supabase' && c.env.ATLAS_DEMO !== '1') return c.json({ success: false, code: 'JOURNAL_FEATURE_UNAVAILABLE', error: 'Cette fonction n’est pas encore disponible pour Supabase.' }, 409);
+  // The legacy endpoint is D1-backed; never silently read it in buffered R2 mode.
+  if (c.env.JOURNAL_ARCHIVE_MODE === 'buffered' && c.env.ATLAS_DEMO !== '1') {
+    return c.json({ success: false, code: 'JOURNAL_R2_ONLY', error: 'Consultez les archives R2. Cette vue historique D1 est désactivée.' }, 409);
+  }
   await ensureSecurityTables(c.env.DB);
   const format = ((c.req.query('format') || 'csv').toLowerCase() === 'json') ? 'json' : 'csv';
   const max = Math.min(2000, Math.max(1, Number(c.req.query('limit') || 500)));
@@ -550,19 +879,33 @@ app.get('/api/me/avatar', async (c) => {
  *  marqué « reprenable » 30 j pour le MÊME compte → reconnexion mot de passe seul
  *  (2FA désactivée). Un appareil révoqué ou un autre compte restent exclus. */
 app.post('/api/auth/logout', async (c) => {
-  if (c.req.header('Authorization')?.slice(7).startsWith('np1.')) return c.json({ success: false, code: 'USE_NATIVE_LOGOUT', error: 'Utilisez la déconnexion native.' }, 400);
+  const authHeader = c.req.header('Authorization');
+  const parsedAuth = parseAuthorizationHeader(authHeader);
+  if (parsedAuth?.token.startsWith('np1.') || parsedAuth?.token.startsWith('nv3.')) {
+    return c.json({ success: false, code: 'USE_NATIVE_LOGOUT', error: 'Utilisez la déconnexion native.' }, 400);
+  }
+  if (!parsedAuth || parsedAuth.scheme !== 'Bearer') {
+    return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Session invalide' }, 401);
+  }
   const fingerprint = String(c.req.header('X-Device-Fingerprint') || '').slice(0, 128);
-  const sess = sessionUserFromHeader(c.req.header('Authorization'));
+  const sess = sessionUserFromHeader(authHeader);
   await ensureSecurityTables(c.env.DB);
   let resumePrepared = false;
   if (fingerprint && sess?.username) {
     try {
-      const marked = await c.env.DB.prepare(
-        `UPDATE trusted_devices SET resume_until = datetime('now', '+30 days') WHERE fingerprint = ? AND lower(username) = ?`,
-      ).bind(fingerprint, String(sess.username).toLowerCase()).run();
-      resumePrepared = Number(marked.meta?.changes || 0) > 0;
+      await ensureRevokedWebTokensTable(c.env.DB);
+      const tokenHash = await webTokenHash(parsedAuth.token);
+      const batchRes: any[] = await c.env.DB.batch([
+        c.env.DB
+          .prepare(`INSERT OR IGNORE INTO revoked_web_tokens (token_hash, username, revoked_at) VALUES (?, ?, ?)`)
+          .bind(tokenHash, String(sess.username).toLowerCase(), Date.now()),
+        c.env.DB
+          .prepare(`UPDATE trusted_devices SET resume_until = datetime('now', '+30 days') WHERE fingerprint = ? AND lower(username) = ?`)
+          .bind(fingerprint, String(sess.username).toLowerCase()),
+      ]);
+      resumePrepared = Number(batchRes[1]?.meta?.changes || 0) > 0;
     } catch {
-      return c.json({ success: false, resume_prepared: false, code: 'RESUME_PREPARATION_FAILED', error: 'Reprise indisponible. Une vérification pourra être nécessaire à la prochaine connexion.' }, 503);
+      return c.json({ success: false, resume_prepared: false, code: 'RESUME_PREPARATION_FAILED', error: 'Déconnexion serveur impossible.' }, 503);
     }
     await writeAudit(c.env.DB, {
       username: sess.username,
@@ -572,6 +915,22 @@ app.post('/api/auth/logout', async (c) => {
       detail: 'self_logout_resume_30d',
       ip: clientIp(c),
     });
+  } else {
+    try {
+      await revokeWebToken(c.env.DB, parsedAuth.token, sess?.username || '');
+    } catch {
+      return c.json({ success: false, resume_prepared: false, code: 'LOGOUT_REVOCATION_FAILED', error: 'Déconnexion serveur impossible.' }, 503);
+    }
+    if (sess?.username) {
+      await writeAudit(c.env.DB, {
+        username: sess.username,
+        role: sess.role || '',
+        action: 'auth.logout',
+        entity: 'session',
+        detail: 'self_logout_revoked',
+        ip: clientIp(c),
+      });
+    }
   }
   return c.json({ success: true, resume_prepared: resumePrepared });
 });
@@ -580,12 +939,16 @@ app.post('/api/auth/logout', async (c) => {
 // reject it, including print/report paths, until a current token is issued.
 app.post('/api/auth/role-refresh', async (c) => {
   const header = c.req.header('Authorization');
-  if (!header?.startsWith('Bearer ') || header.slice(7).startsWith('np1.')) return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Session invalide' }, 401);
-  const token = parseToken(header.slice(7));
+  const parsedAuth = parseAuthorizationHeader(header);
+  if (!parsedAuth || parsedAuth.scheme !== 'Bearer' || parsedAuth.token.startsWith('np1.') || parsedAuth.token.startsWith('nv3.')) {
+    return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Session invalide' }, 401);
+  }
+  const token = parseToken(parsedAuth.token);
   if (!token || token.version !== 2) return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Session invalide' }, 401);
   // Verify again here: do not rely on an unverified routing identity or body.
   if (await authFailReason(header, c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint'), { allowRoleRefresh: true }) !== 'ok')
     return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Session invalide' }, 401);
+  const inputHash = await webTokenHash(parsedAuth.token);
   const username = String(token.username || '').toLowerCase();
   let role: string;
   let material: string;
@@ -598,12 +961,72 @@ app.post('/api/auth/role-refresh', async (c) => {
     role = row.role;
     material = String(row.password_hash || '');
     // A password change between checks must never refresh an old proof.
-    if (token.proof !== await makeSessionProof(username, String(token.role || ''), material, token.ip, token.fingerprint))
+    if (token.proof !== await makeSessionProof(username, String(token.role || ''), material, token.ip, token.fingerprint, token.sid))
       return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Session invalide' }, 401);
   }
   const refreshed = await makeTokenV2(username, role, material, token.ip, token.fingerprint);
+  await ensureRevokedWebTokensTable(c.env.DB);
+  const refreshedHash = await webTokenHash(refreshed);
+  const raceRevoked = await c.env.DB
+    .prepare(
+      `INSERT OR IGNORE INTO revoked_web_tokens (token_hash, username, revoked_at)
+       SELECT ?, ?, ?
+       WHERE EXISTS (SELECT 1 FROM revoked_web_tokens WHERE token_hash = ?)
+       RETURNING token_hash`,
+    )
+    .bind(refreshedHash, username, Date.now(), inputHash)
+    .first();
+  if (raceRevoked) {
+    return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Session invalide' }, 401);
+  }
   return c.json({ success: true, data: { token: refreshed, username, role } });
 });
+
+// Profile details from « Modifier le profil » (migration 0021). Stored in D1 for
+// every login — owner included — so they follow the user to every device.
+const PROFILE_PREFS_DEFAULT_TZ = 'Africa/Casablanca';
+type ProfilePrefs = { timezone: string; working_hours: string; job_title: string; profile_updated_at: string };
+const emptyProfilePrefs = (): ProfilePrefs => ({ timezone: PROFILE_PREFS_DEFAULT_TZ, working_hours: '', job_title: '', profile_updated_at: '' });
+async function ensureProfilePrefsTable(db: D1Database): Promise<void> {
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS user_profile_prefs (
+       username TEXT PRIMARY KEY,
+       timezone TEXT NOT NULL DEFAULT 'Africa/Casablanca',
+       working_hours TEXT NOT NULL DEFAULT '',
+       job_title TEXT NOT NULL DEFAULT '',
+       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+     )`,
+  ).run();
+}
+async function readProfilePrefs(db: D1Database, username: string): Promise<ProfilePrefs> {
+  try {
+    await ensureProfilePrefsTable(db);
+    const row = await db
+      .prepare(`SELECT timezone, working_hours, job_title, updated_at FROM user_profile_prefs WHERE username = ?`)
+      .bind(username)
+      .first() as any;
+    if (!row) return emptyProfilePrefs();
+    return {
+      timezone: String(row.timezone || PROFILE_PREFS_DEFAULT_TZ),
+      working_hours: String(row.working_hours || ''),
+      job_title: String(row.job_title || ''),
+      profile_updated_at: String(row.updated_at || ''),
+    };
+  } catch {
+    return emptyProfilePrefs();
+  }
+}
+/** Valid IANA zone (as understood by the runtime), at most 64 chars; otherwise null. */
+function cleanTimeZone(raw: unknown): string | null {
+  const tz = String(raw ?? '').trim();
+  if (!tz || tz.length > 64 || !/^[A-Za-z0-9_+\-/]+$/.test(tz)) return null;
+  try {
+    const resolved = new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone;
+    return resolved ? tz : null;
+  } catch {
+    return null;
+  }
+}
 
 app.get('/api/auth/me', async (c) => {
   const limited = refreshLimitGate(c, 'auth-me', 60);
@@ -616,11 +1039,16 @@ app.get('/api/auth/me', async (c) => {
     return c.json({ success: false, error: 'Session invalide', code, currentIp: ip }, 401);
   }
   await ensureSecurityTables(c.env.DB);
-  const session = sessionUserFromHeader(c.req.header('Authorization'));
+  const authHeader = c.req.header('Authorization');
+  const session = sessionUserFromHeader(authHeader);
+  const parsedAuth = parseAuthorizationHeader(authHeader);
+  const isNativeV3 = isNativeV3AuthHeader(authHeader);
   // v243.2 — every active device (web/phone/desktop) keeps its IP & app version up to date immediately.
   try {
-    const isPilot = !!c.req.header('Authorization')?.slice(7).startsWith('np1.');
-    await touchTrustedDevice(c.env.DB, session.username, fp || '', ip, c.req.header('User-Agent') || '', cfGeo(c), isPilot ? { updateOnly: true } : undefined);
+    const isPilot = parsedAuth?.scheme === 'Bearer' && parsedAuth.token.startsWith('np1.');
+    if (!isNativeV3) {
+      await touchTrustedDevice(c.env.DB, session.username, fp || '', ip, c.req.header('User-Agent') || '', cfGeo(c), isPilot ? { updateOnly: true } : undefined);
+    }
   } catch { /* best-effort */ }
   const ownerUser = getOwnerUsername(c.env);
   const rep = await getReputation(c.env.DB, ip).catch(() => ({ score: 50 })) as any;
@@ -664,6 +1092,8 @@ app.get('/api/auth/me', async (c) => {
       };
     }
   }
+  const parsedTok = parsedAuth?.scheme === 'Bearer' ? parseToken(parsedAuth.token) : null;
+  const preserveSid = parsedTok?.version === 2 ? parsedTok.sid : undefined;
   return c.json({
     success: true,
     data: {
@@ -673,16 +1103,22 @@ app.get('/api/auth/me', async (c) => {
       role: session.role,
       is_owner: session.role === 'owner' || session.role === 'admin',
       reputationScore: rep.score,
-      token: await makeTokenV2(
-        session.username,
-        session.role,
-        session.username === ownerUser
-          ? await sha256Hex(`owner-key|${session.username}|${normalizePassword(getPassword(c.env))}`)
-          : String((await c.env.DB.prepare(`SELECT password_hash FROM app_users WHERE username = ?`).bind(session.username).first() as any)?.password_hash || ''),
-        ip,
-        fp || 'none',
-      ),
+      ...(isNativeV3
+        ? {}
+        : {
+            token: await makeTokenV2(
+              session.username,
+              session.role,
+              session.username === ownerUser
+                ? await sha256Hex(`owner-key|${session.username}|${normalizePassword(getPassword(c.env))}`)
+                : String((await c.env.DB.prepare(`SELECT password_hash FROM app_users WHERE username = ?`).bind(session.username).first() as any)?.password_hash || ''),
+              ip,
+              fp || 'none',
+              preserveSid,
+            ),
+          }),
       ...profile,
+      ...(await readProfilePrefs(c.env.DB, session.username)),
     },
   });
 });
@@ -752,6 +1188,41 @@ app.patch('/api/auth/me', async (c) => {
     }
   }
 
+  let timezone: string | undefined;
+  if (body.timezone != null) {
+    const tz = cleanTimeZone(body.timezone);
+    if (!tz) return c.json({ success: false, error: 'Fuseau horaire invalide.', code: 'INVALID_TIMEZONE' }, 400);
+    timezone = tz;
+  }
+  const working_hours = body.working_hours != null ? String(body.working_hours).trim().slice(0, 40) : undefined;
+  const job_title = body.job_title != null ? String(body.job_title).trim().slice(0, 60) : undefined;
+
+  // Time zone, hours and job title live in D1 (user_profile_prefs). Every
+  // successful PATCH stamps updated_at, which the UI shows as « Mis à jour ».
+  let prefsOut: ProfilePrefs;
+  try {
+    await ensureProfilePrefsTable(c.env.DB);
+    const cur = await readProfilePrefs(c.env.DB, session.username);
+    await c.env.DB.prepare(
+      `INSERT INTO user_profile_prefs (username, timezone, working_hours, job_title, updated_at)
+       VALUES (?, ?, ?, ?, datetime('now'))
+       ON CONFLICT(username) DO UPDATE SET
+         timezone = excluded.timezone,
+         working_hours = excluded.working_hours,
+         job_title = excluded.job_title,
+         updated_at = excluded.updated_at`,
+    ).bind(
+      session.username,
+      timezone ?? cur.timezone,
+      working_hours ?? cur.working_hours,
+      job_title ?? cur.job_title,
+    ).run();
+    prefsOut = await readProfilePrefs(c.env.DB, session.username);
+  } catch (prefErr: any) {
+    console.error('profile_prefs_write_failed', String(prefErr?.message || prefErr));
+    return c.json({ success: false, error: 'Impossible d’enregistrer le profil. Réessayez.', code: 'PROFILE_SAVE_FAILED' }, 500);
+  }
+
   // Always write to free-tier Durable Object first (source of truth for profile UX)
   const existingDo = await readProfileFromDo(c.env, session.username);
   const mergedForDo = {
@@ -788,7 +1259,7 @@ app.patch('/api/auth/me', async (c) => {
     return c.json({
       success: true,
       message: 'Profil mis à jour',
-      data: out,
+      data: { ...out, ...prefsOut },
     });
   }
 
@@ -796,7 +1267,7 @@ app.patch('/api/auth/me', async (c) => {
   if (!row) {
     // Still ok if DO wrote — owner-only secret user may not be in app_users
     if (savedDo) {
-      return c.json({ success: true, message: 'Profil mis à jour', data: savedDo });
+      return c.json({ success: true, message: 'Profil mis à jour', data: { ...savedDo, ...prefsOut } });
     }
     return c.json({ success: false, error: 'Utilisateur introuvable' }, 404);
   }
@@ -823,7 +1294,7 @@ app.patch('/api/auth/me', async (c) => {
   return c.json({
     success: true,
     message: 'Profil mis à jour',
-    data: out,
+    data: { ...out, ...prefsOut },
   });
 });
 
@@ -831,9 +1302,7 @@ app.patch('/api/auth/me', async (c) => {
 
 export function registerSettingsRoutes(app: AtlasApp, deps: UsersAdminDeps) {
   const {
-    checkConfirmPassword,
     ensureHrSettings,
-    issueDeleteOtp,
     requireBizMutator,
     sessionUserFromHeader,
     writeAudit,
@@ -915,6 +1384,16 @@ app.put('/api/settings', async (c) => {
     const th = String(body.attendance_late_threshold || '09:15').trim();
     body.attendance_late_threshold = /^\d{1,2}:\d{2}$/.test(th) ? th.padStart(5, '0') : '09:15';
   }
+  if (body.attendance_early_threshold !== undefined) {
+    const eth = String(body.attendance_early_threshold || '18:00').trim();
+    body.attendance_early_threshold = /^\d{1,2}:\d{2}$/.test(eth) ? eth.padStart(5, '0') : '18:00';
+  }
+  if (body.attendance_overtime_after_hours !== undefined) {
+    body.attendance_overtime_after_hours = Math.max(1, Math.min(24, Number(body.attendance_overtime_after_hours) || 8));
+  }
+  if (body.attendance_overtime_multiplier !== undefined) {
+    body.attendance_overtime_multiplier = Math.max(1, Math.min(3, Number(body.attendance_overtime_multiplier) || 1.25));
+  }
 
   if (body.attendance_half_morning !== undefined) body.attendance_half_morning = String(body.attendance_half_morning || '09:00-13:00').slice(0, 20);
   if (body.attendance_half_afternoon !== undefined) body.attendance_half_afternoon = String(body.attendance_half_afternoon || '14:00-18:00').slice(0, 20);
@@ -950,6 +1429,9 @@ app.put('/api/settings', async (c) => {
     'secondary_currency', 'secondary_currency_rate',
     'attendance_enabled',
     'attendance_late_threshold',
+    'attendance_early_threshold',
+    'attendance_overtime_after_hours',
+    'attendance_overtime_multiplier',
     'attendance_late_half_days',
     'attendance_late_block_pct',
     'attendance_late_grace_pct',

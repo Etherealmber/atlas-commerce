@@ -1,6 +1,6 @@
 /**
  * About — Dashboard Bento redesign: product identity, metrics, support/infra,
- * bug reporting, capabilities, creator & GitHub showcase, contributors.
+ * bug reporting, capabilities, creator & GitHub showcase.
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -14,7 +14,6 @@ import {
   ExternalLink,
   FileText,
   Github,
-  Heart,
   LifeBuoy,
   Package,
   Receipt,
@@ -35,10 +34,19 @@ import {
   APP_TEAM_GITHUB,
   APP_INSTAGRAM,
   APP_DESCRIPTION,
+  APP_BUILD_DATE,
 } from '../version';
 import { api } from '../api';
 import { isLoggedIn } from '../auth';
-import { REPO_CONTRIBUTORS, fetchRepoContributors, type Contributor } from '../lib/contributors';
+import { useLang } from '../i18n/core';
+
+/** « 25 novembre 2026 » from APP_BUILD_DATE (noon UTC so no timezone shifts the day). */
+const RELEASE_DATE_LABEL = (() => {
+  const d = new Date(`${APP_BUILD_DATE}T12:00:00Z`);
+  return Number.isNaN(d.getTime())
+    ? APP_BUILD_DATE
+    : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+})();
 
 type GhUser = {
   name: string | null;
@@ -84,7 +92,7 @@ const PROJECT_SHOWCASE: {
     repo: 'atlas-commerce-desktop',
     title: 'atlas-commerce-desktop',
     href: 'https://github.com/Etherealmber/atlas-commerce-desktop',
-    blurb: 'Client bureau Tauri : Windows, macOS, Linux.',
+    blurb: 'Client bureau natif en Rust : Windows, macOS, Linux.',
     badge: 'GitHub',
   },
 ];
@@ -205,7 +213,7 @@ function ReportProblemForm() {
         </span>
       </div>
 
-      <div className="ac-about-kind-pills">
+      <div className="ac-dash-period-pills ac-about-kind-pills" role="group" aria-label="Type de signalement">
         {[
           ['bug', 'Bug'],
           ['feedback', 'Idée / amélioration'],
@@ -250,19 +258,12 @@ function ReportProblemForm() {
 }
 
 export default function About() {
+  const lang = useLang();
   const [year] = useState(() => new Date().getFullYear());
   const [user, setUser] = useState<GhUser | null>(null);
   const [repos, setRepos] = useState<GhRepo[]>([]);
-  const [contributors, setContributors] = useState<Contributor[]>(REPO_CONTRIBUTORS);
+  const [ghLoading, setGhLoading] = useState(true);
   const [ghProfile, setGhProfile] = useState<{ followers: number; repos: number; stars: number } | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    fetchRepoContributors().then((list) => {
-      if (alive) setContributors(list);
-    });
-    return () => { alive = false; };
-  }, []);
 
   useEffect(() => {
     let stopped = false;
@@ -331,6 +332,9 @@ export default function About() {
           });
         }
       } catch { /* best-effort */ }
+      finally {
+        if (alive) setGhLoading(false);
+      }
     })();
     return () => { alive = false; };
   }, []);
@@ -347,7 +351,7 @@ export default function About() {
           </p>
           <h1>{APP_NAME}</h1>
           <p className="ac-dash-lead">
-            {APP_TAGLINE}. {APP_DESCRIPTION}
+            <span>{APP_TAGLINE}</span>. <span>{APP_DESCRIPTION}</span>
           </p>
           <div className="ac-about-chips" aria-label="Technologies">
             {['Cloudflare Workers', 'D1 SQLite', 'R2 Storage', 'Durable Objects', 'WebAuthn'].map((tech) => (
@@ -370,7 +374,7 @@ export default function About() {
         <article className="ac-metric">
           <span className="ac-metric-label">Version active</span>
           <strong className="ac-metric-val">v{APP_VERSION}</strong>
-          <span className="ac-metric-meta">Atlas Commerce ERP</span>
+          <span className="ac-metric-meta">{lang === 'ar' ? `نُشر في ${new Date(`${APP_BUILD_DATE}T12:00:00Z`).toLocaleDateString('ar-MA-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}` : lang === 'en' ? `Published ${new Date(`${APP_BUILD_DATE}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}` : `Publiée le ${RELEASE_DATE_LABEL}`}</span>
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Modules métier</span>
@@ -381,11 +385,6 @@ export default function About() {
           <span className="ac-metric-label">Infrastructure</span>
           <strong className="ac-metric-val">Edge · D1 · R2</strong>
           <span className="ac-metric-meta">Hébergé sur votre compte Cloudflare</span>
-        </article>
-        <article className="ac-metric">
-          <span className="ac-metric-label">Contributeurs</span>
-          <strong className="ac-metric-val">{contributors.length}</strong>
-          <span className="ac-metric-meta">{ghProfile ? `${ghProfile.repos} dépôts publics` : 'Open ecosystem'}</span>
         </article>
       </section>
 
@@ -412,6 +411,10 @@ export default function About() {
               <a href="https://github.com/Etherealmber/atlas-commerce/issues" target="_blank" rel="noreferrer">
                 GitHub Issues <ExternalLink size={12} aria-hidden="true" />
               </a>
+            </li>
+            <li>
+              <span className="muted">Langues</span>
+              <span translate="no">Français · العربية · English</span>
             </li>
             <li>
               <span className="muted">Éditeur</span>
@@ -468,7 +471,7 @@ export default function About() {
           </div>
           <span className="ac-status-pill">
             <Boxes size={13} strokeWidth={2} aria-hidden="true" />
-            {FEATURE_TILES.length} capacités
+            {`${FEATURE_TILES.length} capacités`}
           </span>
         </div>
         <div className="ac-about-features-grid">
@@ -530,20 +533,22 @@ export default function About() {
         </section>
       </div>
 
-      {/* Creator & Contributors Bento Pair */}
-      <div className="ac-bento-grid-2" id="about-creator">
+      {/* Creator Bento Stack */}
+      <div className="ac-bento-stack" id="about-creator">
         <section className="ac-panel about-owner">
           <div className="ac-panel-head">
             <div>
               <h2>Créateur</h2>
-              <span className="ac-panel-sub">Développement produit &amp; infrastructure · {APP_CREATOR_NAME}</span>
+              <span className="ac-panel-sub"><span>Développement produit &amp; infrastructure</span> · {APP_CREATOR_NAME}</span>
             </div>
           </div>
           <div className="about-owner-head">
             {user?.avatar_url ? (
               <img src={user.avatar_url} alt="" width={56} height={56} className="about-owner-avatar" loading="lazy" decoding="async" />
+            ) : ghLoading ? (
+              <div className="skeleton about-owner-avatar" aria-hidden="true" />
             ) : (
-              <div className="about-owner-avatar about-owner-avatar-ph" />
+              <div className="about-owner-avatar about-owner-avatar-ph" aria-hidden="true">{APP_CREATOR_NAME.slice(0, 1).toUpperCase()}</div>
             )}
             <div className="about-owner-meta">
               <p className="about-owner-name">
@@ -553,13 +558,19 @@ export default function About() {
                   @{APP_CREATOR}
                 </a>
               </p>
-              {ghProfile && (
+              {ghProfile ? (
                 <p className="ac-about-stats">
                   <span><strong>{ghProfile.followers}</strong> abonnés</span>
                   <span><strong>{ghProfile.repos}</strong> dépôts publics</span>
                   <span><strong>{ghProfile.stars}</strong> étoiles reçues</span>
                 </p>
-              )}
+              ) : ghLoading ? (
+                <div className="ac-about-stats ac-skeleton-pill-row" aria-hidden="true">
+                  <span className="skeleton ac-skeleton-pill ac-skeleton-pill--sm" />
+                  <span className="skeleton ac-skeleton-pill ac-skeleton-pill--sm" />
+                  <span className="skeleton ac-skeleton-pill ac-skeleton-pill--sm" />
+                </div>
+              ) : null}
               <div className="ac-about-owner-actions">
                 <a
                   className="secondary ac-about-pill-btn"
@@ -577,7 +588,7 @@ export default function About() {
                     target="_blank"
                     rel="noreferrer"
                   >
-                    Dépôts {APP_TEAM}
+                    <span>Dépôts</span> {APP_TEAM}
                   </a>
                 )}
                 {APP_INSTAGRAM && (
@@ -590,46 +601,6 @@ export default function About() {
           </div>
         </section>
 
-        <section className="ac-panel wn-thanks-card" aria-label="Remerciements et contributeurs">
-          <div className="ac-panel-head">
-            <div>
-              <h2>Remerciements &amp; contributeurs</h2>
-              <span className="ac-panel-sub">Contributeurs aux commits et sorties d&apos;Atlas Commerce</span>
-            </div>
-            <span className="ac-status-pill">
-              <Users size={13} strokeWidth={2} aria-hidden="true" />
-              {contributors.length}
-            </span>
-          </div>
-          <div className="wn-contributors">
-            {contributors.map((c, idx) => (
-              <a
-                key={c.login}
-                href={c.url}
-                target="_blank"
-                rel="noreferrer noopener"
-                className="wn-contributor-pill"
-                style={{ animationDelay: `${Math.min(idx * 45, 240)}ms` }}
-                title={`${c.name} — ${c.role}`}
-              >
-                {c.avatarUrl ? (
-                  <img src={c.avatarUrl} alt="" width={20} height={20} className="wn-contributor-avatar" loading="lazy" decoding="async" />
-                ) : (
-                  <span className="wn-contributor-fallback" aria-hidden="true">{c.name.slice(0, 1).toUpperCase()}</span>
-                )}
-                <span className="wn-contributor-name">{c.name !== c.login ? `${c.name} (${c.handle})` : c.handle}</span>
-              </a>
-            ))}
-          </div>
-          <div className="wn-release-contributors">
-            <span className="wn-contributors-label">
-              <Heart size={13} strokeWidth={2.2} aria-hidden="true" /> Merci à
-            </span>
-            <span className="muted" style={{ fontSize: 13 }}>
-              chaque contributeur · voir le journal détaillé dans <Link to="/whats-new">Nouveautés</Link>
-            </span>
-          </div>
-        </section>
       </div>
 
       {/* Projects Bento Grid */}
@@ -637,7 +608,7 @@ export default function About() {
         <div className="ac-panel-head">
           <div>
             <h2>Autour d’Atlas</h2>
-            <span className="ac-panel-sub">Dépôts et applications compagnons — @{APP_CREATOR}</span>
+            <span className="ac-panel-sub"><span>Dépôts et applications compagnons</span> — @{APP_CREATOR}</span>
           </div>
           <span className="ac-status-pill">
             <Github size={13} strokeWidth={2} aria-hidden="true" />
@@ -660,6 +631,8 @@ export default function About() {
                       {live.language}
                       {live.stargazers_count ? ` · ★ ${live.stargazers_count}` : ''}
                     </span>
+                  ) : ghLoading ? (
+                    <span className="skeleton ac-skeleton-bar" style={{ width: 78, height: 14, marginTop: 4 }} aria-hidden="true" />
                   ) : null}
                 </a>
               </li>

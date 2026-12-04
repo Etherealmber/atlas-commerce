@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { normalizeProductImageReference } from '../lib/product-images';
 import { ensureProductActors, withInventoryActors } from '../lib/inventory-actors';
-import { schemaOnce, addColumnIfMissing } from '../lib/schema';
+import { schemaOnce, schemaOnceForDb, addColumnIfMissing, knownTableColumns } from '../lib/schema';
 import { doCacheGet, doCachePut, invalidateDashboardCache, DEFAULT_CACHE_TTL } from '../lib/cache';
 import { canFloorStock, canHardDeleteStock } from '../lib/rbac';
 import { apiFail } from '../lib/api-response';
@@ -12,7 +12,7 @@ import { ensureMarbleUnits, ensureStockLocations, placeProductStockOnDefault, ge
 import { normalizeInventoryRole, roleCanDirectAdjustStock, roleCanSeeSellPrices, scrubProductForRole } from '../lib/inventory-policy';
 import { parseBulkDiscounts } from '../lib/ledgerHelpers';
 
-export interface ProductsScanRouteDeps {
+interface ProductsScanRouteDeps {
   sessionUserFromHeader: (header: string | undefined) => any;
   requireBizMutator: (c: any) => any;
   checkConfirmPassword: (env: any, db: D1Database, authHeader: string | undefined, body: any) => Promise<any>;
@@ -63,6 +63,31 @@ function normalizeDualUnits(body: any, existing: any = {}): string | null {
   body.secondary_unit = secondary;
   body.secondary_unit_factor = factor;
   return null;
+}
+
+/** One-time (per D1 binding) schema setup behind the full product list. */
+async function ensureProductListSchema(db: D1Database): Promise<void> {
+  await schemaOnceForDb(db, 'products_list_schema', async () => {
+    try { await ensureStockLocations(db); } catch { /* */ }
+    try { await ensureMarbleUnits(db); } catch { /* */ }
+    await ensureProductVariantColumns(db);
+  });
+}
+
+/** Columns the light list / barcode scan select unconditionally but the baseline migration lacks. */
+const LIGHT_RUNTIME_COLUMNS = ['parent_id', 'variant_label', 'tax_rate'] as const;
+
+/**
+ * Product columns for the light paths, memoised per binding (no PRAGMA per
+ * request). A brand-new database — a demo sandbox, a fresh install — does not
+ * have the runtime-added variant columns yet: run the list schema setup once
+ * instead of failing with « no such column: parent_id ».
+ */
+async function lightProductColumns(db: D1Database): Promise<Set<string> | null> {
+  const cols = await knownTableColumns(db, 'products');
+  if (cols && LIGHT_RUNTIME_COLUMNS.every((col) => cols.has(col))) return cols;
+  await ensureProductListSchema(db);
+  return knownTableColumns(db, 'products');
 }
 
 async function ensureProductVariantColumns(db: D1Database) {
@@ -130,22 +155,20 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     const includeVariants = c.req.query('include_variants') === '1';
     const variantsOnly = c.req.query('variants_only') === '1';
     const fields = String(c.req.query('fields') || '').trim().toLowerCase();
+    const fresh = c.req.query('fresh') === '1';
+    const desktopDeferredImages = fields === 'desktop';
     const light = fields === 'mobile' || fields === 'light' || fields === 'id,name,sku,barcode,stock,price';
-    if (!light) { try { await ensureProductVariantColumns(c.env.DB); } catch { /* */ } }
     const limit = Math.min(500, Math.max(1, Number(c.req.query('limit') || (light ? 300 : 200))));
   
-    // Full desk path only: schema ensures (mobile never needs them on every list call)
-    if (!light) {
-      try { await ensureStockLocations(c.env.DB); } catch { /* */ }
-      try { await ensureMarbleUnits(c.env.DB); } catch { /* */ }
-      await ensureProductVariantColumns(c.env.DB);
-    }
+    // Full desk path only: schema ensures (mobile never needs them on every list call).
+    // One memo per D1 binding: after the first list call this is a single Set lookup.
+    if (!light) await ensureProductListSchema(c.env.DB);
   
     // Cache only stable list queries (no free-text search) via DO + memory (avoids KV write cap)
     const cacheable = !q && !parentId && !category;
-    const prodCacheSlug = `products:${[includeVariants ? 'v' : 'p', variantsOnly ? 'vo' : '', light ? 'm6-actors-images-price-dual-unit' : 'f-actors', String(limit)].filter(Boolean).join(':')}`;
+    const prodCacheSlug = `products:${[includeVariants ? 'v' : 'p', variantsOnly ? 'vo' : '', light ? 'm6-actors-images-price-dual-unit' : desktopDeferredImages ? 'desktop-deferred-v1' : 'f-actors', String(limit)].filter(Boolean).join(':')}`;
     const prodTtl = Math.max(120, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL));
-    if (cacheable) {
+    if (cacheable && !fresh) {
       const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, prodCacheSlug, prodTtl);
       if (hit) {
         return c.json(
@@ -157,15 +180,21 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     }
   
     // Keep the mobile projection small while including product artwork where available.
-    const productColumns = light ? await tableColumns(c.env.DB, 'products') : null;
+    // Memoised per binding: no PRAGMA on every list call (structure check cut).
+    const productColumns = light || desktopDeferredImages ? await lightProductColumns(c.env.DB) : null;
     const actorCols = ['created_by', 'approved_by'].filter(col => productColumns?.has(col)).map(col => `, ${col}`).join('');
     // Legacy inline photos can be megabytes each. Defer large images to the
     // per-product endpoint instead of putting hundreds in the mobile cache.
     const priceModeCols = ['tax_rate', 'invoice_price_mode', 'secondary_unit', 'secondary_unit_factor'].filter(col => productColumns?.has(col)).map(col => `, ${col}`).join('');
     const imageCols = productColumns?.has('image_url') ? `, CASE WHEN length(image_url) > 262144 THEN NULL ELSE image_url END AS image_url, CASE WHEN length(image_url) > 262144 THEN 1 ELSE 0 END AS image_inline_large` : '';
+    // Desktop edit dialogs need full fields, but huge legacy inline images
+    // should be fetched individually only when their artwork enters view.
+    const desktopCols = desktopDeferredImages && productColumns?.has('image_url')
+      ? [...productColumns].filter(col => col !== 'image_url' && col !== 'image_inline_large' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(col)).map(col => `"${col}"`).join(', ') + imageCols
+      : '*';
     const cols = light
       ? `id, sku, name, barcode, category, unit, price, stock_quantity, low_stock_threshold, parent_id, variant_label, is_active, track_inventory${actorCols}${priceModeCols}${imageCols}`
-      : `*`;
+      : desktopCols;
     let sql = `SELECT ${cols} FROM products WHERE is_active = 1`;
     const binds: any[] = [];
     if (parentId) {
@@ -389,7 +418,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
       const pq = Number((product as any)?.stock_quantity || 0);
       if (product && (product as any).id) await placeProductStockOnDefault(c.env.DB, Number((product as any).id), pq);
     } catch { /* */ }
-    try { const su = sessionUserFromHeader(c.req.header('Authorization')); await writeAudit(c.env.DB, { username: su.username, role: su.role, action: 'product.create', entity: 'products', entity_id: String(result?.meta?.last_row_id || ''), detail: body?.name || '', ip: c.req.header('cf-connecting-ip') || '' }); } catch {}
+    try { const su = sessionUserFromHeader(c.req.header('Authorization')); await writeAudit(c.env.DB, { username: su.username, role: su.role, action: 'product.create', entity: 'products', entity_id: String(result?.meta?.last_row_id || ''), detail: body?.name || '', ip: c.req.header('cf-connecting-ip') || '' }); } catch { console.error('audit_enqueue_failed_after_mutation'); c.header('X-Atlas-Audit-Warning', 'enqueue-failed'); }
     await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
     return c.json({ success: true, data: product ? scrubProductForRole(withInventoryActors(product as any), postRole) : product, message: 'Produit enregistré dans la base de données.' }, 201);
   });
@@ -817,7 +846,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     const code = decodeURIComponent(c.req.param('code') || '').trim();
     if (!code) return c.json({ success: false, error: 'Code-barres vide' }, 400);
   
-    const scanColumns = await tableColumns(c.env.DB, 'products');
+    const scanColumns = await lightProductColumns(c.env.DB);
     const scanActors = ['created_by', 'approved_by'].filter(col => scanColumns?.has(col)).map(col => `, ${col}`).join('');
     const SCAN_COLS = `id, sku, name, barcode, category, unit, price, stock_quantity, low_stock_threshold, track_inventory, is_active, parent_id, variant_label, tax_rate${scanActors}`;
     let product = await c.env.DB.prepare(
@@ -931,10 +960,12 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     if (!canFloorStock(quickRole)) {
       return c.json({ success: false, error: 'Création rapide non autorisée pour votre rôle.', code: 'FORBIDDEN_ROLE' }, 403);
     }
-    await ensureProductVariantColumns(c.env.DB);
-    await ensureProductBulkDiscounts(c.env.DB);
-    await ensureCategoriesTable(c.env.DB);
-    await ensureUnitsTable(c.env.DB);
+    await schemaOnceForDb(c.env.DB, 'products_quick_schema', async () => {
+      await ensureProductVariantColumns(c.env.DB);
+      await ensureProductBulkDiscounts(c.env.DB);
+      await ensureCategoriesTable(c.env.DB);
+      await ensureUnitsTable(c.env.DB);
+    });
   
     const body = await c.req.json().catch(() => ({}));
     const barcode = String(body.barcode || '').trim();
@@ -1073,7 +1104,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     const product = await c.env.DB.prepare(`SELECT * FROM products WHERE id = ?`).bind(id).first() as any;
     if (!product) return c.json({ success: false, error: 'Produit introuvable' }, 404);
     const label = `Produit ${product.name}${product.sku ? ` (${product.sku})` : ''}`;
-    const result = await issueDeleteOtp(c.env, 'product', String(id), label, `Code de suppression — ${label}`);
+    const result = await issueDeleteOtp(c.env, 'product', String(id), label, `Code de suppression — ${label}`, { language: c.req.header('Accept-Language') });
     return c.json({ success: true, message: result.message, emailed: result.emailed, otp: result.emailed ? undefined : result.otp });
   });
   
@@ -1154,7 +1185,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     if (!products?.length) return c.json({ success: false, error: 'Aucun produit trouvé' }, 404);
     const resourceId = ids.slice().sort((a, b) => a - b).join(',');
     const label = `${products.length} produit(s) : ${(products as any[]).map((x) => x.name).join(', ')}`;
-    const result = await issueDeleteOtp(c.env, 'products_bulk', resourceId, label, `Code de suppression — ${products.length} produit(s)`);
+    const result = await issueDeleteOtp(c.env, 'products_bulk', resourceId, label, `Code de suppression — ${products.length} produit(s)`, { language: c.req.header('Accept-Language') });
     return c.json({ success: true, message: result.message, emailed: result.emailed, otp: result.emailed ? undefined : result.otp, count: products.length });
   });
   

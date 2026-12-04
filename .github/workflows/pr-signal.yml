@@ -1,0 +1,14 @@
+name: PR metadata signal
+
+# No checkout, credentials or artifacts. The trusted follow-up workflows use
+# GitHub's API, not PR-supplied files or output, to resolve pull request data.
+on:
+  pull_request:
+    types: [opened, edited, reopened, ready_for_review, closed]
+permissions: {}
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'PR metadata event received'

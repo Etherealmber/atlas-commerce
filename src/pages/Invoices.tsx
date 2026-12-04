@@ -1,6 +1,9 @@
+import DeliveryNotesPanel from '../components/DeliveryNotesPanel';
+import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
 import { ArrowRight, Ban, CheckCircle2, CreditCard, FileCheck2, FilePlus2, Pencil, RotateCcw, Truck } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import ListPager from '../components/ui/ListPager';
 import { onAgentDraft } from '../lib/agentDraft';
 import { useEffect, useState } from 'react';
@@ -10,44 +13,34 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
 import PasswordConfirm from '../components/PasswordConfirm';
-import { getToken } from '../auth';
 import SaveFeedback from '../components/SaveFeedback';
 import { statusFr, statusBadgeClass, REFUND_REASON_OPTIONS, STOCK_DISPOSITION_OPTIONS } from '../lib/labels';
 import { fmtMoney, PAYMENT_METHODS } from '../lib/money';
 import { useUi } from '../components/AppDialogs';
-import { matchProducts, polishRefundReason, priceAnomaly, clientRisk } from '../lib/assist';
-import { NoteChips, SuggestList } from '../components/AssistBits';
+import { polishRefundReason, priceAnomaly, clientRisk } from '../lib/assist';
+import { NoteChips } from '../components/AssistBits';
 import { friendlyError } from '../lib/errors';
 import EmptyState from '../components/EmptyState';
+import PageSkeleton from '../components/PageSkeleton';
 import { validateInvoiceForm, firstError } from '../lib/formValidate';
-import { estimateInvoiceLineTtc, remainingBalance, round2 } from '../../shared/financeCore';
+import { estimateInvoiceLineTtc, remainingBalance } from '../../shared/financeCore';
 
-function formatIssue(e: unknown): string {
-  if (e == null) return '';
-  if (typeof e === 'string' || typeof e === 'number' || typeof e === 'boolean') return String(e);
-  if (typeof e === 'object') {
-    const o = e as Record<string, unknown>;
-    if (typeof o.message === 'string' && o.message.trim()) {
-      const code = typeof o.code === 'string' && o.code ? ` [${o.code}]` : '';
-      return `${o.message}${code}`;
-    }
-    if (typeof o.error === 'string') return o.error;
-    try { return JSON.stringify(e); } catch { return String(e); }
-  }
-  return String(e);
-}
 
-import { numStr, numFromInput } from '../lib/numInput';
 import NumberField from '../components/NumberField';
 import VirtualTableBody, { VirtualScroll } from '../components/VirtualTableBody';
 import RefreshIconButton from '../components/RefreshIconButton';
 import '../components/erp/orders-fulfillment.css';
 import { FloatingPortal } from '../components/FloatingPortal';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
-import { ModalFormError, FieldHint } from '../components/ModalFormFeedback';
+import { ModalFormError } from '../components/ModalFormFeedback';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+import Select from '../components/ui/Select';
+import { openDeliveryNote } from '../lib/deliveryNote';
 
 const INVOICE_STEPS: readonly WizardStepDef[] = [
-  { id: 'client', label: 'Client', hint: 'Client, coordonnées et dates du document.' },
+  { id: 'client', label: 'Client', hint: 'Client enregistré ou nouveau client, avec son identifiant fiscal.' },
+  { id: 'contact', label: 'Coordonnées', hint: 'Adresse, ville, e-mail et téléphone (facultatifs).' },
+  { id: 'dates', label: 'Dates', hint: 'Date d’émission et date d’échéance du document.' },
   { id: 'lines', label: 'Lignes', hint: 'Articles, quantités et prix selon le mode TVA du produit.' },
   { id: 'options', label: 'Options', hint: 'Régime TVA et notes sur le document.' },
 ];
@@ -93,7 +86,7 @@ export default function Invoices() {
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   // Guided steps: 1 = client & dates, 2 = lines, 3 = options & notes
-  const wz = useWizard(3);
+  const wz = useWizard(INVOICE_STEPS.length);
   const [saveMsg, setSaveMsg] = useState('');
   const [saveMsgType, setSaveMsgType] = useState<'success' | 'error'>('success');
   const [items, setItems] = useState<{ product_id?: number; product_name: string; sku?: string; quantity: number; list_price: number; unit_price: number; product_query?: string }[]>([{ product_name: '', quantity: 1, list_price: 0, unit_price: 0, product_query: '' }]);
@@ -128,6 +121,29 @@ export default function Invoices() {
   const [refundSaving, setRefundSaving] = useState(false);
   const [refundPayMethod, setRefundPayMethod] = useState('cash');
   const [refundSources, setRefundSources] = useState<any[]>([]);
+
+  const openRefundFor = async (invoiceId: number) => {
+    setShowRefund(true);
+    setRefundReasonCode('');
+    setRefundReasonDetail('');
+    setRefundSourceId(invoiceId);
+    try {
+      const res = await api.getInvoice(invoiceId);
+      const data = res.data;
+      setRefundSource(data);
+      setRefundLines(
+        (data.items || []).map((it: any) => ({
+          invoice_item_id: it.id,
+          product_name: it.product_name,
+          max_qty: Number(it.quantity || 0),
+          quantity: Number(it.quantity || 0),
+          unit_price: Number(it.unit_price || 0),
+        }))
+      );
+    } catch (e: any) {
+      flash(e?.message || 'Impossible de charger la facture', 'error');
+    }
+  };
 
   const buildRefundLines = async (data: any) => {
     const prior = await api.getInvoices('remboursement', { kind: 'all' }).catch(() => ({ data: [] }));
@@ -166,20 +182,16 @@ export default function Invoices() {
     setSaveMsg(msg); setSaveMsgType(type);
     setTimeout(() => setSaveMsg(''), 4500);
   };
-  const refreshCounts = () => {
-    try { window.dispatchEvent(new CustomEvent('atlas-nav-badges-refresh')); } catch { /* */ }
-    load(true);
-  };
 
   const load = (soft = false) => {
     if (soft) setRefreshing(true);
     else setLoading(true);
-    Promise.all([api.getInvoices(filter || undefined), api.getProducts(), api.getClients()])
-      .then(([i, p, c]) => { setList(i.data); setProducts(p.data); setClients(c.data); })
-      .finally(() => {
-        setLoading(false);
-        setRefreshing(false);
-      });
+    void api.getInvoices(filter || undefined)
+      .then(i => setList(i.data || []))
+      .catch(() => { /* preserve the last list; API reports the error */ })
+      .finally(() => { setLoading(false); setRefreshing(false); });
+    void api.getProducts().then(p => setProducts(p.data || [])).catch(() => {});
+    void api.getClients().then(c => setClients(c.data || [])).catch(() => {});
   };
   
   useEffect(() => {
@@ -281,7 +293,6 @@ export default function Invoices() {
     }
     setSaving(true);
     try {
-      const idem = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `inv-${Date.now()}`;
       const res: any = await api.createInvoice({
         prices_ttc: docMode === 'invoice',
         client_id: clientId || undefined, client_name: clientName, client_ice: clientIce,
@@ -308,23 +319,6 @@ export default function Invoices() {
   const remainingOf = (inv: any) =>
     remainingBalance(inv.total, inv.amount_paid);
 
-  /** Part 3: "Tout payer" → open modal to choose payment method (never silent cash). */
-  const markPaid = (id: number, _total: number, inv?: any) => {
-    const target = inv || list.find((x) => x.id === id);
-    if (!target) return;
-    const rest = remainingOf(target);
-    if (rest <= 0) {
-      flash('Cette facture est déjà soldée.', 'error');
-      return;
-    }
-    setModalError('');
-    setPayTarget(target);
-    setPayAmount(rest);
-    setPayMethod('cash');
-    setPayNote('Règlement intégral');
-    setPayDate(new Date().toISOString().slice(0, 10));
-    setPayMode('full');
-  };
 
   /** Partial payment: only the amount paid now is added. */
   const openPay = (inv: any) => {
@@ -468,7 +462,7 @@ export default function Invoices() {
   const safePage = Math.min(page, totalPages - 1);
   const paged = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
-  if (loading) return <div className="empty">Chargement des factures...</div>;
+  if (loading) return <div className="atlas-orders invoices-page"><PageSkeleton variant="kpis4-list" /></div>;
 
   const orderKpis = (() => {
     const open = filtered.filter((i) => i.status !== 'paid' && i.status !== 'cancelled').length;
@@ -484,6 +478,7 @@ export default function Invoices() {
         <h1 className="sr-only">Factures de vente</h1>
         <TopPageActions>
           <RefreshIconButton onClick={() => load(true)} loading={refreshing} />
+          <DeliveryNotesPanel />
 
           <button
             className="secondary"
@@ -512,10 +507,18 @@ export default function Invoices() {
 
       
       <div className="ac-metric-grid" style={{ marginBottom: 16 }}>
-        <div className="ac-metric"><div className="as-label">Total liste</div><div className="as-value">{orderKpis.n}</div></div>
-        <div className="ac-metric"><div className="as-label">Ouvertes</div><div className="as-value">{orderKpis.open}</div></div>
-        <div className="ac-metric"><div className="as-label">Payées</div><div className="as-value">{orderKpis.paid}</div></div>
-        <div className="ac-metric"><div className="as-label">Reste dû</div><div className="as-value">{Math.round(orderKpis.due).toLocaleString('fr-FR')}</div></div>
+        <div className="ac-metric"><div className="as-label">Total liste</div><div className="as-value">{orderKpis.n}<MetricTrend k="sales_fa" /></div>
+          <MetricSpark k="sales_fa" unit="money" />
+        </div>
+        <div className="ac-metric"><div className="as-label">Ouvertes</div><div className="as-value">{orderKpis.open}<MetricTrend k="open_invoices" invert /></div>
+          <MetricSpark k="open_invoices" invert />
+        </div>
+        <div className="ac-metric"><div className="as-label">Payées</div><div className="as-value">{orderKpis.paid}<MetricTrend k="receipts" /></div>
+          <MetricSpark k="receipts" unit="money" />
+        </div>
+        <div className="ac-metric"><div className="as-label">Reste dû</div><div className="as-value">{Math.round(orderKpis.due).toLocaleString('fr-FR')}<MetricTrend k="receivables" invert /></div>
+          <MetricSpark k="receivables" invert unit="money" />
+        </div>
       </div>
 <SaveFeedback message={saveMsg} type={saveMsgType} />
 
@@ -525,14 +528,14 @@ export default function Invoices() {
           <div className="ac-search-field">
             <input className="ac-search-input" placeholder="Rechercher par numéro ou nom de client..." value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <select value={filter} onChange={(e) => setFilter(e.target.value)} className="ac-filter-select" aria-label="Filtrer par statut">
+          <Select value={filter} onChange={(e) => setFilter(e.target.value)} className="ac-filter-select" aria-label="Filtrer par statut">
             <option value="">Toutes les factures</option>
             <option value="sent">Non payées / envoyées</option>
             <option value="partial">Partiellement payées</option>
             <option value="paid">Payées</option>
             <option value="cancelled">Annulées</option>
             <option value="overdue">En retard</option>
-          </select>
+          </Select>
         </div>
       </div>
       </div>
@@ -572,6 +575,7 @@ export default function Invoices() {
                   <tr>
                     <td>
                       <Link to={`/invoices/${inv.id}`} className="ac-number-link" title="Ouvrir la facture"><strong>{inv.number}</strong></Link>
+                      <DocumentActors document={inv} />
                       {(inv.status === 'remboursement' || inv.doc_kind === 'remboursement') && inv.refund_of_invoice_id ? (
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>
                           sur{' '}
@@ -580,7 +584,7 @@ export default function Invoices() {
                       ) : null}
                     </td>
                     <td>
-                      {inv.client_name}
+                      <span translate="no">{inv.client_name}</span>
                       {inv.client_id && <small style={{ display: 'block', color: 'var(--muted)', fontSize: 11 }}>
                         <Link to={`/clients`}>Fiche client #{inv.client_id}</Link>
                       </small>}
@@ -599,7 +603,7 @@ export default function Invoices() {
                         ? '—'
                         : fmt(remainingBalance(inv.total, inv.amount_paid))}
                     </td>
-                    <td className="row-actions-cell" onClick={(e) => e.stopPropagation()}><div className="row-actions">
+                    <td className="row-actions-cell" onClick={(e) => e.stopPropagation()}><div className="row-actions ac-row-actions-compact">
                       <button
                         type="button"
                         className="secondary"
@@ -608,85 +612,51 @@ export default function Invoices() {
                         <Pencil size={14} aria-hidden="true" />
                         <span>{inv.status === 'cancelled' ? 'Consulter' : 'Modifier'}</span>
                       </button>
-                      {inv.status !== 'quote' && inv.status !== 'devis' && inv.status !== 'remboursement' && inv.status !== 'cancelled' && (
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={async () => {
-                            try {
-                              const r: any = await api.createDeliveryNote({ invoice_id: inv.id });
-                              toast(r.message || 'BL créé', 'success');
-                            } catch (e: any) {
-                              setModalError(friendlyError(e));
-                            }
-                          }}
-                        >
-                          <FileCheck2 size={14} aria-hidden="true" />
-                          <span>BL</span>
-                        </button>
-                      )}
                       {(inv.status === 'quote' || inv.status === 'devis') && (
                         <button type="button" className="secondary" onClick={() => convertQuote(inv.id)}>
                           <ArrowRight size={14} aria-hidden="true" />
                           <span>Facturer</span>
                         </button>
                       )}
-                      {inv.status === 'sent' && (
-                        <button type="button" className="secondary" onClick={() => api.pipelineAdvance(inv.id, 'accepted').then(() => load(true)).catch((e: any) => alert(e?.message || 'Pipeline'))}>
-                          <CheckCircle2 size={14} aria-hidden="true" />
-                          <span>Acceptée</span>
-                        </button>
-                      )}
-                      {['sent', 'paid', 'partial'].includes(inv.status) && (
-                        <button type="button" className="secondary" onClick={() => api.pipelineAdvance(inv.id, 'delivered').then(() => load(true)).catch((e: any) => alert(e?.message || 'Pipeline'))}>
-                          <Truck size={14} aria-hidden="true" />
-                          <span>Livrée</span>
-                        </button>
-                      )}
                       {inv.status !== 'paid' && inv.status !== 'cancelled' && inv.status !== 'quote' && inv.status !== 'devis' && inv.status !== 'remboursement' && (
                         <button type="button" className="secondary" onClick={() => openPay(inv)}>
                           <CreditCard size={14} aria-hidden="true" />
-                          <span>Paiement…</span>
+                          <span>Paiement</span>
                         </button>
                       )}
-                      {inv.status !== 'cancelled' && inv.status !== 'quote' && inv.status !== 'devis' && inv.status !== 'remboursement' && (
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={async () => {
-                            setShowRefund(true);
-                            setRefundReasonCode('');
-                            setRefundReasonDetail('');
-                            setRefundSourceId(inv.id);
-                            try {
-                              const res = await api.getInvoice(inv.id);
-                              const data = res.data;
-                              setRefundSource(data);
-                              setRefundLines(
-                                (data.items || []).map((it: any) => ({
-                                  invoice_item_id: it.id,
-                                  product_name: it.product_name,
-                                  max_qty: Number(it.quantity || 0),
-                                  quantity: Number(it.quantity || 0),
-                                  unit_price: Number(it.unit_price || 0),
-                                }))
-                              );
-                            } catch (e: any) {
-                              flash(e?.message || 'Impossible de charger la facture', 'error');
-                            }
-                          }}
-                        >
-                          <RotateCcw size={14} aria-hidden="true" />
-                          <span>WR…</span>
-                        </button>
-                      )}
-                      {inv.status !== 'cancelled' && inv.status !== 'remboursement' && (
-                        <button type="button" className="danger" onClick={() => cancelInvoice(inv.id)}>
-                          <Ban size={14} aria-hidden="true" />
-                          <span>Annuler</span>
-                        </button>
-                      )}
-                      <TimedUndoDelete
+                      <RowActionsMenu
+                        label={`Plus d’actions pour ${inv.number}`}
+                        actions={[
+                          ...(inv.status !== 'quote' && inv.status !== 'devis' && inv.status !== 'remboursement' && inv.status !== 'cancelled' ? [{
+                            key: 'bl', label: 'Bon de livraison (PDF)', icon: <FileCheck2 size={15} />,
+                            onSelect: async () => {
+                              try {
+                                const r = await openDeliveryNote(inv.id);
+                                toast(r.message, 'success');
+                              } catch (e: any) {
+                                setModalError(friendlyError(e));
+                              }
+                            },
+                          }] : []),
+                          ...(inv.status === 'sent' ? [{
+                            key: 'accepted', label: 'Marquer acceptée', icon: <CheckCircle2 size={15} />,
+                            onSelect: () => { api.pipelineAdvance(inv.id, 'accepted').then(() => load(true)).catch((e: any) => flash(e?.message || 'Pipeline', 'error')); },
+                          }] : []),
+                          ...(['sent', 'paid', 'partial'].includes(inv.status) ? [{
+                            key: 'delivered', label: 'Marquer livrée', icon: <Truck size={15} />,
+                            onSelect: () => { api.pipelineAdvance(inv.id, 'delivered').then(() => load(true)).catch((e: any) => flash(e?.message || 'Pipeline', 'error')); },
+                          }] : []),
+                          ...(inv.status !== 'cancelled' && inv.status !== 'quote' && inv.status !== 'devis' && inv.status !== 'remboursement' ? [{
+                            key: 'wr', label: 'Remboursement (WR)…', icon: <RotateCcw size={15} />,
+                            onSelect: () => { void openRefundFor(inv.id); },
+                          }] : []),
+                          ...(inv.status !== 'cancelled' && inv.status !== 'remboursement' ? [{
+                            key: 'cancel', label: 'Annuler la facture', icon: <Ban size={15} />, tone: 'danger' as const,
+                            onSelect: () => cancelInvoice(inv.id),
+                          }] : []),
+                        ]}
+                      />
+                      <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
                         initialSeconds={10}
@@ -715,7 +685,7 @@ export default function Invoices() {
             <WizardIntro step={INVOICE_STEPS[wz.step - 1]} />
 
             <StepBody active={wz.step === 1}>
-            <div className="grid grid-3">
+            <div>
               <div className="form-row">
                 <label>Client enregistré</label>
                 <TypeaheadField
@@ -737,8 +707,6 @@ export default function Invoices() {
                   emptyLabel="Aucun client"
                 />
               </div>
-              <div className="form-row"><label>Date d'émission</label><DatePicker value={issueDate} onChange={setIssueDate} /></div>
-              <div className="form-row"><label>Date d'échéance</label><DatePicker value={dueDate} onChange={setDueDate} /></div>
             </div>
 
             <div className="grid grid-2">
@@ -767,6 +735,9 @@ export default function Invoices() {
                 </div>
               );
             })() : null}
+            </StepBody>
+
+            <StepBody active={wz.step === 2}>
             <div className="grid grid-2">
               <div className="form-row"><label>Adresse</label><input value={clientAddress} onChange={(e) => setClientAddress(e.target.value)} /></div>
               <div className="form-row"><label>Ville</label><input value={clientCity} onChange={(e) => setClientCity(e.target.value)} /></div>
@@ -777,7 +748,14 @@ export default function Invoices() {
             </div>
             </StepBody>
 
-            <StepBody active={wz.step === 2}>
+            <StepBody active={wz.step === 3}>
+            <div className="grid grid-2">
+              <div className="form-row"><label>Date d'émission</label><DatePicker value={issueDate} onChange={setIssueDate} /></div>
+              <div className="form-row"><label>Date d'échéance</label><DatePicker value={dueDate} onChange={setDueDate} /></div>
+            </div>
+            </StepBody>
+
+            <StepBody active={wz.step === 4}>
             {fieldErrors.items ? <span className="field-error-msg" style={{ display: 'block', marginBottom: 8 }}>{fieldErrors.items}</span> : null}
             <div className="wizard-items-scroll">
             <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.2fr 70px 100px 100px 100px 36px', gap: 6, marginBottom: 6, fontSize: 10, color: 'var(--muted)', fontWeight: 600 }}>
@@ -870,7 +848,7 @@ export default function Invoices() {
             </div>
             </StepBody>
 
-            <StepBody active={wz.step === 3}>
+            <StepBody active={wz.step === 5}>
             <div className="form-row">
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                 <input type="checkbox" checked={taxExempt} onChange={(e) => setTaxExempt(e.target.checked)} />
@@ -894,7 +872,7 @@ export default function Invoices() {
                   setModalError('Le nom du client est obligatoire.');
                   return false;
                 }
-                if (wz.step === 2 && !items.some((it) => String(it.product_name || '').trim() && Number(it.quantity) > 0)) {
+                if (wz.step === 4 && !items.some((it) => String(it.product_name || '').trim() && Number(it.quantity) > 0)) {
                   setFieldErrors({ items: 'Ajoutez au moins une ligne avec une désignation.' });
                   setModalError('Ajoutez au moins une ligne avec une désignation et une quantité > 0.');
                   return false;
@@ -938,7 +916,7 @@ export default function Invoices() {
 
             <div className="form-row">
               <label>Facture d’origine *</label>
-              <select
+              <Select
                 value={refundSourceId}
                 disabled={refundSaving}
                 onChange={async (e) => {
@@ -968,7 +946,7 @@ export default function Invoices() {
                       {Number(inv.amount_paid || 0) >= Number(inv.total || 0) - 0.001 ? ' · payé' : ''}
                     </option>
                   ))}
-              </select>
+              </Select>
             </div>
 
             {refundSource && (
@@ -1025,7 +1003,7 @@ export default function Invoices() {
                     {line.restock ? (
                       <span style={{ fontSize: 11, color: 'var(--muted)' }}>— réintégré au stock</span>
                     ) : (
-                      <select
+                      <Select
                         value={line.disposition}
                         disabled={refundSaving}
                         onChange={(e) => {
@@ -1039,7 +1017,7 @@ export default function Invoices() {
                         {STOCK_DISPOSITION_OPTIONS.map((o) => (
                           <option key={o.code} value={o.code}>{o.label}</option>
                         ))}
-                      </select>
+                      </Select>
                     )}
                   </div>
                 ))}
@@ -1052,7 +1030,7 @@ export default function Invoices() {
 
             <div className="form-row">
               <label>Motif valable *</label>
-              <select
+              <Select
                 value={refundReasonCode}
                 onChange={(e) => setRefundReasonCode(e.target.value)}
                 disabled={refundSaving}
@@ -1061,7 +1039,7 @@ export default function Invoices() {
                 {REFUND_REASON_OPTIONS.map((o) => (
                   <option key={o.code} value={o.code}>{o.label}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div className="form-row">
               <label>Explication détaillée * (obligatoire)</label>
@@ -1089,13 +1067,13 @@ export default function Invoices() {
             
             <div className="form-row">
               <label>Mode de sortie (si déjà encaissé)</label>
-              <select value={refundPayMethod} onChange={(e) => setRefundPayMethod(e.target.value)} disabled={refundSaving}>
+              <Select value={refundPayMethod} onChange={(e) => setRefundPayMethod(e.target.value)} disabled={refundSaving}>
                 <option value="cash">Espèces (caisse)</option>
                 <option value="card">Carte</option>
                 <option value="transfer">Virement</option>
                 <option value="cheque">Chèque</option>
                 <option value="other">Autre</option>
-              </select>
+              </Select>
               <p style={{ fontSize: 12, color: 'var(--muted)', margin: '6px 0 0' }}>
                 Déjà payé → sortie dans Solde. Non payé → réduction du reste dû uniquement.
               </p>
@@ -1141,7 +1119,7 @@ export default function Invoices() {
                   }
                   const restockCount = active.filter((l) => l.restock).length;
                   const noRestockCount = active.length - restockCount;
-                  const items = active.map((l) => ({
+                  const lineItems = active.map((l) => ({
                     invoice_item_id: l.invoice_item_id,
                     quantity: l.quantity,
                     restock: l.restock,
@@ -1179,7 +1157,7 @@ export default function Invoices() {
                       refund_reason_code: refundReasonCode,
                       refund_payment_method: refundPayMethod,
                       refund_reason: refundReasonDetail.trim(),
-                      items,
+                      items: lineItems,
                     });
                     const msg = res.message || `Avoir ${res.data?.number || 'WR'} créé.`;
                     flash(msg);
@@ -1261,11 +1239,11 @@ export default function Invoices() {
 
             <div className="form-row">
               <label>Mode de paiement *</label>
-              <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} disabled={saving}>
+              <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} disabled={saving}>
                 {PAYMENT_METHODS.map((m) => (
                   <option key={m.value} value={m.value}>{m.label}</option>
                 ))}
-              </select>
+              </Select>
               <small style={{ color: 'var(--muted)', fontSize: 12 }}>
                 Espèces / carte → caisse. Virement / chèque → banque (solde caisse vs banque).
               </small>

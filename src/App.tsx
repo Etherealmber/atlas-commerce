@@ -1,33 +1,19 @@
-import { SwitchMode } from './components/ui/SwitchMode';
 import MobileBottomNav from './components/erp/MobileBottomNav';
-import { useEffect, useState, useRef, lazy, Suspense } from 'react';
-import { ArrowLeft, Settings as SettingsIcon, Info } from 'lucide-react';
-import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useState, useRef, lazy, Suspense } from 'react';
+import { detailBackTarget } from './lib/detailBack';
+import { ArrowLeft, ArrowRight, Bell, ChevronRight, ClipboardCheck, FileText, LayoutDashboard, Package, Users } from 'lucide-react';
+import { canOpenPhoneBalance, canOpenPhoneEmployees } from './mobile/PhoneDock';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { SidebarBrandLogo } from './components/brand/SidebarBrandLogo';
 import { applyPageTitle, titleForPath } from './lib/pageTitle';
+import { getLang, LANG_EVENT } from './i18n/core';
 import Login from './pages/Login';
 import Privacy from './pages/Privacy';
 import Terms from './pages/Terms';
 import Licenses from './pages/Licenses';
 import AccessPage, { RoleGate } from './pages/AccessPage'
 import { HttpErrorPage } from './pages/AccessPage';
-import {
-  isLoggedIn,
-  getToken,
-  clearToken,
-  startSessionGuard,
-  getUsername,
-  getDisplayInitials,
-  getDisplayName,
-  hasAvatarUrl,
-  getRole,
-  setProfileCache,
-  canManageStock,
-  canOfficeWork,
-  canAccessInventoryOps,
-  isStockRole,
-  canSell,
-} from './auth';
+import { isLoggedIn, getToken, clearToken, startSessionGuard, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
 import { PublicSettingsTopbar } from './components/PublicChrome';
 import FocusSidebar from './components/FocusSidebar';
 import GlobalSearchPanel from './components/GlobalSearchPanel';
@@ -52,29 +38,27 @@ function lazyRetry(fn: () => Promise<any>) {
   );
 }
 const AtlasAgent = lazyRetry(() => import('./components/AtlasAgent'));
+const PublicProductLabel = lazyRetry(() => import('./pages/PublicProductLabel'));
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { isNativeApp } from './config';
 import './App.css';
 import './styles/theme.css';
 import './styles/shell.css';
 
-import { applyDensityFromStorage, getDensity, setDensity, getUiScale, setUiScale, subscribeUiPrefs, type Density, type UiScale } from './lib/density';
 import AtlasLoadingBar from './components/AtlasLoadingBar';
 import { isWelcomeCompleted } from './lib/welcome';
-import { hasUnreadWhatsNew } from './lib/whatsNew';
 import { api } from './api';
 import ScrollToTop from './components/ScrollToTop';
 import PageTransition from './components/PageTransition';
-import PageSkeleton from './components/PageSkeleton';
+import PageSkeleton, { AtlasAgentShimmerBody, type PageSkeletonVariant } from './components/PageSkeleton';
 import OfflineBanner from './components/OfflineBanner';
 import CookieConsent from './components/CookieConsent';
-import DownloadTeaser from './components/DownloadTeaser';
 import { TopbarUserMenu } from './components/shell/TopbarUserMenu';
-import { AvatarImage } from './components/ui/AvatarImage';
 import { invalidateAvatarCache } from './lib/avatarCache';
 import { useProfileWarm, useProfileTick } from './lib/useProfileWarm';
 import { DemoProvider } from './context/DemoContext';
 const Welcome = lazyRetry(() => import('./pages/Welcome'));
+const PhoneWelcome = lazyRetry(() => import('./mobile/PhoneWelcome'));
 
 type NavBadges = {
   invoices_unpaid: number;
@@ -136,11 +120,13 @@ const Receipts = lazyRetry(() => import('./pages/Receipts'));
 const QuickSale = lazyRetry(() => import('./pages/QuickSale'));
 const QuickSaleDetail = lazyRetry(() => import('./pages/QuickSaleDetail'));
 const Balance = lazyRetry(() => import('./pages/Balance'));
+const CashShifts = lazyRetry(() => import('./pages/CashShifts'));
 const Reports = lazyRetry(() => import('./pages/Reports'));
 const InventoryOps = lazyRetry(() => import('./pages/InventoryOps'));
 const Settings = lazyRetry(() => import('./pages/Settings'));
 const Clients = lazyRetry(() => import('./pages/Clients'));
 const Employees = lazyRetry(() => import('./pages/Employees'));
+const Payroll = lazyRetry(() => import('./pages/Payroll'));
 const Attendance = lazyRetry(() => import('./pages/Attendance'));
 const Vendors = lazyRetry(() => import('./pages/Vendors'));
 const Quotes = lazyRetry(() => import('./pages/Quotes'));
@@ -152,27 +138,13 @@ const DesktopPage = lazyRetry(() => import('./pages/Desktop'));
 const SupportPage = lazyRetry(() => import('./pages/Support'));
 const WhatsNew = lazyRetry(() => import('./pages/WhatsNew'));
 const WhatsNewModal = lazyRetry(() => import('./components/WhatsNewModal'));
+const GuidedOnboarding = lazyRetry(() => import('./components/GuidedOnboarding'));
 const Actions = lazyRetry(() => import('./pages/Actions'));
 const PhoneApp = lazyRetry(() => import('./mobile/PhoneApp'));
 
-const LOADING_QUIPS = [
-  'On aligne les carreaux…',
-  'Le marbre se polit tout seul…',
-  'Comptage des sacs de ciment…',
-  'Les factures font la queue…',
-  'Un instant, le stock respire…',
-  'Préparation du café et des données…',
-];
 
 
-function MobileOnlyGuard({ children }: { children: React.ReactNode }) {
-  // /m removed — one responsive app for phone and desktop
-  return <>{children}</>;
-}
 
-function PageFallback() {
-  return <PageSkeleton variant="list" />;
-}
 function PhonePageFallback() {
   return <PageSkeleton variant="phone" />;
 }
@@ -185,278 +157,7 @@ function roleLabelFr(role: string | null | undefined) {
   return 'Utilisateur';
 }
 
-function MenuSvg({ d, size = 16 }: { d: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="account-menu-svg">
-      <path d={d} />
-    </svg>
-  );
-}
 
-/** Account popup aligned with sidebar styling */
-function AccountMenu({
-  themeMode,
-  setThemeMode,
-  onLogout,
-  sidebarCollapsed,
-  onToggleSidebar,
-}: {
-  themeMode: ThemeMode;
-  setThemeMode: (m: ThemeMode) => void;
-  onLogout: () => void;
-  sidebarCollapsed: boolean;
-  onToggleSidebar: () => void;
-}) {
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-  const [whatsNewUnread, setWhatsNewUnread] = useState(() => hasUnreadWhatsNew());
-  useEffect(() => {
-    const sync = () => setWhatsNewUnread(hasUnreadWhatsNew());
-    sync();
-    window.addEventListener('atlas-whats-new-seen', sync);
-    window.addEventListener('storage', sync);
-    return () => {
-      window.removeEventListener('atlas-whats-new-seen', sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, []);
-  const [d, setD] = useState<Density>(() => getDensity());
-  const [scale, setScale] = useState<UiScale>(() => getUiScale());
-  const [profileTick, setProfileTick] = useState(0);
-  useEffect(() => {
-    const sync = () => setProfileTick((t) => t + 1);
-    window.addEventListener('atlas-profile-changed', sync);
-    window.addEventListener('atlas-avatar-changed', sync);
-    return () => {
-      window.removeEventListener('atlas-profile-changed', sync);
-      window.removeEventListener('atlas-avatar-changed', sync);
-    };
-  }, []);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const [panelStyle, setPanelStyle] = useState<React.CSSProperties>({});
-  useEffect(() => { applyDensityFromStorage(); }, []);
-
-  // Live sync density / scale from Settings or other panels
-  useEffect(() => {
-    return subscribeUiPrefs(() => {
-      setD(getDensity());
-      setScale(getUiScale());
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const r = await api.getMe();
-        const m = (r as any)?.data || r || {};
-        if (cancelled) return;
-        setProfileCache({
-          display_name: m.display_name,
-          avatar_url: m.avatar_url,
-          username: m.username,
-          role: m.role,
-        });
-        setProfileTick((tick) => tick + 1);
-      } catch {
-        /* best-effort */
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const el = triggerRef.current;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const width = 280;
-      const gap = 6;
-      const pad = 8;
-      let left: number;
-      let bottom: number;
-
-      if (sidebarCollapsed) {
-        // Stick flush to the right edge of the collapsed sidebar rail
-        const rail = document.querySelector('.sidebar') as HTMLElement | null;
-        const railRight = rail ? rail.getBoundingClientRect().right : r.right;
-        left = Math.round(railRight + gap);
-        if (left + width > window.innerWidth - pad) {
-          left = Math.max(pad, window.innerWidth - width - pad);
-        }
-        // Bottom of panel aligns with bottom of avatar trigger
-        bottom = Math.max(pad, Math.round(window.innerHeight - r.bottom));
-      } else {
-        left = Math.round(r.left);
-        if (left + width > window.innerWidth - pad) {
-          left = Math.max(pad, window.innerWidth - width - pad);
-        }
-        // Sit just above the trigger
-        bottom = Math.max(pad, Math.round(window.innerHeight - r.top + gap));
-      }
-
-      setPanelStyle({
-        position: 'fixed',
-        left,
-        bottom,
-        width,
-        zIndex: 10050,
-        maxHeight: 'min(72vh, 520px)',
-        overflowY: 'auto',
-        margin: 0,
-        transform: 'none',
-        // Never liquid glass — solid panel always
-        background: '#0d1018',
-        backgroundColor: '#0d1018',
-        opacity: 1,
-        backdropFilter: 'none',
-        WebkitBackdropFilter: 'none',
-        border: '1px solid rgba(255,255,255,0.12)',
-        borderRadius: 12,
-        boxShadow: '0 16px 48px rgba(0,0,0,0.5)',
-        color: '#e8eef6',
-        isolation: 'isolate',
-        mixBlendMode: 'normal',
-      });
-    };
-    place();
-    // Second pass after paint so max-height / content is known
-    const t = window.setTimeout(place, 0);
-    window.addEventListener('resize', place);
-    return () => {
-      window.clearTimeout(t);
-      window.removeEventListener('resize', place);
-    };
-  }, [open, sidebarCollapsed]);
-
-  useEffect(() => {
-    if (open) document.documentElement.classList.add('account-menu-open');
-    else document.documentElement.classList.remove('account-menu-open');
-    return () => document.documentElement.classList.remove('account-menu-open');
-  }, [open]);
-
-
-  const menuBody = (
-            <>
-              <div className="account-menu-head">
-                <span className="account-menu-email">{getUsername()}</span>
-                <strong key={`nm-${profileTick}`} className="account-menu-name">{getDisplayName()}</strong>
-              </div>
-
-              <button type="button" role="menuitem" className="account-menu-item" onClick={() => { setOpen(false); navigate('/settings'); }}>
-                <SettingsIcon className="account-menu-svg" size={16} aria-hidden="true" />
-                Paramètres
-              </button>
-              <button type="button" role="menuitem" className="account-menu-item account-menu-item--novelties" onClick={() => { setOpen(false); navigate('/whats-new'); }}>
-                <MenuSvg d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-                <span className="account-menu-item-label">Nouveautés</span>
-                {whatsNewUnread ? <span className="whats-new-badge" aria-label="Nouveautés non lues">1</span> : null}
-              </button>
-              <button type="button" role="menuitem" className="account-menu-item" onClick={() => { setOpen(false); navigate('/about'); }}>
-                <Info className="account-menu-svg" size={16} aria-hidden="true" />
-                À propos
-              </button>
-              <button type="button" role="menuitem" className="account-menu-item" onClick={() => { onToggleSidebar(); }}>
-                <MenuSvg d={sidebarCollapsed ? "M9 18l6-6-6-6" : "M15 18l-6-6 6-6"} />
-                {sidebarCollapsed ? 'Agrandir le menu' : 'Réduire le menu'}
-              </button>
-
-              <div className="account-menu-divider" />
-              <div className="account-menu-section-label">Thème</div>
-              <div className="account-theme-icons" role="group" aria-label="Thème">
-                <button type="button" data-theme-toggle className={themeMode === 'system' ? 'active' : undefined} title="Système" aria-label="Système" aria-pressed={themeMode === 'system'} onClick={() => setThemeMode('system')}>
-                  <MenuSvg d="M2 4h20v12H2zM8 20h8M12 16v4" size={15} />
-                </button>
-                <button type="button" data-theme-toggle className={themeMode === 'light' ? 'active' : undefined} title="Clair" aria-label="Clair" aria-pressed={themeMode === 'light'} onClick={() => setThemeMode('light')}>
-                  <MenuSvg d="M12 3v2M12 19v2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M3 12h2M19 12h2M5.6 18.4l1.4-1.4M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" size={15} />
-                </button>
-                <button type="button" data-theme-toggle className={themeMode === 'dark' ? 'active' : undefined} title="Sombre" aria-label="Sombre" aria-pressed={themeMode === 'dark'} onClick={() => setThemeMode('dark')}>
-                  <MenuSvg d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z" size={15} />
-                </button>
-              </div>
-
-              <div className="account-menu-divider" />
-              <button type="button" role="menuitem" className="account-menu-item account-menu-danger" onClick={() => { setOpen(false); onLogout(); }}>
-                <MenuSvg d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />
-                Déconnexion
-              </button>
-            </>
-  );
-
-  const menuPortal =
-    open && !sidebarCollapsed && typeof document !== 'undefined'
-      ? createPortal(
-          <>
-            <button
-              type="button"
-              className="account-menu-backdrop"
-              aria-label="Fermer"
-              onClick={() => setOpen(false)}
-            />
-            <div
-              className="account-menu-panel account-menu-panel--portal"
-              role="menu"
-              style={panelStyle}
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              {menuBody}
-            </div>
-          </>,
-          document.body,
-        )
-      : null;
-
-  return (
-    <div className="account-menu-wrap" data-open={open ? '1' : '0'} data-rail={sidebarCollapsed ? '1' : '0'}>
-      <button
-        type="button"
-        ref={triggerRef}
-        className={`account-menu-trigger${open ? ' open' : ''}`}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        {hasAvatarUrl() ? (
-          <AvatarImage key={`av-${profileTick}`} className="sidebar-avatar sidebar-avatar-img" width={36} height={36} fallback={<span className="sidebar-avatar sidebar-avatar-img ac-topbar-avatar--ini">{typeof getDisplayInitials === 'function' ? getDisplayInitials() : '?'}</span>} />
-        ) : (
-          <span key={`ini-${profileTick}`} className="sidebar-avatar">{getDisplayInitials()}</span>
-        )}
-        <div className="sidebar-user-meta">
-          <strong className="account-trigger-name">{getDisplayName()}</strong>
-          <span className="account-trigger-role">{roleLabelFr(getRole())}</span>
-        </div>
-      </button>
-
-      {open && sidebarCollapsed ? (
-        <>
-          <button
-            type="button"
-            className="account-menu-backdrop account-menu-backdrop--rail"
-            aria-label="Fermer"
-            onClick={() => setOpen(false)}
-          />
-          <div
-            className="account-menu-panel account-menu-panel--rail-inline"
-            role="menu"
-            onClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            {menuBody}
-          </div>
-        </>
-      ) : null}
-      {menuPortal}
-    </div>
-  );
-}
 
 
 /** If already logged in, skip the login screen.
@@ -492,7 +193,7 @@ function DownloadRoute() {
   // ni sidebar, ni FAB, ni Agent, connecté ou non (directive user).
   return (
     <div className="download-standalone">
-      <Suspense fallback={<div style={{ padding: 48, textAlign: 'center' }}>Chargement…</div>}>
+      <Suspense fallback={<PageSkeleton variant="landing" />}>
         <Download />
       </Suspense>
     </div>
@@ -520,7 +221,7 @@ function HomeRoute() {
   // (LoginGate / welcome / WebView & PWA).
   return (
     <div className="download-standalone">
-      <Suspense fallback={<div style={{ padding: 48, textAlign: 'center' }}>Chargement…</div>}>
+      <Suspense fallback={<PageSkeleton variant="landing" />}>
         <Home />
       </Suspense>
     </div>
@@ -531,7 +232,7 @@ function HomeRoute() {
 function DesktopRoute() {
   return (
     <div className="download-standalone">
-      <Suspense fallback={<div style={{ padding: 48, textAlign: 'center' }}>Chargement…</div>}>
+      <Suspense fallback={<PageSkeleton variant="landing-desktop" />}>
         <DesktopPage />
       </Suspense>
     </div>
@@ -542,7 +243,7 @@ function DesktopRoute() {
 function SupportRoute() {
   return (
     <div className="download-standalone">
-      <Suspense fallback={<div style={{ padding: 48, textAlign: 'center' }}>Chargement…</div>}>
+      <Suspense fallback={<PageSkeleton variant="landing-support" />}>
         <SupportPage />
       </Suspense>
     </div>
@@ -582,7 +283,7 @@ function AboutRoute() {
       <div className="atlas-focus-layout">
         <FocusSidebar mobileOpen={sidebarOpen} onCloseMobile={() => setSidebarOpen(false)} />
         <main className="content content-settings-focus atlas-focus-main">
-          <Suspense fallback={<div style={{ padding: 48, textAlign: 'center' }}>Chargement…</div>}>
+          <Suspense fallback={<PageSkeleton variant="about" />}>
             <About />
           </Suspense>
         </main>
@@ -601,10 +302,10 @@ function WhatsNewRoute() {
   return (
     <div className="public-whats-new">
       <PublicSettingsTopbar onOpenSidebar={() => setSidebarOpen(true)} />
-      <div className="atlas-focus-layout">
+      <div className="atlas-focus-layout atlas-focus-layout--centered">
         <FocusSidebar mobileOpen={sidebarOpen} onCloseMobile={() => setSidebarOpen(false)} />
         <main className="content content-settings-focus atlas-focus-main">
-          <Suspense fallback={<div style={{ padding: 48, textAlign: 'center' }}>Chargement…</div>}>
+          <Suspense fallback={<PageSkeleton variant="changelog" />}>
             <WhatsNew />
           </Suspense>
         </main>
@@ -614,6 +315,7 @@ function WhatsNewRoute() {
 }
 
 function WelcomeGate() {
+  const isPhone = useIsPhoneShell();
   const loggedIn = typeof isLoggedIn === 'function' ? isLoggedIn() : !!getToken();
   if (!loggedIn) {
     return <Navigate to="/login" replace />;
@@ -621,10 +323,95 @@ function WelcomeGate() {
   if (isWelcomeCompleted()) {
     return <Navigate to={startDestination()} replace />;
   }
+  // Phones (and the Android WebView) get the thumb-sized mobile welcome; PCs keep the full guide.
+  if (isPhone) {
+    return (
+      <Suspense fallback={<div className="pw-stage" aria-busy="true" />}>
+        <PhoneWelcome />
+      </Suspense>
+    );
+  }
   return (
-    <Suspense fallback={<div className="welcome-stage"><p style={{ textAlign: 'center', padding: 48 }}>Chargement…</p></div>}>
+    <Suspense fallback={<div className="welcome-stage" aria-busy="true" />}>
       <Welcome />
     </Suspense>
+  );
+}
+
+function skeletonVariantForPath(pathname: string): PageSkeletonVariant {
+  if (pathname === '/' || pathname === '/dashboard') return 'dashboard';
+  if (pathname === '/products' || pathname === '/scan') return 'products';
+  if (pathname === '/clients' || pathname === '/employees') return 'kpis3-list';
+  if (
+    pathname === '/vendors' ||
+    pathname === '/invoices' ||
+    pathname === '/quotes' ||
+    pathname === '/quick-sale'
+  ) {
+    return 'kpis4-list';
+  }
+  if (
+    pathname === '/bills' ||
+    pathname === '/receipts' ||
+    pathname === '/reimbursements'
+  ) {
+    return 'table-only';
+  }
+  if (pathname === '/balance') return 'balance';
+  if (pathname === '/reports') return 'reports';
+  if (pathname === '/inventory-ops') return 'inventory-ops';
+  if (pathname === '/payroll') return 'payroll';
+  if (pathname === '/cash-shifts') return 'cash-shifts';
+  if (pathname === '/attendance') return 'attendance';
+  if (pathname === '/actions') return 'actions';
+  if (
+    pathname.startsWith('/invoices/') ||
+    pathname.startsWith('/quick-sale/') ||
+    pathname.includes('/historique')
+  ) {
+    return 'form';
+  }
+  if (pathname === '/settings') return 'settings';
+  if (pathname === '/about') return 'about';
+  if (
+    pathname === '/whats-new' ||
+    pathname === '/privacy' ||
+    pathname === '/terms' ||
+    pathname === '/licenses'
+  ) {
+    return 'changelog';
+  }
+  return 'table-only';
+}
+
+function AtlasAgentDesktopFallback() {
+  let isOpen = false;
+  let width = 380;
+  try {
+    isOpen = sessionStorage.getItem('atlas_agent_open') === '1';
+    const n = Number(localStorage.getItem('atlas_agent_width') || 380);
+    if (Number.isFinite(n)) width = Math.min(800, Math.max(320, n));
+  } catch {
+    isOpen = false;
+  }
+  if (!isOpen) return null;
+  return (
+    <aside
+      className="atlas-agent-panel open atlas-agent-skeleton-panel"
+      aria-busy="true"
+      aria-label="Chargement d'Atlas Agent"
+      style={{ width }}
+    >
+      <header className="atlas-agent-head">
+        <div style={{ flex: 1 }}>
+          <div className="skeleton" style={{ height: 13, width: 108, marginBottom: 6 }} />
+          <div className="skeleton" style={{ height: 10, width: 180 }} />
+        </div>
+      </header>
+      <div className="atlas-agent-body">
+        <AtlasAgentShimmerBody rows={2} />
+      </div>
+    </aside>
   );
 }
 
@@ -852,6 +639,9 @@ function DesktopShell() {
     location.pathname === '/privacy' ||
     location.pathname === '/terms' ||
     location.pathname === '/licenses';
+  // Detail pages (no list of their own in the sidebar) get a back pill instead
+  // of the « Tableau de bord » pill, which only lives on the focus pages.
+  const detailBack = detailBackTarget(location.pathname);
   const [focusSidebarOpen, setFocusSidebarOpen] = useState(false);
   const [shellAlerts, setShellAlerts] = useState<any[]>([]);
   const [shellUserOpen, setShellUserOpen] = useState(false);
@@ -863,6 +653,7 @@ function DesktopShell() {
   const compactRef = useRef(false);
   const dockExpansionUntil = useRef(0);
   const desktopDockTitleRef = useRef<HTMLButtonElement>(null);
+  const dockRef = useRef<HTMLElement>(null);
   const dockHovered = useRef(false);
   const dockHoverExpanded = useRef(false);
 
@@ -871,7 +662,39 @@ function DesktopShell() {
   const actionsExpansionUntil = useRef(0);
   const actionsHovered = useRef(false);
   const actionsHoverExpanded = useRef(false);
+  const actionsPinnedRef = useRef(false);
+  const actionsMouseFocusRef = useRef(false);
   const actionsSlotRef = useRef<HTMLDivElement>(null);
+
+  const hasActionsKeyboardFocus = () => {
+    const slot = actionsSlotRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (!slot || !active || !slot.contains(active)) return false;
+    if (actionsMouseFocusRef.current) return false;
+    return true;
+  };
+
+  const hasActionsOpenPopover = () => {
+    const slot = actionsSlotRef.current;
+    if (!slot) return false;
+    return !!slot.querySelector('[aria-expanded="true"]');
+  };
+
+  const collapseActionsIfEligible = () => {
+    if (actionsPinnedRef.current || actionsHovered.current || Date.now() < actionsExpansionUntil.current) return;
+    if (hasActionsOpenPopover()) return;
+    const slot = actionsSlotRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    if (slot && active && slot.contains(active) && actionsMouseFocusRef.current) {
+      active.blur?.();
+    }
+    if (hasActionsKeyboardFocus()) return;
+    if (actionsHoverExpanded.current || compactRef.current || window.scrollY > 140) {
+      actionsHoverExpanded.current = false;
+      actionsCompactRef.current = true;
+      setActionsCompact(true);
+    }
+  };
 
   useEffect(() => {
     // Start each page expanded; retain hysteresis once the user scrolls.
@@ -885,6 +708,8 @@ function DesktopShell() {
     actionsCompactRef.current = false;
     actionsHovered.current = false;
     actionsHoverExpanded.current = false;
+    actionsPinnedRef.current = false;
+    actionsMouseFocusRef.current = false;
     actionsExpansionUntil.current = 0;
 
     let last = window.scrollY;
@@ -897,12 +722,13 @@ function DesktopShell() {
       if (y <= 60) {
         dockAcc = 0;
         actionsAcc = 0;
+        actionsPinnedRef.current = false;
         if (compactRef.current) { compactRef.current = false; dockHoverExpanded.current = false; setSettingsBarCompact(false); }
         if (actionsCompactRef.current) { actionsCompactRef.current = false; actionsHoverExpanded.current = false; setActionsCompact(false); }
         return;
       }
       const dockLocked = dockHovered.current || Date.now() < dockExpansionUntil.current || !!document.querySelector('.ac-desktop-dock .ac-topbar-user-btn[aria-expanded="true"], .ac-desktop-dock .ac-topbar-bell[aria-expanded="true"]');
-      const actionsLocked = actionsHovered.current || Date.now() < actionsExpansionUntil.current || !!(actionsSlotRef.current && document.activeElement && actionsSlotRef.current.contains(document.activeElement));
+      const actionsLocked = actionsHovered.current || Date.now() < actionsExpansionUntil.current || hasActionsKeyboardFocus() || hasActionsOpenPopover();
 
       if (d > 0) {
         if (dockLocked) dockAcc = 0;
@@ -918,6 +744,7 @@ function DesktopShell() {
         else {
           actionsAcc = actionsAcc > 0 ? actionsAcc + d : d;
           if (!actionsCompactRef.current && y > 140 && actionsAcc > 48) {
+            actionsPinnedRef.current = false;
             actionsHoverExpanded.current = false;
             actionsCompactRef.current = true; setActionsCompact(true);
           }
@@ -926,15 +753,43 @@ function DesktopShell() {
         dockAcc = dockAcc < 0 ? dockAcc + d : d;
         actionsAcc = actionsAcc < 0 ? actionsAcc + d : d;
         if (compactRef.current && dockAcc < -48) { compactRef.current = false; dockHoverExpanded.current = false; setSettingsBarCompact(false); }
-        if (actionsCompactRef.current && actionsAcc < -48) { actionsCompactRef.current = false; actionsHoverExpanded.current = false; setActionsCompact(false); }
+        if (actionsCompactRef.current && actionsAcc < -48) { actionsCompactRef.current = false; actionsHoverExpanded.current = false; actionsPinnedRef.current = false; setActionsCompact(false); }
       }
     };
+
+    const onDocPointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return;
+      const target = event.target instanceof Node ? event.target : null;
+      if (actionsHovered.current && actionsSlotRef.current && target && !actionsSlotRef.current.contains(target)) {
+        actionsHovered.current = false;
+        collapseActionsIfEligible();
+      }
+      if (dockHovered.current && dockRef.current && target && !dockRef.current.contains(target)) {
+        dockHovered.current = false;
+        if ((dockHoverExpanded.current || window.scrollY > 140) && Date.now() >= dockExpansionUntil.current && !document.querySelector('.ac-desktop-dock .ac-topbar-user-btn[aria-expanded="true"], .ac-desktop-dock .ac-topbar-bell[aria-expanded="true"]')) {
+          dockHoverExpanded.current = false;
+          compactRef.current = true;
+          setSettingsBarCompact(true);
+        }
+      }
+    };
+
+    const onDocKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') actionsMouseFocusRef.current = false;
+    };
+
     window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    document.addEventListener('pointermove', onDocPointerMove, { passive: true });
+    document.addEventListener('keydown', onDocKeyDown, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('pointermove', onDocPointerMove);
+      document.removeEventListener('keydown', onDocKeyDown);
+    };
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!shellNotifOpen && !shellUserOpen && !dockHovered.current && dockHoverExpanded.current) {
+    if (!shellNotifOpen && !shellUserOpen && !dockHovered.current && (dockHoverExpanded.current || (window.scrollY > 140 && Date.now() >= dockExpansionUntil.current && compactRef.current))) {
       dockHoverExpanded.current = false;
       compactRef.current = true;
       setSettingsBarCompact(true);
@@ -948,12 +803,47 @@ function DesktopShell() {
     setSettingsBarCompact(false);
   };
 
+  /* v0.9.3 — the dock grows smoothly when it expands (tap on the title or hover).
+     Width is `fit-content !important` (animations can't override it), so the
+     reveal is a clip-path sweep from the previous width plus a fade-in of the
+     right-hand controls (CSS). */
+  const dockIsCompact = settingsBarCompact && !shellNotifOpen && !shellUserOpen;
+  const dockWidthRef = useRef(0);
+  const dockAnimRef = useRef<Animation | null>(null);
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!el) return;
+    const prev = dockWidthRef.current;
+    dockAnimRef.current?.cancel();
+    const next = el.offsetWidth;
+    dockWidthRef.current = next;
+    if (dockIsCompact || !prev || next - prev < 4 || typeof el.animate !== 'function') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const inset = Math.max(0, (next - prev) / 2);
+    const anim = el.animate(
+      [
+        { clipPath: `inset(-24px ${inset}px -24px ${inset}px round 999px)` },
+        { clipPath: 'inset(-24px 0px -24px 0px round 999px)' },
+      ],
+      { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+    dockAnimRef.current = anim;
+    const done = () => {
+      if (dockAnimRef.current === anim) dockAnimRef.current = null;
+    };
+    anim.onfinish = done;
+    anim.oncancel = done;
+  }, [dockIsCompact]);
   useEffect(() => {
-    if (!shellNotifOpen) { setShellAlerts([]); return; }
-    let cancelled = false;
-    api.getAlerts().then((r: any) => { if (!cancelled) setShellAlerts(r?.data || []); }).catch(() => { if (!cancelled) setShellAlerts([]); });
-    return () => { cancelled = true; };
-  }, [shellNotifOpen]);
+    const el = dockRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => {
+      if (!dockAnimRef.current) dockWidthRef.current = el.offsetWidth;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
 
   useEffect(() => {
     setFocusSidebarOpen(false);
@@ -962,6 +852,24 @@ function DesktopShell() {
 
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const [badges, setBadges] = useState<NavBadges>(EMPTY_BADGES);
+  /** Same count the notifications popover header shows ("N alertes"): badge kinds + extra shell alerts (cheques…). */
+  const shellNotifTotal = (() => {
+    const covered = new Set<string>();
+    if (badges.actions_pending > 0) covered.add('mobile_actions');
+    if (badges.products_low > 0) covered.add('low_stock');
+    if (badges.invoices_unpaid > 0) covered.add('unpaid_invoices');
+    if (badges.employees_pay_due > 0) covered.add('pay_due');
+    const extra = shellAlerts.filter((a: any) => !covered.has(String(a?.kind || '').toLowerCase())).slice(0, 6).length;
+    return badges.actions_pending + badges.employees_pay_due + badges.invoices_unpaid + badges.products_low + extra;
+  })();
+  // Extra shell alerts (cheques due…) feed both the bell badge and the popover, so the
+  // badge number always equals the popover's "N alertes" pill. Refreshed with the nav
+  // badges (same 15s-throttled cadence) and again whenever the popover opens.
+  useEffect(() => {
+    let cancelled = false;
+    api.getAlerts().then((r: any) => { if (!cancelled) setShellAlerts(r?.data || []); }).catch(() => { /* keep last */ });
+    return () => { cancelled = true; };
+  }, [shellNotifOpen, badges]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try {
       const v = localStorage.getItem('atlas-sidebar-collapsed');
@@ -1008,12 +916,18 @@ function DesktopShell() {
       void import('./pages/Products');
       void import('./pages/Invoices');
       void import('./pages/Actions');
+      void import('./pages/Settings');
+      void import('./pages/About');
+      void import('./pages/WhatsNew');
     };
+    let cancelled = false;
+    const prefetch = () => { if (!cancelled) run(); };
     if ('requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(run, { timeout: 2500 });
-    } else {
-      setTimeout(run, 1200);
+      const id = window.requestIdleCallback(prefetch, { timeout: 2500 });
+      return () => { cancelled = true; window.cancelIdleCallback(id); };
     }
+    const id = setTimeout(prefetch, 1200);
+    return () => { cancelled = true; clearTimeout(id); };
   }, []);
 
   // Nav notification counts (unpaid, low stock, pending actions…)
@@ -1142,16 +1056,12 @@ function DesktopShell() {
           if (a) setMobileNavOpen(false);
         }}
       >
-        <div className="logo" title="Double-clic pour réduire / agrandir le menu" onDoubleClick={() => setSidebarCollapsed((v) => !v)} style={{ cursor: 'pointer' }}>
-          {/* v265 — raster brand: black art in light theme, white art in dark */}
-          <img src="/atlas-icon-light.png" alt="" className="logo-img brand-img brand-img--light" width={36} height={36} />
-          <img src="/atlas-icon-dark.png" alt="" className="logo-img brand-img brand-img--dark" width={36} height={36} />
-          {/* v0.7 — expanded sidebar: the FULL lockup (mark + wordmark), per theme */}
-          <img src="/atlas-logo-light.png" alt="Atlas Commerce" className="brand-lockup brand-lockup--light brand-img brand-img--light" width={105} height={34} />
-          <img src="/atlas-logo-dark.png" alt="Atlas Commerce" className="brand-lockup brand-lockup--dark brand-img brand-img--dark" width={105} height={34} />
-          <div className="logo-text">
-            <span className="logo-sub">{isStockRole() ? 'Stock · magasinier' : 'Stock & facturation'}</span>
-          </div>
+        <div className="logo atlas-brand-host" title="Double-clic pour réduire / agrandir le menu" onDoubleClick={() => setSidebarCollapsed((v) => !v)} style={{ cursor: 'pointer' }}>
+          {/* L — inline SVG sunburst lockup; "Atlas" retracts into the mark when the rail collapses. */}
+          <SidebarBrandLogo
+            isCollapsed={sidebarCollapsed && !mobileNavOpen}
+            subtitle={isStockRole() ? 'Stock · magasinier' : 'Stock & facturation'}
+          />
         </div>
                 <nav>
           <div className="nav-section">Vue d&apos;ensemble</div>
@@ -1181,12 +1091,12 @@ function DesktopShell() {
             <span className="nav-main"><NavIcon d="M12 6v6l4 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z"/><span className="nav-label">Présence</span></span>
           </NavLink>
 <NavLink to="/quotes" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Devis" title="Devis">
-            <span className="nav-main"><NavIcon d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4" /><span className="nav-label">Devis</span></span>
+            <span className="nav-main"><NavIcon d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM8 11h8M8 15h6" /><span className="nav-label">Devis</span></span>
           </NavLink>
           <NavLink to="/quick-sale" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Vente rapide" title="Vente rapide">
             <span className="nav-main"><NavIcon d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h7.6a2 2 0 0 0 2-1.6L20 7H7M9 19a1.5 1.5 0 1 0 0.01 0M17 19a1.5 1.5 0 1 0 0.01 0" /><span className="nav-label">Vente rapide</span></span></NavLink>
           <NavLink to="/invoices" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Factures de vente" title="Factures de vente">
-            <span className="nav-main"><NavIcon d="M8 2h8a2 2 0 0 1 2 2v16l-3-1.5L12 21l-3-1.5L6 20V4a2 2 0 0 1 2-2zM9 8h6M9 12h6" /><span className="nav-label">Factures de vente</span></span>
+            <span className="nav-main"><NavIcon d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8" /><span className="nav-label">Factures de vente</span></span>
           </NavLink>
           <NavLink to="/reimbursements" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Remboursements" title="Remboursements">
             <span className="nav-main"><NavIcon d="M3 12a9 9 0 1 0 9-9M3 4v5h5M12 8v4l3 2" /><span className="nav-label">Remboursements</span></span>
@@ -1214,6 +1124,14 @@ function DesktopShell() {
           <NavLink to="/balance" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Solde & recettes" title="Solde & recettes">
             <span className="nav-main"><NavIcon d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /><span className="nav-label">Solde &amp; recettes</span></span>
           </NavLink>
+          <NavLink to="/cash-shifts" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Clôtures de caisse" title="Clôtures de caisse">
+            <span className="nav-main"><NavIcon paths={['M3 10h18v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9z', 'M6 10V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5', 'M7 15h4', 'M15 15h2']} /><span className="nav-label">Clôtures de caisse</span></span>
+          </NavLink>
+          {canManagePayroll() && (
+          <NavLink to="/payroll" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Paie CNSS / AMO" title="Paie CNSS / AMO">
+            <span className="nav-main"><NavIcon paths={['M2 6h20v12H2z', 'M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', 'M6 12h.01', 'M18 12h.01']} /><span className="nav-label">Paie CNSS / AMO</span></span>
+          </NavLink>
+          )}
           <NavLink to="/reports" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Rapports & clôture" title="Rapports & clôture">
             <span className="nav-main"><NavIcon d="M3 3v18h18M7 14l4-4 3 3 5-6" /><span className="nav-label">Rapports &amp; clôture</span></span>
           </NavLink>
@@ -1221,7 +1139,7 @@ function DesktopShell() {
           )}
           {canAccessInventoryOps() && (
           <NavLink to="/inventory-ops" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Ops stock" title="Ops stock">
-            <span className="nav-main"><NavIcon d="M4 7V5a1 1 0 0 1 1-1h2M20 7V5a1 1 0 0 0-1-1h-2M4 17v2a1 1 0 0 0 1 1h2M20 17v2a1 1 0 0 1-1 1h-2M7 12h10" /><span className="nav-label">Ops stock</span></span>
+            <span className="nav-main"><NavIcon paths={['M8 3L4 7l4 4', 'M4 7h16', 'M16 21l4-4-4-4', 'M20 17H4']} /><span className="nav-label">Ops stock</span></span>
           </NavLink>
           )}
         </nav>
@@ -1266,64 +1184,67 @@ function DesktopShell() {
 
         <div className="ac-main-column">
         <div className="ac-desktop-top-row">
+        {isFocusRoute && (
+          <Link className={`ac-home-pill${actionsCompact ? '' : ' is-expanded'}`} to="/dashboard" aria-label="Retour au tableau de bord" title="Retour au tableau de bord">
+            <LayoutDashboard size={16} strokeWidth={2} aria-hidden="true" />
+            <span className="ac-home-pill-label">Tableau de bord</span>
+          </Link>
+        )}
+        {!isFocusRoute && detailBack && (
+          <Link
+            className={`ac-home-pill ac-back-pill${actionsCompact ? '' : ' is-expanded'}`}
+            to={detailBack.to}
+            aria-label={`Retour : ${detailBack.label}`}
+            title={`Retour : ${detailBack.label}`}
+            onClick={(event) => {
+              // Came from inside the app → real « back » (keeps filters / scroll); else open the list.
+              const idx = (window.history.state as { idx?: number } | null)?.idx;
+              if (typeof idx === 'number' && idx > 0) {
+                event.preventDefault();
+                navigate(-1);
+              }
+            }}
+          >
+            <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
+            <span className="ac-home-pill-label">{detailBack.label}</span>
+          </Link>
+        )}
         <div
           ref={actionsSlotRef}
           id="desktop-catalog-actions"
           className={`desktop-catalog-actions-slot${actionsCompact ? ' desktop-catalog-actions-slot--compact' : ''}`}
           data-compact={actionsCompact ? 'true' : 'false'}
+          onPointerDown={(event) => {
+            actionsMouseFocusRef.current = event.pointerType === 'mouse';
+          }}
           onPointerEnter={(event) => {
-            if (event.pointerType === 'mouse') {
-              actionsHovered.current = true;
-              if (actionsCompactRef.current) {
-                actionsHoverExpanded.current = true;
-                actionsCompactRef.current = false;
-                setActionsCompact(false);
-              }
-            }
+            // Hovering keeps the bar compact: only the button under the pointer
+            // widens to show its label (CSS), so the cursor never has to chase it.
+            if (event.pointerType === 'mouse') actionsHovered.current = true;
           }}
           onPointerLeave={(event) => {
             if (event.pointerType === 'mouse') {
-              const related = event.relatedTarget as Node | null;
-              if (related && event.currentTarget.contains(related)) return;
-              if (event.clientX !== 0 || event.clientY !== 0) {
-                const rect = event.currentTarget.getBoundingClientRect();
-                if (
-                  rect.width > 0 &&
-                  rect.height > 0 &&
-                  event.clientX >= rect.left - 6 &&
-                  event.clientX <= rect.right + 6 &&
-                  event.clientY >= rect.top - 6 &&
-                  event.clientY <= rect.bottom + 6
-                ) {
-                  return;
-                }
-              }
+              // React reports `window` as relatedTarget when the pointer leaves the
+              // browser window — `contains(window)` would throw (not a Node).
+              const related = event.relatedTarget;
+              if (related instanceof Node && event.currentTarget.contains(related)) return;
               actionsHovered.current = false;
-              if (actionsHoverExpanded.current && !actionsSlotRef.current?.contains(document.activeElement)) {
-                actionsHoverExpanded.current = false;
-                actionsCompactRef.current = true;
-                setActionsCompact(true);
-              }
-            }
-          }}
-          onFocus={() => {
-            if (actionsCompactRef.current) {
-              actionsHoverExpanded.current = true;
-              actionsCompactRef.current = false;
-              setActionsCompact(false);
+              collapseActionsIfEligible();
             }
           }}
           onBlur={(event) => {
-            const next = event.relatedTarget as Node | null;
-            if (next && event.currentTarget.contains(next)) return;
-            if (actionsHoverExpanded.current && !actionsHovered.current && Date.now() >= actionsExpansionUntil.current) {
+            const next = event.relatedTarget;
+            if (next instanceof Node && event.currentTarget.contains(next)) return;
+            actionsMouseFocusRef.current = false;
+            if ((actionsHoverExpanded.current || compactRef.current || window.scrollY > 140) && !actionsPinnedRef.current && !actionsHovered.current && Date.now() >= actionsExpansionUntil.current && !hasActionsOpenPopover()) {
               actionsHoverExpanded.current = false;
               actionsCompactRef.current = true;
               setActionsCompact(true);
             }
           }}
-          onClick={() => {
-            if (actionsHoverExpanded.current || actionsCompactRef.current) {
+          onClick={(event) => {
+            if (event.target === event.currentTarget && (actionsHoverExpanded.current || actionsCompactRef.current)) {
+              actionsPinnedRef.current = true;
               actionsHoverExpanded.current = false;
               actionsCompactRef.current = false;
               actionsExpansionUntil.current = Date.now() + 400;
@@ -1331,7 +1252,7 @@ function DesktopShell() {
             }
           }}
         />
-        <header className={`ac-topbar ac-topbar--bionis ac-desktop-dock${settingsBarCompact && !shellNotifOpen && !shellUserOpen ? ' ac-topbar--compact' : ''}`} role="banner"
+        <header ref={dockRef} className={`ac-topbar ac-topbar--bionis ac-desktop-dock${settingsBarCompact && !shellNotifOpen && !shellUserOpen ? ' ac-topbar--compact' : ''}`} role="banner"
           onPointerEnter={(event) => {
             if (event.pointerType === 'mouse') {
               dockHovered.current = true;
@@ -1344,23 +1265,12 @@ function DesktopShell() {
           }}
           onPointerLeave={(event) => {
             if (event.pointerType === 'mouse') {
-              const related = event.relatedTarget as Node | null;
-              if (related && event.currentTarget.contains(related)) return;
-              if (event.clientX !== 0 || event.clientY !== 0) {
-                const rect = event.currentTarget.getBoundingClientRect();
-                if (
-                  rect.width > 0 &&
-                  rect.height > 0 &&
-                  event.clientX >= rect.left - 6 &&
-                  event.clientX <= rect.right + 6 &&
-                  event.clientY >= rect.top - 6 &&
-                  event.clientY <= rect.bottom + 6
-                ) {
-                  return;
-                }
-              }
+              // React reports `window` as relatedTarget when the pointer leaves the
+              // browser window — `contains(window)` would throw (not a Node).
+              const related = event.relatedTarget;
+              if (related instanceof Node && event.currentTarget.contains(related)) return;
               dockHovered.current = false;
-              if (dockHoverExpanded.current && !shellNotifOpen && !shellUserOpen) {
+              if ((dockHoverExpanded.current || window.scrollY > 140) && !shellNotifOpen && !shellUserOpen && Date.now() >= dockExpansionUntil.current) {
                 dockHoverExpanded.current = false;
                 compactRef.current = true;
                 setSettingsBarCompact(true);
@@ -1384,31 +1294,13 @@ function DesktopShell() {
                 <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
               </svg>
             </button>}
-            {isFocusRoute && (
-              <Link className="ac-dock-back" to="/dashboard" aria-label="Retour au tableau de bord" title="Retour au tableau de bord">
-                <ArrowLeft size={18} aria-hidden="true" />
-              </Link>
-            )}
-            {/^\/products\/[^/]+\/historique\/?$/.test(location.pathname) && (
-              <Link className="ac-dock-back" to="/products" aria-label="Retour aux produits" title="Retour aux produits">
-                <ArrowLeft size={18} aria-hidden="true" />
-              </Link>
-            )}
-            {/^\/quick-sale\/[^/]+\/?$/.test(location.pathname) && (
-              <Link className="ac-dock-back" to="/quick-sale" aria-label="Retour aux ventes rapides" title="Retour aux ventes rapides">
-                <ArrowLeft size={18} aria-hidden="true" />
-              </Link>
-            )}
-            {/^\/invoices\/[^/]+\/?$/.test(location.pathname) && (
-              <Link className="ac-dock-back" to="/invoices" aria-label="Retour aux factures" title="Retour aux factures">
-                <ArrowLeft size={18} aria-hidden="true" />
-              </Link>
-            )}
             <button ref={desktopDockTitleRef} type="button" className="ac-topbar-title ac-dock-expand" aria-label="Barre de commandes" aria-expanded={!settingsBarCompact} onClick={expandDesktopDock}>
               {titleForPath(location.pathname).replace(/ · Atlas$/, '')}
             </button>
           </div>
-          {!settingsBarCompact && <div className="ac-topbar-right">
+          {/* Always mounted: the user menu owns the Langue / logout dialogs, so unmounting
+              this block when the dock compacts on scroll closed them on their own. */}
+          <div className="ac-topbar-right" hidden={settingsBarCompact && !shellNotifOpen && !shellUserOpen}>
             <button
               type="button"
               data-theme-toggle
@@ -1440,88 +1332,112 @@ function DesktopShell() {
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden>
                   <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
                 </svg>
-                {(badges.actions_pending + badges.employees_pay_due + badges.invoices_unpaid + badges.products_low) > 0 ? (
+                {shellNotifTotal > 0 ? (
                   <span className="ac-topbar-badge">
-                    {Math.min(99, badges.actions_pending + badges.employees_pay_due + badges.invoices_unpaid + badges.products_low)}
+                    {Math.min(99, shellNotifTotal)}
                   </span>
                 ) : null}
               </button>
-              {shellNotifOpen && (
+              {shellNotifOpen && (() => {
+                const totalBadgeAlerts = badges.actions_pending + badges.employees_pay_due + badges.invoices_unpaid + badges.products_low;
+                const coveredKinds = new Set<string>();
+                if (badges.actions_pending > 0) coveredKinds.add('mobile_actions');
+                if (badges.products_low > 0) coveredKinds.add('low_stock');
+                if (badges.invoices_unpaid > 0) coveredKinds.add('unpaid_invoices');
+                if (badges.employees_pay_due > 0) coveredKinds.add('pay_due');
+                const extraAlerts = shellAlerts.filter((a: any) => !coveredKinds.has(String(a?.kind || '').toLowerCase())).slice(0, 6);
+                const visibleCount = totalBadgeAlerts + extraAlerts.length;
+                return (
                 <>
                   <div className="ac-topbar-menu-backdrop" role="presentation" aria-hidden onClick={() => setShellNotifOpen(false)} />
                   <div className="ac-notif-panel" role="dialog" aria-label="Notifications">
                     <div className="ac-notif-head">
-                      <strong>Notifications</strong>
-                      <span className="ac-notif-unread">
-                        {badges.actions_pending + badges.employees_pay_due + badges.invoices_unpaid + badges.products_low} alertes
-                      </span>
+                      <div className="ac-notif-head-title">
+                        <strong>Notifications</strong>
+                        <span className={`ac-notif-count-pill${visibleCount > 0 ? ' is-active' : ''}`}>
+                          {visibleCount > 0 ? `${visibleCount} alerte${visibleCount > 1 ? 's' : ''}` : 'À jour'}
+                        </span>
+                      </div>
                     </div>
                     <ul className="ac-notif-list">
                       {badges.actions_pending > 0 && (
                         <li>
                           <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate('/actions'); }}>
-                            <span className="ac-notif-dot warn" />
-                            <span>
+                            <span className="ac-notif-ico is-warn"><ClipboardCheck size={15} aria-hidden /></span>
+                            <span className="ac-notif-copy">
                               <strong>Actions mobile</strong>
-                              <em>{badges.actions_pending} en attente</em>
+                              <em>{badges.actions_pending} demande{badges.actions_pending > 1 ? 's' : ''} en attente</em>
                             </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
                           </button>
                         </li>
                       )}
                       {badges.products_low > 0 && (
                         <li>
                           <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate('/products'); }}>
-                            <span className="ac-notif-dot danger" />
-                            <span>
+                            <span className="ac-notif-ico is-danger"><Package size={15} aria-hidden /></span>
+                            <span className="ac-notif-copy">
                               <strong>Stock bas</strong>
-                              <em>{badges.products_low} articles</em>
+                              <em>{badges.products_low} article{badges.products_low > 1 ? 's' : ''} sous le seuil</em>
                             </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
                           </button>
                         </li>
                       )}
                       {badges.invoices_unpaid > 0 && (
                         <li>
                           <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate('/invoices'); }}>
-                            <span className="ac-notif-dot danger" />
-                            <span>
+                            <span className="ac-notif-ico is-danger"><FileText size={15} aria-hidden /></span>
+                            <span className="ac-notif-copy">
                               <strong>Factures impayées</strong>
-                              <em>{badges.invoices_unpaid}</em>
+                              <em>{badges.invoices_unpaid} facture{badges.invoices_unpaid > 1 ? 's' : ''} à encaisser</em>
                             </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
                           </button>
                         </li>
                       )}
                       {badges.employees_pay_due > 0 && (
                         <li>
                           <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate('/employees'); }}>
-                            <span className="ac-notif-dot warn" />
-                            <span>
+                            <span className="ac-notif-ico is-warn"><Users size={15} aria-hidden /></span>
+                            <span className="ac-notif-copy">
                               <strong>Paies dues</strong>
                               <em>{badges.employees_pay_due} employé(s)</em>
                             </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
                           </button>
                         </li>
                       )}
-                      {(badges.actions_pending + badges.employees_pay_due + badges.invoices_unpaid + badges.products_low) === 0 && (
-                        <li className="ac-notif-empty">Tout est à jour</li>
-                      )}
-                                          {shellAlerts.slice(0, 8).map((a: any, idx: number) => (
+                      {extraAlerts.map((a: any, idx: number) => (
                         <li key={`al-${a.kind}-${idx}`}>
-                          <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate(a.href || '/'); }}>
-                            <span className={`ac-notif-dot ${a.severity === 'high' ? 'danger' : a.severity === 'medium' ? 'warn' : ''}`} />
-                            <span>
-                              <strong>{a.label}</strong>
-                              <em>{String(a.kind).replace(/_/g, ' ')}</em>
+                          <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate(a.href || '/actions'); }}>
+                            <span className={`ac-notif-ico ${a.severity === 'high' ? 'is-danger' : a.severity === 'medium' ? 'is-warn' : 'is-neutral'}`}>
+                              <Bell size={15} aria-hidden />
                             </span>
+                            <span className="ac-notif-copy">
+                              <strong>{a.label}</strong>
+                              <em>{String(a.kind || 'alerte').replace(/_/g, ' ')}</em>
+                            </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
                           </button>
                         </li>
                       ))}
-</ul>
+                      {visibleCount === 0 && (
+                        <li className="ac-notif-empty">
+                          <span className="ac-notif-empty-ico"><Bell size={18} aria-hidden /></span>
+                          <strong>Tout est à jour</strong>
+                          <span>Aucune alerte ou demande en attente.</span>
+                        </li>
+                      )}
+                    </ul>
                     <button type="button" className="ac-notif-all" onClick={() => { setShellNotifOpen(false); navigate('/actions'); }}>
-                      Tout voir
+                      <span>Voir la boîte d’actions</span>
+                      <ArrowRight size={14} aria-hidden />
                     </button>
                   </div>
                 </>
-              )}
+                );
+              })()}
             </div>
             <TopbarUserMenu
               displayName={typeof getDisplayName === 'function' ? getDisplayName() : 'Utilisateur'}
@@ -1529,15 +1445,15 @@ function DesktopShell() {
               initials={typeof getDisplayInitials === 'function' ? getDisplayInitials() : '?'}
               onLogout={logout}
             />
-          </div>}
+          </div>
         </header>
         </div>
 
       <main className="content">
         <ErrorBoundary label="desktop">
-          <Suspense fallback={<PageFallback />}>
+          <Suspense fallback={<PageSkeleton variant={skeletonVariantForPath(location.pathname)} />}>
             {isFocusRoute ? (
-              <div className="atlas-focus-layout">
+              <div className={`atlas-focus-layout${location.pathname === '/whats-new' ? ' atlas-focus-layout--centered' : ''}`}>
                 <FocusSidebar
                   mobileOpen={focusSidebarOpen}
                   onOpenMobile={() => setFocusSidebarOpen(true)}
@@ -1576,6 +1492,7 @@ function DesktopShell() {
               <Route path="/products/:id/historique" element={<ProductHistory />} />
               <Route path="/clients" element={<RoleGate allow={canOfficeWork()}><Clients /></RoleGate>} />
               <Route path="/employees" element={<RoleGate allow={canOfficeWork()}><Employees /></RoleGate>} />
+              <Route path="/payroll" element={<RoleGate allow={canManagePayroll()}><Payroll /></RoleGate>} />
               <Route path="/attendance" element={<RoleGate allow={canOfficeWork()}><Attendance /></RoleGate>} />
               <Route path="/vendors" element={<RoleGate allow={canOfficeWork()}><Vendors /></RoleGate>} />
               <Route path="/quotes" element={<RoleGate allow={canOfficeWork()}><Quotes /></RoleGate>} />
@@ -1587,6 +1504,7 @@ function DesktopShell() {
               <Route path="/bills" element={<RoleGate allow={canOfficeWork()}><Bills /></RoleGate>} />
               <Route path="/receipts" element={<RoleGate allow={canOfficeWork()}><Receipts /></RoleGate>} />
               <Route path="/balance" element={<RoleGate allow={canOfficeWork()}><Balance /></RoleGate>} />
+              <Route path="/cash-shifts" element={<RoleGate allow={canSell()}><CashShifts /></RoleGate>} />
               <Route path="/reports" element={<RoleGate allow={canOfficeWork()}><Reports /></RoleGate>} />
               <Route path="/inventory-ops" element={<RoleGate allow={canAccessInventoryOps()}><InventoryOps /></RoleGate>} />
               <Route path="/settings" element={<Settings />} />
@@ -1617,9 +1535,12 @@ function DesktopShell() {
         </ErrorBoundary>
       </main>
       <MobileBottomNav />
-      <Suspense fallback={null}>
+      <Suspense fallback={/^\/(?:settings|about|whats-new)(?:\/|$)/.test(location.pathname) ? null : <AtlasAgentDesktopFallback />}>
         <AtlasAgent />
       </Suspense>
+      {!location.pathname.startsWith('/login') && !location.pathname.startsWith('/welcome') && (
+        <Suspense fallback={null}><GuidedOnboarding /></Suspense>
+      )}
       {!location.pathname.startsWith('/login') && (
         <Suspense fallback={null}><WhatsNewModal /></Suspense>
       )}
@@ -1631,31 +1552,21 @@ function DesktopShell() {
 
 function PhonePcOnlyPage() {
   return (
-    <div className="ph-restricted" style={{ margin: '48px auto', maxWidth: 420, padding: '28px 20px', textAlign: 'center' }}>
-      <h1 style={{ margin: '0 0 10px', fontSize: '1.25rem' }}>Espace ordinateur uniquement</h1>
-      <p style={{ color: '#9aa3b5', margin: '0 0 18px', lineHeight: 1.45 }}>
-        Cette page (paramètres complets, solde, rapports, factures, etc.) n&apos;est pas disponible sur le téléphone.
-        Utilisez l&apos;espace terrain <strong>/m</strong>, ou ouvrez Atlas Commerce sur un ordinateur.
+    <div className="ph-restricted">
+      <h1>Page non disponible sur mobile</h1>
+      <p>
+        Cette vue est réservée à la version ordinateur ou n&apos;est pas accessible dans le menu mobile.
+        Utilisez l&apos;accueil terrain <strong>/m</strong> ou ouvrez Atlas Commerce sur ordinateur.
       </p>
-      <a
-        href="/m"
-        style={{
-          display: 'inline-block',
-          padding: '12px 18px',
-          borderRadius: 12,
-          background: '#0a0a0a',
-          color: '#fff',
-          textDecoration: 'none',
-          fontWeight: 600,
-        }}
-      >
+      <Link to="/m" className="ph-primary">
         Aller à l&apos;accueil mobile
-      </a>
+      </Link>
     </div>
   );
 }
 
 function PhoneShell() {
+  const role = getRole();
   useEffect(() => startSessionGuard(), []);
   useEffect(() => {
     document.documentElement.classList.add('phone-shell');
@@ -1688,11 +1599,13 @@ function PhoneShell() {
             <Route path="/" element={<Navigate to="/m" replace />} />
             <Route path="/dashboard" element={<Navigate to="/m" replace />} />
             <Route path="/products" element={<Navigate to="/m/products" replace />} />
-            <Route path="/scan" element={<Navigate to="/m/scan" replace />} />
-            <Route path="/quick-sale" element={<Navigate to="/m/vente" replace />} />
-            <Route path="/balance" element={<Navigate to="/m/balance" replace />} />
-            <Route path="/employees" element={<Navigate to="/m/employees" replace />} />
+            <Route path="/scan" element={canManageStock() ? <Navigate to="/m/scan" replace /> : <PhonePcOnlyPage />} />
+            <Route path="/quick-sale" element={canSell() ? <Navigate to="/m/vente" replace /> : <PhonePcOnlyPage />} />
+            <Route path="/balance" element={canOpenPhoneBalance(role) ? <Navigate to="/m/balance" replace /> : <PhonePcOnlyPage />} />
+            <Route path="/employees" element={canOpenPhoneEmployees(role) ? <Navigate to="/m/employees" replace /> : <PhonePcOnlyPage />} />
             <Route path="/settings" element={<Navigate to="/m/settings" replace />} />
+            <Route path="/invoices" element={<RoleGate allow={canOfficeWork()}><div className="phone-invoice-page"><Link className="phone-invoice-back" to="/m">← Accueil mobile</Link><h1>Factures</h1><Invoices /></div></RoleGate>} />
+            <Route path="/invoices/:id" element={<RoleGate allow={canOfficeWork()}><div className="phone-invoice-page"><Link className="phone-invoice-back" to="/invoices">← Factures</Link><h1>Détail facture</h1><InvoiceDetail /></div></RoleGate>} />
             {/* Other desktop routes remain available in the PC shell. */}
             <Route path="/*" element={<PhonePcOnlyPage />} />
           </Routes>
@@ -1726,15 +1639,17 @@ function PageTitleSync() {
   useEffect(() => {
     const sync = () => {
       try {
-        applyPageTitle(window.location.pathname || '/');
+        applyPageTitle(window.location.pathname || '/', getLang());
       } catch { /* */ }
     };
     sync();
     window.addEventListener('popstate', sync);
+    window.addEventListener(LANG_EVENT, sync);
     // React Router navigations don't always fire popstate — poll lightly
     const id = window.setInterval(sync, 800);
     return () => {
       window.removeEventListener('popstate', sync);
+      window.removeEventListener(LANG_EVENT, sync);
       window.clearInterval(id);
     };
   }, []);
@@ -1764,6 +1679,7 @@ export default function App() {
             <Route path="/login/desktop-phone" element={<Suspense fallback={null}><LoginDesktopPhone /></Suspense>} />
             <Route path="/login/qr" element={<Suspense fallback={null}><LoginQr /></Suspense>} />
             <Route path="/verify" element={<Suspense fallback={null}><EmailVerify /></Suspense>} />
+            <Route path="/p/:ref" element={<Suspense fallback={null}><PublicProductLabel /></Suspense>} />
             <Route path="/welcome" element={<WelcomeGate />} />
             <Route element={<PublicLegalOutlet />}>
               <Route path="/privacy" element={<Privacy />} />
@@ -1786,7 +1702,6 @@ export default function App() {
             <Route path="/*" element={<Protected><Shell /></Protected>} />
           </Routes>
           <CookieConsent />
-          <DownloadTeaser />
         </DemoProvider>
       </AppDialogsProvider>
     </BrowserRouter>

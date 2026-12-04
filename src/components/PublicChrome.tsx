@@ -1,15 +1,17 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { AtlasLockup } from './brand/AtlasLockup';
 import { getTheme, setTheme as applyTheme, subscribeTheme, type ThemeChoice } from '../theme';
-import { isLoggedIn, getDisplayName, getUsername, getRole, getDisplayInitials, hasAvatarUrl, clearToken } from '../auth';
+import { isLoggedIn, getDisplayName, getUsername, getRole, getDisplayInitials, clearToken } from '../auth';
 import { invalidateAvatarCache } from '../lib/avatarCache';
+import { isInFloatingLayer } from '../lib/floatingLayer';
 import { resetWelcome } from '../lib/welcome';
 import { useProfileWarm, useProfileTick } from '../lib/useProfileWarm';
-import { AvatarImage } from './ui/AvatarImage';
-import { Settings as SettingsIcon, Info } from 'lucide-react';
+import { TopbarUserMenu } from './shell/TopbarUserMenu';
+import { LanguageSoonDialog } from './LanguageSoonDialog';
+import { useLang, t as tr } from '../i18n/core';
+import { openSection } from '../lib/sectionAnchor';
 
-const LOGO_DARK = '/atlas-logo-dark.png';
-const LOGO_LIGHT = '/atlas-logo-light.png';
 
 /* ------------------------------------------------------------------ */
 /* v0.7.6 — chrome partagé des pages publiques (/, /desktop, /download,
@@ -19,9 +21,9 @@ const LOGO_LIGHT = '/atlas-logo-light.png';
    noires, souligner les pills ni dédoubler le logo. */
 /* ------------------------------------------------------------------ */
 
-export type Platform = 'android' | 'windows' | 'macos' | 'linux';
+type Platform = 'android' | 'windows' | 'macos' | 'linux';
 
-export const PLATFORM_LABEL: Record<Platform, string> = {
+const PLATFORM_LABEL: Record<Platform, string> = {
   android: 'Android',
   windows: 'Windows',
   macos: 'macOS',
@@ -29,7 +31,7 @@ export const PLATFORM_LABEL: Record<Platform, string> = {
 };
 
 /** Détection simple de la plateforme de l'appareil qui visite la page. */
-export function detectPlatform(): Platform {
+function detectPlatform(): Platform {
   if (typeof navigator === 'undefined') return 'windows';
   const ua = navigator.userAgent;
   if (/android/i.test(ua)) return 'android';
@@ -39,7 +41,7 @@ export function detectPlatform(): Platform {
   return 'windows';
 }
 
-export function useResolvedTheme(): ThemeChoice {
+function useResolvedTheme(): ThemeChoice {
   const [theme, setT] = useState<ThemeChoice>(() => getTheme());
   useEffect(() => subscribeTheme(setT), []);
   return theme;
@@ -56,7 +58,7 @@ function resolvedNow(): 'light' | 'dark' {
 }
 
 /** Thème réellement affiché ('light' | 'dark'), le mode système suivant l'OS. */
-export function useThemeValue(): 'light' | 'dark' {
+function useThemeValue(): 'light' | 'dark' {
   const [v, setV] = useState<'light' | 'dark'>(() => resolvedNow());
   useEffect(() => {
     const fn = () => setV(resolvedNow());
@@ -88,7 +90,7 @@ function useChromeColors() {
         ghostBg: 'rgba(255,255,255,.03)', ghostBorder: 'rgba(63,63,70,.95)', ghostInk: '#e4e4e7',
         hover: 'rgba(255,255,255,.08)',
         menuBg: '#18181b', menuBorder: '#27272a', menuShadow: '0 20px 48px rgba(0,0,0,.55)',
-        cta: '#c45c26',
+        cta: '#52525b',
       }
     : {
         dark: false,
@@ -98,7 +100,7 @@ function useChromeColors() {
         ghostBg: '#ffffff', ghostBorder: '#e4e4e7', ghostInk: '#27272a',
         hover: '#f4f4f5',
         menuBg: '#ffffff', menuBorder: '#e4e4e7', menuShadow: '0 20px 48px rgba(0,0,0,.14)',
-        cta: '#b4531f',
+        cta: '#52525b',
       };
 }
 
@@ -124,7 +126,7 @@ const ICONS: Record<ThemeChoice, ReactNode> = {
 
 /** Toggle système/clair/sombre — v0.7.7 : STRICTEMENT le même trio que le
  *  dashboard (`.settings-topbar-theme`), actif terracotta via CSS. */
-export function PublicThemeToggle() {
+function PublicThemeToggle() {
   const theme = useResolvedTheme();
   const btn = (v: ThemeChoice, label: string): ReactNode => {
     const active = theme === v;
@@ -152,143 +154,65 @@ export function PublicThemeToggle() {
   );
 }
 
-/** v0.7.7 — chip profil (comme celle des Paramètres) pour les pages publiques
- *  quand un appareil est connecté ; remplace le CTA « Ouvrir l'app ». */
-export function PublicProfileChip() {
-  useProfileWarm();
-  useProfileTick();
-  const c = useChromeColors();
+/** v0.9.3 — langue pour les visiteurs non connectés (les connectés l’ont dans
+ *  le menu du compte). Même pastille que le trio de thème ; ouvre le dialogue
+ *  « Bientôt — l’arabe et l’anglais arrivent ». */
+function PublicLanguageButton() {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLSpanElement | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (ev: MouseEvent) => {
-      if (box.current && !box.current.contains(ev.target as Node)) setOpen(false);
-    };
-    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', onDoc);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
-  }, [open]);
-  if (!isLoggedIn()) return null;
-  const name = getDisplayName() || getUsername() || 'utilisateur';
-  const role = getRole() || 'utilisateur';
-  const mi = (href: string, label: string): ReactNode => (
-    <Link
-      key={href}
-      to={href}
-      role="menuitem"
-      style={{
-        display: 'block', padding: '10px 14px', borderRadius: 10, color: c.ink,
-        textDecoration: 'none', fontSize: 13.5, fontWeight: 600,
-      }}
-    >
-      {label}
-    </Link>
-  );
+  const lang = useLang();
   return (
-    <span ref={box} style={{ position: 'relative', display: 'inline-flex' }}>
-      <button
-        type="button"
-        className="pn-chip"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        style={{ background: c.ghostBg, border: `1px solid ${c.ghostBorder}`, cursor: 'pointer', font: 'inherit' }}
-      >
-        <span className="pn-chip-avatar-slot" style={{ color: c.navBg }}>
-          <span className="pn-chip-ini pn-chip-ini--base" style={{ background: c.ink }} aria-hidden="true">
-            {getDisplayInitials() || '?'}
-          </span>
-          {hasAvatarUrl() ? <AvatarImage className="pn-chip-avatar" width={26} height={26} fallback={null} /> : null}
-        </span>
-        <span className="pn-chip-meta">
-          <strong style={{ color: c.ink }}>{name}</strong>
-          <span style={{ color: c.sub }}>{role}</span>
-        </span>
-      </button>
-      {open && (
-        <>
-          <button
-            type="button"
-            className="settings-topbar-menu-backdrop"
-            aria-label="Fermer le menu"
-            onClick={() => setOpen(false)}
-            style={{ position: 'fixed', inset: 0, border: 0, background: 'transparent', zIndex: 70 }}
-          />
-          <div className="settings-topbar-menu" role="menu">
-            <button type="button" role="menuitem" className="secondary settings-topbar-menu-item" onClick={() => { setOpen(false); window.location.assign('/settings'); }}>
-              <SettingsIcon size={16} aria-hidden="true" />
-              Paramètres
-            </button>
-            {window.location.pathname !== '/about' && (
-            <button type="button" role="menuitem" className="secondary settings-topbar-menu-item" onClick={() => { setOpen(false); window.location.assign('/about'); }}>
-              <Info size={16} aria-hidden="true" />
-              À propos
-            </button>
-            )}
-            {window.location.pathname !== '/whats-new' && (
-            <button type="button" role="menuitem" className="secondary settings-topbar-menu-item settings-topbar-menu-item--novelties" onClick={() => { setOpen(false); window.location.assign('/whats-new'); }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" /></svg>
-              <span className="account-menu-item-label">Nouveautés</span>
-            </button>
-            )}
-            <button
-              type="button"
-              role="menuitem"
-              className="secondary settings-topbar-menu-item"
-              style={{ color: '#c45c26' }}
-              onClick={() => { setOpen(false); clearToken(); invalidateAvatarCache(); window.location.replace('/login'); }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></svg>
-              Déconnexion
-            </button>
-          </div>
-        </>
-      )}
-    </span>
+    <>
+      <div className="settings-topbar-theme public-theme-trio public-lang-pill">
+        <button
+          type="button"
+          className="public-lang-btn"
+          onClick={() => setOpen(true)}
+          title="Langue — français, arabe, anglais"
+          aria-label="Changer la langue"
+          aria-haspopup="dialog"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="m5 8 6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6" />
+          </svg>
+          <span className="public-lang-code" translate="no">{lang.toUpperCase()}</span>
+        </button>
+      </div>
+      <LanguageSoonDialog open={open} onClose={() => setOpen(false)} />
+    </>
   );
 }
 
-/** v0.7.7 — carte flottante SÉPARÉE (à côté de la pilule, jamais dedans) :
- *  raccourcis connectés « Tableau de bord » + « Paramètres ». */
-export function PublicQuickBar() {
-  const c = useChromeColors();
+function publicRoleLabelFr(role: string | null | undefined) {
+  if (role === 'owner') return 'Propriétaire';
+  if (role === 'admin') return 'Admin';
+  if (role === 'secretaire') return 'Secrétaire';
+  if (role === 'stock') return 'Magasinier';
+  return 'Utilisateur';
+}
+
+/** Menu utilisateur unifié (TopbarUserMenu) pour les pages publiques quand un appareil est connecté. */
+function PublicProfileChip() {
+  useProfileWarm();
+  useProfileTick();
   if (!isLoggedIn()) return null;
-  const items: { href: string; label: string; d: string }[] = [
-    { href: '/dashboard', label: 'Tableau de bord', d: 'M3 3h8v8H3zM13 3h8v5h-8zM13 12h8v9h-8zM3 15h8v6H3z' },
-    { href: '/quick-sale', label: 'Vente rapide', d: 'M6 6h15l-1.5 8h-12zM6 6L5 3H2M9 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM18 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2z' },
-    { href: '/products', label: 'Produits & stock', d: 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8' },
-    { href: '/invoices', label: 'Factures', d: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4' },
-    { href: '/clients', label: 'Clients', d: 'M17 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
-    { href: '/reports', label: 'Rapports', d: 'M4 20V10M10 20V4M16 20v-7M21 20H3' },
-  ];
+  const name = getDisplayName() || getUsername() || 'Utilisateur';
+  const role = publicRoleLabelFr(getRole());
+  const initials = getDisplayInitials() || '?';
   return (
-    <div
-      className="pn-quick"
-      role="navigation"
-      aria-label="Raccourcis espace de travail"
-      style={{ background: c.navBg, border: `1px solid ${c.navBorder}`, boxShadow: c.navShadow }}
-    >
-      {items.map((it) => (
-        <Link
-          key={it.href}
-          to={it.href}
-          title={it.label}
-          aria-label={it.label}
-          style={{
-            display: 'grid', placeItems: 'center', width: 32, height: 32,
-            borderRadius: 10, color: c.sub, textDecoration: 'none', background: 'transparent',
-          }}
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: 'block' }}>
-            <path d={it.d} />
-          </svg>
-        </Link>
-      ))}
-    </div>
+    <TopbarUserMenu
+      displayName={name}
+      roleLabel={role}
+      initials={initials}
+      showDashboardLink
+      onLogout={() => {
+        clearToken();
+        invalidateAvatarCache();
+        window.location.replace('/login');
+      }}
+    />
   );
 }
+
 
 export type NavLink = { href: string; label: string };
 
@@ -306,7 +230,7 @@ const PN_TABS: { id: string; label: string; d: string }[] = [
 /** v0.7.7 — onglets legacy (Conditions, Confidentialité, GitHub, Guide,
  *  Cookies) rendus avec les classes littérales de la topbar Paramètres.
  *  La page en cours n'est JAMAIS affichée ; rien ne duplique la sidebar. */
-export function PnLegacyTabs() {
+function PnLegacyTabs() {
   const location = useLocation();
   const navigate = useNavigate();
   return (
@@ -361,12 +285,15 @@ export function PublicNav({ links, cta, classic = false }: { links: NavLink[]; c
   useEffect(() => {
     if (!menu) return;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setMenu(false); menuButton.current?.focus(); } };
-    const outside = (e: PointerEvent) => { if (!navRef.current?.contains(e.target as Node)) setMenu(false); };
+    // Taps inside a dialog/menu opened from the menu (Langue, compte, déconnexion) must not
+    // close the menu: that unmounted the dialog and it vanished on its own.
+    const outside = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || navRef.current?.contains(e.target) || isInFloatingLayer(e.target)) return;
+      setMenu(false);
+    };
     document.addEventListener('keydown', key); document.addEventListener('pointerdown', outside);
     return () => { document.removeEventListener('keydown', key); document.removeEventListener('pointerdown', outside); };
   }, [menu]);
-  const navigate = useNavigate();
-  const location = useLocation();
   const loggedIn = isLoggedIn();
   // v0.7.7 — la pilule RÉTRÉCIT quand on descend, reprend sa taille en remontant.
   const [compact, setCompact] = useState(false);
@@ -396,11 +323,6 @@ export function PublicNav({ links, cta, classic = false }: { links: NavLink[]; c
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
-  const tabSt = (extra?: CSSProperties): CSSProperties => ({
-    display: 'grid', placeItems: 'center', width: compact ? 28 : 32, height: compact ? 28 : 32,
-    borderRadius: 10, color: c.sub, textDecoration: 'none', background: 'transparent',
-    transition: 'width .18s ease, height .18s ease', ...extra,
-  });
   const linkSt = (extra?: CSSProperties): CSSProperties => ({
     padding: compact ? '5px 9px' : '7px 12px', borderRadius: 999, color: c.sub,
     fontSize: compact ? 12.5 : 13.5,
@@ -429,35 +351,19 @@ export function PublicNav({ links, cta, classic = false }: { links: NavLink[]; c
         }}
       >
         <Link to="/" style={{ display: 'flex', alignItems: 'center', textDecoration: 'none', flex: '0 0 auto' }} aria-label="Atlas — accueil">
-          <img src={c.dark ? LOGO_DARK : LOGO_LIGHT} alt="Atlas" style={{ height: compact ? 19 : 24, width: 'auto', display: 'block', transition: 'height .18s ease' }} />
+          <AtlasLockup height={compact ? 24 : 30} label="Atlas" style={{ color: c.dark ? '#ffffff' : '#0f1115' }} />
         </Link>
         {loggedIn && !classic ? (
           <PnLegacyTabs />
         ) : (
           <div className="pn-links" style={{ gap: 2, margin: '0 auto', minWidth: 0, overflow: 'hidden' }}>
             {links.map((l) => (
-              <a key={l.href} href={l.href} style={linkSt()}>{l.label}</a>
+              <a key={l.href} href={l.href} onClick={e => { if (l.href.startsWith('#')) openSection(e, l.href.slice(1)); }} style={linkSt()}>{l.label}</a>
             ))}
           </div>
         )}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flex: '0 0 auto' }}>
-          {!classic && (
-            <button
-              type="button"
-              aria-label="Recherche globale"
-              title="Recherche globale"
-              onClick={() => window.dispatchEvent(new Event('atlas-search-open'))}
-              style={{
-                display: 'grid', placeItems: 'center', width: 32, height: 32, borderRadius: 999,
-                border: 0, background: 'transparent', color: c.sub, cursor: 'pointer', padding: 0,
-              }}
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" style={{ display: 'block' }}>
-                <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
-              </svg>
-            </button>
-          )}
-          <div className="pn-main-actions"><PublicThemeToggle />{isLoggedIn() ? <PublicProfileChip /> : cta}</div>
+        <div className="pn-bar-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginInlineStart: loggedIn && !classic ? 'auto' : 0, flex: '0 0 auto' }}>
+          <PublicLanguageButton /><PublicThemeToggle /><div className="pn-main-actions">{loggedIn ? <PublicProfileChip /> : cta}</div>
           <button
             type="button"
             ref={menuButton}
@@ -482,18 +388,22 @@ export function PublicNav({ links, cta, classic = false }: { links: NavLink[]; c
         <div
           id={menuId} className="pn-mobile-menu"
           style={{
+            // Floats under the pill: opening the menu never changes the header's
+            // height, so the page doesn't jump (and the compact state doesn't flip).
+            position: 'absolute', top: '100%', left: compact ? 10 : 16, right: compact ? 10 : 16, zIndex: 65,
             maxWidth: 1080, margin: '8px auto 0', padding: 8, borderRadius: 18,
+            maxHeight: 'min(70dvh, 520px)', overflowY: 'auto', overscrollBehavior: 'contain',
             background: c.menuBg, border: `1px solid ${c.menuBorder}`, boxShadow: c.menuShadow,
           }}
         >
-          <div className="pn-mobile-actions"><PublicThemeToggle />{loggedIn ? <PublicProfileChip /> : cta}</div>
+          <div className="pn-mobile-actions">{loggedIn ? <PublicProfileChip /> : cta}</div>
           <nav className="pn-mobile-links" aria-label="Pages et sections">
           {links.map((l) => (
             <a
               key={l.href}
               className="pn-mobile-link"
               href={l.href}
-              onClick={() => setMenu(false)}
+              onClick={e => { setMenu(false); if (l.href.startsWith('#')) openSection(e, l.href.slice(1)); }}
               style={{ display: 'block', padding: '11px 14px', borderRadius: 12, color: c.ghostInk, textDecoration: 'none', fontSize: 14, fontWeight: 600 }}
             >
               {l.label}
@@ -569,8 +479,7 @@ export function PublicSettingsTopbar({ onOpenSidebar }: { onOpenSidebar?: () => 
           </button>
         )}
         <div className="settings-topbar-brand">
-          <img src="/atlas-icon-light.png" alt="" className="brand-img brand-img--light" width={28} height={28} />
-          <img src="/atlas-icon-dark.png" alt="" className="brand-img brand-img--dark" width={28} height={28} />
+          <AtlasLockup markOnly label="" className="settings-topbar-brand-mark" />
           <div>
             <strong>{title}</strong>
             <span>Atlas Commerce · beta</span>
@@ -578,15 +487,7 @@ export function PublicSettingsTopbar({ onOpenSidebar }: { onOpenSidebar?: () => 
         </div>
       </div>
       <div className="settings-topbar-right">
-        <button
-          type="button"
-          className="settings-topbar-tab secondary settings-topbar-searchtab"
-          aria-label="Recherche globale"
-          title="Recherche globale"
-          onClick={() => window.dispatchEvent(new Event('atlas-search-open'))}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" aria-hidden><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
-        </button>
+        <PublicLanguageButton />
         <PublicThemeToggle />
         {loggedIn ? <PublicProfileChip /> : <PublicSessionCta />}
       </div>
@@ -594,7 +495,7 @@ export function PublicSettingsTopbar({ onOpenSidebar }: { onOpenSidebar?: () => 
   );
 }
 
-export function usePublicReleases(): { desktop: ReleaseAssets; android: { url: string; label: string } | null; loaded: boolean } {
+function usePublicReleases(): { desktop: ReleaseAssets; android: { url: string; label: string } | null; loaded: boolean } {
   const [desktop, setDesktop] = useState<ReleaseAssets>({});
   const [android, setAndroid] = useState<{ url: string; label: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -670,6 +571,10 @@ function startDownload(url: string) {
 export function PublicDownloadCta({ prefer, full = true }: { prefer?: Platform; full?: boolean }) {
   const { desktop, android } = usePublicReleases();
   const main: Platform = prefer || detectPlatform();
+  const lang = useLang();
+  const downloadLabel = (platform: Platform) => lang === 'ar'
+    ? platform === 'android' ? 'تنزيل تطبيق أندرويد' : `تنزيل لنظام ${{ windows: 'ويندوز', macos: 'ماك أو إس', linux: 'لينكس' }[platform]}`
+    : `${tr('Télécharger pour')} ${PLATFORM_LABEL[platform]}`;
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
@@ -678,7 +583,7 @@ export function PublicDownloadCta({ prefer, full = true }: { prefer?: Platform; 
   useEffect(() => {
     if (!open) return;
     const onDoc = (ev: MouseEvent) => {
-      if (box.current && !box.current.contains(ev.target as Node)) setOpen(false);
+      if (box.current && ev.target instanceof Node && !box.current.contains(ev.target)) setOpen(false);
     };
     const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', onDoc);
@@ -703,7 +608,7 @@ export function PublicDownloadCta({ prefer, full = true }: { prefer?: Platform; 
       style={{
         position: 'relative', display: 'inline-flex', alignItems: 'stretch',
         background: c.cta, borderRadius: 999, overflow: 'visible',
-        boxShadow: '0 14px 34px rgba(196,92,38,.35)',
+        boxShadow: '0 14px 34px rgba(0,0,0,.20)',
       }}
     >
       <button
@@ -720,7 +625,7 @@ export function PublicDownloadCta({ prefer, full = true }: { prefer?: Platform; 
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: 'block' }}>
           <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
         </svg>
-        Télécharger pour {PLATFORM_LABEL[main]}
+        <span dir={lang === 'ar' ? 'rtl' : 'ltr'}>{downloadLabel(main)}</span>
       </button>
       <button
         type="button"
@@ -763,8 +668,8 @@ export function PublicDownloadCta({ prefer, full = true }: { prefer?: Platform; 
                 cursor: 'pointer', textDecoration: 'none',
               }}
             >
-              <span>Télécharger pour {PLATFORM_LABEL[p]}</span>
-              <span style={{ color: c.faint, fontSize: 12, fontWeight: 700 }}>{extFor(p)}</span>
+              <span dir={lang === 'ar' ? 'rtl' : 'ltr'}>{downloadLabel(p)}</span>
+              <span style={{ color: c.faint, fontSize: 12, fontWeight: 700 }}>{lang === 'ar' ? `ملف ${extFor(p)}` : extFor(p)}</span>
             </button>
           ))}
           <button
@@ -838,8 +743,8 @@ export function PublicSessionCta({ solid = true }: { solid?: boolean }) {
     background: solid ? c.cta : c.ghostBg,
   };
   return isLoggedIn() ? (
-    <Link to="/dashboard" style={st}>Ouvrir l’app</Link>
+    <Link to="/dashboard" className="public-session-cta" style={st}>Ouvrir l’app</Link>
   ) : (
-    <Link to="/login" style={st}>Se connecter</Link>
+    <Link to="/login" className="public-session-cta" style={st} aria-label="Se connecter"><span className="psc-long">Se connecter</span><span className="psc-short" aria-hidden="true">Connexion</span></Link>
   );
 }

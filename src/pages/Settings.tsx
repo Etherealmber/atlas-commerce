@@ -1,40 +1,76 @@
+import AgentModelSettings from '../components/settings/AgentModelSettings';
+import { DefaultAvatar } from '../components/ui/DefaultAvatar';
+import DatabaseHealth from '../components/settings/DatabaseHealth';
+import AgentDataExport from '../components/settings/AgentDataExport';
+import CatalogNames, { emptyCatalogNames } from '../components/settings/CatalogNames';
+import { langMeta, t as translateText, translate, useLang } from '../i18n/core';
+import { DEFAULT_CATEGORIES, DEFAULT_UNITS } from '../../worker/lib/product-defaults';
 import QrLoginPanel from '../components/settings/QrLoginPanel';
+import { LanguageSoonDialog } from '../components/LanguageSoonDialog';
 import SettingsUserDialog from '../components/SettingsUserDialog';
 import { isFeatureEnabled } from '../lib/featureFlags';
 import { EditProfile, type ProfileData } from '../components/ui/EditProfile';
+import { profileDataFromServer } from '../lib/profilePrefs';
 import ImageLightbox from '../components/ui/ImageLightbox';
+import { ListPager } from '../components/ui/ListPager';
 import { TimedUndoDelete, SaveToggle } from '../components/ui';
-import { useEffect, useState, useCallback } from 'react';
-import { Settings as SettingsIcon } from 'lucide-react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
-import { APP_VERSION, APP_BUILD_DATE } from '../version';
+import TopPageActions from '../components/TopPageActions';
+import { bounce, setPageGuard } from '../lib/unsavedGuard';
+import { useEffect, useState, useCallback, useRef } from 'react';
+import { MonthPicker } from '../components/DatePicker';
+import {
+  Activity,
+  BarChart3,
+  Check,
+  Download,
+  Languages,
+  Layers,
+  ListFilter,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Search,
+  ShieldCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { APP_VERSION } from '../version';
 import { createPortal } from 'react-dom';
-import { api, BASE } from '../api';
+import { api, BASE, peekCachedSettings } from '../api';
 import { START_PAGES, getStartPage, setStartPage } from '../lib/startPage';
 import { removePasskeyLocally, registerWebAuthn, getCachedFingerprint, getDeviceLabel, getDeviceMeta, setStoredBiometricCredentialId, isWebAuthnAvailable } from '../fingerprint';
-import { getToken, canAccessAdminSettings, canAccessCompanySettings, getRole, setProfileCache, getDisplayInitials, isStockRole } from '../auth';
+import { isDemoToken } from '../lib/demoSession';
+import { getToken, canAccessAdminSettings, canAccessCompanySettings, getRole, setProfileCache } from '../auth';
 import SaveFeedback from '../components/SaveFeedback';
 import PasswordConfirm from '../components/PasswordConfirm';
-import { numStr, numFromInput } from '../lib/numInput';
 import NumberField from '../components/NumberField';
 import { useUi } from '../components/AppDialogs';
-import { ModalFormError, FieldHint } from '../components/ModalFormFeedback';
 import { friendlyError, validateWrPrefix } from '../lib/errors';
 import { validateSettingsCompany, firstError } from '../lib/formValidate';
-import { getDensity, setDensity, getUiScale, setUiScale, subscribeUiPrefs, type Density, type UiScale } from '../lib/density'
+import { getDensity, getUiScale, setDensity, subscribeUiPrefs, type Density, type UiScale } from '../lib/density';
+import { restartOnboarding } from '../lib/onboarding';
 import { startAtlasLoading, setAtlasLoading, doneAtlasLoading } from '../components/AtlasLoadingBar';
 import { VALUATION_METHOD_OPTIONS } from '../lib/labels';
 import IntegrationsPanel from '../components/IntegrationsPanel';
+import PageSkeleton, { DesktopTableSkeleton } from '../components/PageSkeleton';
 import GithubReportsPanel from '../components/settings/GithubReportsPanel';
+import ApiLogPanel from '../components/audit/ApiLogPanel';
+import AuditIpCell from '../components/audit/AuditIpCell';
+import { AuditRequestDetails } from '../components/audit/AuditRequestDetails';
+import { AuditAgentExplanation } from '../components/audit/AuditAgentExplanation';
+import BackupStatusStrip from '../components/settings/BackupStatusStrip';
 import { AlertsPanel } from '../components/atlas-v209-panels';
 import AgentPermissionsPanel from '../components/AgentPermissionsPanel';
 import AppUpdatePanel from '../components/settings/AppUpdatePanel';
 import AgentSecurityPanel from '../components/AgentSecurityPanel';
 import AccountSecurityPanel from '../components/AccountSecurityPanel';
 import { resetWelcome } from '../lib/welcome';
-import DbMigrationPanel from '../components/DbMigrationPanel';
 import AgentKnowledgePanel from '../components/settings/AgentKnowledgePanel';
+import { DeltaChip } from '../components/DeltaChip';
+import Select from '../components/ui/Select';
 export default function Settings() {
+  const navigate = useNavigate();
   // v0.7.6 — préférence « page d'ouverture » (localStorage, par appareil)
   const [startPagePref, setStartPagePref] = useState<string>(() => getStartPage());
   const [startPageSaved, setStartPageSaved] = useState(false);
@@ -43,27 +79,14 @@ export default function Settings() {
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [qrFabOpen, setQrFabOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
-  const [profileData, setProfileData] = useState<ProfileData>(() => {
-    try {
-      const raw = localStorage.getItem('atlas-profile');
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return {
-      fullName: '',
-      email: '',
-      timezone: 'Africa/Casablanca',
-      workingHours: '09:00 – 18:00',
-      title: '',
-      avatarUrl: '',
-      lastUpdated: '',
-    };
-  });
-  const [uiScale, setUiScaleState] = useState<UiScale>(() => getUiScale());
+  // Filled from GET /api/auth/me (database); no local-only copy any more.
+  const [profileData, setProfileData] = useState<ProfileData>(() => profileDataFromServer({}, null));
+  const [, setUiScaleState] = useState<UiScale>(() => getUiScale());
   const { confirm, prompt, toast } = useUi();
-  const [settings, setSettings] = useState<any>(null);
-  const [assistProvider, setAssistProvider] = useState<'groq'>('groq');
+  const [initialSettings] = useState(() => peekCachedSettings()?.data || null);
+  const [settings, setSettings] = useState<any>(initialSettings);
+  const [, setAssistProvider] = useState<'groq'>('groq');
   const [assistMeta, setAssistMeta] = useState<{ groqConfigured?: boolean }>({});
-  const [assistBusy, setAssistBusy] = useState(false);
   const [passkeys, setPasskeys] = useState<any[]>([]);
   const [passkeysLoading, setPasskeysLoading] = useState(false);
   const [passkeyAdding, setPasskeyAdding] = useState(false);
@@ -73,17 +96,24 @@ export default function Settings() {
   });
   const [profileSaving, setProfileSaving] = useState(false);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialSettings);
+  const [settingsLoadError, setSettingsLoadError] = useState(false);
+  const [settingsRetry, setSettingsRetry] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveOk, setSaveOk] = useState(false);
   const [settingsDirty, setSettingsDirty] = useState(false);
+  // Last loaded / saved settings: « Annuler » restores it in place (no reload).
+  const savedSettingsRef = useRef<any>(initialSettings);
+  const [langOpen, setLangOpen] = useState(false);
+  const uiLang = useLang();
+  const [justSaved, setJustSaved] = useState(false);
 
   const [saveMsg, setSaveMsg] = useState('');
   const [saveMsgType, setSaveMsgType] = useState<'success' | 'error'>('success');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [settingsFormError, setSettingsFormError] = useState('');
+  const [, setSettingsFormError] = useState('');
   const [monthPackError, setMonthPackError] = useState('');
-  const navigate = useNavigate();
+  const [monthPack, setMonthPack] = useState(() => new Date().toISOString().slice(0, 7));
   const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
@@ -144,13 +174,15 @@ export default function Settings() {
 
 
   // v0.7.7 — 'agent' était absent : ?tab=agent retombait sur profile (« tap = page profil »)
-  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'legal', 'invoicing', 'documents', 'warehouse', 'categories', 'integrations', 'app', 'admin', 'audit']);
+  // v0.9.3 — payroll / fec / dunning avaient un panneau mais retombaient sur profile.
+  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'app', 'admin', 'audit', 'database']);
   const tabFromUrl = searchParams.get('tab') || 'profile';
   const activeTab = VALID_TABS.has(tabFromUrl) ? tabFromUrl : 'profile';
+  const needsCompanySettings = ['company', 'attendance', 'legal', 'invoicing', 'documents', 'warehouse'].includes(activeTab);
 
   // When tab content is ready, honor pending anchor (Windows-style: open page + focus control)
   useEffect(() => {
-    if (loading) return;
+    if (loading && needsCompanySettings) return;
     let raw: string | null = null;
     try { raw = sessionStorage.getItem('atlas-settings-pending-anchor'); } catch { /* */ }
     if (!raw) return;
@@ -188,7 +220,7 @@ export default function Settings() {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [activeTab, loading]);
+  }, [activeTab, loading, needsCompanySettings]);
 
 
   // mailbox removed — fall through via VALID_TABS
@@ -197,7 +229,6 @@ export default function Settings() {
     next.set('tab', id);
     setSearchParams(next, { replace: true });
   };
-  const [backupToken, setBackupToken] = useState('');
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('backups/latest.abk');
   const [restoreBusy, setRestoreBusy] = useState(false);
@@ -232,39 +263,56 @@ export default function Settings() {
   const [pwTitle, setPwTitle] = useState('');
   const [categories, setCategories] = useState<any[]>([]);
   const [units, setUnits] = useState<any[]>([]);
-  const [unitName, setUnitName] = useState('');
+  const [unitNames, setUnitNames] = useState(emptyCatalogNames);
   const [editingCat, setEditingCat] = useState<any>(null);
+  const [categoryDialogOpen, setCategoryDialogOpen] = useState(false);
+  const [unitDialogOpen, setUnitDialogOpen] = useState(false);
+  const closeCategoryDialog = () => { setCategoryDialogOpen(false); setEditingCat(null); setCatNames(emptyCatalogNames()); setCatDesc(''); setCatalogDialogError(''); };
+  const closeUnitDialog = () => { setUnitDialogOpen(false); setEditingUnit(null); setUnitNames(emptyCatalogNames()); setCatalogDialogError(''); };
   const [editingUnit, setEditingUnit] = useState<any>(null);
   const [editingUser, setEditingUser] = useState<any>(null);
-  const [catName, setCatName] = useState('');
+  const [catNames, setCatNames] = useState(emptyCatalogNames);
   const [catDesc, setCatDesc] = useState('');
   const [catSaving, setCatSaving] = useState(false);
+  const [catalogDialogError, setCatalogDialogError] = useState('');
   const [auditLog, setAuditLog] = useState<any[]>([]);
   const [auditDetailRow, setAuditDetailRow] = useState<any | null>(null);
+  const [journalView, setJournalView] = useState<'all' | 'audit' | 'api'>('all');
+  const [journalReset, setJournalReset] = useState(0);
   useEffect(() => {
     if (!auditDetailRow) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setAuditDetailRow(null); };
+    window.addEventListener('keydown', onKey);
     return () => {
       document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
     };
   }, [auditDetailRow]);
   const [auditLoading, setAuditLoading] = useState(false);
-  const [auditCursor, setAuditCursor] = useState<string | null>(null);
+  const [auditError, setAuditError] = useState('');
+  const [, setAuditCursor] = useState<string | null>(null);
   const [auditCursorStack, setAuditCursorStack] = useState<(string | null)[]>([null]);
   const [auditMeta, setAuditMeta] = useState<{ limit: number; has_more: boolean; next_cursor: string | null; cursor: string | null } | null>(null);
   const [auditQ, setAuditQ] = useState('');
-  const [auditRange, setAuditRange] = useState<'24h' | '7d' | '30d' | 'all'>('7d');
+  const [auditRange, setAuditRange] = useState<'24h' | '7d' | '30d'>('7d');
   const [auditAction, setAuditAction] = useState('');
   const [auditStats, setAuditStats] = useState<any>(null);
+  const [payrollRates, setPayrollRates] = useState<any>(null);
+  const [payrollSaving, setPayrollSaving] = useState(false);
+  const [fecAccounts, setFecAccounts] = useState<any[] | null>(null);
+  const [fecSaving, setFecSaving] = useState(false);
+  const [dunningCfg, setDunningCfg] = useState<any>(null);
+  const [dunningSaving, setDunningSaving] = useState(false);
   const AUDIT_PAGE = 80;
 
   const roleLabel = (r: string) => {
-    if (r === 'owner') return 'Propriétaire';
-    if (r === 'admin') return 'Admin';
-    if (r === 'secretaire') return 'Secrétaire';
-    if (r === 'stock') return 'Magasinier (scan & stock)';
-    return 'Utilisateur';
+    if (r === 'owner') return translate('Propriétaire', uiLang);
+    if (r === 'admin') return translate('Admin', uiLang);
+    if (r === 'secretaire') return translate('Secrétaire', uiLang);
+    if (r === 'stock') return translate('Magasinier (scan & stock)', uiLang);
+    return translate('Utilisateur', uiLang);
   };
 
   const flash = (msg: string, type: 'success' | 'error' = 'success') => {
@@ -279,16 +327,59 @@ export default function Settings() {
   };
 
 
+  const canViewJournal = canAccessAdminSettings() || isOwner;
+  const [journalMode, setJournalMode] = useState<'pending' | 'r2' | 'legacy' | 'supabase' | 'error'>('pending');
+  const [journalModeRetry, setJournalModeRetry] = useState(0);
+  const [journalQueue, setJournalQueue] = useState<{ pending_at_least: number; has_more: boolean; alarm_scheduled: boolean; config_valid?: boolean; last_failure?: { reason: string; at: string } | null } | null>(null);
+  const [journalQueueError, setJournalQueueError] = useState(false);
   useEffect(() => {
-    if (activeTab === 'audit' && (canAccessAdminSettings() || isOwner)) {
+    if (activeTab !== 'audit' || journalMode !== 'supabase') return;
+    let alive = true;
+    const refresh = () => { void api.getJournalBufferStatus().then(r => { if (alive) { setJournalQueue(r.data); setJournalQueueError(false); } }).catch(() => { if (alive) setJournalQueueError(true); }); };
+    refresh(); const timer = window.setInterval(refresh, 120_000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [activeTab, journalMode]);
+  useEffect(() => {
+    if (activeTab !== 'audit' || !canViewJournal) return;
+    let alive = true;
+    setJournalMode('pending');
+    api.getJournalMode().then((result) => {
+      if (alive) setJournalMode(result.data?.mode === 'r2' ? 'r2' : result.data?.mode === 'legacy' ? 'legacy' : result.data?.mode === 'supabase' ? 'supabase' : 'error');
+    }).catch(() => { if (alive) setJournalMode('error'); });
+    return () => { alive = false; };
+  }, [activeTab, canViewJournal, journalModeRetry]);
+
+  const auditQueryLoaded = useRef('');
+  const auditLastAttempt = useRef(0);
+  const auditGeneration = useRef(0);
+  useEffect(() => {
+    if ((journalMode === 'legacy' || journalMode === 'supabase') && activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && (auditQueryLoaded.current !== `${auditRange}:${auditAction}` || (auditCursorStack.length === 1 && Date.now() - auditLastAttempt.current >= (journalMode === 'supabase' ? 120_000 : 300_000)))) {
+      auditQueryLoaded.current = `${auditRange}:${auditAction}`;
       void loadAuditPage(null, auditQ, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, auditRange, auditAction]);
+  }, [activeTab, auditRange, auditAction, journalMode]);
 
+  // Avoid a permanently stale first page while a user leaves Settings open.
+  // Do not move paginated users back to page one, or poll a hidden tab.
   useEffect(() => {
-    if (activeTab !== 'integrations') return;
+    if ((journalMode !== 'legacy' && journalMode !== 'supabase') || activeTab !== 'audit' || !(canAccessAdminSettings() || isOwner)) return;
+    const refreshIfStale = () => {
+      if (document.visibilityState === 'visible' && auditCursorStack.length === 1 && Date.now() - auditLastAttempt.current >= (journalMode === 'supabase' ? 120_000 : 300_000)) {
+        void loadAuditPage(null, auditQ, true);
+      }
+    };
+    const timer = window.setInterval(refreshIfStale, 60_000);
+    document.addEventListener('visibilitychange', refreshIfStale);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refreshIfStale); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, auditRange, auditAction, auditQ, auditCursorStack, isOwner, journalMode]);
+
+  const assistLoaded = useRef(false);
+  useEffect(() => {
+    if (activeTab !== 'integrations' || assistLoaded.current) return;
     if (!(canAccessAdminSettings() || isOwner)) return;
+    assistLoaded.current = true;
     api.getAssistProvider()
       .then((r: any) => {
         setAssistProvider('groq');
@@ -296,7 +387,7 @@ export default function Settings() {
           groqConfigured: !!r?.data?.groqConfigured,
         });
       })
-      .catch(() => {});
+      .catch(() => { assistLoaded.current = false; });
   }, [activeTab]);
 
   // Force profile tab when role cannot access company settings (stock / user)
@@ -318,7 +409,6 @@ export default function Settings() {
           String(x.key || '').startsWith('backups/30m/')
       );
       setBackupList(items);
-      if (!quiet) toast(`${items.length} sauvegarde(s)`, 'success');
       // Prefer latest.abk when present
       if (items.some((x) => x.key === 'backups/latest.abk')) {
         setSelectedBackupKey('backups/latest.abk');
@@ -332,8 +422,10 @@ export default function Settings() {
     }
   }, [toast]);
 
+  const backupLoaded = useRef(false);
   useEffect(() => {
-    if (activeTab === 'admin' && (canAccessAdminSettings() || isOwner)) {
+    if (activeTab === 'admin' && (canAccessAdminSettings() || isOwner) && !backupLoaded.current) {
+      backupLoaded.current = true;
       void loadBackupList(true);
     }
   }, [activeTab, isOwner]);
@@ -376,24 +468,24 @@ export default function Settings() {
 
 
   useEffect(() => {
-    const empty = {
-      company_name: '', legal_form: '', address: '', city: '', postal_code: '',
-      country: 'Morocco', phone: '', email: '', website: '', logo_url: '',
-      notes: '', pdf_footer: '', ice: '', rc: '', if_fiscal: '', cnss: '',
-    };
-    const timer = window.setTimeout(() => {
-      setSettings((prev: any) => prev || empty);
-      setLoading(false);
-    }, 8000);
+    if (!needsCompanySettings || (savedSettingsRef.current && settingsRetry === 0)) return;
+    let alive = true;
+    setLoading(true);
+    setSettingsLoadError(false);
     api.getSettings()
-      .then((r) => setSettings({ ...empty, ...r.data }))
-      .catch(() => setSettings(empty))
-      .finally(() => {
-        window.clearTimeout(timer);
-        setLoading(false);
-      });
-    api.getCategories().then((r) => setCategories(r.data || [])).catch(() => {});
-    api.getUnits().then((r) => setUnits(r.data || [])).catch(() => {});
+      .then((r) => {
+        if (!alive) return;
+        const next = r.data;
+        if (!next || typeof next !== 'object') throw new Error('Invalid settings');
+        savedSettingsRef.current = next;
+        setSettings(next);
+      })
+      .catch(() => { if (alive && !savedSettingsRef.current) setSettingsLoadError(true); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [settingsRetry, needsCompanySettings]);
+
+  useEffect(() => {
     api.getMe().then((r) => {
       const m = r.data || {};
       const owner = !!(m.is_owner || m.role === 'owner' || m.role === 'admin');
@@ -413,20 +505,38 @@ export default function Settings() {
         username: m.username,
         role: m.role,
       });
-      if (owner) {
-        api.getAdminUsers().then((u) => {
-          setOwnerInfo(u.data?.owner);
-          setAdminUsers(u.data?.users || []);
-        }).catch(() => {});
-        api.getAdminConfig().then((c) => setAdminConfig(c.data)).catch(() => {});
-        loadAuditPage(null, '', true);
-      }
+      setProfileData((prev) => profileDataFromServer(m, prev));
     }).catch(() => setIsOwner(false));
   }, []);
 
+  const catalogLoaded = useRef(false);
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [catalogRetry, setCatalogRetry] = useState(0);
+  useEffect(() => {
+    if (activeTab !== 'categories' || !canAccessCompanySettings() || catalogLoaded.current) return;
+    catalogLoaded.current = true;
+    setCatalogStatus('loading');
+    Promise.all([api.getCategories(), api.getUnits()]).then(([cats, unitsResult]) => {
+      setCategories(cats.data || []); setUnits(unitsResult.data || []); setCatalogStatus('ready');
+    }).catch(() => { catalogLoaded.current = false; setCatalogStatus('error'); });
+  }, [activeTab, catalogRetry]);
+
+  const adminLoaded = useRef(false);
+  useEffect(() => {
+    if (activeTab !== 'admin' || !(canAccessAdminSettings() || isOwner) || adminLoaded.current) return;
+    adminLoaded.current = true;
+    Promise.all([api.getAdminUsers(), api.getAdminConfig()]).then(([users, config]) => {
+      setOwnerInfo(users.data?.owner); setAdminUsers(users.data?.users || []); setAdminConfig(config.data);
+    }).catch(() => { adminLoaded.current = false; toast('Impossible de charger les données administrateur.', 'error'); });
+  }, [activeTab, isOwner]);
+
   /** Cursor-based audit pages. reset=true clears history (search / first page). */
   const loadAuditPage = async (cursor: string | null = null, q = auditQ, reset = false) => {
+    if (journalMode !== 'legacy' && journalMode !== 'supabase') return;
+    const generation = ++auditGeneration.current;
+    auditLastAttempt.current = Date.now();
     setAuditLoading(true);
+    setAuditError('');
     try {
       const a = await api.getAuditLog({
         limit: AUDIT_PAGE,
@@ -436,25 +546,72 @@ export default function Settings() {
         range: auditRange,
         stats: reset || cursor == null,
       });
+      if (generation !== auditGeneration.current) return;
       setAuditLog(a.data || []);
       setAuditMeta(a.meta || null);
       if (a.meta?.stats) setAuditStats(a.meta.stats);
+      else if (reset || cursor == null) setAuditStats(null);
       if (reset) setAuditCursorStack([null]);
       else if (cursor) setAuditCursor(cursor);
-    } catch {
+    } catch (error: any) {
+      if (generation !== auditGeneration.current) return;
+      auditQueryLoaded.current = '';
       setAuditLog([]);
       setAuditMeta(null);
+      setAuditStats(null);
+      setAuditError(error?.code === 'JOURNAL_SUPABASE_UNAVAILABLE' ? error.message : 'Impossible de charger le journal. Réessayez plus tard.');
     } finally {
-      setAuditLoading(false);
+      if (generation === auditGeneration.current) setAuditLoading(false);
     }
   };
 
+
+  useEffect(() => {
+    if (!qrFabOpen) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQrFabOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [qrFabOpen]);
+
+  useEffect(() => {
+    if (!justSaved) return undefined;
+    const t = window.setTimeout(() => setJustSaved(false), 2200);
+    return () => window.clearTimeout(t);
+  }, [justSaved]);
+
+  useEffect(() => {
+    if (settingsDirty) setJustSaved(false);
+  }, [settingsDirty]);
 
   const update = (field: string, value: any) => {
     setSettingsDirty(true);
     setSettings((prev: any) => ({ ...prev, [field]: value }));
   };
+  /** Every in-form edit goes through here so the unsaved bar shows on the first keystroke. */
+  const editSettings = (fn: (prev: any) => any) => {
+    setSettingsDirty(true);
+    setSettings(fn);
+  };
 
+
+  /** Shake the save actions (top of the page + floating notice): unsaved
+   *  changes block navigation, or a save attempt failed validation. */
+  const bounceSaveActions = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      bounce(document.querySelector('.settings-top-save')?.closest('.top-page-actions'));
+      bounce(document.querySelector('.ac-settings-float'));
+    });
+  }, []);
+
+  /** « Annuler » : revert every unsaved field to the last loaded/saved values in place. */
+  const discardSettings = () => {
+    if (savedSettingsRef.current) setSettings(savedSettingsRef.current);
+    setFieldErrors({});
+    setSettingsDirty(false);
+    setSaveOk(false);
+  };
 
   const save = async () => {
     const merged = { ...s, ...settings };
@@ -462,6 +619,7 @@ export default function Settings() {
       const p = validateWrPrefix(merged.credit_prefix);
       if (!p.ok) {
         flash(p.error, 'error'); /* pas de toast — bannière dans la page */
+        bounceSaveActions();
         setActiveTab('invoicing');
         return;
       }
@@ -472,6 +630,7 @@ export default function Settings() {
       if (!Number.isFinite(n) || n < 1 || Math.floor(n) !== n) {
         const msg = 'Le prochain numéro WR doit être un entier ≥ 1.';
         flash(msg, 'error');
+        bounceSaveActions();
         setActiveTab('invoicing');
         return;
       }
@@ -481,6 +640,7 @@ export default function Settings() {
       setFieldErrors(errs);
       const msg = firstError(errs) || 'Complétez les champs obligatoires.';
       flash(msg, 'error');
+      bounceSaveActions();
       setActiveTab('company');
       return;
     }
@@ -490,8 +650,10 @@ export default function Settings() {
     try {
       const res = (await api.updateSettings(merged)) as { data?: any };
       setSettings(res.data);
+      savedSettingsRef.current = res.data;
       setSettingsDirty(false);
       setSaveOk(true);
+      setJustSaved(true);
       flash('Paramètres enregistrés.');
       toast('Paramètres enregistrés', 'success');
     } catch (e: any) {
@@ -506,6 +668,9 @@ export default function Settings() {
     profile: 'Mon profil',
     company: 'Société',
     attendance: 'Présence',
+    payroll: 'Paie CNSS / AMO',
+    fec: 'Plan comptable (FEC)',
+    dunning: 'Relances impayés',
     legal: 'Légal & TVA',
     invoicing: 'Facturation',
     documents: 'Documents PDF',
@@ -516,30 +681,45 @@ export default function Settings() {
     admin: 'Administration',
     audit: 'Journal d’audit',
     agent: 'Atlas Agent',
-  };
-
-  const TAB_BLURBS: Record<string, string> = {
-    profile: 'Votre compte, apparence et sécurité personnelle (mot de passe, passkeys).',
-    company: 'Nom, adresse, contacts et identité de la société sur les documents.',
-    attendance: 'Pointage, cycles de présence et règles de paie liées aux employés.',
-    legal: 'Mentions légales, ICE, RC, patente et textes affichés sur les documents.',
-    invoicing: 'Préfixes, numérotation, TVA et options de facturation.',
-    documents: 'Pied de page PDF, notes par défaut et modèles d’impression.',
-    warehouse: 'Entrepôts, emplacements et organisation du stock.',
-    categories: 'Catégories produits pour classer le catalogue.',
-    integrations: 'Clés API et connexions externes.',
-    app: 'Version installée, canal de mise à jour et diagnostic applicatif.',
-    admin: 'Utilisateurs, rôles et configuration serveur sensible.',
-    audit: 'Historique des actions importantes sur ce compte.',
-    agent: 'Comportement, mémoire et garde-fous de votre assistant Atlas Agent.',
+    database: 'Base de données',
   };
 
   const canSaveSection =
+    activeTab !== 'database' &&
     activeTab !== 'profile' &&
     activeTab !== 'admin' &&
     activeTab !== 'audit' &&
     activeTab !== 'integrations' &&
-    activeTab !== 'categories';
+    activeTab !== 'categories' &&
+    // payroll / fec / dunning ont leur propre bouton d'enregistrement
+    activeTab !== 'payroll' &&
+    activeTab !== 'fec' &&
+    activeTab !== 'dunning';
+
+  /* Unsaved changes lock the page: links, the sidebar and browser back cannot
+     leave this section until « Enregistrer » or « Annuler ». */
+  const [blockedNotice, setBlockedNotice] = useState(false);
+  const [topActionsVisible, setTopActionsVisible] = useState(true);
+  useEffect(() => {
+    if (!settingsDirty || !canSaveSection) {
+      setBlockedNotice(false);
+      return undefined;
+    }
+    setPageGuard(() => {
+      setBlockedNotice(true);
+      bounceSaveActions();
+    });
+    return () => setPageGuard(null);
+  }, [settingsDirty, canSaveSection, bounceSaveActions]);
+  // The floating notice only shows when the top actions are out of sight.
+  useEffect(() => {
+    if (!canSaveSection || typeof IntersectionObserver === 'undefined') return undefined;
+    const el = document.querySelector('.settings-top-save');
+    if (!el) return undefined;
+    const io = new IntersectionObserver(([entry]) => setTopActionsVisible(entry.isIntersecting), { threshold: 0.6 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [canSaveSection, activeTab, settingsDirty, saving, justSaved]);
 
 
   const loadPasskeys = async () => {
@@ -571,7 +751,7 @@ export default function Settings() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fp, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify({
-          fingerprint: fp, credential_id: reg.credentialId, challenge: reg.challenge, device_type: 'desktop',
+          fingerprint: fp, credential_id: reg.credentialId, challenge: reg.challenge, credential: reg.credential, device_type: 'desktop',
           transports: reg.transports, device_label: getDeviceLabel(), label: getDeviceLabel(), device_info: getDeviceMeta(),
         }),
       });
@@ -638,9 +818,12 @@ export default function Settings() {
     }
   };
 
+  const passkeysLoaded = useRef(false);
   useEffect(() => {
+    if (activeTab !== 'profile' || passkeysLoaded.current) return;
+    passkeysLoaded.current = true;
     void loadPasskeys();
-  }, []);
+  }, [activeTab]);
 
 
   
@@ -664,31 +847,35 @@ export default function Settings() {
     ...(officeSettings ? [
       { id: 'company', label: 'Société', group: 'Entreprise', icon: 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6' },
       { id: 'attendance', label: 'Présence', group: 'Entreprise', icon: 'M12 8v4l3 3M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z' },
+      ...(adminSettings ? [{ id: 'payroll', label: 'Paie CNSS / AMO', group: 'Entreprise', icon: 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6' }] : []),
+      { id: 'fec', label: 'Plan comptable (FEC)', group: 'Entreprise', icon: 'M4 4h16v16H4zM8 8h8M8 12h8M8 16h5' },
       { id: 'legal', label: 'Légal', group: 'Entreprise', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4' },
       { id: 'invoicing', label: 'Facturation', group: 'Documents', icon: 'M8 2h8a2 2 0 0 1 2 2v16l-3-1.5L12 21l-3-1.5L6 20V4a2 2 0 0 1 2-2z' },
+      { id: 'dunning', label: 'Relances impayés', group: 'Documents', icon: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' },
       { id: 'documents', label: 'PDF', group: 'Documents', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6' },
       { id: 'warehouse', label: 'Entrepôts', group: 'Stock', icon: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9z' },
       { id: 'categories', label: 'Catégories', group: 'Stock', icon: 'M4 6h16M4 12h16M4 18h10' },
     ] : []),
     ...(adminSettings ? [
+      { id: 'database', label: 'Base de données', group: 'Admin', icon: 'M12 3C7 3 4 4.5 4 6.5S7 10 12 10s8-1.5 8-3.5S17 3 12 3zM4 6.5v11C4 19.5 7 21 12 21s8-1.5 8-3.5v-11M4 12c0 2 3 3.5 8 3.5s8-1.5 8-3.5' },
       { id: 'integrations', label: 'API', group: 'Admin', icon: 'M10 13a5 5 0 0 0 7.07 0l1.41-1.41a5 5 0 0 0-7.07-7.07L10 5.93M14 11a5 5 0 0 0-7.07 0L5.52 12.4a5 5 0 0 0 7.07 7.07L14 18.07' },
       { id: 'admin', label: 'Admin', group: 'Admin', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8' },
       { id: 'audit', label: 'Journal d’audit', group: 'Admin', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4' },
     ] : []),
   ];
-  const tabGroups = Array.from(new Set(tabs.map((x) => x.group)));
 
 
 
-if (loading) return (
+if (needsCompanySettings && loading && !settings) return (
     <div className="atlas-page atlas-settings">
-      <p className="atlas-eyebrow">Espace de travail</p>
-      <h1 className="atlas-hello" style={{ fontSize: '1.75rem' }}>Paramètres</h1>
-      <div className="atlas-card" style={{ marginTop: 16 }}>
-        <div className="skeleton" style={{ height: 16, width: '40%', marginBottom: 12 }} />
-        <div className="skeleton" style={{ height: 40, width: '100%', marginBottom: 8 }} />
-        <div className="skeleton" style={{ height: 40, width: '100%' }} />
-      </div>
+      <h1 className="sr-only">Paramètres</h1>
+      <PageSkeleton variant="settings" />
+    </div>
+  );
+  if (needsCompanySettings && settingsLoadError && !settings) return (
+    <div className="atlas-page atlas-settings" role="alert">
+      <p>Impossible de charger les paramètres. Réessayez.</p>
+      <button type="button" onClick={() => { setLoading(true); setSettingsRetry(n => n + 1); }}>Réessayer</button>
     </div>
   );
   const s = settings || {
@@ -718,6 +905,10 @@ if (loading) return (
   };
 
   const createUser = () => {
+    if (isDemoToken(getToken())) {
+      setNewUserError('La création d’utilisateurs est indisponible en mode démo.');
+      return;
+    }
     if (!newUser.username.trim() || !newUser.password) {
       setNewUserError('Nom d\'utilisateur et mot de passe obligatoires.');
       return;
@@ -763,28 +954,6 @@ if (loading) return (
   };
 
 
-  const formatAuditSummary = (row: any): string => {
-    const action = String(row.action || '');
-    const detail = String(row.detail || '').trim();
-    if (action === 'backup.restore') {
-      // Minimal: filename only if entity_id looks like a file
-      const id = String(row.entity_id || '').split('/').pop() || '';
-      if (detail && detail.length < 80 && !detail.includes('tables=products')) return detail;
-      return id ? `Restauration · ${id}` : 'Restauration de sauvegarde';
-    }
-    if (action === 'settings.update') {
-      const m = detail.match(/champs=([^;]+)/);
-      if (m) {
-        const n = m[1].split(',').filter(Boolean).length;
-        return n ? `${n} champ${n > 1 ? 's' : ''} modifié${n > 1 ? 's' : ''}` : 'Paramètres mis à jour';
-      }
-      return 'Paramètres mis à jour';
-    }
-    if (action.startsWith('assist.')) return detail.slice(0, 48) || 'Atlas Agent';
-    if (detail.length > 64) return detail.slice(0, 61) + '…';
-    return detail || '—';
-  };
-
   const formatAuditActor = (row: any): { title: string; sub: string } => {
     const u = String(row.username || '').trim();
     const role = String(row.role || '').trim();
@@ -805,34 +974,50 @@ if (loading) return (
     return { title: 'Système', sub: 'Processus interne' };
   };
 
+  const auditPillTone = (action?: string): 'create' | 'update' | 'delete' | 'auth' | 'default' => {
+    const a = String(action || '').toLowerCase();
+    if (/delete|remove|revoke|cancel|fail|reject|block|error/.test(a)) return 'delete';
+    if (/create|add|approve|register|restore|issue|import|complete/.test(a)) return 'create';
+    if (/login|auth|passkey|2fa|otp|session|token/.test(a)) return 'auth';
+    if (/update|edit|save|patch|set|lock|toggle/.test(a)) return 'update';
+    return 'default';
+  };
+
   return (
     <div className="atlas-page ac-dash ac-settings-bento">
-      <header className="ac-dash-hero" aria-label="En-tête de section">
-        <div className="ac-dash-hero-text">
-          <p className="ac-dash-eyebrow">
-            <SettingsIcon size={13} strokeWidth={2.2} aria-hidden="true" />
-            <span>Paramètres · {TAB_TITLES[activeTab] || 'Configuration'}</span>
-          </p>
-          <h1>{TAB_TITLES[activeTab] || 'Paramètres'}</h1>
-          <p className="ac-dash-lead">
-            {TAB_BLURBS[activeTab] || 'Configurez cette section selon les besoins de votre activité.'}
-          </p>
+      <h1 className="sr-only">{TAB_TITLES[activeTab] || 'Paramètres'}</h1>
+      {canSaveSection && (
+        <div className="page-header ac-page-header dock-page-header settings-page-actions">
+          <TopPageActions>
+            {settingsDirty && (
+              <button type="button" className="secondary settings-top-discard" data-unsaved-allow disabled={saving} onClick={discardSettings} title="Annuler les modifications">
+                <RotateCcw size={15} aria-hidden="true" /><span className="tpa-label">Annuler</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className={`settings-top-save${settingsDirty || saving ? '' : ' secondary is-clean'}`}
+              data-unsaved-allow
+              disabled={saving || !settingsDirty}
+              onClick={() => void save()}
+              title={settingsDirty ? 'Enregistrer cette section' : 'Cette section est à jour'}
+              aria-live="polite"
+            >
+              {settingsDirty || saving ? <Save size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
+              <span className="tpa-label">
+                {saving ? 'Enregistrement…' : settingsDirty ? 'Enregistrer' : justSaved ? 'Enregistré' : 'À jour'}
+              </span>
+            </button>
+          </TopPageActions>
         </div>
-        <div className="ac-dash-hero-side">
-          {Object.values(fieldErrors).filter(Boolean)[0] ? (
-            <span className="save-error-inline">{Object.values(fieldErrors).filter(Boolean)[0]}</span>
-          ) : null}
-          {canSaveSection ? (
-            <span className={`ac-status-pill${settingsDirty ? ' is-dirty' : ''}`}>
-              {saving ? 'Enregistrement…' : settingsDirty ? 'Modifications non enregistrées' : 'Synchronisé'}
-            </span>
-          ) : (
-            <span className="ac-status-pill">v{APP_VERSION}</span>
-          )}
+      )}
+      {Object.values(fieldErrors).find(Boolean) ? (
+        <div className="save-error-inline" role="alert" style={{ marginBottom: 10 }}>
+          {Object.values(fieldErrors).find(Boolean)}
         </div>
-      </header>
+      ) : null}
 
-      <section className="ac-metric-grid" aria-label="État de la configuration">
+      <section className="ac-metric-grid ac-settings-metrics" aria-label="État de la configuration">
         <article className="ac-metric">
           <span className="ac-metric-label">Section active</span>
           <strong className="ac-metric-val">{TAB_TITLES[activeTab] || 'Profil'}</strong>
@@ -846,7 +1031,7 @@ if (loading) return (
         <article className="ac-metric">
           <span className="ac-metric-label">Société</span>
           <strong className="ac-metric-val">{settings?.company_name || 'Atlas Commerce'}</strong>
-          <span className="ac-metric-meta">{settings?.currency || 'MAD'} · TVA {settings?.tax_rate ?? 20}%</span>
+          <span className="ac-metric-meta">{settings ? `${settings.currency || 'MAD'} · TVA ${settings.tax_rate ?? 20}%` : '—'}</span>
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Synchronisation</span>
@@ -875,8 +1060,40 @@ if (loading) return (
             Modifier le profil
           </button>
         </div>
+        <div className="ac-settings-density-row" role="group" aria-label="Densité d’affichage">
+          <div>
+            <strong>Densité d’affichage</strong>
+            <span>Compacte réduit boutons, champs, cartes, tableaux et la barre flottante.</span>
+          </div>
+          <div className="ac-dash-period-pills">
+            {(['comfortable', 'compact'] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                className="ac-seg-btn"
+                aria-pressed={uiDensity === d}
+                onClick={() => { setDensity(d); setUiDensity(d); }}
+              >
+                {d === 'comfortable' ? 'Confortable' : 'Compacte'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="ac-settings-density-row">
+          <div>
+            <strong>Visite guidée</strong>
+            <span>Produits, clients, factures, vente rapide, caisse et Atlas Agent, pas à pas. Démonstration uniquement : rien n’est ajouté à vos données.</span>
+          </div>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => { restartOnboarding(); navigate('/dashboard'); }}
+          >
+            Revoir la visite guidée
+          </button>
+        </div>
         <EditProfile
-          key={`ep-${profileForm.email}-${profileForm.display_name}-${profileForm.avatar_url}`}
+          key={`ep-${profileForm.email}-${profileForm.display_name}-${profileForm.avatar_url}-${profileData.timezone}-${profileData.lastUpdated}`}
           isOpen={editProfileOpen}
           onClose={() => setEditProfileOpen(false)}
           initialData={{
@@ -889,61 +1106,57 @@ if (loading) return (
             lastUpdated: profileData.lastUpdated || '',
           }}
           onSave={async (data) => {
-            setProfileData({
-              ...data,
-              lastUpdated: new Date().toLocaleDateString('fr-FR'),
-            });
-            setProfileForm((prev) => ({
-              ...prev,
-              display_name: data.fullName,
-              email: data.email,
-              avatar_url: data.avatarUrl || prev.avatar_url,
-            }));
-            try { localStorage.setItem('atlas-profile', JSON.stringify(data)); } catch {}
+            // Saved in the database (D1 user_profile_prefs + profile). If the server
+            // refuses, the error is shown in the dialog and nothing is faked locally.
+            setProfileSaving(true);
             try {
-              setProfileSaving(true);
-              await api.updateMe({
+              const r: any = await api.updateMe({
                 display_name: data.fullName,
                 email: data.email,
                 avatar_url: data.avatarUrl,
                 phone: profileForm.phone,
                 notes: profileForm.notes,
+                timezone: data.timezone,
+                working_hours: data.workingHours,
+                job_title: data.title,
               });
+              const saved = r?.data || {};
+              setProfileData((prev) => profileDataFromServer({ ...saved, display_name: saved.display_name ?? data.fullName, email: saved.email ?? data.email }, prev));
+              setProfileForm((prev) => ({
+                ...prev,
+                display_name: saved.display_name ?? data.fullName,
+                email: saved.email ?? data.email,
+                avatar_url: saved.avatar_url || data.avatarUrl || prev.avatar_url,
+              }));
               setProfileCache({
-                display_name: data.fullName,
-                avatar_url: data.avatarUrl,
+                display_name: saved.display_name ?? data.fullName,
+                avatar_url: saved.avatar_url || data.avatarUrl,
               });
-            } catch {
-              /* keep local */
+              toast('Profil enregistré');
             } finally {
               setProfileSaving(false);
             }
-            setEditProfileOpen(false);
           }}
         />
         </>
         )}
 
 
-      {activeTab === 'profile' && (typeof getRole === 'function' ? getRole() : '') === 'owner' && (
-        <div className="card" style={{ marginBottom: 16 }} data-settings-anchor="db-migration">
-          <DbMigrationPanel />
-        </div>
-      )}
+      {activeTab === 'database' && adminSettings && <DatabaseHealth />}
 
-
-      
       {activeTab === 'profile' && (
         <div>
           {!isFeatureEnabled('editProfileModal') && (
-        <div className="card" style={{ marginBottom: 16 }}>
-            <div className="settings-section-head">
-              <h2>Mon profil</h2>
-              <p>
-                Nom affiché, photo, téléphone et e-mail. L&apos;identifiant et le rôle se modifient uniquement côté administrateur.
-              </p>
+        <div className="ac-panel">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Mon profil</h2>
+                <span className="ac-settings-panel-sub">
+                  Nom affiché, photo, téléphone et e-mail. L&apos;identifiant et le rôle se modifient uniquement côté administrateur.
+                </span>
+              </div>
             </div>
-            <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 16, padding: '10px 12px', background: 'var(--paper-2, #f7f4ee)', borderRadius: 10, border: '1px solid var(--line)' }}>
+            <p className="ac-settings-info-note">
               Pour modifier votre <strong>identifiant</strong> ou votre <strong>rôle</strong>, contactez un administrateur.
             </p>
             <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 16 }}>
@@ -960,12 +1173,7 @@ if (loading) return (
                   </button>
                 ) : (
                   <div className="ac-settings-avatar-fallback">
-                    {(() => {
-                      const n = (profileForm.display_name || profileForm.username || '?').trim();
-                      const parts = n.split(/[\s._-]+/).filter(Boolean);
-                      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-                      return n.slice(0, 2).toUpperCase();
-                    })()}
+                    <DefaultAvatar />
                   </div>
                 )}
               </div>
@@ -1122,6 +1330,9 @@ if (loading) return (
             {passkeyMsg && (
               <p style={{ fontSize: 13, marginBottom: 10, color: passkeyMsg.ok ? 'var(--muted)' : '#b91c1c' }} role="status">{passkeyMsg.text}</p>
             )}
+            {passkeysLoading && passkeys.length === 0 && (
+              <DesktopTableSkeleton rows={3} cols={5} />
+            )}
             {passkeys.length === 0 && !passkeysLoading && (
               <p style={{ fontSize: 13, color: 'var(--muted)' }}>Aucune clé enregistrée sur cet appareil. Utilisez « + Ajouter une passkey » (biométrie ou clé de sécurité), comme sur mobile.</p>
             )}
@@ -1150,9 +1361,9 @@ if (loading) return (
                       <td style={{ padding: '8px 4px' }}>{k.device_type === 'platform' ? 'Biométrie / OS' : 'Clé sécurité'}</td>
                       <td style={{ padding: '8px 4px', color: 'var(--muted)' }}>{k.username || '—'}</td>
                       <td style={{ padding: '8px 4px', color: 'var(--muted)' }}>{(k.created_at || '').slice(0, 16).replace('T', ' ')}</td>
-                      <td style={{ padding: '8px 4px', whiteSpace: 'nowrap' }}>
-                        <button type="button" className="secondary" style={{ padding: '4px 8px', fontSize: 12, marginRight: 6 }} onClick={() => renamePasskey(k.id, k.label || '')}>Renommer</button>
-                        <TimedUndoDelete deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => void deletePasskey(k.id, k.label || '')} />
+                      <td className="row-actions-cell" style={{ padding: '8px 4px' }}>
+                        <button type="button" className="secondary" onClick={() => renamePasskey(k.id, k.label || '')}>Renommer</button>
+                        <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => void deletePasskey(k.id, k.label || '')} />
                       </td>
                     </tr>
                   ))}
@@ -1170,7 +1381,7 @@ if (loading) return (
               <>
                 <div className="form-row" data-settings-anchor="webauthn">
                   <label>Type d&apos;attestation</label>
-                  <select
+                  <Select
                     value={adminConfig.webauthn.attestation || 'none'}
                     onChange={(e) => setAdminConfig({
                       ...adminConfig,
@@ -1181,11 +1392,11 @@ if (loading) return (
                     <option value="indirect">Indirecte (anonymisée)</option>
                     <option value="direct">Directe (certificat fabricant)</option>
                     <option value="enterprise">Entreprise (flotte gérée)</option>
-                  </select>
+                  </Select>
                 </div>
                 <div className="form-row">
                   <label>Exiger PIN / biométrie sur la clé</label>
-                  <select
+                  <Select
                     value={adminConfig.webauthn.user_verification || 'preferred'}
                     onChange={(e) => setAdminConfig({
                       ...adminConfig,
@@ -1195,7 +1406,7 @@ if (loading) return (
                     <option value="required">Toujours exigé</option>
                     <option value="preferred">Préféré (défaut)</option>
                     <option value="discouraged">Désactivé si possible</option>
-                  </select>
+                  </Select>
                 </div>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 12 }}>
                   <input
@@ -1226,12 +1437,39 @@ if (loading) return (
             isOwner={(typeof getRole === 'function' ? getRole() : '') === 'owner'}
             role={typeof getRole === 'function' ? String(getRole() || '') : ''}
           />
+
+          {/* v0.9.3 — Langue de l’interface : français, arabe (RTL), anglais */}
+          <div className="ac-panel ac-settings-lang" id="settings-language">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Langue</h2>
+                <span className="ac-settings-panel-sub">Langue de l’interface, des documents et des e-mails.</span>
+              </div>
+            </div>
+            <div className="ac-settings-lang-row">
+              <span className="ac-settings-lang-current">
+                <Languages size={16} strokeWidth={1.9} aria-hidden />
+                <b className="notranslate" lang={uiLang} dir={langMeta(uiLang).dir}>{langMeta(uiLang).native}</b>
+                <i>Langue actuelle</i>
+              </span>
+              <button type="button" className="ac-settings-lang-btn" onClick={() => setLangOpen(true)}>
+                Changer de langue
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
 {activeTab === 'company' && officeSettings && (
-        <div className="atlas-card">
-          <h2 style={{ fontSize: 16, marginBottom: 20 }} data-settings-anchor="sec-company">Informations de la société</h2>
+        <div className="ac-panel">
+          <div className="ac-settings-panel-head">
+            <div>
+              <h2 data-settings-anchor="sec-company">Informations de la société</h2>
+              <span className="ac-settings-panel-sub">
+                Identité commerciale et coordonnées affichées sur vos devis, factures, reçus et rapports PDF.
+              </span>
+            </div>
+          </div>
 
 
           <div className="grid grid-2">
@@ -1260,33 +1498,48 @@ if (loading) return (
 
       
 {activeTab === 'attendance' && officeSettings && (
-        <div className="settings-panel card" style={{ padding: 20 }}>
-          <h2 style={{ marginTop: 0 }}>Présence, paie & acomptes</h2>
-          <p className="muted" style={{ fontSize: 13 }}>
-            Toutes les règles du module présence : activation, retards, demi-journées, impact paie et acomptes.
-          </p>
-
-          <h3 style={{ fontSize: 15, marginTop: 20 }}>Module</h3>
-          <div className="form-row" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <label style={{ margin: 0 }}>Présence activée</label>
-            <input
-              type="checkbox"
-              checked={!!Number((settings as any)?.attendance_enabled)}
-              onChange={(e) =>
-                setSettings((s: any) => ({ ...s, attendance_enabled: e.target.checked ? 1 : 0 }))
-              }
-            />
+        <div className="ac-panel">
+          <div className="ac-settings-panel-head">
+            <div>
+              <h2>Présence, paie &amp; acomptes</h2>
+              <span className="ac-settings-panel-sub">
+                Toutes les règles du module présence : activation, retards, demi-journées, impact paie et acomptes.
+              </span>
+            </div>
           </div>
-          <div className="form-row" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <label style={{ margin: 0 }}>Paie liée à la présence</label>
-            <input
-              type="checkbox"
-              checked={Number((settings as any)?.attendance_pay_use_presence ?? 1) === 1}
-              onChange={(e) =>
-                setSettings((s: any) => ({ ...s, attendance_pay_use_presence: e.target.checked ? 1 : 0 }))
-              }
-            />
-            <span className="muted" style={{ fontSize: 12 }}>Pénalités retard sur la paie suggérée</span>
+
+          <h3 className="ac-settings-section-title" style={{ marginTop: 4, paddingTop: 0, borderTop: 0 }}>Module</h3>
+          <div className="atlas-settings-switches">
+            <label className="atlas-settings-switch-row">
+              <span className="atlas-settings-switch-copy"><strong id="attendance-enabled-title">Présence activée</strong></span>
+              <input
+                className="atlas-switch"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="attendance-enabled-title"
+                checked={!!Number((settings as any)?.attendance_enabled)}
+                onChange={(e) =>
+                  editSettings((prev: any) => ({ ...prev, attendance_enabled: e.target.checked ? 1 : 0 }))
+                }
+              />
+            </label>
+            <label className="atlas-settings-switch-row">
+              <span className="atlas-settings-switch-copy">
+                <strong id="attendance-pay-title">Paie liée à la présence</strong>
+                <span id="attendance-pay-description">Pénalités retard sur la paie suggérée</span>
+              </span>
+              <input
+                className="atlas-switch"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="attendance-pay-title"
+                aria-describedby="attendance-pay-description"
+                checked={Number((settings as any)?.attendance_pay_use_presence ?? 1) === 1}
+                onChange={(e) =>
+                  editSettings((prev: any) => ({ ...prev, attendance_pay_use_presence: e.target.checked ? 1 : 0 }))
+                }
+              />
+            </label>
           </div>
           <h3 style={{ fontSize: 15, marginTop: 24 }}>Horaires & pointage</h3>
           <div className="grid grid-2">
@@ -1297,7 +1550,18 @@ if (loading) return (
                 placeholder="09:15"
                 value={String((settings as any)?.attendance_late_threshold || '09:15')}
                 onChange={(e) =>
-                  setSettings((s: any) => ({ ...s, attendance_late_threshold: e.target.value }))
+                  editSettings((prev: any) => ({ ...prev, attendance_late_threshold: e.target.value }))
+                }
+              />
+            </div>
+            <div className="form-row">
+              <label>Départ anticipé avant</label>
+              <input
+                type="text"
+                placeholder="18:00"
+                value={String((settings as any)?.attendance_early_threshold || '18:00')}
+                onChange={(e) =>
+                  editSettings((prev: any) => ({ ...prev, attendance_early_threshold: e.target.value }))
                 }
               />
             </div>
@@ -1310,7 +1574,33 @@ if (loading) return (
                 step={0.5}
                 value={Number((settings as any)?.attendance_workday_hours ?? 8)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({ ...s, attendance_workday_hours: Number(e.target.value) }))
+                  editSettings((prev: any) => ({ ...prev, attendance_workday_hours: Number(e.target.value) }))
+                }
+              />
+            </div>
+            <div className="form-row">
+              <label>Heures sup. au-delà de (h/j)</label>
+              <input
+                type="number"
+                min={1}
+                max={24}
+                step={0.5}
+                value={Number((settings as any)?.attendance_overtime_after_hours ?? (settings as any)?.attendance_workday_hours ?? 8)}
+                onChange={(e) =>
+                  editSettings((prev: any) => ({ ...prev, attendance_overtime_after_hours: Number(e.target.value) }))
+                }
+              />
+            </div>
+            <div className="form-row">
+              <label>Majoration heures sup. (coeff.)</label>
+              <input
+                type="number"
+                min={1}
+                max={3}
+                step={0.05}
+                value={Number((settings as any)?.attendance_overtime_multiplier ?? 1.25)}
+                onChange={(e) =>
+                  editSettings((prev: any) => ({ ...prev, attendance_overtime_multiplier: Number(e.target.value) }))
                 }
               />
             </div>
@@ -1320,7 +1610,7 @@ if (loading) return (
                 type="text"
                 value={String((settings as any)?.attendance_half_morning || '09:00-13:00')}
                 onChange={(e) =>
-                  setSettings((s: any) => ({ ...s, attendance_half_morning: e.target.value }))
+                  editSettings((prev: any) => ({ ...prev, attendance_half_morning: e.target.value }))
                 }
               />
             </div>
@@ -1330,7 +1620,7 @@ if (loading) return (
                 type="text"
                 value={String((settings as any)?.attendance_half_afternoon || '14:00-18:00')}
                 onChange={(e) =>
-                  setSettings((s: any) => ({ ...s, attendance_half_afternoon: e.target.value }))
+                  editSettings((prev: any) => ({ ...prev, attendance_half_afternoon: e.target.value }))
                 }
               />
             </div>
@@ -1340,36 +1630,40 @@ if (loading) return (
           <div className="grid grid-2">
             <div className="form-row">
               <label>Mode de calcul de la paie suggérée</label>
-              <select
+              <Select
                 value={String((settings as any)?.attendance_pay_mode || 'presence')}
                 onChange={(e) =>
-                  setSettings((s: any) => ({ ...s, attendance_pay_mode: e.target.value }))
+                  editSettings((prev: any) => ({ ...prev, attendance_pay_mode: e.target.value }))
                 }
               >
                 <option value="presence">Jours travaillés (présent / retard / demi) — recommandé Maroc</option>
                 <option value="calendar">Calendaire (jours écoulés du cycle)</option>
-              </select>
+              </Select>
               <span className="muted" style={{ fontSize: 11 }}>
                 Présent et retard = 1 jour · Demi = 0,5 · Absent = 0. Pas de retenue automatique « % retard ».
               </span>
             </div>
-            <div className="form-row" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flexDirection: 'column' }}>
-              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div className="form-row">
+              <label className="atlas-settings-switch-row">
+                <span className="atlas-settings-switch-copy">
+                  <strong id="attendance-deduct-title">Retenir les minutes de retard (optionnel)</strong>
+                  <span id="attendance-deduct-description">Après le seuil, les minutes sont converties en fraction de jour ouvrable (temps non travaillé).</span>
+                </span>
                 <input
+                  className="atlas-switch"
                   type="checkbox"
+                  role="switch"
+                  aria-labelledby="attendance-deduct-title"
+                  aria-describedby="attendance-deduct-description"
                   checked={Number((settings as any)?.attendance_minute_deduct) === 1}
                   onChange={(e) =>
-                    setSettings((s: any) => ({
-                      ...s,
+                    editSettings((prev: any) => ({
+                      ...prev,
                       attendance_minute_deduct: e.target.checked ? 1 : 0,
                     }))
                   }
                 />
-                Retenir les minutes de retard (optionnel)
               </label>
-              <span className="muted" style={{ fontSize: 11 }}>
-                Après le seuil, les minutes sont converties en fraction de jour ouvrable (temps non travaillé).
-              </span>
             </div>
           </div>
 
@@ -1387,8 +1681,8 @@ if (loading) return (
                 max={30}
                 value={Number((settings as any)?.attendance_warn_late_count ?? 3)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({
-                    ...s,
+                  editSettings((prev: any) => ({
+                    ...prev,
                     attendance_warn_late_count: Number(e.target.value),
                   }))
                 }
@@ -1402,8 +1696,8 @@ if (loading) return (
                 max={60}
                 value={Number((settings as any)?.attendance_blame_late_count ?? 6)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({
-                    ...s,
+                  editSettings((prev: any) => ({
+                    ...prev,
                     attendance_blame_late_count: Number(e.target.value),
                   }))
                 }
@@ -1425,8 +1719,8 @@ if (loading) return (
                 max={50}
                 value={Number((settings as any)?.attendance_acompte_short_max_pct ?? 5)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({
-                    ...s,
+                  editSettings((prev: any) => ({
+                    ...prev,
                     attendance_acompte_short_max_pct: Number(e.target.value),
                   }))
                 }
@@ -1440,8 +1734,8 @@ if (loading) return (
                 max={50}
                 value={Number((settings as any)?.attendance_acompte_monthly_max_pct ?? 15)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({
-                    ...s,
+                  editSettings((prev: any) => ({
+                    ...prev,
                     attendance_acompte_monthly_max_pct: Number(e.target.value),
                   }))
                 }
@@ -1455,8 +1749,8 @@ if (loading) return (
                 max={50}
                 value={Number((settings as any)?.attendance_acompte_week1_pct ?? 5)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({
-                    ...s,
+                  editSettings((prev: any) => ({
+                    ...prev,
                     attendance_acompte_week1_pct: Number(e.target.value),
                   }))
                 }
@@ -1470,8 +1764,8 @@ if (loading) return (
                 max={50}
                 value={Number((settings as any)?.attendance_acompte_week2_pct ?? 5)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({
-                    ...s,
+                  editSettings((prev: any) => ({
+                    ...prev,
                     attendance_acompte_week2_pct: Number(e.target.value),
                   }))
                 }
@@ -1485,8 +1779,8 @@ if (loading) return (
                 max={50}
                 value={Number((settings as any)?.attendance_acompte_week3_pct ?? 5)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({
-                    ...s,
+                  editSettings((prev: any) => ({
+                    ...prev,
                     attendance_acompte_week3_pct: Number(e.target.value),
                   }))
                 }
@@ -1503,8 +1797,8 @@ if (loading) return (
                 max={50}
                 value={Number((settings as any)?.attendance_acompte_week4_pct ?? 5)}
                 onChange={(e) =>
-                  setSettings((s: any) => ({
-                    ...s,
+                  editSettings((prev: any) => ({
+                    ...prev,
                     attendance_acompte_week4_pct: Number(e.target.value),
                   }))
                 }
@@ -1535,6 +1829,9 @@ if (loading) return (
                       ? 1
                       : 0,
                     attendance_late_threshold: String((settings as any)?.attendance_late_threshold || '09:15'),
+                    attendance_early_threshold: String((settings as any)?.attendance_early_threshold || '18:00'),
+                    attendance_overtime_after_hours: Number((settings as any)?.attendance_overtime_after_hours ?? 8),
+                    attendance_overtime_multiplier: Number((settings as any)?.attendance_overtime_multiplier ?? 1.25),
                     attendance_half_morning: String((settings as any)?.attendance_half_morning || '09:00-13:00'),
                     attendance_half_afternoon: String((settings as any)?.attendance_half_afternoon || '14:00-18:00'),
                     attendance_workday_hours: Number((settings as any)?.attendance_workday_hours ?? 8),
@@ -1554,7 +1851,7 @@ if (loading) return (
                     ),
                   };
                   const res = (await api.updateSettings(payload)) as { data?: Record<string, any> };
-                  if (res?.data) setSettings((s: any) => ({ ...s, ...res.data }));
+                  if (res?.data) editSettings((prev: any) => ({ ...prev, ...res.data }));
                   flash('Règles de présence enregistrées');
                 } catch (e: any) {
                   flash(e?.message || 'Erreur', 'error');
@@ -1566,9 +1863,408 @@ if (loading) return (
           </div>
         </div>
       )}
+{activeTab === 'payroll' && adminSettings && (
+        <div className="atlas-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Barème paie Maroc (CNSS / AMO / IGR)</h2>
+              <p className="muted" style={{ fontSize: 13, margin: '4px 0 0' }}>
+                Barème indicatif pré-rempli — <strong>à vérifier avec votre comptable</strong> avant clôture de paie.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary"
+              onClick={async () => {
+                try {
+                  const r = await api.getPayrollSettings();
+                  setPayrollRates(r.data);
+                } catch (e: any) {
+                  flash(e?.message || 'Chargement impossible', 'error');
+                }
+              }}
+            >
+              Charger les taux
+            </button>
+          </div>
+
+          {!payrollRates ? (
+            <div style={{ marginTop: 14 }}>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const r = await api.getPayrollSettings();
+                    setPayrollRates(r.data);
+                  } catch (e: any) {
+                    flash(e?.message || 'Chargement impossible', 'error');
+                  }
+                }}
+              >
+                Afficher &amp; modifier les taux CNSS / AMO
+              </button>
+            </div>
+          ) : (
+            <div style={{ marginTop: 14 }}>
+              <div className="grid grid-2">
+                <div className="form-row">
+                  <label>CNSS salarié (taux, ex: 0.0448 = 4,48 %)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={payrollRates.cnss_emp_rate ?? 0.0448}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, cnss_emp_rate: Number(e.target.value) }))}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>Plafond CNSS mensuel (MAD)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    value={payrollRates.cnss_ceiling ?? 6000}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, cnss_ceiling: Number(e.target.value) }))}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>CNSS patronale sociale plafonnée (ex: 0.0898)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={payrollRates.cnss_employer_social_rate ?? 0.0898}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, cnss_employer_social_rate: Number(e.target.value) }))}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>CNSS patronale AF non plafonnée (ex: 0.064)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={payrollRates.cnss_employer_af_rate ?? 0.064}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, cnss_employer_af_rate: Number(e.target.value) }))}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>TFP formation prof. employeur (ex: 0.016)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={payrollRates.cnss_employer_tfp_rate ?? 0.016}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, cnss_employer_tfp_rate: Number(e.target.value) }))}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>AMO salarié (ex: 0.0226 = 2,26 %)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={payrollRates.amo_emp_rate ?? 0.0226}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, amo_emp_rate: Number(e.target.value) }))}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>AMO patronale + solidarité (ex: 0.0411)</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    value={payrollRates.amo_employer_rate ?? 0.0411}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, amo_employer_rate: Number(e.target.value) }))}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>Frais professionnels (taux, ex: 0.25 = 25 %)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={payrollRates.prof_expenses_rate ?? 0.25}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, prof_expenses_rate: Number(e.target.value) }))}
+                  />
+                </div>
+                <div className="form-row">
+                  <label>Plafond mensuel frais prof. (MAD)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={payrollRates.prof_expenses_monthly_cap ?? 2916.67}
+                    onChange={(e) => setPayrollRates((p: any) => ({ ...p, prof_expenses_monthly_cap: Number(e.target.value) }))}
+                  />
+                </div>
+              </div>
+              <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+                Barème indicatif Maroc — <strong>à vérifier avec votre comptable</strong>.
+              </p>
+              <button
+                type="button"
+                disabled={payrollSaving}
+                onClick={async () => {
+                  setPayrollSaving(true);
+                  try {
+                    const res = await api.updatePayrollSettings(payrollRates);
+                    setPayrollRates(res.data);
+                    flash('Barème paie CNSS / AMO enregistré');
+                  } catch (e: any) {
+                    flash(e?.message || 'Erreur lors de la sauvegarde', 'error');
+                  } finally {
+                    setPayrollSaving(false);
+                  }
+                }}
+              >
+                {payrollSaving ? 'Enregistrement…' : 'Enregistrer le barème paie'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+{activeTab === 'fec' && officeSettings && (
+        <div className="atlas-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Plan comptable FEC (PCGE Maroc)</h2>
+              <p className="muted" style={{ fontSize: 13, margin: '4px 0 0' }}>
+                Comptes utilisés lors de l’export FEC (.zip). Extrait comptable non certifié jusqu’à validation par votre expert-comptable.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary"
+              onClick={async () => {
+                try {
+                  const res = await api.getAccountingAccounts();
+                  setFecAccounts(res.data || []);
+                } catch (e: any) {
+                  flash(e?.message || 'Chargement impossible', 'error');
+                }
+              }}
+            >
+              Charger les comptes
+            </button>
+          </div>
+          {!fecAccounts ? (
+            <div style={{ marginTop: 14 }}>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.getAccountingAccounts();
+                    setFecAccounts(res.data || []);
+                  } catch (e: any) {
+                    flash(e?.message || 'Chargement impossible', 'error');
+                  }
+                }}
+              >
+                Afficher &amp; configurer le plan comptable
+              </button>
+            </div>
+          ) : (
+            <div style={{ marginTop: 14 }}>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Clé</th>
+                    <th>N° Compte</th>
+                    <th>Libellé</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fecAccounts.map((acc, idx) => (
+                    <tr key={acc.account_key}>
+                      <td><code>{acc.account_key}</code></td>
+                      <td>
+                        <input
+                          value={acc.code}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFecAccounts((prev) =>
+                              (prev || []).map((x, i) => (i === idx ? { ...x, code: val } : x)),
+                            );
+                          }}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          value={acc.label}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFecAccounts((prev) =>
+                              (prev || []).map((x, i) => (i === idx ? { ...x, label: val } : x)),
+                            );
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <button
+                type="button"
+                style={{ marginTop: 12 }}
+                disabled={fecSaving}
+                onClick={async () => {
+                  setFecSaving(true);
+                  try {
+                    const res = await api.updateAccountingAccounts(fecAccounts);
+                    setFecAccounts(res.data || fecAccounts);
+                    flash('Plan comptable FEC enregistré');
+                  } catch (e: any) {
+                    flash(e?.message || 'Erreur lors de la sauvegarde', 'error');
+                  } finally {
+                    setFecSaving(false);
+                  }
+                }}
+              >
+                {fecSaving ? 'Enregistrement…' : 'Enregistrer le plan comptable'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+{activeTab === 'dunning' && officeSettings && (
+        <div className="atlas-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>Relances factures impayées</h2>
+              <p className="muted" style={{ fontSize: 13, margin: '4px 0 0' }}>
+                Relances automatiques par e-mail (cron 07h35) et liens WhatsApp directs (<code>wa.me</code>). Variables disponibles :{' '}
+                <code>{'{{client}}'}</code>, <code>{'{{amount}}'}</code>, <code>{'{{due_date}}'}</code>, <code>{'{{invoice_number}}'}</code>, <code>{'{{ice}}'}</code>.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="secondary"
+              onClick={async () => {
+                try {
+                  const res = await api.getDunningSettings();
+                  setDunningCfg({
+                    ...res.data,
+                    stages_text: (res.data?.stages || ['D-3', 'D+1', 'D+7', 'D+15']).join(', '),
+                  });
+                } catch (e: any) {
+                  flash(e?.message || 'Chargement impossible', 'error');
+                }
+              }}
+            >
+              Charger la config relances
+            </button>
+          </div>
+          {!dunningCfg ? (
+            <div style={{ marginTop: 14 }}>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await api.getDunningSettings();
+                    setDunningCfg({
+                      ...res.data,
+                      stages_text: (res.data?.stages || ['D-3', 'D+1', 'D+7', 'D+15']).join(', '),
+                    });
+                  } catch (e: any) {
+                    flash(e?.message || 'Chargement impossible', 'error');
+                  }
+                }}
+              >
+                Afficher &amp; configurer les relances
+              </button>
+            </div>
+          ) : (
+            <div style={{ marginTop: 14 }}>
+              <div className="form-row" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <label style={{ margin: 0 }}>Relances automatiques activées</label>
+                <input
+                  type="checkbox"
+                  checked={!!dunningCfg.enabled}
+                  onChange={(e) => setDunningCfg((d: any) => ({ ...d, enabled: e.target.checked }))}
+                />
+              </div>
+              <div className="form-row">
+                <label>Calendrier des relances (séparé par des virgules, ex : D-3, D+1, D+7, D+15)</label>
+                <input
+                  value={dunningCfg.stages_text || ''}
+                  onChange={(e) => setDunningCfg((d: any) => ({ ...d, stages_text: e.target.value }))}
+                />
+              </div>
+              <div className="form-row">
+                <label>Objet e-mail</label>
+                <input
+                  value={dunningCfg.email_subject_template || ''}
+                  onChange={(e) => setDunningCfg((d: any) => ({ ...d, email_subject_template: e.target.value }))}
+                />
+              </div>
+              <div className="form-row">
+                <label>Modèle e-mail (français)</label>
+                <textarea
+                  rows={5}
+                  value={dunningCfg.email_body_template || ''}
+                  onChange={(e) => setDunningCfg((d: any) => ({ ...d, email_body_template: e.target.value }))}
+                />
+              </div>
+              <div className="form-row">
+                <label>Modèle WhatsApp (français)</label>
+                <textarea
+                  rows={3}
+                  value={dunningCfg.whatsapp_template || ''}
+                  onChange={(e) => setDunningCfg((d: any) => ({ ...d, whatsapp_template: e.target.value }))}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={dunningSaving}
+                  onClick={async () => {
+                    setDunningSaving(true);
+                    try {
+                      const stages = String(dunningCfg.stages_text || '')
+                        .split(',')
+                        .map((prev) => prev.trim().toUpperCase())
+                        .filter(Boolean);
+                      const res = await api.updateDunningSettings({
+                        enabled: Boolean(dunningCfg.enabled),
+                        stages,
+                        email_subject_template: dunningCfg.email_subject_template,
+                        email_body_template: dunningCfg.email_body_template,
+                        whatsapp_template: dunningCfg.whatsapp_template,
+                      });
+                      setDunningCfg({
+                        ...res.data,
+                        stages_text: (res.data?.stages || []).join(', '),
+                      });
+                      flash('Configuration des relances enregistrée');
+                    } catch (e: any) {
+                      flash(e?.message || 'Erreur lors de la sauvegarde', 'error');
+                    } finally {
+                      setDunningSaving(false);
+                    }
+                  }}
+                >
+                  {dunningSaving ? 'Enregistrement…' : 'Enregistrer les relances'}
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={async () => {
+                    try {
+                      const res = await api.runDunningNow({ force: true });
+                      flash(`Relances exécutées : ${res.data?.sent ?? 0} envoyée(s), ${res.data?.failed ?? 0} en échec`);
+                    } catch (e: any) {
+                      flash(e?.message || 'Erreur lors de l’exécution', 'error');
+                    }
+                  }}
+                >
+                  Exécuter maintenant
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 {activeTab === 'legal' && officeSettings && (
-        <div className="card">
-          <h2 style={{ fontSize: 16, marginBottom: 20 }}>Identifiants légaux et fiscaux</h2>
+        <div className="ac-panel">
+          <div className="ac-settings-panel-head">
+            <div>
+              <h2>Identifiants légaux et fiscaux</h2>
+              <span className="ac-settings-panel-sub">
+                ICE, IF, RC, patente, CNSS, TVA et durées de conservation légales des documents.
+              </span>
+            </div>
+          </div>
           <div className="grid grid-2">
             <div className="form-row" data-settings-anchor="ice"><label>ICE / Identifiant</label><input value={s.ice || ''} onChange={(e) => update('ice', e.target.value)} /></div>
             <div className="form-row"><label>IF / Identifiant fiscal</label><input value={s.if_number || ''} onChange={(e) => update('if_number', e.target.value)} /></div>
@@ -1629,7 +2325,7 @@ if (loading) return (
               <p style={{ fontSize: 12, color: 'var(--muted)' }}>Rappel interne (ex. 5 ans). Appliquez votre politique CNDP.</p>
             </div>
           </div>
-          <div className="card" style={{ marginTop: 12, padding: 12, background: 'var(--stone)' }}>
+          <div className="ac-settings-subbox" style={{ marginTop: 12 }}>
             <p style={{ fontSize: 13, margin: 0, lineHeight: 1.45 }}>
               <strong>Équipe — reçus imprimés :</strong> les reçus avec QR situation sont des documents
               sensibles. Ne les laissez pas accessibles au public. En cas de perte, révoquez le jeton
@@ -1675,11 +2371,11 @@ if (loading) return (
           </p>
           <div className="form-row">
             <label>Format de date</label>
-            <select value={s.date_format || 'DD/MM/YYYY'} onChange={(e) => update('date_format', e.target.value)}>
+            <Select value={s.date_format || 'DD/MM/YYYY'} onChange={(e) => update('date_format', e.target.value)}>
               <option value="DD/MM/YYYY">JJ/MM/AAAA</option>
               <option value="MM/DD/YYYY">MM/JJ/AAAA</option>
               <option value="YYYY-MM-DD">AAAA-MM-JJ</option>
-            </select>
+            </Select>
           </div>
         </div>
       )}
@@ -1687,16 +2383,21 @@ if (loading) return (
 
       {activeTab === 'invoicing' && officeSettings && (
         <div>
-          <div className="card" style={{ marginBottom: 20 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 12 }}>Numérotation des documents (conformité Maroc)</h2>
+          <div className="ac-panel">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Numérotation des documents (conformité Maroc)</h2>
+                <span className="ac-settings-panel-sub">
+                  Chaque type de document possède sa propre série continue (art. 145 CGI) sans interruption.
+                </span>
+              </div>
+            </div>
             <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16, lineHeight: 1.45 }}>
-              Chaque type de document possède sa propre série continue (art. 145 CGI). Formats recommandés au Maroc :
-              FA-2026-0001, DEV-2026-0001, REC-2026-0001, <strong>WR-2026-0001</strong> (remboursements / avoirs).
-              La séquence ne doit pas comporter de trous.
+              Formats recommandés au Maroc : FA-2026-0001, DEV-2026-0001, REC-2026-0001, <strong>WR-2026-0001</strong> (remboursements / avoirs).
             </p>
             <div className="form-row" data-settings-anchor="numbering" style={{ marginBottom: 16 }}>
               <label>Style de numérotation</label>
-              <select
+              <Select
                 value={s.numbering_style || 'prefix_year'}
                 onChange={(e) => update('numbering_style', e.target.value)}
               >
@@ -1705,7 +2406,7 @@ if (loading) return (
                 <option value="year_seq">Année + séquence (2026-0001)</option>
                 <option value="year_slash">Année / séquence (2026/0001)</option>
                 <option value="prefix_pad5">Préfixe + 5 chiffres (FA-00001)</option>
-              </select>
+              </Select>
             </div>
             <div className="form-row" data-settings-anchor="number_pad" style={{ marginBottom: 16, maxWidth: 160 }}>
               <label>Nombre de chiffres (séquence)</label>
@@ -1755,12 +2456,15 @@ if (loading) return (
                 : `-${new Date().getFullYear()}-${String(s.next_credit_number ?? 1).padStart(Number(s.numbering_pad) || 4, '0')}`}
             </p>
           </div>
-          <div className="card" style={{ marginBottom: 20 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 8 }}>Clôture de période fiscale</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12, lineHeight: 1.45 }}>
-              Bloque la création de factures, avoirs WR et achats datés jusqu&apos;au mois inclus (YYYY-MM).
-              Les documents déjà émis restent consultables. Réservé au propriétaire.
-            </p>
+          <div className="ac-panel">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Clôture de période fiscale</h2>
+                <span className="ac-settings-panel-sub">
+                  Verrouille la création de factures, avoirs WR et achats jusqu&apos;au mois inclus (YYYY-MM).
+                </span>
+              </div>
+            </div>
             <PeriodLockPanel />
           </div>
           <DocPreviewPanel />
@@ -1770,11 +2474,15 @@ if (loading) return (
 
       {activeTab === 'documents' && officeSettings && (
         <div>
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 12 }}>Personnalisation PDF / impression</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>
-              Options appliquées aux factures, devis, achats et reçus (impression et PDF).
-            </p>
+          <div className="ac-panel">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Personnalisation PDF / impression</h2>
+                <span className="ac-settings-panel-sub">
+                  Options appliquées aux factures, devis, achats et reçus (impression et PDF).
+                </span>
+              </div>
+            </div>
             <div className="grid grid-2" style={{ gap: 12, marginBottom: 16 }}>
               {[
                 { key: 'pdf_show_logo', label: 'Afficher le logo', def: true },
@@ -1900,12 +2608,15 @@ if (loading) return (
       
       {activeTab === 'warehouse' && officeSettings && (
         <div>
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 8 }}>Multi-entrepôts</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
-              Activez le suivi par emplacement. Les ventes et achats mettent à jour l&apos;emplacement par défaut
-              (magasin principal). Utilisez <strong>Ops stock</strong> pour transférer entre entrepôts et voir les rapports par lieu.
-            </p>
+          <div className="ac-panel">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Multi-entrepôts</h2>
+                <span className="ac-settings-panel-sub">
+                  Suivi des quantités par emplacement. Gérez les entrepôts dans Ops stock → Emplacements.
+                </span>
+              </div>
+            </div>
             <div className="form-row">
               <label>
                 <input
@@ -1939,18 +2650,25 @@ if (loading) return (
               Gérez la liste des entrepôts (code MAG, RES, …) dans <strong>Ops stock → Emplacements</strong>.
             </p>
           </div>
-          <div className="card">
-            <h2 style={{ fontSize: 16, marginBottom: 8 }}>Méthode de valorisation des stocks</h2>
+          <div className="ac-panel">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Méthode de valorisation des stocks</h2>
+                <span className="ac-settings-panel-sub">
+                  Règle de calcul du coût unitaire et de la valeur totale du stock.
+                </span>
+              </div>
+            </div>
             <div className="form-row" data-settings-anchor="valuation">
               <label>Méthode</label>
-              <select
+              <Select
                 value={s.inventory_valuation_method || 'average'}
                 onChange={(e) => update('inventory_valuation_method', e.target.value)}
               >
                 {VALUATION_METHOD_OPTIONS.map((o) => (
                   <option key={o.code} value={o.code}>{o.label}</option>
                 ))}
-              </select>
+              </Select>
             </div>
             <p style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>
               {(VALUATION_METHOD_OPTIONS.find((o) => o.code === (s.inventory_valuation_method || 'average')) || VALUATION_METHOD_OPTIONS[0]).help}
@@ -1960,91 +2678,100 @@ if (loading) return (
       )}
 
       {activeTab === 'categories' && officeSettings && (
-        <div className="card">
-          <h2 style={{ fontSize: 16, marginBottom: 8 }}>Catégories de produits</h2>
-          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16, lineHeight: 1.45 }}>
-            Organisez le stock par catégories. Le rapport PDF stock est regroupé automatiquement par catégorie.
-            La suppression d&apos;une catégorie retire le libellé des produits (les produits restent).
-          </p>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 20 }}>
+        <div className="ac-panel ac-settings-catalog">
+          <div className="ac-settings-panel-head">
+            <div>
+              <h2>Catégories de produits &amp; unités</h2>
+              <span className="ac-settings-panel-sub">
+                Classement du catalogue, regroupement des rapports PDF et gestion des unités de mesure.
+              </span>
+            </div>
+          </div>
+          {catalogStatus === 'loading' && <p role="status" aria-busy="true">Chargement des catégories et unités…</p>}
+          {catalogStatus === 'error' && <div role="alert"><p>Impossible de charger les catégories et unités.</p><button type="button" onClick={() => setCatalogRetry(n => n + 1)}>Réessayer</button></div>}
+          {catalogStatus === 'ready' && <>
+          {categoryDialogOpen && <SettingsUserDialog titleId="category-dialog-title" dismissDisabled={catSaving} onClose={closeCategoryDialog}>
+          <h2 id="category-dialog-title">{editingCat ? 'Modifier la catégorie' : 'Ajouter une catégorie'}</h2>
+          <div style={{ display: 'flex', gap: 10, flexDirection: 'column', marginTop: 16 }}>
+            <CatalogNames kind="category" value={catNames} onChange={setCatNames} disabled={catSaving} />
+            <label htmlFor="category-dialog-description">Description (optionnel)</label>
             <input
-              placeholder="Nom de la catégorie *"
-              value={catName}
-              onChange={(e) => setCatName(e.target.value)}
-              style={{ flex: '1 1 180px' }}
-            />
-            <input
+              id="category-dialog-description"
               placeholder="Description (optionnel)"
               value={catDesc}
               onChange={(e) => setCatDesc(e.target.value)}
-              style={{ flex: '2 1 220px' }}
             />
+            {catalogDialogError && <p role="alert">{catalogDialogError}</p>}
+            <div className="catalog-dialog-actions">
+            <button type="button" className="secondary" disabled={catSaving} onClick={closeCategoryDialog}>Annuler</button>
             <button
               type="button"
               disabled={catSaving}
               onClick={async () => {
-                if (!catName.trim()) { flash('Nom obligatoire.', 'error'); return; }
+                const name = catNames.fr.trim() || catNames.en.trim() || catNames.ar.trim();
+                if (!name) { setCatalogDialogError('Nom obligatoire.'); return; }
+                const names = { name_fr: catNames.fr.trim(), name_en: catNames.en.trim(), name_ar: catNames.ar.trim() };
+                setCatalogDialogError('');
                 setCatSaving(true);
                 try {
                   if (editingCat?.id) {
-                    await api.updateCategory(editingCat.id, { name: catName.trim(), description: catDesc });
+                    await api.updateCategory(editingCat.id, { name: editingCat.name, ...names, description: catDesc });
                     flash('Catégorie mise à jour.');
                     setEditingCat(null);
                   } else {
-                    await api.createCategory({ name: catName.trim(), description: catDesc });
+                    await api.createCategory({ name, ...names, description: catDesc });
                     flash('Catégorie créée.');
                   }
-                  setCatName(''); setCatDesc('');
-                  const r = await api.getCategories();
-                  setCategories(r.data || []);
-                } catch (e: any) { flash(e.message, 'error'); }
+                  closeCategoryDialog();
+                  try {
+                    const r = await api.getCategories();
+                    setCategories(r.data || []);
+                  } catch { toast('Enregistré, mais actualisation des catégories impossible. Actualisez la page.', 'error'); }
+                } catch (e: any) { setCatalogDialogError(e.message || 'Enregistrement impossible.'); }
                 finally { setCatSaving(false); }
               }}
             >
               {catSaving ? '…' : editingCat ? 'Enregistrer' : '+ Ajouter'}
             </button>
-            {editingCat && (
-              <button type="button" className="secondary" onClick={() => { setEditingCat(null); setCatName(''); setCatDesc(''); }}>
-                Annuler
-              </button>
-            )}
-          </div>
+            </div>
+          </div></SettingsUserDialog>}
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>Nom</th><th>Description</th><th>Source</th><th></th></tr>
+                <tr><th>Nom</th><th>Description</th><th>Source</th><th className="catalog-add-cell"><button type="button" data-visual-review="category-create" onClick={() => { closeCategoryDialog(); setCategoryDialogOpen(true); }}>+ Ajouter une catégorie</button></th></tr>
               </thead>
               <tbody>
                 {categories.map((cat: any) => (
                   <tr key={cat.id ?? cat.name}>
-                    <td><strong>{cat.name}</strong></td>
-                    <td style={{ color: 'var(--muted)', fontSize: 13 }}>{cat.description || '—'}</td>
+                    <td><strong data-user-data dir="auto">{cat[`name_${uiLang}`] || (DEFAULT_CATEGORIES.some((d) => d.name === cat.name && d.description === cat.description) ? translate(cat.name, uiLang) : cat.name)}</strong></td>
+                    <td data-user-data dir="auto" style={{ color: 'var(--muted)', fontSize: 13 }}>{DEFAULT_CATEGORIES.some((d) => d.name === cat.name && d.description === cat.description) ? translate(cat.description, uiLang) : cat.description || '—'}</td>
                     <td style={{ fontSize: 12 }}>{cat.from_products ? 'Utilisée sur produits' : 'Définie'}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
+                    <td className="row-actions-cell">
                       {cat.id ? (
                         <button
                           type="button"
                           className="secondary"
-                          style={{ padding: '4px 10px', fontSize: 12, marginRight: 6 }}
+                          data-visual-review="category-edit"
                           onClick={() => {
                             setEditingCat(cat);
-                            setCatName(cat.name || '');
+                            setCategoryDialogOpen(true);
+                            setCatNames({ fr: cat.name_fr || (cat.name_en || cat.name_ar ? '' : cat.name || ''), en: cat.name_en || '', ar: cat.name_ar || '' });
                             setCatDesc(cat.description || '');
                           }}
                         >
                           Modifier
                         </button>
                       ) : null}
-                      <TimedUndoDelete
+                      <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
                         initialSeconds={10}
                         onConfirm={async () => {
                           try {
                             await api.deleteCategory(cat.id || 'by-name', '', cat.name);
-                            const r = await api.getCategories();
-                            setCategories(r.data || []);
                             flash('Catégorie supprimée.');
+                            try { const r = await api.getCategories(); setCategories(r.data || []); }
+                            catch { toast('Supprimé, mais actualisation des catégories impossible. Actualisez la page.', 'error'); }
                           } catch (err: any) {
                             flash(err?.message || 'Suppression impossible', 'error');
                           }
@@ -2064,50 +2791,60 @@ if (loading) return (
           <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
             Ex. unité, kg, carton — modifiables et supprimables par l&apos;admin.
           </p>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
-            <input placeholder="Nom de l&apos;unité *" value={unitName} onChange={(e) => setUnitName(e.target.value)} style={{ flex: '1 1 180px' }} />
+          {unitDialogOpen && <SettingsUserDialog titleId="unit-dialog-title" dismissDisabled={catSaving} onClose={closeUnitDialog}>
+          <h2 id="unit-dialog-title">{editingUnit ? 'Modifier l’unité' : 'Ajouter une unité'}</h2>
+          <div style={{ display: 'flex', gap: 10, flexDirection: 'column', marginTop: 16 }}>
+            <CatalogNames kind="unit" value={unitNames} onChange={setUnitNames} disabled={catSaving} />
+            {catalogDialogError && <p role="alert">{catalogDialogError}</p>}
+            <div className="catalog-dialog-actions">
+            <button type="button" className="secondary" disabled={catSaving} onClick={closeUnitDialog}>Annuler</button>
             <button type="button" disabled={catSaving} onClick={async () => {
-              if (!unitName.trim()) { flash('Nom obligatoire.', 'error'); return; }
+              const name = unitNames.fr.trim() || unitNames.en.trim() || unitNames.ar.trim();
+              if (!name) { setCatalogDialogError('Nom obligatoire.'); return; }
+              const names = { name_fr: unitNames.fr.trim(), name_en: unitNames.en.trim(), name_ar: unitNames.ar.trim() };
+              setCatalogDialogError('');
               setCatSaving(true);
               try {
                 if (editingUnit?.id) {
-                  await api.updateUnit(editingUnit.id, { name: unitName.trim() });
+                  await api.updateUnit(editingUnit.id, { name: editingUnit.name, ...names });
                   flash('Unité mise à jour.');
                   setEditingUnit(null);
                 } else {
-                  await api.createUnit({ name: unitName.trim() });
+                  await api.createUnit({ name, ...names });
                   flash('Unité créée.');
                 }
-                setUnitName('');
-                const r = await api.getUnits();
-                setUnits(r.data || []);
-              } catch (e: any) { flash(e.message, 'error'); }
+                closeUnitDialog();
+                try {
+                  const r = await api.getUnits();
+                  setUnits(r.data || []);
+                } catch { toast('Enregistré, mais actualisation des unités impossible. Actualisez la page.', 'error'); }
+              } catch (e: any) { setCatalogDialogError(e.message || 'Enregistrement impossible.'); }
               finally { setCatSaving(false); }
             }}>{editingUnit ? 'Enregistrer' : '+ Ajouter unité'}</button>
-            {editingUnit && <button type="button" className="secondary" onClick={() => { setEditingUnit(null); setUnitName(''); }}>Annuler</button>}
-          </div>
+            </div>
+          </div></SettingsUserDialog>}
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Nom</th><th></th></tr></thead>
+              <thead><tr><th>Nom</th><th className="catalog-add-cell"><button type="button" data-visual-review="unit-create" onClick={() => { closeUnitDialog(); setUnitDialogOpen(true); }}>+ Ajouter unité</button></th></tr></thead>
               <tbody>
                 {units.map((u: any) => (
                   <tr key={u.id ?? u.name}>
-                    <td><strong>{u.name}</strong></td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
+                    <td><strong data-user-data dir="auto">{u[`name_${uiLang}`] || (DEFAULT_UNITS.some((d) => d.name === u.name && d.symbol === u.symbol) ? translate(u.name, uiLang) : u.name)}</strong></td>
+                    <td className="row-actions-cell">
                       {u.id ? (
-                          <button type="button" className="secondary" style={{ padding: '4px 10px', fontSize: 12, marginRight: 6 }}
-                            onClick={() => { setEditingUnit(u); setUnitName(u.name || ''); }}>Modifier</button>
+                          <button type="button" className="secondary" data-visual-review="unit-edit"
+                            onClick={() => { setEditingUnit(u); setUnitNames({ fr: u.name_fr || (u.name_en || u.name_ar ? '' : u.name || ''), en: u.name_en || '', ar: u.name_ar || '' }); setUnitDialogOpen(true); }}>Modifier</button>
                       ) : null}
-                          <TimedUndoDelete
+                          <TimedUndoDelete iconOnly width="34px"
                             deleteLabel="Supprimer"
                             undoLabel="Annuler"
                             initialSeconds={10}
                             onConfirm={async () => {
                               try {
                                 await api.deleteUnit(u.id || 'by-name', '', u.name);
-                                const r = await api.getUnits();
-                                setUnits(r.data || []);
                                 flash('Unité supprimée.');
+                                try { const r = await api.getUnits(); setUnits(r.data || []); }
+                                catch { toast('Supprimé, mais actualisation des unités impossible. Actualisez la page.', 'error'); }
                               } catch (err: any) {
                                 flash(err?.message || 'Suppression impossible', 'error');
                               }
@@ -2121,6 +2858,7 @@ if (loading) return (
               </tbody>
             </table>
           </div>
+          </>}
         </div>
       )}
 
@@ -2132,274 +2870,442 @@ if (loading) return (
         </div>
       )}
 
-      {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && (
-        <div className="audit-panel settings-audit-full">
-          <header className="audit-panel-head">
-            <div>
-              <h2 className="audit-panel-title">Journal d’audit</h2>
-            <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>Historique complet des actions — faites défiler la page.</p>
-              <p className="audit-panel-sub">Historique des changements sur ce compte (admin uniquement).</p>
-            </div>
-            <div className="audit-panel-actions">
-              <button type="button" className="secondary" disabled={auditLoading} onClick={() => loadAuditPage(null, auditQ, true)}>
-                Actualiser
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                disabled={auditLoading}
-                onClick={async () => {
-                  try {
-                    await api.exportAuditLog('csv', 500);
-                    flash('Export CSV téléchargé.');
-                  } catch (e: any) {
-                    flash(e?.message || 'Échec export', 'error');
-                  }
-                }}
-              >
-                Export CSV
-              </button>
-            </div>
-          </header>
+      {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && journalMode === 'pending' && <div role="status" aria-label="Chargement du journal"><DesktopTableSkeleton rows={3} cols={4} /></div>}
+      {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && journalMode === 'error' && <div role="alert"><p>Impossible de charger le journal. Réessayez.</p><button type="button" onClick={() => setJournalModeRetry((n) => n + 1)}>Réessayer</button></div>}
+      {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && journalMode === 'r2' && <ApiLogPanel range={auditRange} forceR2 />}
+      {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && (journalMode === 'legacy' || journalMode === 'supabase') && (() => {
+        const rangeLabels: Record<'24h' | '7d' | '30d' | 'all', string> = {
+          '24h': '24 dernières heures',
+          '7d': '7 derniers jours',
+          '30d': '30 derniers jours',
+          all: 'Tout l’historique',
+        };
+        const rangeShort: Record<'24h' | '7d' | '30d' | 'all', string> = {
+          '24h': '24 h',
+          '7d': '7 j',
+          '30d': '30 j',
+          all: 'Tout',
+        };
+        const rangePrev: Record<'24h' | '7d' | '30d' | 'all', string> = {
+          '24h': 'les 24 h précédentes',
+          '7d': 'les 7 jours précédents',
+          '30d': 'les 30 jours précédents',
+          all: 'tout l’historique',
+        };
+        const days = ((auditStats?.by_day as any[]) || []).slice(-14);
+        const dayMax = Math.max(1, ...days.map((d: any) => Number(d.n || 0)));
+        const topActions = (auditStats?.top_actions as any[]) || [];
+        const actMax = Math.max(1, ...topActions.map((a: any) => Number(a.n || 0)));
+        const topAct = topActions[0];
+        const hasFilters = Boolean(auditQ.trim() || auditAction || auditRange !== '7d');
 
-          <div className="audit-stats">
-            <div className="audit-stat">
-              <span className="audit-stat-label">Actions (période)</span>
-              <strong className="audit-stat-value">{auditStats?.total ?? '—'}</strong>
-            </div>
-            <div className="audit-stat">
-              <span className="audit-stat-label">Acteurs uniques</span>
-              <strong className="audit-stat-value">{auditStats?.unique_actors ?? '—'}</strong>
-            </div>
-            <div className="audit-stat">
-              <span className="audit-stat-label">Sur cette page</span>
-              <strong className="audit-stat-value">{auditLog.length}</strong>
-            </div>
-            <div className="audit-stat">
-              <span className="audit-stat-label">Période</span>
-              <strong className="audit-stat-value" style={{ fontSize: '0.95rem' }}>
-                {auditRange === '24h' ? '24 h' : auditRange === '30d' ? '30 j' : auditRange === 'all' ? 'Tout' : '7 j'}
-              </strong>
-            </div>
-          </div>
-
-
-          <div className="audit-charts">
-            <div className="audit-chart-card">
-              <h3>Actions dans le temps</h3>
-              <div className="audit-bars">
-                {((auditStats?.by_day as any[]) || []).length === 0 && (
-                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>Pas assez de données</span>
-                )}
-                {(() => {
-                  const days = (auditStats?.by_day as any[]) || [];
-                  const max = Math.max(1, ...days.map((d: any) => Number(d.n || 0)));
-                  return days.map((d: any) => (
-                    <div key={d.day} className="audit-bar-col" title={`${d.day}: ${d.n}`}>
-                      <div className="audit-bar" style={{ height: `${Math.max(4, (Number(d.n) / max) * 100)}%` }} />
-                      <span className="audit-bar-lbl">{String(d.day || '').slice(5)}</span>
-                    </div>
-                  ));
-                })()}
+        return (
+          <div className="audit-panel settings-audit-full ac-audit-stack">
+            {journalView !== 'api' && <div className="page-header ac-page-header dock-page-header">
+              <TopPageActions>
+                <button type="button" className="secondary" title="Actualiser" aria-label="Actualiser" disabled={auditLoading} onClick={() => void loadAuditPage(null, auditQ, true)}><RefreshCw size={15} aria-hidden="true" /><span className="tpa-label">Actualiser</span></button>
+                <button type="button" className="secondary" title="Export CSV" aria-label="Export CSV" disabled={auditLoading || journalMode === 'supabase'} onClick={async () => { try { await api.exportAuditLog('csv', 500); flash('Export CSV téléchargé.'); } catch (e: any) { flash(e?.message || 'Échec export', 'error'); } }}><Download size={15} aria-hidden="true" /><span className="tpa-label">Export CSV</span></button>
+              </TopPageActions>
+            </div>}
+            <div className="ac-panel journal-history" aria-label="Journaux">
+            <p role="note">{journalMode === 'supabase' ? 'Journal Supabase · conservation visée : 30 jours. Actualisation toutes les 2 minutes sur la première page visible ; une panne ou une file d’attente peut retarder les événements. Les anciens journaux ne sont pas importés automatiquement.' : translateText('Conservation visée : 30 jours · Archivage non vérifié, purge suspendue.')}</p>
+            {journalMode === 'supabase' && journalQueue && journalQueue.pending_at_least > 0 && <p role="status">{journalQueue.pending_at_least}{journalQueue.has_more ? '+' : ''} événement(s) en attente de transfert{journalQueue.alarm_scheduled ? '.' : ' ; aucune alarme programmée.'}</p>}
+            {journalMode === 'supabase' && journalQueue?.config_valid === false && <p role="alert">Configuration Supabase du journal invalide : de nouveaux événements peuvent ne pas être capturés. Vérifiez les secrets du Worker.</p>}
+            {journalMode === 'supabase' && journalQueue?.last_failure && <p role="alert">Dernier échec de transfert : {({ configuration: 'configuration du Worker à vérifier', credentials: 'clé ou droits Supabase refusés', schema: 'fonction du journal introuvable ou point d’accès Supabase incorrect', event_or_schema: 'événement ou schéma refusé', rate_limit: 'limite Supabase atteinte', decrypt: 'déchiffrement impossible : vérifier la clé de la file', service: 'service ou connexion indisponible', legacy_storage: 'ancien stockage indisponible' } as Record<string, string>)[journalQueue.last_failure.reason] || 'erreur de transfert'} · {journalQueue.last_failure.at}. Les événements restent en attente.</p>}
+            {journalMode === 'supabase' && journalQueueError && <p role="alert">État de la file indisponible : les données peuvent être incomplètes.</p>}
+            <div className="journal-toolbar">
+              <div className="ac-dash-period-pills journal-view-switch" role="group" aria-label="Type de journal">
+                <button type="button" className="ac-seg-btn" aria-pressed={journalView === 'all'} onClick={() => { setJournalView('all'); setJournalReset(n => n + 1); setAuditQ(''); setAuditAction(''); if (!auditAction && (auditQ.trim() || auditCursorStack.length > 1)) void loadAuditPage(null, '', true); }}>{translateText('Tous les journaux')}</button>
+                <button type="button" className="ac-seg-btn" aria-pressed={journalView === 'audit'} onClick={() => setJournalView('audit')}>Historique détaillé</button>
+                <button type="button" className="ac-seg-btn" aria-pressed={journalView === 'api'} onClick={() => setJournalView('api')}>Journal des appels API</button>
+              </div>
+              <div className="ac-dash-period-pills ac-audit-range-pills" role="group" aria-label="Période">
+                {(['24h', '7d', '30d'] as const).map((rKey) => <button key={rKey} type="button" className="ac-seg-btn" aria-pressed={auditRange === rKey} onClick={() => setAuditRange(rKey)}>{rangeShort[rKey]}</button>)}
               </div>
             </div>
-            <div className="audit-chart-card">
-              <h3>Types d’action</h3>
-              {(() => {
-                const acts = (auditStats?.top_actions as any[]) || [];
-                const max = Math.max(1, ...acts.map((a: any) => Number(a.n || 0)));
-                if (!acts.length) return <span style={{ fontSize: 12, color: 'var(--muted)' }}>Aucune donnée</span>;
-                return acts.map((a: any) => (
-                  <div key={a.action} className="audit-hbar">
-                    <span className="audit-hbar-name">{a.action}</span>
-                    <div className="audit-hbar-track">
-                      <div className="audit-hbar-fill" style={{ width: `${(Number(a.n) / max) * 100}%` }} />
-                    </div>
-                    <span className="audit-hbar-n">{a.n}</span>
+            {journalView === 'all' && <nav className="journal-quick-nav" aria-label={translateText('Accès aux journaux')}>
+              <span>{translateText('Deux journaux séparés · période sélectionnée')}</span>
+              <button type="button" className="secondary" onClick={() => document.getElementById('journal-audit')?.scrollIntoView()}>{translateText('Voir l’historique')}</button>
+              <button type="button" className="secondary" onClick={() => document.getElementById('journal-api')?.scrollIntoView()}>{translateText('Voir les appels API')}</button>
+            </nav>}
+            {journalView !== 'api' && <section id="journal-audit" className="ac-panel ac-audit-table-panel" aria-label="Événements du journal">
+            <h3>Historique détaillé</h3>
+            <div className="ac-metric-grid ac-audit-kpis">
+              <article className="ac-metric">
+                <div className="as-label">
+                  <Activity className="as-icon" size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>Actions ({rangeShort[auditRange]})</span>
+                </div>
+                <div className="as-value">{auditStats?.total ?? '—'}{auditStats && <DeltaChip current={Number(auditStats.total || 0)} previous={auditStats.previous_total} against={rangePrev[auditRange]} />}</div>
+                <div className="ac-kpi-sub">
+                  {auditStats?.previous_total != null
+                    ? `${auditStats.previous_total} sur ${rangePrev[auditRange]}`
+                    : rangeLabels[auditRange]}
+                </div>
+                {days.length >= 2 && (
+                  <svg className="ac-audit-spark" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">
+                    <polyline fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke"
+                      points={days.map((d: any, i: number) => `${(i / (days.length - 1)) * 100},${30 - (Number(d.n || 0) / dayMax) * 26}`).join(' ')} />
+                  </svg>
+                )}
+              </article>
+              <article className="ac-metric">
+                <div className="as-label">
+                  <Users className="as-icon" size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>Acteurs uniques</span>
+                </div>
+                <div className="as-value">{auditStats?.unique_actors ?? '—'}{auditStats && <DeltaChip current={Number(auditStats.unique_actors || 0)} previous={auditStats.previous_actors} against={rangePrev[auditRange]} />}</div>
+                <div className="ac-kpi-sub">
+                  {auditStats?.previous_actors != null
+                    ? `${auditStats.previous_actors} sur ${rangePrev[auditRange]}`
+                    : 'utilisateurs & système'}
+                </div>
+              </article>
+              <article className="ac-metric">
+                <div className="as-label">
+                  <ListFilter className="as-icon" size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>Sur cette page</span>
+                </div>
+                <div className="as-value">{auditLog.length}</div>
+                <div className="ac-kpi-sub">
+                  page {auditCursorStack.length}
+                  {auditMeta?.has_more ? ' · suite disponible' : ' · fin'}
+                </div>
+              </article>
+              <article className="ac-metric">
+                <div className="as-label">
+                  <ShieldCheck className="as-icon" size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>Type dominant</span>
+                </div>
+                <div className="as-value" style={{ fontSize: '1.05rem', wordBreak: 'break-word' }}>
+                  {auditAction || topAct?.action || '—'}
+                </div>
+                <div className="ac-kpi-sub">
+                  {auditAction
+                    ? 'filtre actif sur ce type'
+                    : topAct
+                      ? `${topAct.n} événement${Number(topAct.n) > 1 ? 's' : ''}`
+                      : 'aucune activité'}
+                </div>
+              </article>
+            </div>
+
+            <div className="ac-audit-charts-grid">
+              <section className="ac-panel" aria-label="Actions dans le temps">
+                <div className="ac-panel-head">
+                  <div>
+                    <h3>
+                      <BarChart3 className="as-icon" size={16} strokeWidth={2} aria-hidden="true" />
+                      <span>Activité dans le temps</span>
+                    </h3>
+                    <p>{auditRange === '30d' ? translateText('Volume quotidien · 14 derniers jours affichés') : translateText('Volume quotidien d’événements enregistrés')}</p>
                   </div>
-                ));
-              })()}
+                </div>
+                {days.length === 0 ? (
+                  <div className="atlas-empty" style={{ minHeight: 136 }}>
+                    <span className="muted" style={{ fontSize: 13 }}>Pas assez de données sur cette période.</span>
+                  </div>
+                ) : (
+                  <div className="ac-audit-bars">
+                    {days.map((d: any) => {
+                      const count = Number(d.n || 0);
+                      const pct = Math.max(6, Math.round((count / dayMax) * 100));
+                      return (
+                        <div key={d.day} className="ac-audit-bar-col" title={`${d.day} : ${count} action${count > 1 ? 's' : ''}`}>
+                          <span className="ac-audit-bar-val">{count}</span>
+                          <div className="ac-audit-bar-track">
+                            <div className="ac-audit-bar" style={{ height: `${pct}%` }} />
+                          </div>
+                          <span className="ac-audit-bar-lbl">{String(d.day || '').slice(5)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section className="ac-panel" aria-label="Types d’action">
+                <div className="ac-panel-head">
+                  <div>
+                    <h3>
+                      <Layers className="as-icon" size={16} strokeWidth={2} aria-hidden="true" />
+                      <span>Types d’action</span>
+                    </h3>
+                    <p>Cliquez sur une ligne pour filtrer le journal</p>
+                  </div>
+                </div>
+                {topActions.length === 0 ? (
+                  <div className="atlas-empty" style={{ minHeight: 136 }}>
+                    <span className="muted" style={{ fontSize: 13 }}>Aucune action enregistrée.</span>
+                  </div>
+                ) : (
+                  <div className="ac-audit-hbar-list">
+                    {topActions.map((a: any) => {
+                      const selected = auditAction === a.action;
+                      const pct = Math.max(4, Math.round((Number(a.n || 0) / actMax) * 100));
+                      return (
+                        <button
+                          key={a.action}
+                          type="button"
+                          className={`ghost ac-audit-hbar-btn${selected ? ' is-selected' : ''}`}
+                          onClick={() => setAuditAction(selected ? '' : a.action)}
+                          title={selected ? 'Retirer le filtre' : `Filtrer par ${a.action}`}
+                        >
+                          <span className="ac-audit-hbar-name">{a.action}</span>
+                          <span className="ac-audit-hbar-track" aria-hidden="true">
+                            <span className="ac-audit-hbar-fill" style={{ width: `${pct}%`, display: 'block' }} />
+                          </span>
+                          <span className="ac-audit-hbar-n">{a.n}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+
+              <div className="ac-panel-head" style={{ marginBottom: 12 }}>
+                <div>
+                  <h3>
+                    <ListFilter className="as-icon" size={16} strokeWidth={2} aria-hidden="true" />
+                    <span>Historique détaillé</span>
+                  </h3>
+                  <p>Recherchez par utilisateur, action, ressource ou adresse IP ; cliquez sur une ligne pour l’inspecter.</p>
+                  <p>{journalMode === 'supabase' ? 'Historique Supabase · les anciens journaux ne sont pas importés automatiquement.' : translateText('Historique D1 · les archives R2 ne sont pas encore incluses.')}</p>
+                </div>
+                <div className="ac-audit-pager ac-audit-pager--top">
+                  <span className="ac-audit-pager-meta">
+                    {auditMeta
+                      ? auditLog.length === 0
+                        ? '0 entrée'
+                        : `Page ${auditCursorStack.length} · ${auditLog.length} affiché${auditLog.length > 1 ? 's' : ''}${auditMeta.has_more ? ' · suite disponible' : ' · fin'}`
+                      : 'Prêt'}
+                  </span>
+                  <ListPager
+                    page={Math.max(0, auditCursorStack.length - 1)}
+                    hasMore={Boolean(auditMeta?.has_more && auditMeta?.next_cursor)}
+                    disabled={auditLoading}
+                    onPageChange={(target) => {
+                      const curIdx = auditCursorStack.length - 1;
+                      if (target < curIdx) {
+                        const stack = auditCursorStack.slice(0, target + 1);
+                        setAuditCursorStack(stack);
+                        loadAuditPage(stack[stack.length - 1] ?? null, auditQ, false);
+                      } else if (target > curIdx) {
+                        const next = auditMeta?.next_cursor ?? null;
+                        if (!next) return;
+                        setAuditCursorStack((prev) => [...prev, next]);
+                        loadAuditPage(next, auditQ, false);
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+
+              {auditError && <p role="alert">{translateText(auditError)}</p>}
+              <div className="ac-audit-filters">
+                <div className="ac-audit-search-wrap">
+                  <Search className="ac-audit-search-ico" size={15} strokeWidth={2} aria-hidden="true" />
+                  <input
+                    type="search"
+                    placeholder="Rechercher (action, détail, utilisateur, IP…)"
+                    value={auditQ}
+                    onChange={(e) => setAuditQ(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') loadAuditPage(null, auditQ, true);
+                    }}
+                  />
+                  {auditQ ? (
+                    <button
+                      type="button"
+                      className="ghost ac-audit-clear-btn"
+                      aria-label="Effacer la recherche"
+                      onClick={() => {
+                        setAuditQ('');
+                        loadAuditPage(null, '', true);
+                      }}
+                    >
+                      <X size={13} strokeWidth={2.2} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+
+                <Select
+                  value={auditAction}
+                  onChange={(e) => setAuditAction(e.target.value)}
+                  aria-label="Filtrer par type d’action"
+                >
+                  <option value="">Tous les types</option>
+                  {topActions.map((a: any) => (
+                    <option key={a.action} value={a.action}>
+                      {a.action} ({a.n})
+                    </option>
+                  ))}
+                </Select>
+
+                <button
+                  type="button"
+                  className="secondary ac-audit-action-btn"
+                  disabled={auditLoading}
+                  onClick={() => loadAuditPage(null, auditQ, true)}
+                >
+                  <Search size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>{auditLoading ? '…' : 'Filtrer'}</span>
+                </button>
+
+                {hasFilters && (
+                  <button
+                    type="button"
+                    className="secondary ac-audit-action-btn"
+                    disabled={auditLoading}
+                    onClick={() => {
+                      const needManualReload = auditRange === '7d' && !auditAction;
+                      setAuditQ('');
+                      setAuditAction('');
+                      setAuditRange('7d');
+                      if (needManualReload) void loadAuditPage(null, '', true);
+                    }}
+                  >
+                    <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>Réinitialiser</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="ac-audit-table-wrap">
+                <table className="audit-table">
+                  <thead>
+                    <tr>
+                      <th>{translateText('Horodatage (heure locale)')}</th>
+                      <th>Action</th>
+                      <th>Ressource</th>
+                      <th>Acteur</th>
+                      <th>IP</th>
+                      <th>Détail</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {auditLoading && auditLog.length === 0 && (
+                      <>
+                        {[0, 1, 2, 3, 4, 5].map((idx) => (
+                          <tr key={idx} className="ac-skeleton-inline-row" aria-hidden="true">
+                            <td><span className="skeleton ac-skeleton-bar" style={{ width: '78%' }} /></td>
+                            <td><span className="skeleton ac-skeleton-bar ac-skeleton-bar--pill" style={{ width: 88 }} /></td>
+                            <td><span className="skeleton ac-skeleton-bar" style={{ width: '72%' }} /></td>
+                            <td><span className="skeleton ac-skeleton-bar" style={{ width: '64%' }} /></td>
+                            <td><span className="skeleton ac-skeleton-bar" style={{ width: '58%' }} /></td>
+                            <td><span className="skeleton ac-skeleton-bar" style={{ width: '82%' }} /></td>
+                          </tr>
+                        ))}
+                      </>
+                    )}
+                    {!auditLoading && !auditError && auditLog.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="audit-empty">
+                          Aucune entrée pour ces filtres.
+                        </td>
+                      </tr>
+                    )}
+                    {auditLog.map((row: any) => {
+                      const actor = formatAuditActor(row);
+                      const tone = auditPillTone(row.action);
+                      const resource = (() => {
+                        const ent = String(row.entity || '');
+                        let id = row.entity_id != null ? String(row.entity_id) : '';
+                        if (id.includes('/')) id = id.split('/').pop() || id;
+                        if (id.length > 36) id = id.slice(0, 18) + '…';
+                        return [ent, id ? `#${id}` : ''].filter(Boolean).join(' ') || '—';
+                      })();
+                      return (
+                        <tr key={row.id || `${row.created_at}-${row.action}`} className="ac-audit-row" onClick={() => setAuditDetailRow(row)}>
+                          <td className="ac-audit-time">
+                            {row.created_at
+                              ? new Date(
+                                  row.created_at.includes('T') ? row.created_at : row.created_at.replace(' ', 'T') + 'Z',
+                                ).toLocaleString('fr-MA', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  second: '2-digit',
+                                })
+                              : '—'}
+                          </td>
+                          <td>
+                            <span className={`ac-audit-pill ac-audit-pill--${tone}`}>
+                              {row.action || '—'}
+                            </span>
+                          </td>
+                          <td className="ac-audit-resource">{resource}</td>
+                          <td>
+                            <div className="audit-actor">
+                              <strong>{actor.title}</strong>
+                              <span>{actor.sub}</span>
+                            </div>
+                          </td>
+                          <td className="audit-ip"><AuditIpCell ip={row.ip} geo={row.geo} compact /></td>
+                          <td className="audit-detail">
+                            <button
+                              type="button"
+                              className="secondary"
+                              aria-label="Détails"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setAuditDetailRow(row);
+                              }}
+                            >
+                              <span className="ac-audit-detail-text">Détails</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+            </section>}
+            {journalView !== 'audit' && <ApiLogPanel key={`${journalView}:${journalReset}`} range={auditRange} dockActions={journalView === 'api'} supabase={journalMode === 'supabase'} />}
             </div>
           </div>
-
-          <div className="audit-filters">
-            <input
-              type="search"
-              placeholder="Rechercher (action, détail, utilisateur…)"
-              value={auditQ}
-              onChange={(e) => setAuditQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') loadAuditPage(null, auditQ, true);
-              }}
-            />
-            <select value={auditRange} onChange={(e) => setAuditRange(e.target.value as any)}>
-              <option value="24h">24 dernières heures</option>
-              <option value="7d">7 derniers jours</option>
-              <option value="30d">30 derniers jours</option>
-              <option value="all">Tout</option>
-            </select>
-            <select value={auditAction} onChange={(e) => setAuditAction(e.target.value)}>
-              <option value="">Tous les types</option>
-              {(auditStats?.top_actions || []).map((a: any) => (
-                <option key={a.action} value={a.action}>
-                  {a.action} ({a.n})
-                </option>
-              ))}
-            </select>
-            <button type="button" className="secondary" disabled={auditLoading} onClick={() => loadAuditPage(null, auditQ, true)}>
-              {auditLoading ? '…' : 'Filtrer'}
-            </button>
-          </div>
-
-          <div className="audit-table-wrap audit-table-wrap--wide">
-            <table className="audit-table">
-              <thead>
-                <tr>
-                  <th>Heure</th>
-                  <th>Type d’action</th>
-                  <th>Ressource</th>
-                  <th>Acteur</th>
-                  <th>IP</th>
-                  <th>Détail</th>
-                </tr>
-              </thead>
-              <tbody>
-                {auditLoading && auditLog.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="audit-empty">
-                      Chargement…
-                    </td>
-                  </tr>
-                )}
-                {!auditLoading && auditLog.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="audit-empty">
-                      Aucune entrée pour ces filtres.
-                    </td>
-                  </tr>
-                )}
-                {auditLog.map((row: any) => {
-                  const actor = formatAuditActor(row);
-                  const summary = formatAuditSummary(row);
-                  const resource = (() => {
-                    const ent = String(row.entity || '');
-                    let id = row.entity_id != null ? String(row.entity_id) : '';
-                    if (id.includes('/')) id = id.split('/').pop() || id;
-                    if (id.length > 36) id = id.slice(0, 18) + '…';
-                    return [ent, id ? `#${id}` : ''].filter(Boolean).join(' ') || '—';
-                  })();
-                  return (
-                  <tr key={row.id || `${row.created_at}-${row.action}`}>
-                    <td className="audit-time">
-                      {row.created_at
-                        ? new Date(
-                            row.created_at.includes('T') ? row.created_at : row.created_at.replace(' ', 'T') + 'Z',
-                          ).toLocaleString('fr-MA', {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            second: '2-digit',
-                          })
-                        : '—'}
-                    </td>
-                    <td>
-                      <span className="audit-action-pill">{row.action || '—'}</span>
-                    </td>
-                    <td className="audit-resource">{resource}</td>
-                    <td>
-                      <div className="audit-actor">
-                        <strong>{actor.title}</strong>
-                        <span>{actor.sub}</span>
-                      </div>
-                    </td>
-                    <td className="audit-ip">{row.ip || '—'}</td>
-                    <td className="audit-detail">
-                      <a
-                        href="#"
-                        className="audit-detail-link"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          setAuditDetailRow(row);
-                        }}
-                      >
-                        {summary}
-                      </a>
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="audit-pager">
-            <button
-              type="button"
-              className="secondary"
-              disabled={auditLoading || auditCursorStack.length <= 1}
-              onClick={() => {
-                const stack = auditCursorStack.slice(0, -1);
-                const prev = stack[stack.length - 1] ?? null;
-                setAuditCursorStack(stack);
-                loadAuditPage(prev, auditQ, false);
-              }}
-            >
-              ← Précédent
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={auditLoading || !auditMeta?.has_more || !auditMeta?.next_cursor}
-              onClick={() => {
-                const next = auditMeta?.next_cursor ?? null;
-                if (!next) return;
-                setAuditCursorStack((s) => [...s, next]);
-                loadAuditPage(next, auditQ, false);
-              }}
-            >
-              Suivant →
-            </button>
-            <span className="audit-pager-meta">
-              {auditMeta
-                ? auditLog.length === 0
-                  ? '0 entrée'
-                  : `Page ${auditCursorStack.length}${auditMeta.has_more ? ' · suite disponible' : ' · fin'}`
-                : ''}
-            </span>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
 
       {/* v0.7.7 — onglet dédié : TOUT ce qui concerne l'Atlas Agent au même endroit */}
       {activeTab === 'agent' && (
         <div>
+          <div className="ac-panel"><AgentDataExport /></div>
           <AgentKnowledgePanel />
           <AgentSecurityPanel
             isOwner={(typeof getRole === 'function' ? getRole() : '') === 'owner'}
             role={typeof getRole === 'function' ? String(getRole() || '') : ''}
           />
-          <div className="card" style={{ marginBottom: 16 }} data-settings-anchor="agent-permissions">
-            <h3 style={{ marginTop: 0 }}>Permissions Atlas Agent</h3>
-            <p className="muted" style={{ marginTop: 0, marginBottom: 12 }}>
-              Outils et actions que l’agent peut exécuter en votre nom. Géré ici (plus dans le panneau de l’agent).
-            </p>
+          <div className="ac-panel" data-settings-anchor="agent-permissions">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h3>Permissions Atlas Agent</h3>
+                <span className="ac-settings-panel-sub">
+                  Outils et actions que l’agent peut exécuter en votre nom.
+                </span>
+              </div>
+            </div>
             {/* v0.7.7 — carte résumé + popup façon « Appareils connectés » */}
             <AgentPermissionsPanel asTrigger />
           </div>
+          {adminSettings && <AgentModelSettings />}
           {(canAccessAdminSettings() || isOwner) && (
-            <div className="card" style={{ marginBottom: 16, padding: 16 }}>
-              <h2 style={{ fontSize: 16, marginTop: 0 }}>Atlas Agent · Groq</h2>
-              <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
-                Atlas Agent utilise uniquement <strong>Groq</strong> (rapide, gratuit avec quota).
-                Il peut parler librement (identité, explications, métier) — pas seulement le stock.
-              </p>
-              <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 10 }}>
+            <div className="ac-panel">
+              <div className="ac-settings-panel-head">
+                <div>
+                  <h2>Atlas Agent · Groq</h2>
+                  <span className="ac-settings-panel-sub">
+                    Atlas Agent utilise Groq (rapide, avec conversations chiffrées sur R2).
+                  </span>
+                </div>
+              </div>
+              <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
                 Secret requis: <code>GROQ_API_KEY</code> {assistMeta.groqConfigured ? '✓ configuré' : '✗ manquant'}
-                <span className="muted" style={{ display: 'block', marginTop: 6, fontSize: '0.8rem' }}>
-                  Optionnel: <code>GROQ_MODEL</code> (défaut llama-3.1-8b-instant). Conversations chiffrées sur R2 (ACH2).
-                </span>
               </p>
             </div>
           )}
@@ -2408,12 +3314,15 @@ if (loading) return (
 
       {activeTab === 'integrations' && (canAccessAdminSettings() || isOwner) && (
         <div>
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16 }}>Clés API publiques</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)' }}>
-              Pour connecter une caisse, un site e-commerce ou un script. En-tête :
-              <code> Authorization: Bearer atlas_…</code> (à venir côté auth) — la clé s&apos;affiche une seule fois à la création.
-            </p>
+          <div className="ac-panel">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Clés API publiques &amp; alertes</h2>
+                <span className="ac-settings-panel-sub">
+                  Connectez une caisse, un site e-commerce ou un script externe avec un jeton Bearer.
+                </span>
+              </div>
+            </div>
             <IntegrationsPanel />
             <AlertsPanel />
           </div>
@@ -2424,18 +3333,16 @@ if (loading) return (
       
 {activeTab === 'admin' && (canAccessAdminSettings() || isOwner) && (
         <div>
-        {/* v0.7.7 — page d'ouverture : réservée à l'onglet Admin (admin/owner uniquement) */}
-      {/* v0.7.6 — page d'ouverture : choix par appareil, auto-hébergement compris */}
-      <div className="card" style={{ marginTop: 14, padding: '14px 16px' }}>
+      <div className="ac-panel">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ minWidth: 0, flex: '1 1 260px' }}>
-            <strong style={{ fontSize: 14 }}>Page d’ouverture</strong>
+            <strong style={{ fontSize: 15 }}>Page d’ouverture</strong>
             <p className="muted" style={{ margin: '4px 0 0', fontSize: 12.8, lineHeight: 1.55 }}>
               Où arriver après la connexion — et en ouvrant « / » — sur cet appareil.
-              Réglage local : chaque personne (et chaque installation auto-hébergée) choisit la sienne.
+              Réglage local : chaque personne choisit la sienne.
             </p>
           </div>
-          <select
+          <Select
             value={startPagePref}
             onChange={(e) => {
               setStartPagePref(e.target.value);
@@ -2448,7 +3355,7 @@ if (loading) return (
             {START_PAGES.map((sp) => (
               <option key={sp.value} value={sp.value}>{sp.label}</option>
             ))}
-          </select>
+          </Select>
         </div>
         {startPageSaved && (
           <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
@@ -2456,13 +3363,15 @@ if (loading) return (
           </p>
         )}
       </div>
-        {/* v0.7.7 — guide d'accueil : géré depuis l'onglet Admin (plus d'icône topbar) */}
-        <div className="card" style={{ marginBottom: 16, padding: 16 }}>
-          <h2 style={{ fontSize: 16, marginTop: 0 }}>Guide d’accueil</h2>
-          <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
-            Revoir le guide interactif de démarrage (page d’accueil pas-à-pas). Le guide se réaffiche
-            immédiatement pour ce navigateur.
-          </p>
+        <div className="ac-panel">
+          <div className="ac-settings-panel-head">
+            <div>
+              <h2>Guide d’accueil</h2>
+              <span className="ac-settings-panel-sub">
+                Revoir l’assistant interactif de démarrage pour ce navigateur.
+              </span>
+            </div>
+          </div>
           <button
             type="button"
             className="secondary"
@@ -2474,13 +3383,31 @@ if (loading) return (
             Revoir le guide d’accueil
           </button>
         </div>
-        <div className="card" style={{ marginBottom: 16, padding: 16 }}>
-          <h2 style={{ fontSize: 16, marginTop: 0 }} data-settings-anchor="backup">Sauvegarde &amp; restauration</h2>
-          <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
-            Snapshot incrémental compressé &amp; chiffré (gzip + AES-256-GCM, format .abk) — illisible sur le CDN sans ADMIN_BACKUP_TOKEN. Planification toutes les 12 h, rétention 7 jours (avec 2 points minimum conservés). Une copie de sécurité est créée avant chaque restauration.
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 14 }}>
-            <button type="button" className="secondary" disabled={restoreBusy || backupBusy} onClick={async () => {
+        <div className="ac-panel bk-panel">
+          <div className="ac-settings-panel-head">
+            <div>
+              <h2 data-settings-anchor="backup">Sauvegarde &amp; restauration</h2>
+              <span className="ac-settings-panel-sub">
+                Snapshot incrémental compressé &amp; chiffré (.abk) — planification 12 h et rétention 7 jours.
+              </span>
+            </div>
+          </div>
+          {/* v0.9.3 — status strip built from the R2 listing already loaded
+              (no extra request, no D1 read). */}
+          <BackupStatusStrip list={backupList} />
+          <div className="bk-grid">
+          <section className="bk-card" aria-labelledby="bk-now-title">
+            <div className="bk-card-head">
+              <span className="bk-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
+              </span>
+              <div>
+                <h3 id="bk-now-title">Sauvegarde manuelle</h3>
+                <p>Crée tout de suite un snapshot chiffré sur R2, en plus de la planification automatique.</p>
+              </div>
+            </div>
+          <div className="bk-actions">
+            <button type="button" className="bk-main-btn" disabled={restoreBusy || backupBusy} onClick={async () => {
               const t0 = Date.now();
               setOpStartedAt(t0);
               setBackupBusy(true);
@@ -2541,16 +3468,24 @@ if (loading) return (
               await loadBackupList(false);
             }}>↻ Actualiser</button>
           </div>
+          </section>
 
-          <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 10, lineHeight: 1.45 }}>
-            Restauration R2 : session admin suffisante (jeton serveur côté Worker). Pour un fichier .abk d’un autre serveur, le jeton sera demandé après sélection du fichier.
-          </p>
-          <label style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>Restaurer depuis R2</label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-            <select
+          <section className="bk-card" aria-labelledby="bk-restore-title">
+            <div className="bk-card-head">
+              <span className="bk-ico bk-ico--restore" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /><path d="M12 8v4l3 2" /></svg>
+              </span>
+              <div>
+                <h3 id="bk-restore-title">Restaurer depuis R2</h3>
+                <p>Session admin suffisante (jeton serveur côté Worker). Une copie de sécurité chiffrée est créée avant chaque restauration.</p>
+              </div>
+            </div>
+          <label className="bk-label" htmlFor="bk-restore-select">Point de restauration</label>
+          <div className="bk-restore-row">
+            <Select
+              id="bk-restore-select"
               value={selectedBackupKey}
               onChange={(e) => setSelectedBackupKey(e.target.value)}
-              style={{ minWidth: 280, flex: 1 }}
             >
               {(backupList.length
                 ? backupList
@@ -2588,7 +3523,7 @@ if (loading) return (
                   </option>
                 );
               })}
-            </select>
+            </Select>
             <button
               type="button"
               className="secondary"
@@ -2664,11 +3599,20 @@ if (loading) return (
                 }
               }}
             >
-              Restaurer depuis R2
+              Restaurer
             </button>
           </div>
+          </section>
+          </div>
 
-          <label style={{ display: 'block', fontSize: 13, marginBottom: 6 }}>Ou importer un fichier .abk (chiffré) ou ancien JSON Atlas</label>
+          <label className="bk-drop">
+            <span className="bk-ico bk-ico--file" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M12 18v-6" /><path d="m9 15 3-3 3 3" /></svg>
+            </span>
+            <span className="bk-drop-text">
+              <strong>Importer un fichier</strong>
+              <span>.abk chiffré ou ancien JSON Atlas. Le jeton n’est demandé que si le fichier vient d’un autre serveur.</span>
+            </span>
           <input
             type="file"
             accept=".abk,application/json,.json,application/octet-stream" title="JSON Atlas uniquement"
@@ -2769,9 +3713,10 @@ if (loading) return (
               }
             }}
           />
+          </label>
 
           {restoreMsg && (
-            <p style={{ fontSize: 13, marginTop: 10, color: 'var(--muted)' }}>{restoreMsg}</p>
+            <p className="bk-msg" role="status">{restoreMsg}</p>
           )}
         </div>
 
@@ -2822,7 +3767,7 @@ if (loading) return (
                 return (
                   <>
                     <div style={{
-                      height: 12, borderRadius: 99, background: 'var(--stone)', overflow: 'hidden', margin: '16px 0 8px',
+                      height: 12, borderRadius: 99, background: 'var(--ac-line, #e2e8f0)', overflow: 'hidden', margin: '16px 0 8px',
                     }}>
                       <div style={{
                         height: '100%', width: `${pct}%`,
@@ -2869,14 +3814,17 @@ if (loading) return (
           </div>
         , document.body)}
 
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 12 }}>Administrateur principal</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 8 }}>
-              Compte propriétaire : <strong>{ownerInfo?.username || adminConfig?.owner_username || 'admin'}</strong>
-              {' '}(mot de passe = secret Cloudflare <code>ADMIN_PASSWORD</code>)
-            </p>
+          <div className="ac-panel">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Administrateur principal</h2>
+                <span className="ac-settings-panel-sub">
+                  Compte propriétaire : <strong>{ownerInfo?.username || adminConfig?.owner_username || 'admin'}</strong> (secret Cloudflare <code>ADMIN_PASSWORD</code>)
+                </span>
+              </div>
+            </div>
             {adminConfig?.password_secret_format && (
-              <div style={{ background: 'var(--stone)', borderRadius: 8, padding: 14, fontSize: 13, lineHeight: 1.55 }}>
+              <div className="ac-settings-subbox">
                 <strong>Format du secret mot de passe</strong>
                 <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
                   {(adminConfig.password_secret_format.rules || []).map((r: string, i: number) => (
@@ -2898,8 +3846,12 @@ if (loading) return (
               Les suppressions (facture, produit, etc.) demandent une simple confirmation — la session et le code OTP protègent déjà le compte.
               Seul le compte propriétaire voit cet onglet.
             </p>
-            <button type="button" onClick={() => setUserCreateOpen(true)}>+ Ajouter un utilisateur</button>
-            {userCreateOpen && <SettingsUserDialog onClose={closeUserCreate}><form autoComplete="off" onSubmit={e => { e.preventDefault(); createUser(); }}>
+            {isDemoToken(getToken()) ? (
+              <p role="note" data-visual-review="demo-user-create-disabled">La création d’utilisateurs est indisponible en mode démo.</p>
+            ) : (
+              <button type="button" data-visual-review="user-create" onClick={() => setUserCreateOpen(true)}>+ Ajouter un utilisateur</button>
+            )}
+            {userCreateOpen && !pwOpen && <SettingsUserDialog onClose={closeUserCreate}><form autoComplete="off" onSubmit={e => { e.preventDefault(); createUser(); }}>
               <h2 id="create-team-user-title">Créer un utilisateur</h2>
             <div className="grid grid-2" style={{ marginBottom: 12 }}>
               <div className="form-row">
@@ -2920,21 +3872,21 @@ if (loading) return (
               </div>
               <div className="form-row">
                 <label>Rôle</label>
-                <select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
-                  <option value="stock">Magasinier (scan, stock, proposer produit · pas de caisse)</option>
-                  <option value="secretaire">Secrétaire (tout le métier · pas admin serveur)</option>
-                  <option value="admin">Admin (stock &amp; ventes)</option>
-                  <option value="user">Lecture limitée</option>
-                </select>
+                <Select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
+                  <option value="stock">{translate('Magasinier (scan, stock, proposer produit · pas de caisse)', uiLang)}</option>
+                  <option value="secretaire">{translate('Secrétaire (tout le métier · pas admin serveur)', uiLang)}</option>
+                  <option value="admin">{translate('Admin (stock & ventes)', uiLang)}</option>
+                  <option value="user">{translate('Lecture limitée', uiLang)}</option>
+                </Select>
               </div>
             </div>
             {newUserError && <p role="alert">{newUserError}</p>}
             <div className="modal-actions"><button type="button" className="secondary" onClick={closeUserCreate}>Annuler</button><button type="submit">Créer l&apos;utilisateur</button></div>
             </form></SettingsUserDialog>}
 
-            {editingUser && (
-              <div className="atlas-card" style={{ marginTop: 16 }}>
-                <h3 style={{ fontSize: 15, marginBottom: 10 }}>Modifier « {editingUser.username} »</h3>
+            {editingUser && !pwOpen && (
+              <SettingsUserDialog titleId="edit-team-user-title" onClose={() => setEditingUser(null)}>
+                <h3 id="edit-team-user-title" style={{ fontSize: 15, marginBottom: 10 }}>Modifier « <bdi data-user-data>{editingUser.username}</bdi> »</h3>
                 <div className="grid grid-2" style={{ marginBottom: 12 }}>
                   <div className="form-row" data-settings-anchor="display_name">
                     <label>Nom affiché</label>
@@ -2942,12 +3894,12 @@ if (loading) return (
                   </div>
                   <div className="form-row">
                     <label>Rôle</label>
-                    <select value={editingUser.role || 'secretaire'} onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}>
-                      <option value="stock">Magasinier (scan, stock, proposer produit · pas de caisse)</option>
-                      <option value="secretaire">Secrétaire (tout le métier · pas admin serveur)</option>
-                      <option value="admin">Admin (stock &amp; ventes)</option>
-                      <option value="user">Lecture limitée</option>
-                    </select>
+                    <Select value={editingUser.role || 'secretaire'} onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value })}>
+                      <option value="stock">{translate('Magasinier (scan, stock, proposer produit · pas de caisse)', uiLang)}</option>
+                      <option value="secretaire">{translate('Secrétaire (tout le métier · pas admin serveur)', uiLang)}</option>
+                      <option value="admin">{translate('Admin (stock & ventes)', uiLang)}</option>
+                      <option value="user">{translate('Lecture limitée', uiLang)}</option>
+                    </Select>
                   </div>
                   <div className="form-row">
                     <label>Nouveau mot de passe (optionnel)</label>
@@ -2978,10 +3930,10 @@ if (loading) return (
                   }}>Enregistrer</button>
                   <button type="button" className="secondary" onClick={() => setEditingUser(null)}>Annuler</button>
                 </div>
-              </div>
+              </SettingsUserDialog>
             )}
 
-            <table className="data-table" style={{ marginTop: 20, width: '100%' }}>
+            <table className="data-table ac-team-users-table" style={{ marginTop: 20, width: '100%' }}>
               <thead>
                 <tr>
                   <th>Identifiant</th>
@@ -2994,7 +3946,7 @@ if (loading) return (
               </thead>
               <tbody>
                 {adminUsers.length === 0 && (
-                  <tr><td colSpan={5} style={{ color: 'var(--muted)' }}>Aucun utilisateur secondaire</td></tr>
+                  <tr><td colSpan={6} style={{ color: 'var(--muted)' }}>Aucun utilisateur secondaire</td></tr>
                 )}
                 {adminUsers.map((u) => (
                   <tr key={u.id}>
@@ -3003,12 +3955,12 @@ if (loading) return (
                     <td>{roleLabel(u.role)}</td>
                     <td style={{ fontSize: 12 }}>{u.email || <span title="OTP envoyé sur l'e-mail principal">— principal</span>}</td>
                     <td style={{ fontSize: 12 }}>{u.created_at}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <button type="button" className="secondary" style={{ padding: '4px 10px', fontSize: 12, marginRight: 6 }}
+                    <td className="row-actions-cell">
+                      <button type="button" className="secondary"
                         onClick={() => setEditingUser({ ...u, password: '' })}>
                         Modifier
                       </button>
-                      <TimedUndoDelete deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => deleteUser(u.id, u.username)} />
+                      <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => deleteUser(u.id, u.username)} />
                     </td>
                   </tr>
                 ))}
@@ -3019,11 +3971,16 @@ if (loading) return (
           <div className="card" style={{ marginBottom: 16 }}>
             <h2 style={{ fontSize: 16, marginBottom: 8 }}>Équipe &amp; rôles</h2>
             <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              Droits effectifs par rôle (contrôlés côté serveur). Invitez des utilisateurs ci-dessus, puis consultez la matrice.
-              Le propriétaire dispose de tous les droits.
+              Aperçu des permissions par rôle. Les autorisations sont contrôlées par le serveur et peuvent dépendre de l’action et de la configuration. Le propriétaire dispose des droits administrateur.
             </p>
+            <div className="settings-role-summary" aria-label="Présentation des rôles">
+              <div><strong>Utilisateur</strong><span>Consultation selon les droits de son compte.</span></div>
+              <div><strong>Magasinier</strong><span>Stock, scan et demandes liées aux produits.</span></div>
+              <div><strong>Secrétaire</strong><span>Opérations commerciales et suivi quotidien.</span></div>
+              <div><strong>Admin</strong><span>Gestion et configuration administratives.</span></div>
+            </div>
             <div className="table-wrap">
-              <table className="data-table" style={{ width: '100%', fontSize: 13 }}>
+              <table className="data-table ac-role-matrix" aria-label="Aperçu des permissions par rôle" style={{ width: '100%', fontSize: 13 }}>
                 <thead>
                   <tr>
                     <th>Action</th>
@@ -3051,10 +4008,7 @@ if (loading) return (
                   ].map((row) => (
                     <tr key={row[0]}>
                       <td>{row[0]}</td>
-                      <td style={{ textAlign: 'center', color: row[1] === 'Oui' ? 'var(--ok, #0a7)' : 'var(--muted)' }}>{row[1]}</td>
-                      <td style={{ textAlign: 'center', color: row[2] === 'Oui' ? 'var(--ok, #0a7)' : 'var(--muted)' }}>{row[2]}</td>
-                      <td style={{ textAlign: 'center', color: row[3] === 'Oui' ? 'var(--ok, #0a7)' : 'var(--muted)' }}>{row[3]}</td>
-                      <td style={{ textAlign: 'center', color: row[4] === 'Oui' ? 'var(--ok, #0a7)' : 'var(--muted)' }}>{row[4]}</td>
+                      {row.slice(1).map((value, index) => <td key={index} style={{ textAlign: 'center' }}><span className={`settings-role-access ${value === 'Oui' ? 'is-allowed' : 'is-unavailable'}`} aria-label={value === 'Oui' ? 'Autorisé' : 'Non indiqué'}>{value === 'Oui' ? '✓ Oui' : '—'}</span></td>)}
                     </tr>
                   ))}
                 </tbody>
@@ -3080,17 +4034,12 @@ if (loading) return (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'end' }}>
               <div className="form-row" style={{ margin: 0 }}>
                 <label>Mois</label>
-                <input
-                  type="month"
-                  id="atlas-month-pack"
-                  defaultValue={new Date().toISOString().slice(0, 7)}
-                />
+                <MonthPicker id="atlas-month-pack" value={monthPack} onChange={(v) => setMonthPack(v || new Date().toISOString().slice(0, 7))} />
               </div>
               <button
                 type="button"
                 onClick={async () => {
-                  const el = document.getElementById('atlas-month-pack') as HTMLInputElement | null;
-                  const month = el?.value || new Date().toISOString().slice(0, 7);
+                  const month = monthPack;
                   try {
                     setMonthPackError('');
                     await api.exportMonthPack(month, 'json');
@@ -3109,8 +4058,7 @@ if (loading) return (
                 type="button"
                 className="secondary"
                 onClick={async () => {
-                  const el = document.getElementById('atlas-month-pack') as HTMLInputElement | null;
-                  const month = el?.value || new Date().toISOString().slice(0, 7);
+                  const month = monthPack;
                   try {
                     setMonthPackError('');
                     await api.exportMonthPack(month, 'csv');
@@ -3165,7 +4113,7 @@ if (loading) return (
                   try {
                     const r: any = await api.runIntegrityRegression();
                     const steps = r.data?.steps || r.steps || [];
-                    const failed = steps.filter((s: any) => !s.ok);
+                    const failed = steps.filter((prev: any) => !prev.ok);
                     if (failed.length) {
                       flash(`Régression: ${failed.length} échec(s) — ${failed.map((f: any) => f.name).join(', ')}`, 'error');
                     } else {
@@ -3181,11 +4129,15 @@ if (loading) return (
             </div>
           </div>
 
-          <div className="card settings-danger-zone" data-settings-anchor="danger" style={{ marginBottom: 16, borderColor: 'rgba(180, 50, 40, 0.35)' }}>
-            <h2 style={{ fontSize: 16, marginTop: 0, marginBottom: 8, color: '#8b2e24' }}>Zone sensible</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12, lineHeight: 1.45 }}>
-              Actions réservées au propriétaire. Chaque action demande une confirmation explicite. La restauration complète passe par Sauvegarde (ci-dessus).
-            </p>
+          <div className="ac-panel ac-settings-danger-card settings-danger-zone" data-settings-anchor="danger">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2 className="ac-settings-danger-title">Zone sensible</h2>
+                <span className="ac-settings-panel-sub">
+                  Actions réservées au propriétaire. Chaque action demande une confirmation explicite.
+                </span>
+              </div>
+            </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               <button
                 type="button"
@@ -3261,23 +4213,6 @@ if (loading) return (
       )}
 
 
-      {canSaveSection && (
-        <div className="settings-tab-save-bar card">
-          <span className="muted">
-            {settingsDirty ? 'Modifications non enregistrees dans cette section' : 'Cette section est a jour'}
-          </span>
-          <SaveToggle
-            size="sm"
-            idleText={settingsDirty ? 'Enregistrer' : 'À jour'}
-            savedText="Enregistré"
-            busy={saving}
-            success={saveOk}
-            dirty={settingsDirty}
-            disabled={!settingsDirty && !saving}
-            onClick={() => void save()}
-          />
-        </div>
-      )}
       </div>{/* settings-main */}
       </div>{/* settings-shell */}
 
@@ -3288,50 +4223,54 @@ if (loading) return (
             onClick={() => setAuditDetailRow(null)}
           >
             <div
-              className="audit-detail-modal card"
+              className="audit-detail-modal audit-detail-modal--expanded card"
               role="dialog"
               aria-modal="true"
               aria-labelledby="audit-detail-title"
               onClick={(e) => e.stopPropagation()}
             >
-              <h3 id="audit-detail-title" style={{ marginTop: 0 }}>
-                Détail de l’entrée
-              </h3>
+              <div className="audit-detail-heading">
+                <h3 id="audit-detail-title">Détail de l’entrée</h3>
+                <button type="button" className="secondary" aria-label="Fermer" onClick={() => setAuditDetailRow(null)}>×</button>
+              </div>
               <dl className="audit-detail-dl">
                 <div>
-                  <dt>Heure</dt>
-                  <dd>{auditDetailRow.created_at || '—'}</dd>
+                  <dt>{translateText('Heure enregistrée (UTC)')}</dt>
+                  <dd><bdi dir="ltr" translate="no">{auditDetailRow.created_at || '—'}</bdi></dd>
                 </div>
                 <div>
                   <dt>Action</dt>
                   <dd>
-                    <code>{auditDetailRow.action || '—'}</code>
+                    <code dir="ltr" translate="no">{auditDetailRow.action || '—'}</code>
                   </dd>
                 </div>
                 <div>
                   <dt>Ressource</dt>
                   <dd>
-                    {[auditDetailRow.entity, auditDetailRow.entity_id].filter(Boolean).join(' · ') || '—'}
+                    <bdi dir="auto" translate="no">{[auditDetailRow.entity, auditDetailRow.entity_id].filter(Boolean).join(' · ') || '—'}</bdi>
                   </dd>
                 </div>
                 <div>
                   <dt>Acteur</dt>
                   <dd>
-                    {formatAuditActor(auditDetailRow).title}
+                    <bdi dir="auto" translate="no">{formatAuditActor(auditDetailRow).title}</bdi>
                     {' — '}
                     {formatAuditActor(auditDetailRow).sub}
                   </dd>
                 </div>
                 <div>
                   <dt>IP</dt>
-                  <dd>{auditDetailRow.ip || '—'}</dd>
+                  <dd><AuditIpCell ip={auditDetailRow.ip} geo={auditDetailRow.geo} /></dd>
                 </div>
                 <div>
-                  <dt>Détail</dt>
-                  <dd className="audit-detail-full">{auditDetailRow.detail || '—'}</dd>
+                  <dt>Détail enregistré</dt>
+                  <dd className="audit-detail-full" translate="no" dir="auto">{auditDetailRow.detail || '—'}</dd>
                 </div>
               </dl>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+              {Number(auditDetailRow.id) > 0 && <AuditAgentExplanation key={auditDetailRow.id} id={Number(auditDetailRow.id)} />}
+              <h4>Détails de la connexion</h4>
+              <AuditRequestDetails row={auditDetailRow} kind="audit" />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
                 <button type="button" className="secondary" onClick={() => setAuditDetailRow(null)}>
                   Fermer
                 </button>
@@ -3341,26 +4280,43 @@ if (loading) return (
           document.body,
         )}
 
-      {canSaveSection && settingsDirty && (
-        <div className="settings-sticky-save" role="region" aria-label="Enregistrement">
-          <span>Modifications non enregistrées</span>
-          <div className="settings-sticky-save-actions">
-            <button type="button" className="secondary" onClick={() => { setSettingsDirty(false); window.location.reload(); }}>
-              Annuler
-            </button>
-            <SaveToggle
-              size="sm"
-              idleText="Enregistrer"
-              savedText="Enregistré"
-              busy={saving}
-              success={saveOk}
-              dirty={settingsDirty}
-              disabled={saving}
-              onClick={() => void save()}
-            />
-          </div>
-        </div>
+      {/* v0.9.3 — popup flottant dès qu’un réglage change (porté sur <body> :
+          un ancêtre transformé cassait position: fixed et l’envoyait sous la page). */}
+      {canSaveSection && (settingsDirty || (justSaved && !topActionsVisible) || blockedNotice) && createPortal(
+        <div
+          className={`settings-sticky-save ac-settings-float${justSaved && !settingsDirty ? ' is-saved' : ''}${blockedNotice ? ' is-blocked' : ''}`}
+          data-unsaved-allow
+          role="region"
+          aria-label="Enregistrement des paramètres"
+          aria-live="polite"
+        >
+          <span className="ac-settings-float-dot" aria-hidden />
+          <span className="ac-settings-float-text">
+            <b>{justSaved && !settingsDirty ? 'Paramètres enregistrés' : blockedNotice ? 'Enregistrez ou annulez avant de quitter' : 'Modifications non enregistrées'}</b>
+            <i>{TAB_TITLES[activeTab] || 'Paramètres'}</i>
+          </span>
+          {settingsDirty ? (
+            <div className="settings-sticky-save-actions">
+              <button type="button" className="secondary settings-sticky-discard" disabled={saving} onClick={discardSettings}>
+                Annuler
+              </button>
+              <SaveToggle
+                size="sm"
+                idleText="Enregistrer"
+                savedText="Enregistré"
+                busy={saving}
+                success={saveOk}
+                dirty={settingsDirty}
+                disabled={saving}
+                onClick={() => void save()}
+              />
+            </div>
+          ) : null}
+        </div>,
+        document.body,
       )}
+
+      <LanguageSoonDialog open={langOpen} onClose={() => setLangOpen(false)} />
 
       <PasswordConfirm
         open={pwOpen}
@@ -3393,7 +4349,7 @@ if (loading) return (
       )}
       {qrFabOpen ? createPortal(
         <div className="qr-fab-layer" role="dialog" aria-modal="true" aria-label="Connexion par QR">
-          <button type="button" className="qr-fab-backdrop" aria-label="Fermer" onClick={() => setQrFabOpen(false)} />
+          <div className="qr-fab-backdrop" role="presentation" aria-hidden onClick={() => setQrFabOpen(false)} />
           <div className="qr-fab-panel">
             <div className="qr-fab-head">
               <strong>Connexion par QR</strong>
@@ -3405,10 +4361,8 @@ if (loading) return (
         document.body,
       ) : null}
 
-      <div className="card" style={{ marginTop: 20, background: 'var(--stone)', borderColor: 'transparent' }}>
-        <p style={{ fontSize: 13, color: 'var(--muted)' }}>
-          <strong>Sécurité :</strong> Le mot de passe administrateur est géré de façon sécurisée côté serveur et n'est jamais stocké dans la base de données ni affiché dans cette interface.
-        </p>
+      <div className="ac-settings-subbox" style={{ marginTop: 14 }}>
+        <strong>Sécurité :</strong> Le mot de passe administrateur est géré de façon sécurisée côté serveur et n&apos;est jamais stocké dans la base de données ni affiché dans cette interface.
       </div>
       {lightbox && (
         <ImageLightbox
@@ -3425,7 +4379,7 @@ if (loading) return (
 function PeriodLockPanel() {
   const [period, setPeriod] = useState('');
   const [msg, setMsg] = useState('');
-  const isOwner = (typeof getRole === 'function' ? getRole() : '') === 'owner';
+  const canEditPeriod = canAccessCompanySettings();
   useEffect(() => {
     api.getPeriodLock().then((r: any) => setPeriod(r.data?.fiscal_locked_through || '')).catch(() => {});
   }, []);
@@ -3442,9 +4396,9 @@ function PeriodLockPanel() {
     <div>
       <div className="form-row" data-settings-anchor="period_lock" style={{ maxWidth: 200 }}>
         <label>Clôturé jusqu&apos;à (YYYY-MM)</label>
-        <input value={period} onChange={(e) => setPeriod(e.target.value)} placeholder="2026-06" disabled={!isOwner} />
+        <input value={period} onChange={(e) => setPeriod(e.target.value)} placeholder="2026-06" disabled={!canEditPeriod} />
       </div>
-      {isOwner ? (
+      {canEditPeriod ? (
         <div style={{ display: 'flex', gap: 8 }}>
           <button type="button" onClick={() => save(false)}>Enregistrer la clôture</button>
           <button type="button" className="secondary" onClick={() => save(true)}>Rouvrir</button>
@@ -3468,6 +4422,7 @@ const DOC_PREVIEW_LABELS: Record<string, string> = {
   credit: 'Avoir',
   report: 'Rapport',
   employee: 'Fiche employé',
+  delivery: 'BL',
 };
 
 function DocPreviewPanel() {
@@ -3485,7 +4440,7 @@ function DocPreviewPanel() {
       <div className="card">
         <h2 style={{ fontSize: 16, marginTop: 0, marginBottom: 8 }} data-settings-anchor="doc-preview">Aperçu PDF</h2>
         <p className="muted" style={{ fontSize: 13, marginTop: 0, marginBottom: 12 }}>
-          Même rendu que le PDF imprimé, affiché ici : dernier document réel de ce type (société, lignes, totaux) ou modèle avec vos infos, QR de vérification fonctionnel. Pour le Reçu, choisissez d&apos;inclure ou non le QR « situation client ». Bandeau d&apos;avertissement inclus — ce n&apos;est pas une pièce à envoyer au client.
+          Aperçus des modèles avec des données fictives et les paramètres de votre société. Les QR sont des exemples non vérifiables. Ces documents ne sont pas des pièces à envoyer au client.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {Object.keys(DOC_PREVIEW_LABELS).map((docType) => (
@@ -3506,8 +4461,7 @@ function DocPreviewPanel() {
           <div className="modal-card" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
             <h3>QR « situation client » sur cet aperçu ?</h3>
             <p style={{ fontSize: 13.5, lineHeight: 1.5, color: 'var(--muted)' }}>
-              Le QR de vérification du reçu est toujours inclus. Voulez-vous ajouter en plus le QR
-              « situation client » (factures payées / impayées de la partie) sur cet aperçu ?
+              Le QR de vérification est fictif. Voulez-vous ajouter un exemple de QR « situation client » sur cet aperçu ?
             </p>
             <div className="modal-actions" style={{ justifyContent: 'flex-end' }}>
               <button type="button" className="secondary" onClick={() => { setAskReceipt(false); openPreview('receipt', '0'); }}>

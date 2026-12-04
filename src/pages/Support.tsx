@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { AtlasLockup } from '../components/brand/AtlasLockup';
 import { useLandingMotion } from '../hooks/useLandingMotion';
 import { PublicNav, PublicSessionCta, GitHubStarButton } from '../components/PublicChrome';
 import { getApiBase } from '../config';
 import { APP_BUILD_DATE, APP_CREATOR_NAME, APP_NAME, APP_VERSION } from '../version';
+import Select from '../components/ui/Select';
+import { openSection } from '../lib/sectionAnchor';
 
 const GITHUB_ORG = 'https://github.com/Etherealmber';
 const GITHUB_REPO = 'Etherealmber/atlas-commerce';
@@ -68,8 +71,8 @@ const WORKFLOW_STEPS: { code: string; title: string; text: string }[] = [
   },
   {
     code: '03 / Mises à jour & sécurité',
-    title: 'Web, Android & bureau Tauri',
-    text: 'Suivi des versions bêta, remontée des anomalies vers GitHub Issues, vérification d’intégrité du moteur financier WebAssembly et sauvegardes.',
+    title: 'Web, Android & bureau natif',
+    text: 'Suivi des versions bêta, remontée des anomalies vers GitHub Issues, vérification d’intégrité CDN1 (SHA-256) et sauvegardes.',
   },
 ];
 
@@ -84,7 +87,7 @@ const FAQ_ITEMS: { q: string; a: string }[] = [
   },
   {
     q: 'Comment installer Atlas Commerce sur Android, Windows, macOS ou Linux ?',
-    a: 'Téléchargez l’APK officiel depuis la page Android (/android) ou les installateurs bureau Tauri (MSI/EXE, DMG, AppImage) depuis la page Bureau (/desktop).',
+    a: 'Téléchargez l’APK officiel depuis la page Android (/android) ou les installateurs bureau natifs (Windows .exe/.msi, macOS .dmg, Linux AppImage) depuis la page Bureau (/desktop).',
   },
   {
     q: 'Comment fonctionnent la connexion OTP, les passkeys WebAuthn et les appareils de confiance ?',
@@ -364,7 +367,7 @@ export default function Support() {
                   caisse, facturation, comptes sécurisés, application Android et client bureau.
                 </p>
                 <div className="dl-ctas">
-                  <a className="dl-cta-main support-cta-btn" href="#demande">
+                  <a className="dl-cta-main support-cta-btn" href="#demande" onClick={e => openSection(e, 'demande')}>
                     Ouvrir une demande <span className="dl-cta-arrow" aria-hidden="true">↓</span>
                   </a>
                   <a className="dl-cta-ghost support-cta-btn" href={GITHUB_ISSUES} target="_blank" rel="noopener noreferrer">
@@ -380,7 +383,7 @@ export default function Support() {
               </div>
               <div className="dl-ed-mark" aria-hidden="true">
                 <div>
-                  <img src="/atlas-icon-light.png" alt="" width="100" height="100" />
+                  <AtlasLockup markOnly play="view" idle label="" className="dl-ed-mark-svg" />
                 </div>
                 <span>ATLAS · SUPPORT</span>
               </div>
@@ -406,14 +409,14 @@ export default function Support() {
               <li>
                 <b>Dépôt officiel</b>
                 <span>
-                  <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer">{GITHUB_REPO} ↗</a>
+                  <a href={GITHUB_REPO_URL} target="_blank" rel="noopener noreferrer">Code source ↗</a>
                 </span>
               </li>
             </ul>
           </div>
         </section>
 
-        <section className="dl-ed-section dl-container" id="demande" aria-labelledby="support-form-title">
+        <section className="dl-ed-section dl-container" id="demande" tabIndex={-1} aria-labelledby="support-form-title">
           <div className="dl-ed-rail">
             <div className="dl-ed-heading">
               <p className="dl-ed-kicker">01 / ASSISTANCE</p>
@@ -436,23 +439,23 @@ export default function Support() {
                   </label>
                   <label>
                     <span>Environnement</span>
-                    <select value={environment} onChange={(e) => setEnvironment(e.target.value as typeof environment)}>
+                    <Select value={environment} onChange={(e) => setEnvironment(e.target.value as typeof environment)}>
                       <option value="web">Web (navigateur)</option>
                       <option value="android">Application Android</option>
                       <option value="desktop">Application bureau (Windows / macOS / Linux)</option>
                       <option value="cloudflare">Instance Cloudflare (Workers / D1 / R2)</option>
-                    </select>
+                    </Select>
                   </label>
                   <label>
                     <span>Catégorie</span>
-                    <select value={category} onChange={(e) => setCategory(e.target.value as typeof category)}>
+                    <Select value={category} onChange={(e) => setCategory(e.target.value as typeof category)}>
                       <option value="support">Assistance technique &amp; déploiement</option>
                       <option value="auth">Compte, rôles, WebAuthn &amp; OTP</option>
                       <option value="billing">Stock, caisse &amp; facturation</option>
                       <option value="bug">Signalement de bug</option>
                       <option value="feedback">Suggestion d’amélioration</option>
                       <option value="other">Autre demande</option>
-                    </select>
+                    </Select>
                   </label>
                   <label>
                     <span>Version (optionnel)</span>
@@ -496,7 +499,7 @@ export default function Support() {
                       <p>
                         Suivi GitHub disponible :{' '}
                         <a href={submitOk.issueUrl} target="_blank" rel="noopener noreferrer">
-                          Ouvrir le ticket pré-rempli sur {GITHUB_REPO} ↗
+                          Ouvrir le ticket pré-rempli ↗
                         </a>
                       </p>
                     ) : (
@@ -539,6 +542,29 @@ export default function Support() {
                 <div className="dl-stat">
                   <strong>MIT / Apache-2.0</strong>
                   <span>Double licence ouverte</span>
+                </div>
+              </div>
+              <div className="dl-ed-files" style={{ marginTop: 14 }}>
+                <div className="dl-ed-download-row">
+                  <div>
+                    <strong>Atlas Commerce Web &amp; API</strong>
+                    <span>React · Cloudflare Workers · D1 / R2</span>
+                  </div>
+                  <Link to="/whats-new">Nouveautés ↗</Link>
+                </div>
+                <div className="dl-ed-download-row">
+                  <div>
+                    <strong>Atlas Commerce Android</strong>
+                    <span>APK signée · Mises à jour CDN1</span>
+                  </div>
+                  <Link to="/android">Page Android ↗</Link>
+                </div>
+                <div className="dl-ed-download-row">
+                  <div>
+                    <strong>Atlas Commerce Bureau (Rust natif)</strong>
+                    <span>Windows · macOS · Linux via CDN1</span>
+                  </div>
+                  <Link to="/desktop">Page Bureau ↗</Link>
                 </div>
               </div>
             </div>
@@ -587,9 +613,8 @@ export default function Support() {
       <footer className="dl-foot">
         <div className="dl-foot-inner">
           <div className="dl-foot-brand">
-            <img src="/atlas-logo-dark.png" alt={APP_NAME} className="theme-logo-dark" width={117} height={38} style={{ height: 38, width: 117 }} />
-            <img src="/atlas-logo-light.png" alt={APP_NAME} className="theme-logo-light" width={117} height={38} style={{ height: 38, width: 117 }} />
-            <p>{APP_NAME} par {APP_CREATOR_NAME} — logiciel de gestion stock, caisse et facturation.</p>
+            <AtlasLockup play="view" label={APP_NAME} className="dl-foot-lockup" />
+            <p>{APP_NAME} <span>par</span> {APP_CREATOR_NAME} — <span>logiciel de gestion stock, caisse et facturation.</span></p>
           </div>
           <nav aria-label="Liens support et produit">
             <Link to="/">Accueil</Link>

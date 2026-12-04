@@ -3,11 +3,15 @@
  * 2FA toggle (owner), agent governance (quota/blocks, admin restore),
  * OTP-gated privacy deletes (agent data / account), logged-in devices popup.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
+import { getToken } from '../auth';
+import { getApiBase } from '../config';
+import AgentUsagePreview from './AgentUsagePreview';
+import { quotaCommitted } from '../lib/agentQuota';
 
-type Policy = { blocked: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
+type Policy = { blocked: boolean; userId?: number | null; ownerUid?: string | null; quotaPreview?: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyReserved?: number; weeklyReserved?: number; dailyLimit: number; weeklyLimit: number; dailyResetsAt?: string; weeklyResetsAt?: string };
 type OtpFlow = { kind: 'agent'; message: string; code?: string } | null;
 
 function fmtReset(iso?: string): string {
@@ -17,23 +21,53 @@ function fmtReset(iso?: string): string {
   } catch { return 'au prochain cycle'; }
 }
 
-export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role: string }) {
+export default function AgentSecurityPanel({ isOwner, role }: { isOwner: boolean; role: string }) {
   const [policy, setPolicy] = useState<Policy | null>(null);
+  const [policyError, setPolicyError] = useState(false);
   const [controls, setControls] = useState<any[]>([]);
   // v0.7.7 — accès agent : popup dédié, même patron que « Appareils connectés »
   const [showAccess, setShowAccess] = useState(false);
   const [otp, setOtp] = useState<OtpFlow>(null);
   const [otpInput, setOtpInput] = useState('');
   const [busy, setBusy] = useState('');
+  const loadGeneration = useRef(0);
 
   const load = useCallback(async () => {
-    try { const p = await api.getAgentPolicy(); if (p?.data) setPolicy(p.data); } catch { /* */ }
-    if (isOwner) {
-      try { const c = await api.getAgentControls(); setControls(c?.data || []); } catch { /* */ }
+    const generation = ++loadGeneration.current;
+    const token = getToken(); const origin = getApiBase();
+    const current = () => loadGeneration.current === generation && getToken() === token && getApiBase() === origin;
+    setPolicy(null); setControls([]);
+    try {
+      setPolicyError(false);
+      const p = await api.getAgentPolicy();
+      if (!current()) return;
+      const d = p?.data as Partial<Policy> | undefined;
+      if (d) {
+        setPolicy({
+          ...d,
+          blocked: !!d.blocked,
+          isAdmin: !!d.isAdmin,
+          dailyUsed: Number(d.dailyUsed) || 0,
+          weeklyUsed: Number(d.weeklyUsed) || 0,
+          dailyReserved: Number(d.dailyReserved) || 0,
+          weeklyReserved: Number(d.weeklyReserved) || 0,
+          dailyLimit: Number(d.dailyLimit) || 0,
+          weeklyLimit: Number(d.weeklyLimit) || 0,
+        });
+      }
+    } catch { if (!current()) return; setPolicy(null); setPolicyError(true); }
+    if ((isOwner || role === 'admin') && current()) {
+      try { const c = await api.getAgentControls(); if (current()) setControls(Array.isArray(c?.data) ? c.data : []); } catch { /* */ }
     }
-  }, [isOwner]);
+  }, [isOwner, role]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    const refresh = () => { void load(); };
+    window.addEventListener('storage', refresh);
+    window.addEventListener('atlas-profile-changed', refresh);
+    return () => { loadGeneration.current++; window.removeEventListener('storage', refresh); window.removeEventListener('atlas-profile-changed', refresh); };
+  }, [load]);
 
   const startOtp = async (kind: 'agent') => {
     setBusy(kind);
@@ -53,11 +87,8 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
     setBusy(otp.kind);
     try {
       await api.deleteAgentData(otpInput.trim());
-      for (const k of Object.keys(localStorage)) {
-        if (k.startsWith('atlas_agent_')) localStorage.removeItem(k);
-      }
+      // Do not erase pending operations or another account's local recovery data.
       setOtp(null);
-      setPolicy((p) => (p ? { ...p, dailyUsed: 0, weeklyUsed: 0 } : p));
       void load();
     } catch (e: any) {
       setOtp({ ...otp, message: e?.message || 'Code refusé.' });
@@ -76,9 +107,14 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
         </p>
 
         <div className="form-row">
+          <label>Identifiant du compte Atlas (D1)</label>
+          <div>{policy?.ownerUid ? <bdi>{policy.ownerUid}</bdi> : policy?.userId != null ? <bdi>{policy.userId}</bdi> : 'Indisponible pour ce compte'}</div>
+          <small className="muted">Identifiant Atlas enregistré dans D1 : UUID pour le propriétaire, numéro pour les autres comptes. Distinct d’un UID Supabase Auth.</small>
+        </div>
+        <div className="form-row">
           <label>Atlas Agent — statut</label>
           <div>
-            {policy?.blocked ? (
+            {!policy ? <strong>{policyError ? 'Statut indisponible' : 'Chargement…'}</strong> : policy.blocked ? (
               <strong style={{ color: 'var(--atlas-danger, #b91c1c)' }}>Accès suspendu (rétablissement par un administrateur)</strong>
             ) : (
               <strong>Actif</strong>
@@ -87,31 +123,35 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
           </div>
           {policy && !policy.blocked && (
             <div className="ac-quota">
+              {!policy.isAdmin && ((policy.dailyReserved ?? 0) > 0 || (policy.weeklyReserved ?? 0) > 0) && <p>Des jetons réservés peuvent rester indisponibles après le changement de cycle jusqu’à leur réconciliation.</p>}
+              {policy.isAdmin && <p>Les comptes administrateurs sont actuellement exemptés du comptage : ces valeurs ne représentent pas leur consommation réelle.</p>}
               <div className="ac-quota-row">
                 <div className="ac-quota-head">
                   <span>Quota quotidien{policy.isAdmin ? ' · admin illimité' : ''}</span>
-                  <strong>{policy.dailyUsed.toLocaleString('fr-FR')} / {policy.dailyLimit.toLocaleString('fr-FR')} jetons</strong>
+                  <strong>{policy.dailyUsed.toLocaleString('fr-FR')} utilisés + {(policy.dailyReserved ?? 0).toLocaleString('fr-FR')} réservés / {policy.dailyLimit.toLocaleString('fr-FR')} jetons</strong>
                 </div>
-                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.dailyLimit} aria-valuenow={policy.dailyUsed}>
-                  <i className={!policy.isAdmin && policy.dailyUsed >= policy.dailyLimit ? 'full' : !policy.isAdmin && policy.dailyUsed > policy.dailyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${Math.min(100, Math.round((policy.dailyUsed / policy.dailyLimit) * 100))}%` }} />
+                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.dailyLimit} aria-valuenow={Math.min(policy.dailyLimit, quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0))}>
+                  <i className={!policy.isAdmin && quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) >= policy.dailyLimit ? 'full' : !policy.isAdmin && quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) > policy.dailyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.dailyLimit > 0 ? Math.min(100, Math.round((quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) / policy.dailyLimit) * 100)) : 0}%` }} />
                 </div>
-                <span className="ac-quota-reset">Rafraîchit {fmtReset(policy.dailyResetsAt)} (minuit UTC), chaque jour à la même heure</span>
+                <span className="ac-quota-reset">Changement de cycle {fmtReset(policy.dailyResetsAt)} (minuit UTC)</span>
               </div>
               <div className="ac-quota-row">
                 <div className="ac-quota-head">
                   <span>Quota hebdomadaire{policy.isAdmin ? ' · admin illimité' : ''}</span>
-                  <strong>{policy.weeklyUsed.toLocaleString('fr-FR')} / {policy.weeklyLimit.toLocaleString('fr-FR')} jetons</strong>
+                  <strong>{policy.weeklyUsed.toLocaleString('fr-FR')} utilisés + {(policy.weeklyReserved ?? 0).toLocaleString('fr-FR')} réservés / {policy.weeklyLimit.toLocaleString('fr-FR')} jetons</strong>
                 </div>
-                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.weeklyLimit} aria-valuenow={policy.weeklyUsed}>
-                  <i className={!policy.isAdmin && policy.weeklyUsed >= policy.weeklyLimit ? 'full' : !policy.isAdmin && policy.weeklyUsed > policy.weeklyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${Math.min(100, Math.round((policy.weeklyUsed / policy.weeklyLimit) * 100))}%` }} />
+                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.weeklyLimit} aria-valuenow={Math.min(policy.weeklyLimit, quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0))}>
+                  <i className={!policy.isAdmin && quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) >= policy.weeklyLimit ? 'full' : !policy.isAdmin && quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) > policy.weeklyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.weeklyLimit > 0 ? Math.min(100, Math.round((quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) / policy.weeklyLimit) * 100)) : 0}%` }} />
                 </div>
-                <span className="ac-quota-reset">Rafraîchit {fmtReset(policy.weeklyResetsAt)} (lundi 00:00 UTC), chaque semaine au même moment</span>
+                <span className="ac-quota-reset">Changement de cycle {fmtReset(policy.weeklyResetsAt)} (lundi 00:00 UTC)</span>
               </div>
             </div>
           )}
         </div>
 
-        {isOwner && controls.length > 0 && (
+        {policy?.quotaPreview === true && <AgentUsagePreview isAdmin={policy.isAdmin} />}
+
+        {(isOwner || role === 'admin') && controls.length > 0 && (
           <div className="form-row">
             <label>Accès agent des utilisateurs</label>
             <div>
@@ -126,16 +166,17 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
           <label>Données Atlas Agent</label>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn secondary" disabled={busy === 'agent'} onClick={() => void startOtp('agent')}>
-              Supprimer toutes mes conversations (OTP)
+              Supprimer mes conversations serveur (OTP)
             </button>
           </div>
+          <small className="muted">Les conversations récentes sont supprimées du serveur ; le nettoyage des images et des conversations expirées est différé. En mode Supabase, les données locales en attente et les anciennes conversations R2 ne sont pas supprimées.</small>
         </div>
 
         {otp && (
           <div className="modal-note" style={{ marginTop: 12 }}>
             <p style={{ margin: '0 0 8px' }}>{otp.message}</p>
             {otp.code && <p style={{ margin: '0 0 8px' }}>Code (environnement local) : <code>{otp.code}</code></p>}
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="ac-otp-row">
               <input
                 value={otpInput}
                 onChange={(e) => setOtpInput(e.target.value)}
@@ -147,7 +188,7 @@ export default function AgentSecurityPanel({ isOwner }: { isOwner: boolean; role
               <button type="button" className="btn primary" disabled={busy === otp.kind} onClick={() => void confirmOtp()}>
                 Confirmer
               </button>
-              <button type="button" className="btn ghost" onClick={() => setOtp(null)}>Annuler</button>
+              <button type="button" className="btn secondary" onClick={() => setOtp(null)}>Annuler</button>
             </div>
           </div>
         )}

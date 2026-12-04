@@ -1,28 +1,11 @@
 'use client';
 import { sanitizePreviewUrl } from '../../auth';
 
-import {
-  isValidElement,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import type { ReactNode } from 'react';
+import { isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { animate, useMotionValue, useMotionValueEvent, useReducedMotion } from 'motion/react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import {
-  ArrowDown01Icon,
-  Attachment01Icon,
-  Cancel01Icon,
-  File02Icon,
-  HelpCircleIcon,
-  PlusSignIcon,
-  SparklesIcon,
-  Tick02Icon,
-} from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, Attachment01Icon, File02Icon, HelpCircleIcon, PlusSignIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import './PromptBar.css';
 
 const ARROW_UP = [12, 4.5, 18.5, 11, 14.25, 11, 14.25, 19.5, 9.75, 19.5, 9.75, 11, 5.5, 11];
@@ -31,15 +14,15 @@ const EASE_IN_OUT = [0.77, 0, 0.175, 1] as const;
 const LINE = 22;
 const EDGE = 11;
 
-export type PromptBarSource = {
+type PromptBarSource = {
   key: string;
   name: string;
   description?: string;
   icon?: any;
   attach?: boolean;
 };
-export type PromptBarCommand = { key: string; name: string; description?: string };
-export type PromptBarModel = { key: string; name: string; tag?: string };
+type PromptBarCommand = { key: string; name: string; description?: string };
+type PromptBarModel = { key: string; name: string; tag?: string };
 
 const DEFAULT_SOURCES: PromptBarSource[] = [
   {
@@ -130,8 +113,11 @@ function SendGlyph({
   );
 }
 
-export type PromptBarProps = {
+type PromptBarProps = {
   placeholder?: string;
+  initialDraft?: string;
+  onDraftChange?: (value: string) => void;
+  footerControl?: ReactNode;
   sources?: PromptBarSource[];
   commands?: PromptBarCommand[];
   models?: PromptBarModel[];
@@ -140,7 +126,8 @@ export type PromptBarProps = {
   defaultEffort?: string;
   onEffortChange?: (effort: string) => void;
   busy?: boolean;
-  onSend?: (text: string, meta: { attachments: string[]; model?: PromptBarModel; effort: string }) => void;
+  sendDisabled?: boolean;
+  onSend?: (text: string, meta: { attachments: string[]; model?: PromptBarModel; effort: string }) => void | boolean;
   attachments?: { name: string; preview?: string }[];
   onRemoveAttachment?: (index: number) => void;
   onEditAttachment?: (index: number) => void;
@@ -165,6 +152,9 @@ export type PromptBarProps = {
 
 export default function PromptBar({
   placeholder = 'Ask anything',
+  initialDraft = '',
+  onDraftChange,
+  footerControl,
   sources = DEFAULT_SOURCES,
   commands = DEFAULT_COMMANDS,
   models = DEFAULT_MODELS,
@@ -173,6 +163,7 @@ export default function PromptBar({
   defaultEffort = '',
   onEffortChange,
   busy = false,
+  sendDisabled = false,
   onSend,
   onStop,
   onAttach,
@@ -209,7 +200,8 @@ export default function PromptBar({
   const latest = useRef<any>({});
   latest.current = { onSend, onStop, onAttach, onDictate, onEffortChange };
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
+  useEffect(() => { onDraftChange?.(draft); }, [draft, onDraftChange]);
   const [innerAttachments, setInnerAttachments] = useState<string[]>([]);
   const controlled = Array.isArray(attachmentsProp);
   const attachments: { name: string; preview?: string }[] = controlled
@@ -244,7 +236,7 @@ export default function PromptBar({
   }, [open, query, sources, commands, models]);
   const cursor = Math.min(active, Math.max(0, list.length - 1));
   const canSend = draft.trim().length > 0 || attachments.length > 0;
-  const armed = busy || canSend;
+  const armed = busy || (canSend && !sendDisabled);
   const level = efforts[effortIndex] ?? '';
   const maxed = efforts.length > 1 && effortIndex === efforts.length - 1;
 
@@ -281,7 +273,7 @@ export default function PromptBar({
   useEffect(() => {
     if (!plusOpen && !modelOpen && !effortOpen) return undefined;
     const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) closeMenus();
+      if (e.target instanceof Node && !rootRef.current?.contains(e.target)) closeMenus();
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
@@ -456,8 +448,8 @@ export default function PromptBar({
   };
 
   const send = () => {
-    if (!canSend || busy) return;
-    latest.current.onSend?.(draft.trim(), { attachments: attachments.map((a) => a.name), model, effort: level });
+    if (!canSend || busy || sendDisabled) return;
+    if (latest.current.onSend?.(draft.trim(), { attachments: attachments.map((a) => a.name), model, effort: level }) === false) return;
     setDraft('');
     if (controlled) onRemoveAttachment?.(-1);
     else setInnerAttachments([]);
@@ -552,13 +544,13 @@ export default function PromptBar({
               <div className="prompt-bar__effort-head">
                 <span className="prompt-bar__effort-title">Effort</span>
                 <span className="prompt-bar__effort-level">{level}</span>
-                <span className="prompt-bar__effort-help" title="Un effort plus élevé réfléchit plus longtemps">
+                <span className="prompt-bar__effort-help" title="Un effort plus élevé peut prendre plus de temps et consommer plus de quota, sans garantir un meilleur résultat">
                   <HugeiconsIcon icon={HelpCircleIcon} size={14} strokeWidth={1.8} />
                 </span>
               </div>
               <div className="prompt-bar__effort-ends">
                 <span>Plus vite</span>
-                <span>Plus précis</span>
+                <span>Plus d’effort</span>
               </div>
               <div
                 className="prompt-bar__effort-track"
@@ -721,6 +713,7 @@ export default function PromptBar({
           >
             <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />
           </button>
+          {footerControl}
           {models.length > 0 ? (
             <button
               type="button"
@@ -754,10 +747,8 @@ export default function PromptBar({
                 setPlusOpen(false);
                 setModelOpen(false);
                 setEffortOpen((v) => !v);
-                focusInput();
               }}
             >
-              <HugeiconsIcon icon={SparklesIcon} size={13} strokeWidth={2} />
               <span>{level}</span>
             </button>
           ) : null}

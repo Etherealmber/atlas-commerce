@@ -2,39 +2,42 @@
 html[data-theme="dark"],
 html[data-theme="dark"] body,
 html[data-theme="dark"] #root {
-  --ac-bg: #111113 !important;
-  --ac-paper: #1c1c1f !important;
-  --ac-ink: #f4f4f5 !important;
-  --ac-muted: #a1a1aa !important;
-  --ac-line: #2a2a2e !important;
-  --ac-sidebar: #111113 !important;
-  --ac-sidebar-border: #2a2a2e !important;
-  --ac-nav-hover: #27272a !important;
-  --ac-nav-active-bg: #27272a !important;
-  --bg: #111113 !important;
-  --paper: #1c1c1f !important;
-  --shell-bg: #111113 !important;
-  --shell-paper: #1c1c1f !important;
-  --shell-line: #2a2a2e !important;
-  --muted: #a1a1aa !important;
-  color: #f4f4f5 !important;
-  background: #111113 !important;
+  --ac-bg: #121215 !important;
+  --ac-paper: #18181b !important;
+  --ac-ink: #dfe2ea !important;
+  --ac-muted: #8a909e !important;
+  --ac-line: rgba(255, 255, 255, 0.08) !important;
+  --ac-sidebar: #141417 !important;
+  --ac-sidebar-border: rgba(255, 255, 255, 0.08) !important;
+  --ac-nav-hover: #202024 !important;
+  --ac-nav-active-bg: #202024 !important;
+  --bg: #121215 !important;
+  --paper: #18181b !important;
+  --shell-bg: #121215 !important;
+  --shell-paper: #18181b !important;
+  --shell-line: rgba(255, 255, 255, 0.08) !important;
+  --muted: #8a909e !important;
+  color: #dfe2ea !important;
+  background: #121215 !important;
 }
 
 /* Sidebar = topbar = page */
 html[data-theme="dark"] body .sidebar,
 html[data-theme="dark"] body aside.sidebar,
-html[data-theme="dark"] body .ac-sidebar,
-html[data-theme="dark"] body .layout > .sidebar,
+html[data-theme="dark"] body .layout > .sidebar {
+  background: #141417 !important;
+  background-color: #141417 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
 html[data-theme="dark"] body .ac-topbar,
 html[data-theme="dark"] body .settings-topbar,
 html[data-theme="dark"] body .atlas-shell-topbar,
 html[data-theme="dark"] body .content,
 html[data-theme="dark"] body .atlas-page,
 html[data-theme="dark"] body .layout {
-  background: #111113 !important;
-  background-color: #111113 !important;
-  border-color: #2a2a2e !important;
+  background: #121215 !important;
+  background-color: #121215 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
 }
 
 /* Cards / panels */
@@ -50,37 +53,44 @@ html[data-theme="dark"] body .ac-notif-panel,
 html[data-theme="dark"] body .account-menu-panel,
 html[data-theme="dark"] body .account-menu-panel--portal,
 html[data-theme="dark"] .account-menu-panel--portal {
-  background: #1c1c1f !important;
-  border-color: #2a2a2e !important;
-  color: #f4f4f5 !important;
-  box-shadow: 0 16px 40px rgba(0,0,0,.45) !important;
+  background: #18181b !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: #dfe2ea !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 1px 3px rgba(0, 0, 0, 0.22) !important;
 }
 
-/* Mail / notif rows — never white */
-html[data-theme="dark"] body .ac-notif-item,
-html[data-theme="dark"] body button.ac-notif-item,
+/* Mail / notif rows — mail stays carded, notification popover matches floating menu */
 html[data-theme="dark"] body .ac-mail-panel .ac-notif-item,
 html[data-theme="dark"] body .ac-mail-panel button.ac-notif-item,
-html[data-theme="dark"] body .ac-mail-panel button.ac-notif-item.secondary,
-html[data-theme="dark"] body .ac-notif-panel .ac-notif-item {
-  background: #27272a !important;
+html[data-theme="dark"] body .ac-mail-panel button.ac-notif-item.secondary {
+  background: #202024 !important;
   color: #e4e4e7 !important;
-  border: 1px solid #3f3f46 !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body .ac-notif-panel .ac-notif-item,
+html[data-theme="dark"] body .ac-notif-panel button.ac-notif-item {
+  background: transparent !important;
+  color: #f4f4f5 !important;
+  border: none !important;
   box-shadow: none !important;
 }
 html[data-theme="dark"] body .ac-notif-item:hover,
-html[data-theme="dark"] body .ac-notif-item:focus,
-html[data-theme="dark"] body .ac-notif-item:active,
+html[data-theme="dark"] body .ac-notif-item:focus-visible,
 html[data-theme="dark"] body button.ac-notif-item:hover,
-html[data-theme="dark"] body button.ac-notif-item:focus,
-html[data-theme="dark"] body button.ac-notif-item:active {
-  background: #3f3f46 !important;
+html[data-theme="dark"] body button.ac-notif-item:focus-visible {
+  background: #27272b !important;
   color: #fafafa !important;
 }
 html[data-theme="dark"] body .ac-notif-item strong,
-html[data-theme="dark"] body .ac-notif-item-body strong { color: #fafafa !important; }
+html[data-theme="dark"] body .ac-notif-item-body strong { color: #f4f4f5 !important; }
 html[data-theme="dark"] body .ac-notif-item em,
 html[data-theme="dark"] body .ac-notif-item-body em { color: #a1a1aa !important; }
+html[data-theme="dark"] body .ac-notif-ico { background: #27272b !important; color: #f4f4f5 !important; }
+html[data-theme="dark"] body .ac-notif-ico.is-warn { background: rgba(251, 191, 36, 0.16) !important; color: #fde68a !important; }
+html[data-theme="dark"] body .ac-notif-ico.is-danger { background: rgba(248, 113, 113, 0.16) !important; color: #fca5a5 !important; }
+html[data-theme="dark"] body .ac-notif-count-pill { background: #27272b !important; color: #a1a1aa !important; }
+html[data-theme="dark"] body .ac-notif-count-pill.is-active { background: rgba(251, 191, 36, 0.16) !important; color: #fde68a !important; }
 
 /* Account menu items */
 html[data-theme="dark"] body .account-menu-item,
@@ -88,17 +98,17 @@ html[data-theme="dark"] body button.account-menu-item,
 html[data-theme="dark"] .account-menu-panel--portal .account-menu-item,
 html[data-theme="dark"] .account-menu-panel--portal button.account-menu-item,
 html[data-theme="dark"] body .ac-topbar-mi {
-  background: #27272a !important;
-  color: #f4f4f5 !important;
-  border: 1px solid #3f3f46 !important;
-  -webkit-text-fill-color: #f4f4f5 !important;
+  background: #202024 !important;
+  color: #dfe2ea !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  -webkit-text-fill-color: #dfe2ea !important;
 }
 html[data-theme="dark"] body .account-menu-item:hover,
 html[data-theme="dark"] body .account-menu-item:active,
 html[data-theme="dark"] body .ac-topbar-mi:hover,
 html[data-theme="dark"] body .ac-topbar-mi:active,
 html[data-theme="dark"] .account-menu-panel--portal .account-menu-item:hover {
-  background: #3f3f46 !important;
+  background: #27272b !important;
   color: #fff !important;
   -webkit-text-fill-color: #fff !important;
 }
@@ -112,14 +122,14 @@ html[data-theme="dark"] body .ac-topbar-mi--danger {
 
 /* Theme / size chips in user menu */
 html[data-theme="dark"] body .account-seg button {
-  background: #27272a !important;
-  color: #a1a1aa !important;
-  border: 1px solid #3f3f46 !important;
+  background: #202024 !important;
+  color: #8a909e !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
 }
 html[data-theme="dark"] body .account-seg button.active {
-  background: #fafafa !important;
-  color: #0a0a0a !important;
-  -webkit-text-fill-color: #0a0a0a !important;
+  background: #d5d8e2 !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
 }
 
 /* Global: no white flash on hover/active for dark buttons */
@@ -131,59 +141,71 @@ html[data-theme="dark"] body .btn:active:not(.danger) {
 }
 html[data-theme="dark"] body button.secondary,
 html[data-theme="dark"] body .secondary {
-  background: #27272a !important;
-  color: #e4e4e7 !important;
-  border: 1px solid #3f3f46 !important;
+  background: #202024 !important;
+  color: #dfe2ea !important;
+  border: 1px solid rgba(255, 255, 255, 0.105) !important;
 }
 html[data-theme="dark"] body button.secondary:hover,
 html[data-theme="dark"] body button.secondary:active,
 html[data-theme="dark"] body .secondary:hover {
-  background: #3f3f46 !important;
-  color: #fafafa !important;
+  background: #27272b !important;
+  color: #f4f4f6 !important;
 }
 
 /* Inputs */
 html[data-theme="dark"] body input,
 html[data-theme="dark"] body select,
 html[data-theme="dark"] body textarea {
-  background: #1c1c1f !important;
-  color: #f4f4f5 !important;
-  border-color: #3f3f46 !important;
+  background: #202024 !important;
+  color: #dfe2ea !important;
+  border-color: rgba(255, 255, 255, 0.11) !important;
 }
 html[data-theme="dark"] body input::placeholder,
 html[data-theme="dark"] body textarea::placeholder {
-  color: #71717a !important;
+  color: #777d8d !important;
 }
 
 /* Tables */
 html[data-theme="dark"] body table,
 html[data-theme="dark"] body th,
 html[data-theme="dark"] body td {
-  background: #1c1c1f !important;
-  color: #e4e4e7 !important;
-  border-color: #2a2a2e !important;
+  background: #18181b !important;
+  color: #dfe2ea !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
 }
 html[data-theme="dark"] body th {
-  background: #27272a !important;
-  color: #a1a1aa !important;
+  background: #18181b !important;
+  color: #8a909e !important;
 }
 
-/* Settings forced-white from focus-pages-chrome */
+/* Settings forced-white from focus-pages-chrome — unified Dimmed Charcoal */
 html[data-theme="dark"] body .settings-main .card,
-html[data-theme="dark"] body .settings-main table,
-html[data-theme="dark"] body .settings-main table thead th,
-html[data-theme="dark"] body .settings-main table tbody td,
-html[data-theme="dark"] body .settings-main button.secondary,
+html[data-theme="dark"] body .settings-main .ac-panel,
+html[data-theme="dark"] body .settings-main table {
+  background: #18181b !important;
+  color: #dfe2ea !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+html[data-theme="dark"] body .settings-main table tbody td {
+  background: transparent !important;
+  color: #d6dae4 !important;
+  border-color: rgba(255, 255, 255, 0.055) !important;
+}
+html[data-theme="dark"] body .settings-main button.secondary {
+  background: #202024 !important;
+  color: #dfe2ea !important;
+  border-color: rgba(255, 255, 255, 0.105) !important;
+}
 html[data-theme="dark"] body .settings-main input,
 html[data-theme="dark"] body .settings-main select,
 html[data-theme="dark"] body .settings-main textarea {
-  background: #1c1c1f !important;
-  color: #e4e4e7 !important;
-  border-color: #2a2a2e !important;
+  background: #202024 !important;
+  color: #dfe2ea !important;
+  border-color: rgba(255, 255, 255, 0.11) !important;
 }
 html[data-theme="dark"] body .settings-main table thead th {
-  background: #27272a !important;
-  color: #a1a1aa !important;
+  background: #18181b !important;
+  color: #8a909e !important;
 }
 
 /* v181 whats-new + kill purple text */
@@ -756,76 +778,6 @@ html[data-theme="dark"] .about-project-badge {
 }
 
 /* DatePicker — trigger + popover fully dark (was white field, invisible days) */
-html[data-theme="dark"] button.atlas-dp-trigger {
-  background: #1c1c1f !important;
-  border-color: #3f3f46 !important;
-  color: #f4f4f5 !important;
-}
-html[data-theme="dark"] button.atlas-dp-trigger .atlas-dp-value.is-placeholder {
-  color: #71717a !important;
-}
-html[data-theme="dark"] button.atlas-dp-trigger .atlas-dp-icon {
-  color: #a1a1aa !important;
-}
-html[data-theme="dark"] button.atlas-dp-trigger.is-open {
-  border-color: #52525b !important;
-  box-shadow: 0 0 0 1px #3f3f46 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop {
-  background: #1c1c1f !important;
-  color: #f4f4f5 !important;
-  border-color: #3f3f46 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-day,
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-nav,
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-btn {
-  color: #e4e4e7 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-nav {
-  background: #27272a !important;
-  border-color: #3f3f46 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-nav:hover {
-  background: #3f3f46 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-day:hover:not(.is-disabled):not(.is-selected) {
-  background: #27272a !important;
-  color: #fafafa !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-day.is-in-range {
-  background: #27272a !important;
-  color: #f4f4f5 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-day.is-selected {
-  background: #fafafa !important;
-  color: #0a0a0a !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-day.is-today {
-  box-shadow: inset 0 0 0 1px #52525b !important;
-}
-html[data-theme="dark"] .atlas-dp-presets {
-  background: #161618 !important;
-  border-right-color: #2a2a2e;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-preset {
-  color: #d4d4d8 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-preset:hover {
-  background: #27272a !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-preset.is-active {
-  background: #27272a !important;
-  color: #fafafa !important;
-}
-html[data-theme="dark"] .atlas-dp-select {
-  background: #27272a !important;
-  border-color: #3f3f46 !important;
-  color: #f4f4f5 !important;
-}
-html[data-theme="dark"] .atlas-dp-hint,
-html[data-theme="dark"] .atlas-dp-weekdays {
-  color: #a1a1aa !important;
-}
 
 /* ========== v201 — wizard footers, range chips, modal controls, range-dp ========== */
 html[data-theme="dark"] .wizard-foot {
@@ -867,22 +819,6 @@ html[data-theme="dark"] .modal-card textarea {
   color: #f4f4f5;
 }
 /* Range datepicker: calendar half + footer were still light */
-html[data-theme="dark"] .atlas-dp-range-main {
-  background: #1c1c1f;
-}
-html[data-theme="dark"] .atlas-dp-foot button,
-html[data-theme="dark"] .atlas-dp-pop .atlas-dp-foot button.secondary {
-  background: #27272a !important;
-  color: #f4f4f5 !important;
-  border: 1px solid #3f3f46 !important;
-}
-html[data-theme="dark"] .atlas-dp-foot button:not(.secondary) {
-  background: #fafafa !important;
-  color: #0a0a0a !important;
-  border-color: #fafafa !important;
-}
-html[data-theme="dark"] .atlas-dp-weekdays,
-html[data-theme="dark"] .atlas-dp-hint { color: #a1a1aa !important; }
 
 /* ========== v201 — Welcome stage on the unified palette ========== */
 .welcome-stage {
@@ -908,7 +844,11 @@ html[data-theme="dark"] .welcome-progress-bar {
 }
 html[data-theme="dark"] .welcome-pick,
 html[data-theme="dark"] .welcome-density-card,
-html[data-theme="dark"] .welcome-card {
+html[data-theme="dark"] .welcome-card,
+html[data-theme="dark"] .welcome-mastery-card,
+html[data-theme="dark"] .welcome-compare-side,
+html[data-theme="dark"] .welcome-creator-badge,
+html[data-theme="dark"] .welcome-project-card {
   background: #1c1c1f;
   border-color: #2a2a2e;
   color: #f4f4f5;
@@ -931,6 +871,21 @@ html[data-theme="dark"] .welcome-features-badge {
   background: #27272a;
   color: #e4e4e7;
   border-color: #3f3f46;
+}
+html[data-theme="dark"] .welcome-preview-step .welcome-preview-media {
+  background: #18181b;
+  border-color: #2a2a2e;
+}
+html[data-theme="dark"] .welcome-feature-icon {
+  background: #27272a;
+  color: #f4f4f6;
+}
+html[data-theme="dark"] .welcome-feature-pages {
+  color: #a1a1aa;
+}
+html[data-theme="dark"] .welcome-segment button.active {
+  background: #f4f4f6;
+  color: #111113;
 }
 
 /* ========== v201 — Atlas Agent on the unified palette ========== */
@@ -962,55 +917,6 @@ html[data-theme="dark"] .atlas-agent-foot .atlas-agent-input-wrap input {
 }
 
 /* ========== v202 — DatePicker follows the site palette in LIGHT too ========== */
-html[data-theme="light"] .atlas-dp-pop {
-  background: #ffffff !important;
-  color: #0a0a0a !important;
-  border: 1px solid #e4e4e7 !important;
-  border-radius: 12px !important;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12) !important;
-}
-html[data-theme="light"] .atlas-dp-pop button.atlas-dp-day,
-html[data-theme="light"] .atlas-dp-pop button.atlas-dp-preset,
-html[data-theme="light"] .atlas-dp-pop button.atlas-dp-btn {
-  color: #0a0a0a !important;
-}
-html[data-theme="light"] .atlas-dp-pop button.atlas-dp-nav {
-  background: #f4f4f5 !important;
-  color: #0a0a0a !important;
-  border-radius: 8px !important;
-}
-html[data-theme="light"] .atlas-dp-pop button.atlas-dp-nav:hover { background: #e4e4e7 !important; }
-html[data-theme="light"] .atlas-dp-pop button.atlas-dp-day.is-today {
-  box-shadow: inset 0 0 0 1px #a1a1aa !important;
-  background: transparent !important;
-}
-html[data-theme="light"] .atlas-dp-pop button.atlas-dp-day.is-in-range {
-  background: #f4f4f5 !important;
-  color: #0a0a0a !important;
-}
-html[data-theme="light"] .atlas-dp-pop button.atlas-dp-day.is-selected {
-  background: #0a0a0a !important;
-  color: #fafafa !important;
-  border-radius: 8px !important;
-}
-html[data-theme="light"] button.atlas-dp-trigger {
-  background: #ffffff !important;
-  border: 1px solid #d4d4d8 !important;
-  color: #0a0a0a !important;
-  border-radius: 10px !important;
-}
-html[data-theme="light"] .atlas-dp-weekdays,
-html[data-theme="light"] .atlas-dp-hint { color: #71717a !important; }
-html[data-theme="light"] .atlas-dp-select {
-  background: #ffffff !important;
-  border: 1px solid #d4d4d8 !important;
-  color: #0a0a0a !important;
-}
-html[data-theme="light"] .atlas-dp-foot button.secondary {
-  background: #f4f4f5 !important;
-  color: #0a0a0a !important;
-  border: 1px solid #d4d4d8 !important;
-}
 
 /* ========== v202 — topbar icon chips readable in dark ========== */
 html[data-theme="dark"] .ac-topbar-icon,
@@ -1378,62 +1284,6 @@ html[data-theme="dark"] .account-seg button {
 }
 
 /* Range datepicker — nuclear dark pass (desktop + phone shell) */
-html[data-theme="dark"] .atlas-dp-pop.atlas-dp-range,
-html[data-theme="dark"] .atlas-dp-pop.atlas-dp-range.has-presets {
-  background: #1c1c1f !important;
-  border-color: #2a2a2e !important;
-}
-html[data-theme="dark"] .atlas-dp-presets {
-  background: #161618 !important;
-  border-color: #2a2a2e !important;
-}
-html[data-theme="dark"] .atlas-dp-range-main,
-html[data-theme="dark"] .atlas-dp-cal,
-html[data-theme="dark"] .atlas-dp-grid {
-  background: transparent !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-day,
-html[data-theme="dark"] .atlas-dp-pop .atlas-dp-weekdays,
-html[data-theme="dark"] .atlas-dp-pop .atlas-dp-title {
-  color: #f4f4f5 !important;
-  -webkit-text-fill-color: #f4f4f5 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-nav,
-html[data-theme="dark"] .atlas-dp-pop .atlas-dp-select {
-  background: #27272a !important;
-  color: #f4f4f5 !important;
-  -webkit-text-fill-color: #f4f4f5 !important;
-  border: 1px solid #3f3f46 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop .atlas-dp-foot,
-html[data-theme="dark"] .atlas-dp-pop .atlas-dp-foot button,
-html[data-theme="dark"] .atlas-dp-pop .atlas-dp-foot button.secondary {
-  background: #27272a !important;
-  color: #f4f4f5 !important;
-  -webkit-text-fill-color: #f4f4f5 !important;
-  border: 1px solid #3f3f46 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop .atlas-dp-foot button:hover {
-  background: #3f3f46 !important;
-  color: #fafafa !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-day.is-selected {
-  background: #fafafa !important;
-  color: #0a0a0a !important;
-  -webkit-text-fill-color: #0a0a0a !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-day.is-in-range {
-  background: #3f3f46 !important;
-  color: #f4f4f5 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-preset {
-  color: #e4e4e7 !important;
-  -webkit-text-fill-color: #e4e4e7 !important;
-}
-html[data-theme="dark"] .atlas-dp-pop button.atlas-dp-preset.is-active {
-  background: #3f3f46 !important;
-  color: #fafafa !important;
-}
 
 /* ========== v207 — QR fab: kill the black-oval backdrop + panel polish ========== */
 /* Root cause: index.css paints EVERY <button> as a black pill (radius 999px).
@@ -1724,13 +1574,6 @@ html[data-theme="dark"] body .dash-range-btn.is-on {
   border-color: #fafafa !important;
 }
 /* Datepicker trigger sombre */
-html[data-theme="dark"] button.atlas-dp-trigger,
-html[data-theme="dark"] .atlas-dp-trigger {
-  background: #27272a !important;
-  color: #f4f4f5 !important;
-  border: 1px solid #3f3f46 !important;
-}
-html[data-theme="dark"] .atlas-dp-trigger svg { color: #a1a1aa; }
 /* Caisse : chips Espèces/Carte + croix de ligne */
 html body .qs-pay.is-on {
   background: #0a0a0a !important;
@@ -1912,22 +1755,6 @@ html[data-theme="dark"] body .prompt-bar__field {
 }
 
 /* ── Date picker trigger (dashboard range pill included) ── */
-html[data-theme="dark"] body button.atlas-dp-trigger,
-html[data-theme="dark"] body .content button.atlas-dp-trigger,
-html[data-theme="dark"] body .atlas-dp-range-wrap button.atlas-dp-trigger,
-html[data-theme="dark"] body .dash-date-range button.atlas-dp-trigger {
-  background: #27272a !important;
-  background-image: none !important;
-  border: 1px solid #3f3f46 !important;
-  color: #f4f4f5 !important;
-  -webkit-text-fill-color: #f4f4f5 !important;
-  box-shadow: none !important;
-}
-html[data-theme="dark"] body button.atlas-dp-trigger .atlas-dp-value.is-placeholder {
-  color: #a1a1aa !important;
-  -webkit-text-fill-color: #a1a1aa !important;
-}
-html[data-theme="dark"] body button.atlas-dp-trigger .atlas-dp-icon { color: #a1a1aa !important; }
 html[data-theme="dark"] body .dash-range-btn {
   background: #27272a !important;
   border: 1px solid #3f3f46 !important;
@@ -2408,27 +2235,27 @@ html[data-theme="dark"] {
 /* v214b END */
 
 /* v215 — dark primary button colors, independent of density. */
-html[data-theme="dark"][data-density="compact"] .content button:not(.ac-timed-delete-btn):not(.ac-seg-btn):not(.ac-timed-delete):not(.danger):not(.mailbox-folder-item):not(.secondary):not(.danger):not(.ghost):not(.settings-nav-item):not(.theme-toggle):not(.icon-refresh-btn):not(.atlas-dp-trigger):not(.mailbox-icon-btn):not(.mailbox-menu-item):not(.account-menu-item):not(.account-menu-trigger):not(.account-glass-switch):not(.atlas-password-toggle):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__row):not(.prompt-bar__chip-x):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
-html[data-theme="dark"][data-density="comfortable"] .content button:not(.ac-timed-delete-btn):not(.ac-seg-btn):not(.ac-timed-delete):not(.danger):not(.secondary):not(.danger):not(.ghost):not(.settings-nav-item):not(.theme-toggle):not(.icon-refresh-btn):not(.atlas-dp-trigger):not(.mailbox-icon-btn):not(.mailbox-menu-item):not(.account-menu-item):not(.account-menu-trigger):not(.account-glass-switch):not(.atlas-password-toggle):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__row):not(.prompt-bar__chip-x):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
+html[data-theme="dark"][data-density="compact"] .content button:not(.ac-timed-delete-btn):not(.ac-seg-btn):not(.ac-timed-delete):not(.danger):not(.mailbox-folder-item):not(.secondary):not(.danger):not(.ghost):not(.settings-nav-item):not(.theme-toggle):not(.icon-refresh-btn):not(.ac-pick):not(.mailbox-icon-btn):not(.mailbox-menu-item):not(.account-menu-item):not(.account-menu-trigger):not(.account-glass-switch):not(.atlas-password-toggle):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__row):not(.prompt-bar__chip-x):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
+html[data-theme="dark"][data-density="comfortable"] .content button:not(.ac-timed-delete-btn):not(.ac-seg-btn):not(.ac-timed-delete):not(.danger):not(.secondary):not(.danger):not(.ghost):not(.settings-nav-item):not(.theme-toggle):not(.icon-refresh-btn):not(.ac-pick):not(.mailbox-icon-btn):not(.mailbox-menu-item):not(.account-menu-item):not(.account-menu-trigger):not(.account-glass-switch):not(.atlas-password-toggle):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__row):not(.prompt-bar__chip-x):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
 html[data-theme="dark"][data-density="compact"] button.primary,
 html[data-theme="dark"][data-density="comfortable"] button.primary,
 html[data-theme="dark"][data-density="compact"] .btn:not(.secondary):not(.danger):not(.ghost),
 html[data-theme="dark"][data-density="comfortable"] .btn:not(.secondary):not(.danger):not(.ghost) {
   background: #d5d8e2 !important;
   background-image: none !important;
-  color: #121317 !important;
-  -webkit-text-fill-color: #121317 !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
   border-color: #d5d8e2 !important;
 }
 html[data-theme="dark"][data-density="comfortable"] table td button:not(.secondary):not(.danger):not(.ghost):not(.privacy-link-btn):not(.quote-number-link) {
   background: #d5d8e2 !important;
   background-image: none !important;
-  color: #121317 !important;
-  -webkit-text-fill-color: #121317 !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
   border-color: #d5d8e2 !important;
 }
-html[data-theme="dark"] body .content button:hover:not(:disabled):not(.secondary):not(.danger):not(.ghost):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.wz-chip):not(.atlas-typeahead-item):not(.phone-avatar):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
-html[data-theme="dark"] body button:hover:not(:disabled):not(.secondary):not(.danger):not(.ghost):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.wz-chip):not(.atlas-typeahead-item):not(.phone-avatar):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action) {
+html[data-theme="dark"]:not(.phone-shell) body .content button:hover:not(:disabled):not(.secondary):not(.danger):not(.ghost):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.wz-chip):not(.atlas-typeahead-item):not(.phone-avatar):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):not(.ac-user-dropdown-item):not(.account-menu-item),
+html[data-theme="dark"]:not(.phone-shell) body button:hover:not(:disabled):not(.secondary):not(.danger):not(.ghost):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.wz-chip):not(.atlas-typeahead-item):not(.phone-avatar):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):not(.ac-user-dropdown-item):not(.account-menu-item) {
   background: #c7cbd6 !important;
   color: #18181b !important;
   -webkit-text-fill-color: #18181b !important;
@@ -2536,17 +2363,6 @@ html body .product-image-editor button.secondary {
 @keyframes atlas-fade-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* v215 — date picker popup: theme-consistent, clamped, refined */
-html[data-theme="dark"] body .atlas-dp-pop {
-  background: #1c1c1f !important;
-  border: 1px solid #3f3f46 !important;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5) !important;
-  color-scheme: dark;
-}
-html[data-theme="dark"] body .atlas-dp-pop .atlas-dp-day:hover,
-html[data-theme="dark"] body .atlas-dp-pop .atlas-dp-preset:hover {
-  background: #323236 !important;
-  color: #fafafa !important;
-}
 /* v215 END */
 
 /* ═══════════════════════════════════════════════════════════════
@@ -3018,7 +2834,7 @@ html body .ac-donut-legend {
    segment active = zinc (not white), agent nav zinc, balance tracks
    ═══════════════════════════════════════════════════════════════ */
 /* primary buttons: zinc-700 slab, never near-black */
-html[data-theme="dark"] body :where(.btn, button):not(.secondary):not(.ghost):not(.danger):not(.btn-delete-red):not(.ac-seg-btn):not(.atlas-typeahead-item):not(.density-toggle):not(.dash-range-select):not([class*="iconbtn"]):not([class*="toggle"]):not([class*="close"]):not(.atlas-agent-nav button):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.public-download-main):not(.public-download-menu-item):not(.dl-cta-primary):not(.dl-cta-main):not(.dl-cta-ghost) {
+html[data-theme="dark"]:not(.phone-shell) body :where(.btn, button):not(.secondary):not(.ghost):not(.danger):not(.btn-delete-red):not(.ac-seg-btn):not(.atlas-typeahead-item):not(.density-toggle):not(.dash-range-select):not([class*="iconbtn"]):not([class*="toggle"]):not([class*="close"]):not(.atlas-agent-nav button):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.public-download-main):not(.public-download-menu-item):not(.dl-cta-primary):not(.dl-cta-main):not(.dl-cta-ghost):not(.ac-user-dropdown-item):not(.account-menu-item):not(.ac-notif-item):not(.ac-notif-all):not(.ac-pager-hit) {
   background: #3f3f46 !important;
   background-color: #3f3f46 !important;
   background-image: none !important;
@@ -3026,7 +2842,7 @@ html[data-theme="dark"] body :where(.btn, button):not(.secondary):not(.ghost):no
   -webkit-text-fill-color: #f4f4f5 !important;
   border-color: #52525b !important;
 }
-html[data-theme="dark"] body :where(.btn, button):not(.secondary):not(.ghost):not(.danger):not(.btn-delete-red):not(.ac-seg-btn):not(.atlas-typeahead-item):not(.density-toggle):not(.dash-range-select):not([class*="iconbtn"]):not([class*="toggle"]):not([class*="close"]):not(.atlas-agent-nav button):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.public-download-main):not(.public-download-menu-item):not(.dl-cta-primary):not(.dl-cta-main):not(.dl-cta-ghost):hover {
+html[data-theme="dark"]:not(.phone-shell) body :where(.btn, button):not(.secondary):not(.ghost):not(.danger):not(.btn-delete-red):not(.ac-seg-btn):not(.atlas-typeahead-item):not(.density-toggle):not(.dash-range-select):not([class*="iconbtn"]):not([class*="toggle"]):not([class*="close"]):not(.atlas-agent-nav button):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.public-download-main):not(.public-download-menu-item):not(.dl-cta-primary):not(.dl-cta-main):not(.dl-cta-ghost):not(.ac-user-dropdown-item):not(.account-menu-item):not(.ac-notif-item):not(.ac-notif-all):not(.ac-pager-hit):hover {
   background: #4b4b52 !important;
   background-color: #4b4b52 !important;
   color: #ffffff !important;
@@ -3087,7 +2903,7 @@ html[data-theme="dark"] body .atlas-agent-bubble {
 }
 /* Balance page: tracks + labels readable in dark */
 html[data-theme="dark"] body .balance-chart-track {
-  background: #27272a !important;
+  background: var(--ac-chart-track, rgba(255, 255, 255, 0.09)) !important;
 }
 html[data-theme="dark"] body .balance-chart-label {
   color: #a1a1aa !important;
@@ -3100,8 +2916,8 @@ html[data-theme="dark"] body .balance-chart-val {
 /* v220 END */
 
 /* v220b — zinc beats the near-black density rules (mirrored selectors + body) */
-html[data-theme="dark"][data-density="compact"] body .content button:not(.ac-timed-delete-btn):not(.ac-seg-btn):not(.ac-timed-delete):not(.danger):not(.mailbox-folder-item):not(.secondary):not(.danger):not(.ghost):not(.settings-nav-item):not(.theme-toggle):not(.icon-refresh-btn):not(.atlas-dp-trigger):not(.atlas-password-toggle):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__row):not(.prompt-bar__chip-x):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
-html[data-theme="dark"][data-density="comfortable"] body .content button:not(.ac-timed-delete-btn):not(.ac-seg-btn):not(.ac-timed-delete):not(.danger):not(.secondary):not(.danger):not(.ghost):not(.settings-nav-item):not(.theme-toggle):not(.icon-refresh-btn):not(.atlas-dp-trigger):not(.atlas-password-toggle):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__row):not(.prompt-bar__chip-x):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action){
+html[data-theme="dark"][data-density="compact"] body .content button:not(.ac-timed-delete-btn):not(.ac-seg-btn):not(.ac-timed-delete):not(.danger):not(.mailbox-folder-item):not(.secondary):not(.danger):not(.ghost):not(.settings-nav-item):not(.theme-toggle):not(.icon-refresh-btn):not(.ac-pick):not(.atlas-password-toggle):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__row):not(.prompt-bar__chip-x):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
+html[data-theme="dark"][data-density="comfortable"] body .content button:not(.ac-timed-delete-btn):not(.ac-seg-btn):not(.ac-timed-delete):not(.danger):not(.secondary):not(.danger):not(.ghost):not(.settings-nav-item):not(.theme-toggle):not(.icon-refresh-btn):not(.ac-pick):not(.atlas-password-toggle):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__row):not(.prompt-bar__chip-x):not(.ac-pill-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action){
   background: #3f3f46 !important;
   background-color: #3f3f46 !important;
   background-image: none !important;
@@ -3112,21 +2928,20 @@ html[data-theme="dark"][data-density="comfortable"] body .content button:not(.ac
 html[data-theme="dark"] body .content button.secondary,
 html[data-theme="dark"] body .content a.secondary,
 html[data-theme="dark"][data-density="compact"] body .content button.secondary,
-html[data-theme="dark"][data-density="comfortable"] body .content button.secondary,
-html[data-theme="dark"] body button.atlas-dp-trigger.secondary {
+html[data-theme="dark"][data-density="comfortable"] body .content button.secondary {
   background: #22252e !important;
   background-color: #22252e !important;
   color: #dfe2ea !important;
   -webkit-text-fill-color: #dfe2ea !important;
   border: 1px solid rgba(255, 255, 255, 0.11) !important;
 }
-html[data-theme="dark"] body .content button:not(.secondary):not(.ghost):not(.danger):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):active,
-html[data-theme="dark"] body .content button:not(.secondary):not(.ghost):not(.danger):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):focus {
+html[data-theme="dark"] body .content button:not(.secondary):not(.ghost):not(.danger):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):active,
+html[data-theme="dark"] body .content button:not(.secondary):not(.ghost):not(.danger):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):focus {
   background: #3f3f46 !important;
   color: #e4e6ed !important;
   -webkit-text-fill-color: #e4e6ed !important;
 }
-html[data-theme="dark"] body .content button:not(.secondary):not(.ghost):not(.danger):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):focus:hover {
+html[data-theme="dark"] body .content button:not(.secondary):not(.ghost):not(.danger):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.atlas-focus-backdrop):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.bal-reports-trigger):not(.modal-x):not(.modal-close):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):focus:hover {
   background: #52525b !important;
   color: #e4e6ed !important;
   -webkit-text-fill-color: #e4e6ed !important;
@@ -3543,9 +3358,9 @@ html body a.btn {
 }
 
 /* — PRIMARY (default) buttons — */
-html[data-theme] body .content button:not(.secondary):not(.ghost):not(.danger):not(.welcome-btn-ghost):not(.theme-toggle):not(.icon-refresh-btn):not(.mailbox-folder-item):not(.mailbox-menu-item):not(.mailbox-icon-btn):not(.settings-nav-item):not(.atlas-dp-trigger):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.ac-seg-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.modal-x):not(.modal-close):not(.ac-topbar-icon):not(.account-menu-item):not(.account-menu-trigger):not(.account-glass-switch):not(.ac-shell-icon-btn):not(.ac-notif-all):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.dash-range-select):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
-html[data-theme] body .modal button:not(.secondary):not(.ghost):not(.danger):not(.modal-x):not(.modal-close):not(.atlas-dp-trigger):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.step-wizard__step-btn):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
-html[data-theme] body .modal-overlay .modal button:not(.secondary):not(.ghost):not(.danger):not(.modal-x):not(.modal-close):not(.atlas-dp-trigger):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.step-wizard__step-btn):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
+html[data-theme] body .content button:not(.secondary):not(.ghost):not(.danger):not(.welcome-btn-ghost):not(.welcome-skip-btn):not(.welcome-density-pill):not(.welcome-tour-trigger):not(.welcome-seg-btn):not(.ac-feature-tour-close):not(.ac-feature-tour-backdrop):not(.ac-feature-tour-dot):not(.theme-toggle):not(.icon-refresh-btn):not(.mailbox-folder-item):not(.mailbox-menu-item):not(.mailbox-icon-btn):not(.settings-nav-item):not(.ac-pick):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.ac-seg-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.modal-x):not(.modal-close):not(.ac-topbar-icon):not(.account-menu-item):not(.account-menu-trigger):not(.account-glass-switch):not(.ac-shell-icon-btn):not(.ac-notif-all):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.dash-range-select):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
+html[data-theme] body .modal button:not(.secondary):not(.ghost):not(.danger):not(.modal-x):not(.modal-close):not(.ac-pick):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.step-wizard__step-btn):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
+html[data-theme] body .modal-overlay .modal button:not(.secondary):not(.ghost):not(.danger):not(.modal-x):not(.modal-close):not(.ac-pick):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.step-wizard__step-btn):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action),
 html[data-theme] body .content .btn:not(.secondary):not(.ghost):not(.danger),
 html[data-theme] body .modal .btn:not(.secondary):not(.ghost):not(.danger) {
   background: var(--btn-p-bg) !important;
@@ -3556,8 +3371,8 @@ html[data-theme] body .modal .btn:not(.secondary):not(.ghost):not(.danger) {
   box-shadow: none !important;
   text-decoration: none !important;
 }
-html[data-theme] body .content button:not(.secondary):not(.ghost):not(.danger):not(.welcome-btn-ghost):not(.theme-toggle):not(.icon-refresh-btn):not(.mailbox-folder-item):not(.mailbox-menu-item):not(.mailbox-icon-btn):not(.settings-nav-item):not(.atlas-dp-trigger):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.ac-seg-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.modal-x):not(.modal-close):not(.ac-topbar-icon):not(.account-menu-item):not(.account-menu-trigger):not(.account-glass-switch):not(.ac-shell-icon-btn):not(.ac-notif-all):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.dash-range-select):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):hover,
-html[data-theme] body .modal button:not(.secondary):not(.ghost):not(.danger):not(.modal-x):not(.modal-close):not(.atlas-dp-trigger):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.step-wizard__step-btn):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):hover,
+html[data-theme] body .content button:not(.secondary):not(.ghost):not(.danger):not(.welcome-btn-ghost):not(.welcome-skip-btn):not(.welcome-density-pill):not(.welcome-tour-trigger):not(.welcome-seg-btn):not(.ac-feature-tour-close):not(.ac-feature-tour-backdrop):not(.ac-feature-tour-dot):not(.theme-toggle):not(.icon-refresh-btn):not(.mailbox-folder-item):not(.mailbox-menu-item):not(.mailbox-icon-btn):not(.settings-nav-item):not(.ac-pick):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.atlas-agent-history-item):not(.atlas-agent-iconbtn):not(.atlas-agent-close):not(.atlas-agent-mic):not(.atlas-agent-send):not(.atlas-agent-stop):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.ac-run-action-btn):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.ac-seg-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not(.modal-x):not(.modal-close):not(.ac-topbar-icon):not(.account-menu-item):not(.account-menu-trigger):not(.account-glass-switch):not(.ac-shell-icon-btn):not(.ac-notif-all):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.dash-range-select):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):hover,
+html[data-theme] body .modal button:not(.secondary):not(.ghost):not(.danger):not(.modal-x):not(.modal-close):not(.ac-pick):not(.atlas-password-toggle):not(.ac-timed-delete-btn):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-pill-pager-btn):not(.ac-list-pager-btn):not(.ac-pager-hit):not(.prompt-bar__tool):not(.prompt-bar__pick):not(.prompt-bar__send):not(.prompt-bar__chip-x):not(.step-wizard__step-btn):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.density-toggle button):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):hover,
 html[data-theme] body .content .btn:not(.secondary):not(.ghost):not(.danger):hover,
 html[data-theme] body .modal .btn:not(.secondary):not(.ghost):not(.danger):hover {
   background: var(--btn-p-h) !important;
@@ -3566,7 +3381,7 @@ html[data-theme] body .modal .btn:not(.secondary):not(.ghost):not(.danger):hover
   border-color: var(--btn-p-h-bd) !important;
   text-decoration: none !important;
 }
-html[data-theme] body .content button:not(.secondary):not(.ghost):not(.danger):not(.ac-topbar-icon):not(.ac-seg-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):active,
+html[data-theme] body .content button:not(.secondary):not(.ghost):not(.danger):not(.welcome-btn-ghost):not(.welcome-skip-btn):not(.welcome-density-pill):not(.welcome-tour-trigger):not(.welcome-seg-btn):not(.ac-feature-tour-dot):not(.ac-topbar-icon):not(.ac-seg-btn):not(.desktop-product-zoom-btn):not(.product-history-photo-zoom):not([class*="close"]):not([class*="toggle"]):not([class*="iconbtn"]):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):active,
 html[data-theme] body .modal button:not(.secondary):not(.ghost):not(.danger):not(.modal-x):not(.modal-close):not(.ac-seg-btn):not(.step-wizard__step-btn):not([class*="close"]):not([class*="toggle"]):not(.privacy-link-btn):not(.cookie-btn):not(.quote-number-link):not(.about-link-action):active {
   background: var(--btn-p-a) !important;
   color: var(--btn-p-fg) !important;
@@ -3897,8 +3712,13 @@ html[data-theme="dark"] body .balance-page table thead th {
   background: #1c1c1f !important;
   color: #a1a1aa !important;
 }
-html[data-theme="dark"] body .balance-chart-track { background: #27272a !important; }
-html[data-theme="dark"] body .balance-chart-fill { background: #52525b !important; }
+html[data-theme="dark"] body .balance-chart-track { background: var(--ac-chart-track, rgba(255, 255, 255, 0.09)) !important; }
+/* Mini-bars keep their per-row tone (Balance.tsx sets --balance-bar) instead of a flat grey */
+html[data-theme="dark"] body .balance-chart-fill,
+html[data-theme="dark"] body .balance-page .balance-chart-fill {
+  background: var(--balance-bar, var(--ac-chart-slate, #94a3b8)) !important;
+  background-image: none !important;
+}
 html[data-theme="dark"] body .balance-chart-label { color: #e4e4e7 !important; }
 html[data-theme="dark"] body .balance-chart-val { color: #f4f4f5 !important; }
 html[data-theme="dark"] body .balance-page input,
@@ -4316,7 +4136,7 @@ html[data-theme="dark"] body .atlas-agent-stop.secondary { background: #27272a !
 html[data-theme="dark"] body .atlas-agent-stop:active { background: #3f3f46 !important; color: #fecaca !important; }
 html[data-theme="dark"] body .atlas-agent-thinking-row { color: #e4e4e7; }
 html[data-theme="dark"] body .atlas-agent-nav--readable button,
-html[data-theme="dark"] body .atlas-agent-nav--readable button:active { background: #1e293b !important; color: #f1f5f9 !important; border-color: #475569 !important; }
+html[data-theme="dark"] body .atlas-agent-nav--readable button:active { background: #27272b !important; color: #f1f5f9 !important; border-color: #475569 !important; }
 /* Balance / vendors: outline cards + panels dark (override white !important upstream) */
 html[data-theme="dark"] body .balance-page .atlas-outline-card,
 html[data-theme="dark"] body .balance-page .ac-panel,
@@ -4453,8 +4273,8 @@ html body .atlas-login.atlas-login--auth7 .atlas-login-page-foot {
 }
 html body .atlas-login.atlas-login--auth7 .atlas-login-page-foot a { color: #a1a1aa !important; }
 
-/* ══ v0.7 — lockup BLANC permanent au-dessus de « Bon retour » : jamais de
-   tuile (28×28 / radius / fond), jamais de bascule de thème. ══ */
+/* ══ Lockup BLANC permanent au-dessus de « Bon retour » (SVG animé, voir
+   login-auth.css) : jamais de tuile, jamais de bascule de thème. ══ */
 html body .atlas-login-lockup {
   display: flex;
   justify-content: center;
@@ -4525,8 +4345,8 @@ html body .agent-perm-mode strong { color: #18181b !important; -webkit-text-fill
 html body .agent-perm-mode span { color: #71717a !important; -webkit-text-fill-color: #71717a !important; }
 html body .agent-perm-mode.active,
 html body .agent-perm-mode.active:hover {
-  background: #c45c26 !important;
-  border-color: #c45c26 !important;
+  background: #52525b !important;
+  border-color: #52525b !important;
   box-shadow: inset 3px 0 0 rgba(255, 255, 255, 0.35) !important;
 }
 html body .agent-perm-mode.active strong,
@@ -4542,8 +4362,8 @@ html[data-theme="dark"] body .agent-perm-mode strong { color: #fafafa !important
 html[data-theme="dark"] body .agent-perm-mode span { color: #a1a1aa !important; -webkit-text-fill-color: #a1a1aa !important; }
 html[data-theme="dark"] body .agent-perm-mode.active,
 html[data-theme="dark"] body .agent-perm-mode.active:hover {
-  background: #c45c26 !important;
-  border-color: #c45c26 !important;
+  background: #52525b !important;
+  border-color: #52525b !important;
 }
 html[data-theme="dark"] body .agent-perm-mode.active strong,
 html[data-theme="dark"] body .agent-perm-mode.active span { color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
@@ -4595,6 +4415,8 @@ html body .cookie-consent-actions button.cookie-btn.primary {
 }
 html body .cookie-consent-card button.cookie-consent-close {
   z-index: 2;
+  text-decoration: none !important;
+  border: 1px solid transparent !important;
   min-height: 32px !important;
   min-width: 32px;
   padding: 0 !important;
@@ -4859,11 +4681,11 @@ html[data-theme="dark"] .ac-danger-zone-head h3 {
 }
 
 /* Desktop web & Settings page unified pill button polish */
-html body .content .card button:not(.atlas-dp-day):not(.atlas-dp-nav):not(.atlas-dp-preset):not(.atlas-dp-btn):not(.atlas-dp-trigger):not(.account-glass-switch):not(.theme-toggle):not(.settings-nav-item):not(.density-toggle button):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger),
+html body .content .card button:not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.account-glass-switch):not(.theme-toggle):not(.settings-nav-item):not(.density-toggle button):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger),
 html body .content .card a.btn,
-html body .content .ac-panel button:not(.atlas-dp-day):not(.atlas-dp-nav):not(.atlas-dp-preset):not(.atlas-dp-btn):not(.atlas-dp-trigger):not(.account-glass-switch):not(.theme-toggle):not(.settings-nav-item):not(.density-toggle button):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger),
+html body .content .ac-panel button:not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.account-glass-switch):not(.theme-toggle):not(.settings-nav-item):not(.density-toggle button):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger),
 html body .content .ac-panel a.btn,
-html body .atlas-settings button:not(.atlas-dp-day):not(.atlas-dp-nav):not(.atlas-dp-preset):not(.atlas-dp-btn):not(.atlas-dp-trigger):not(.account-glass-switch):not(.theme-toggle):not(.settings-nav-item):not(.density-toggle button):not(.ac-seg-btn):not(.modal-x):not(.modal-close):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger),
+html body .atlas-settings button:not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.ac-pick):not(.account-glass-switch):not(.theme-toggle):not(.settings-nav-item):not(.density-toggle button):not(.ac-seg-btn):not(.modal-x):not(.modal-close):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.atlas-focus-mobile-trigger),
 html body .atlas-settings a.btn,
 html body .modal-overlay .modal .wizard-foot-actions button,
 html body .modal-overlay .modal .modal-actions button {
@@ -5653,7 +5475,7 @@ html body .desktop-catalog-actions-slot a:hover {
 @media (min-width: 901px) and (hover: hover) and (pointer: fine) {
   @media (prefers-reduced-motion: no-preference) {
     /* Base smooth spring transitions for desktop interactive elements */
-    html:not(.phone-shell) body .content button:not(:disabled):not(.atlas-dp-day):not(.atlas-dp-nav):not(.modal-x):not(.modal-close),
+    html:not(.phone-shell) body .content button:not(:disabled):not(.ac-pick):not(.ac-pick):not(.modal-x):not(.modal-close),
     html:not(.phone-shell) body .content a.btn,
     html:not(.phone-shell) body .top-page-actions > button:not(:disabled),
     html:not(.phone-shell) body .top-page-actions > a.btn,
@@ -5683,7 +5505,6 @@ html body .desktop-catalog-actions-slot a:hover {
       .ac-metric,
       .atlas-stat,
       .bank-metric,
-      .desktop-product-card,
       .whats-new-card,
       .wn-thanks-card,
       .ac-profile-card,
@@ -5709,16 +5530,14 @@ html body .desktop-catalog-actions-slot a:hover {
       .ac-desktop-dock .ac-dock-item,
       .ac-user-dropdown-item,
       .ac-metric,
-      .desktop-product-card,
       .ac-profile-card
     ) svg,
-    html:not(.phone-shell) body .product-table-row .product-artwork,
-    html:not(.phone-shell) body .desktop-product-card .product-artwork {
+    html:not(.phone-shell) body .product-table-row .product-artwork {
       transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1) !important;
     }
 
     /* Buttons, pills, pagers, tabs & topbar actions: cohesive lift + enlarge */
-    html:not(.phone-shell) body .content button:not(:disabled):not(.atlas-dp-day):not(.atlas-dp-nav):not(.modal-x):not(.modal-close):not(.bal-reports-trigger):hover,
+    html:not(.phone-shell) body .content button:not(:disabled):not(.ac-pick):not(.ac-pick):not(.modal-x):not(.modal-close):not(.bal-reports-trigger):hover,
     html:not(.phone-shell) body .content a.btn:hover,
     html:not(.phone-shell) body .top-page-actions > button:not(:disabled):hover,
     html:not(.phone-shell) body .top-page-actions > a.btn:hover,
@@ -5731,7 +5550,7 @@ html body .desktop-catalog-actions-slot a:hover {
       transform: translateY(-1px) scale(1.032) !important;
       box-shadow: 0 5px 14px rgba(15, 23, 42, 0.08);
     }
-    html[data-theme="dark"]:not(.phone-shell) body .content button:not(:disabled):not(.atlas-dp-day):not(.atlas-dp-nav):not(.modal-x):not(.modal-close):not(.bal-reports-trigger):hover,
+    html[data-theme="dark"]:not(.phone-shell) body .content button:not(:disabled):not(.ac-pick):not(.ac-pick):not(.modal-x):not(.modal-close):not(.bal-reports-trigger):hover,
     html[data-theme="dark"]:not(.phone-shell) body .content a.btn:hover,
     html[data-theme="dark"]:not(.phone-shell) body .top-page-actions > button:not(:disabled):hover,
     html[data-theme="dark"]:not(.phone-shell) body .top-page-actions > a.btn:hover,
@@ -5796,7 +5615,6 @@ html body .desktop-catalog-actions-slot a:hover {
       .ac-metric,
       .atlas-stat,
       .bank-metric,
-      .desktop-product-card,
       .whats-new-card,
       .wn-thanks-card,
       .ac-profile-card,
@@ -5813,7 +5631,6 @@ html body .desktop-catalog-actions-slot a:hover {
       .ac-metric,
       .atlas-stat,
       .bank-metric,
-      .desktop-product-card,
       .whats-new-card,
       .wn-thanks-card,
       .ac-profile-card,
@@ -5832,13 +5649,12 @@ html body .desktop-catalog-actions-slot a:hover {
     html[data-theme="dark"]:not(.phone-shell) body .content .bal-tx-row:hover {
       box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
     }
-    html:not(.phone-shell) body .content :is(.ac-metric, .ac-profile-card):hover svg {
+    html:not(.phone-shell) body .content :is(.ac-metric, .ac-profile-card):hover svg:not(.ms-svg) {
       transform: scale(1.1) rotate(-4deg) !important;
     }
     html:not(.phone-shell) body .content .ac-profile-card:hover .ac-profile-card-chev {
       transform: translateX(3px) scale(1.1) !important;
     }
-    html:not(.phone-shell) body .content .desktop-product-card:hover .product-artwork,
     html:not(.phone-shell) body .content .product-table-row:hover .product-artwork {
       transform: scale(1.07) !important;
     }
@@ -5852,7 +5668,7 @@ html body .desktop-catalog-actions-slot a:hover {
     }
 
     /* Tactile press feedback */
-    html:not(.phone-shell) body .content button:not(:disabled):not(.atlas-dp-day):not(.atlas-dp-nav):active,
+    html:not(.phone-shell) body .content button:not(:disabled):not(.ac-pick):not(.ac-pick):active,
     html:not(.phone-shell) body .content a.btn:active,
     html:not(.phone-shell) body .top-page-actions > button:not(:disabled):active,
     html:not(.phone-shell) body .top-page-actions > a.btn:active,
@@ -6074,14 +5890,14 @@ html[data-theme="dark"] body .ac-hbar-track {
 
 /* ── v0.10 Dark Mode Button Contrast Lock & Refined Dark Surfaces ── */
 html[data-theme="dark"] {
-  --bg: #0b0c10;
-  --paper: #13151d;
-  --surface: #13151d;
+  --bg: #0b0b0d;
+  --paper: #121215;
+  --surface: #121215;
   --line: rgba(255, 255, 255, 0.085);
   --muted: #9ca3af;
 }
 html[data-theme="dark"] body {
-  background: #0b0c10 !important;
+  background: #0b0b0d !important;
   color: #f4f4f6 !important;
 }
 html[data-theme="dark"] body .card,
@@ -6091,7 +5907,7 @@ html[data-theme="dark"] body .ac-metric,
 html[data-theme="dark"] body .settings-card,
 html[data-theme="dark"] body .about-section,
 html[data-theme="dark"] body .whats-new-card {
-  background: #13151d !important;
+  background: #121215 !important;
   border-color: rgba(255, 255, 255, 0.085) !important;
 }
 
@@ -6111,8 +5927,8 @@ html[data-theme="dark"] #root .content .bank-tabs button {
 }
 html[data-theme="dark"] #root .content .ac-theme-seg button.ac-seg-btn,
 html[data-theme="dark"] #root .content .ac-scale-seg button.ac-seg-btn {
-  background: #1d202b !important;
-  background-color: #1d202b !important;
+  background: #202024 !important;
+  background-color: #202024 !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
 }
 html[data-theme="dark"] #root .content button.ac-seg-btn:hover,
@@ -6158,12 +5974,12 @@ html[data-theme="dark"] #root .content button.ac-seg-btn[aria-pressed="true"] sv
 
 /* Floating Focus Sidebar in Dark Mode — authoritative specificity (monochrome, no purple) */
 html[data-theme="dark"] #root aside.atlas-focus-sidebar {
-  background: #13151d !important;
+  background: #121215 !important;
   border-color: rgba(255, 255, 255, 0.085) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 18px 44px rgba(0, 0, 0, 0.52) !important;
 }
 html[data-theme="dark"] #root aside.atlas-focus-sidebar button.atlas-focus-collapse-btn {
-  background: #1b1e28 !important;
+  background: #18181b !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
   color: #d4d4d8 !important;
   -webkit-text-fill-color: #d4d4d8 !important;
@@ -6204,7 +6020,7 @@ html[data-theme="dark"] #root aside.atlas-focus-sidebar button.atlas-focus-nav-i
 /* About tech chips in Dark Mode */
 html[data-theme="dark"] #root .about-trust-chip,
 html[data-theme="dark"] #root .public-about .about-trust-chip {
-  background: #1b1e28 !important;
+  background: #18181b !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
   color: #e4e4e7 !important;
 }
@@ -6234,7 +6050,7 @@ html[data-theme="dark"] #root .content button.primary:active:not(:disabled) {
 html[data-theme="dark"] #root .content button.secondary:hover:not(:disabled):not(.ac-seg-btn):not(.wn-filter):not(.ac-fluid-tab):not(.settings-topbar-tab),
 html[data-theme="dark"] #root .content button.secondary:focus:not(:disabled):not(.ac-seg-btn):not(.wn-filter):not(.ac-fluid-tab):not(.settings-topbar-tab),
 html[data-theme="dark"] #root .content button.secondary:focus:hover:not(:disabled):not(.ac-seg-btn):not(.wn-filter):not(.ac-fluid-tab):not(.settings-topbar-tab) {
-  background: #32343f !important;
+  background: #2c2c32 !important;
   border-color: rgba(255, 255, 255, 0.16) !important;
   color: #fafafa !important;
   -webkit-text-fill-color: #fafafa !important;
@@ -6247,14 +6063,14 @@ html[data-theme="dark"] .settings-topbar {
 }
 html[data-theme="dark"] .settings-topbar-searchtab,
 html[data-theme="dark"] .settings-topbar-back {
-  background: #171923 !important;
+  background: #18181b !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
   color: #e4e4e7 !important;
   -webkit-text-fill-color: #e4e4e7 !important;
 }
 html[data-theme="dark"] .settings-topbar-searchtab:hover,
 html[data-theme="dark"] .settings-topbar-back:hover {
-  background: #232736 !important;
+  background: #202024 !important;
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
 }
@@ -6315,7 +6131,7 @@ html[data-theme="dark"] body .atlas-dl-teaser > button {
   border-color: rgba(255, 255, 255, 0.14) !important;
 }
 html[data-theme="dark"] body .atlas-dl-teaser > button:hover {
-  background: #232736 !important;
+  background: #202024 !important;
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
 }
@@ -6371,12 +6187,67 @@ html[data-theme="dark"] {
   color-scheme: dark;
 }
 
-/* Inline text-link buttons & full-screen backdrops must NEVER inherit rounded pill button chrome */
+/* Inline action buttons in legal prose render as crisp pill buttons (never underlined links) */
+html body .privacy-link-btn,
+html body .privacy-link-btn:focus,
+html body .privacy-link-btn:active,
+html body .atlas-focus-main .privacy-link-btn,
 html[data-theme] body .privacy-link-btn,
-html[data-theme] body .privacy-link-btn:hover,
 html[data-theme] body .privacy-link-btn:focus,
 html[data-theme] body .privacy-link-btn:active,
-html[data-theme] body .atlas-focus-main .privacy-link-btn,
+html[data-theme] body .atlas-focus-main .privacy-link-btn {
+  appearance: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  padding: 3px 11px !important;
+  margin: 0 2px !important;
+  min-width: 0 !important;
+  min-height: 26px !important;
+  height: auto !important;
+  border-radius: 999px !important;
+  vertical-align: baseline !important;
+  font: inherit !important;
+  font-size: 0.9em !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  text-decoration: none !important;
+  transform: none !important;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease !important;
+}
+html:not([data-theme="dark"]) body .privacy-link-btn,
+html:not([data-theme="dark"]) body .atlas-focus-main .privacy-link-btn {
+  background: rgba(15, 23, 42, 0.06) !important;
+  background-image: none !important;
+  border: 1px solid rgba(15, 23, 42, 0.16) !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+}
+html:not([data-theme="dark"]) body .privacy-link-btn:hover,
+html:not([data-theme="dark"]) body .atlas-focus-main .privacy-link-btn:hover {
+  background: #0f172a !important;
+  border-color: #0f172a !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+html[data-theme="dark"] body .privacy-link-btn,
+html[data-theme="dark"] body .atlas-focus-main .privacy-link-btn {
+  background: #202024 !important;
+  background-image: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #eef0f6 !important;
+  -webkit-text-fill-color: #eef0f6 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+}
+html[data-theme="dark"] body .privacy-link-btn:hover,
+html[data-theme="dark"] body .atlas-focus-main .privacy-link-btn:hover {
+  background: #2b303b !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
 html[data-theme] body button.cookie-btn.linkish,
 html[data-theme] body button.cookie-btn.linkish:hover,
 html[data-theme] body button.quote-number-link,
@@ -6403,19 +6274,16 @@ html[data-theme] body button.about-link-action:hover {
   text-underline-offset: 3px !important;
   transform: none !important;
 }
-html:not([data-theme="dark"]) body .privacy-link-btn,
 html:not([data-theme="dark"]) body button.cookie-btn.linkish,
 html:not([data-theme="dark"]) body button.quote-number-link {
   color: #0f172a !important;
   -webkit-text-fill-color: #0f172a !important;
 }
-html[data-theme="dark"] body .privacy-link-btn,
 html[data-theme="dark"] body button.cookie-btn.linkish,
 html[data-theme="dark"] body button.quote-number-link {
   color: #dfe2ea !important;
   -webkit-text-fill-color: #dfe2ea !important;
 }
-html[data-theme] body .privacy-link-btn:hover,
 html[data-theme] body button.cookie-btn.linkish:hover {
   opacity: 0.78;
 }
@@ -6423,7 +6291,6 @@ html[data-theme] body .privacy-link-btn:focus-visible,
 html[data-theme] body button.cookie-btn.linkish:focus-visible {
   outline: 2px solid currentColor !important;
   outline-offset: 2px !important;
-  border-radius: 4px !important;
 }
 
 /* Real action buttons & pill links never render link underlines */
@@ -6437,15 +6304,6 @@ html[data-theme] body a.dl-cta-ghost {
   text-decoration: none !important;
 }
 
-/* Fullscreen modal/tour backdrop buttons must always stay transparent */
-html[data-theme] body button.ac-feature-tour-backdrop,
-html[data-theme] body button.qr-fab-backdrop {
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-  border-radius: 0 !important;
-}
 
 /* Support & public forms: match neutral dark zinc across input, select & textarea */
 html[data-theme="dark"] body .dl-support-form input,
@@ -6467,7 +6325,7 @@ html[data-theme="dark"] body .dl-support-form select option {
 /* Dark mode ghost/outline/secondary buttons inside modals & reports dialog */
 html[data-theme="dark"] body .modal .bal-reports-grid button.secondary,
 html[data-theme="dark"] body .bal-reports-modal .bal-reports-grid button.secondary {
-  background: #1c1e26 !important;
+  background: #18181b !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   color: #f4f4f6 !important;
   -webkit-text-fill-color: #f4f4f6 !important;
@@ -6493,10 +6351,28 @@ html[data-theme="dark"] body .ac-desktop-dock {
   border-color: rgba(255, 255, 255, 0.1) !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
 }
-html[data-theme="dark"] body .ac-desktop-dock button.ac-dock-expand {
+html[data-theme="dark"] #root .ac-desktop-dock button.ac-dock-expand,
+html[data-theme="dark"] body .ac-desktop-dock button.ac-dock-expand,
+html[data-theme="dark"] #root .ac-desktop-dock button.ac-dock-expand:focus,
+html[data-theme="dark"] #root .ac-desktop-dock button.ac-dock-expand:focus-visible,
+html[data-theme="dark"] #root .ac-desktop-dock button.ac-dock-expand:active {
   background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 999px !important;
   color: #f4f4f6 !important;
   -webkit-text-fill-color: #f4f4f6 !important;
+}
+html[data-theme="dark"] #root .ac-desktop-dock button.ac-dock-expand:hover {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
 }
 html[data-theme="dark"] body .ac-desktop-dock .ac-topbar-user-btn {
   background: #27272a !important;
@@ -6528,30 +6404,30 @@ html[data-theme="dark"] body .btn.ghost:hover:not(:disabled) {
    Balanced neutral charcoal surfaces & soft off-white ink — zero pitch-black glare.
    ============================================================================ */
 html[data-theme="dark"] {
-  --bg: #121317 !important;
-  --ac-bg: #121317 !important;
-  --shell-bg: #121317 !important;
-  --ac-sidebar: #15171c !important;
-  --paper: #181a20 !important;
-  --surface: #181a20 !important;
-  --ac-paper: #181a20 !important;
-  --shell-paper: #181a20 !important;
-  --bg-card: #181a20 !important;
-  --bg-elevated: #1e2128 !important;
+  --bg: #121215 !important;
+  --ac-bg: #121215 !important;
+  --shell-bg: #121215 !important;
+  --ac-sidebar: #141417 !important;
+  --paper: #18181b !important;
+  --surface: #18181b !important;
+  --ac-paper: #18181b !important;
+  --shell-paper: #18181b !important;
+  --bg-card: #18181b !important;
+  --bg-elevated: #202024 !important;
   --line: rgba(255, 255, 255, 0.08) !important;
   --ac-line: rgba(255, 255, 255, 0.08) !important;
   --ink: #dfe2ea !important;
   --ac-ink: #dfe2ea !important;
   --muted: #8a909e !important;
   --ac-muted: #8a909e !important;
-  --ed-page: #121317 !important;
-  --ed-surface: #181a20 !important;
+  --ed-page: #121215 !important;
+  --ed-surface: #18181b !important;
   --ed-line: rgba(255, 255, 255, 0.08) !important;
   --ed-text: #dfe2ea !important;
   --ed-muted: #989eab !important;
-  --dl-page: #121317 !important;
-  --dl-card: #181a20 !important;
-  --dl-band: #1b1d24 !important;
+  --dl-page: #121215 !important;
+  --dl-card: #18181b !important;
+  --dl-band: #18181b !important;
   --dl-line: rgba(255, 255, 255, 0.085) !important;
   --dl-ink: #dfe2ea !important;
   --dl-sub: #989eab !important;
@@ -6575,9 +6451,13 @@ html[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
 
 /* Unified Page Canvas */
 html[data-theme="dark"] body,
+html[data-theme="dark"] #root,
 html[data-theme="dark"] body .layout,
 html[data-theme="dark"] body .layout > .content,
 html[data-theme="dark"] body .ac-main-column,
+html[data-theme="dark"] body .ac-main-column > .content,
+html[data-theme="dark"] body .content,
+html[data-theme="dark"] #root .content,
 html[data-theme="dark"] body .public-about,
 html[data-theme="dark"] body .public-whats-new,
 html[data-theme="dark"] body .public-legal,
@@ -6585,13 +6465,18 @@ html[data-theme="dark"] body .download-landing,
 html[data-theme="dark"] body .home-landing,
 html[data-theme="dark"] body .desktop-landing,
 html[data-theme="dark"] body .login-page {
-  background: #121317 !important;
+  background: #121215 !important;
+  background-color: #121215 !important;
   background-image: none !important;
   color: #dfe2ea !important;
 }
+html[data-theme="dark"] body .ac-desktop-top-row,
 html[data-theme="dark"] body .atlas-focus-main,
 html[data-theme="dark"] body .atlas-focus-main .privacy-page {
   background: transparent !important;
+  background-color: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 html[data-theme="dark"] body h1,
 html[data-theme="dark"] body h2,
@@ -6631,7 +6516,7 @@ html[data-theme="dark"] body .dl-ed-content .dl-release,
 html[data-theme="dark"] body .atlas-focus-main .privacy-inner > section,
 html[data-theme="dark"] body .atlas-focus-main .privacy-inner > ul,
 html[data-theme="dark"] body .atlas-focus-main .privacy-foot {
-  background: #181a20 !important;
+  background: #18181b !important;
   border-color: rgba(255, 255, 255, 0.075) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 1px 3px rgba(0, 0, 0, 0.22) !important;
   color: #dfe2ea !important;
@@ -6640,7 +6525,7 @@ html[data-theme="dark"] body .ac-about-support-item,
 html[data-theme="dark"] body .ac-about-kv-list li,
 html[data-theme="dark"] body .ac-status-pill,
 html[data-theme="dark"] body .about-trust-chip {
-  background: #1e2128 !important;
+  background: #202024 !important;
   border-color: rgba(255, 255, 255, 0.085) !important;
   color: #d6dae4 !important;
 }
@@ -6648,7 +6533,7 @@ html[data-theme="dark"] body .about-trust-chip {
 /* Unified Sidebars (Main Left Rail + Floating Focus Sidebar) */
 html[data-theme="dark"] body .sidebar,
 html[data-theme="dark"] body aside.sidebar {
-  background: #15171c !important;
+  background: #141417 !important;
   border-right: 1px solid rgba(255, 255, 255, 0.075) !important;
   box-shadow: none !important;
 }
@@ -6660,12 +6545,12 @@ html[data-theme="dark"] body .sidebar nav a:hover {
   color: #e4e7ef !important;
 }
 html[data-theme="dark"] body .sidebar nav a.active {
-  background: #21242c !important;
+  background: #202024 !important;
   color: #e4e7ef !important;
   border: 1px solid rgba(255, 255, 255, 0.09) !important;
 }
 html[data-theme="dark"] #root aside.atlas-focus-sidebar {
-  background: #181a20 !important;
+  background: #18181b !important;
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 18px 44px rgba(0, 0, 0, 0.44) !important;
 }
@@ -6681,7 +6566,7 @@ html[data-theme="dark"] body .ac-desktop-dock,
 html[data-theme="dark"] body .ac-topbar,
 html[data-theme="dark"] body .settings-topbar,
 html[data-theme="dark"] body .public-nav {
-  background: rgba(22, 24, 30, 0.88) !important;
+  background: rgba(20, 20, 23, 0.88) !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
   backdrop-filter: blur(16px) saturate(1.15) !important;
   -webkit-backdrop-filter: blur(16px) saturate(1.15) !important;
@@ -6689,20 +6574,38 @@ html[data-theme="dark"] body .public-nav {
 html[data-theme="dark"] body .ac-desktop-dock button.ac-topbar-bell,
 html[data-theme="dark"] body .ac-desktop-dock button.ac-topbar-theme,
 html[data-theme="dark"] body .ac-desktop-dock .ac-topbar-user-btn {
-  background: #20232b !important;
+  background: #202024 !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   color: #dfe2ea !important;
 }
 html[data-theme="dark"] body .ac-desktop-dock button.ac-topbar-bell:hover,
 html[data-theme="dark"] body .ac-desktop-dock button.ac-topbar-theme:hover,
 html[data-theme="dark"] body .ac-desktop-dock .ac-topbar-user-btn:hover {
-  background: #272b35 !important;
+  background: #29292f !important;
   border-color: rgba(255, 255, 255, 0.18) !important;
+}
+html[data-theme="dark"] body .ac-panel.ac-disabled-module-card,
+html[data-theme="dark"] #root .ac-disabled-module-card {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.1) 0%, #18181b 62%) !important;
+  background-color: #18181b !important;
+  border: 1px solid rgba(251, 191, 36, 0.26) !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34) !important;
+}
+html[data-theme="dark"] body .ac-disabled-module-card .ac-disabled-module-title {
+  color: #fef3c7 !important;
+}
+html[data-theme="dark"] body .ac-disabled-module-card .ac-disabled-module-desc,
+html[data-theme="dark"] body .ac-disabled-module-card .ac-disabled-module-desc strong {
+  color: #d4d4d8 !important;
+}
+html[data-theme="dark"] body .public-settings-topbar.settings-topbar {
+  background: rgba(20, 20, 23, 0.9) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
 }
 html[data-theme="dark"] body .cookie-consent-card,
 html[data-theme="dark"] body .atlas-dl-teaser-link,
 html[data-theme="dark"] body .atlas-dl-teaser > button {
-  background: #1a1c23 !important;
+  background: #18181b !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52) !important;
 }
@@ -6716,19 +6619,18 @@ html[data-theme="dark"] body .modal,
 html[data-theme="dark"] body .modal-card,
 html[data-theme="dark"] body .modal-content,
 html[data-theme="dark"] body .bal-reports-modal,
-html[data-theme="dark"] body .atlas-dp-pop,
 html[data-theme="dark"] body .account-menu-panel,
 html[data-theme="dark"] body .account-menu-panel--portal,
 html[data-theme="dark"] body .ac-notif-panel,
 html[data-theme="dark"] body .public-download-menu,
 html[data-theme="dark"] body .atlas-typeahead-menu {
-  background: #1a1c23 !important;
+  background: #18181b !important;
   border-color: rgba(255, 255, 255, 0.1) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 24px 56px rgba(0, 0, 0, 0.6) !important;
   color: #dfe2ea !important;
 }
 html[data-theme="dark"] body .bal-reports-period-row {
-  background: #15171d !important;
+  background: #141417 !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
 }
 
@@ -6739,10 +6641,9 @@ html[data-theme="dark"] body textarea,
 html[data-theme="dark"] body .dl-support-form input,
 html[data-theme="dark"] body .dl-support-form select,
 html[data-theme="dark"] body .dl-support-form textarea,
-html[data-theme="dark"] body .dl-support-lookup input,
-html[data-theme="dark"] body .atlas-dp-trigger {
-  background: #1d2027 !important;
-  background-color: #1d2027 !important;
+html[data-theme="dark"] body .dl-support-lookup input {
+  background: #202024 !important;
+  background-color: #202024 !important;
   border: 1px solid rgba(255, 255, 255, 0.11) !important;
   color: #dfe2ea !important;
   -webkit-text-fill-color: #dfe2ea !important;
@@ -6750,15 +6651,13 @@ html[data-theme="dark"] body .atlas-dp-trigger {
 }
 html[data-theme="dark"] body input:not([type="checkbox"]):not([type="radio"]):hover,
 html[data-theme="dark"] body select:hover,
-html[data-theme="dark"] body textarea:hover,
-html[data-theme="dark"] body .atlas-dp-trigger:hover {
+html[data-theme="dark"] body textarea:hover {
   border-color: rgba(255, 255, 255, 0.19) !important;
 }
 html[data-theme="dark"] body input:not([type="checkbox"]):not([type="radio"]):focus,
 html[data-theme="dark"] body select:focus,
-html[data-theme="dark"] body textarea:focus,
-html[data-theme="dark"] body .atlas-dp-trigger:focus {
-  background: #21242c !important;
+html[data-theme="dark"] body textarea:focus {
+  background: #202024 !important;
   border-color: rgba(255, 255, 255, 0.32) !important;
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.06) !important;
   outline: none !important;
@@ -6784,7 +6683,7 @@ html[data-theme="dark"] body .btn.secondary,
 html[data-theme="dark"] body .ac-about-pill-btn,
 html[data-theme="dark"] body .about-page a.secondary,
 html[data-theme="dark"] body .dl-cta-ghost {
-  background: #21242c !important;
+  background: #202024 !important;
   border: 1px solid rgba(255, 255, 255, 0.105) !important;
   color: #dfe2ea !important;
   -webkit-text-fill-color: #dfe2ea !important;
@@ -6795,7 +6694,7 @@ html[data-theme="dark"] body .btn.secondary:hover:not(:disabled),
 html[data-theme="dark"] body .ac-about-pill-btn:hover,
 html[data-theme="dark"] body .about-page a.secondary:hover,
 html[data-theme="dark"] body .dl-cta-ghost:hover {
-  background: #282c36 !important;
+  background: #27272b !important;
   border-color: rgba(255, 255, 255, 0.19) !important;
   color: #eef0f6 !important;
   -webkit-text-fill-color: #eef0f6 !important;
@@ -6806,8 +6705,8 @@ html[data-theme="dark"] body button.primary,
 html[data-theme="dark"] body .btn.primary {
   background: #d5d8e2 !important;
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  color: #121317 !important;
-  -webkit-text-fill-color: #121317 !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35) !important;
 }
 html[data-theme="dark"] body .dl-cta-main:hover:not(:disabled),
@@ -6815,18 +6714,18 @@ html[data-theme="dark"] body .dl-cta-primary:hover:not(:disabled),
 html[data-theme="dark"] body button.primary:hover:not(:disabled),
 html[data-theme="dark"] body .btn.primary:hover:not(:disabled) {
   background: #e2e5ee !important;
-  color: #121317 !important;
-  -webkit-text-fill-color: #121317 !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
 }
 
 /* Unified Tables */
 html[data-theme="dark"] body .table-wrap,
 html[data-theme="dark"] body table {
-  background: #181a20 !important;
+  background: #18181b !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
 }
 html[data-theme="dark"] body table thead th {
-  background: #1b1d24 !important;
+  background: #18181b !important;
   color: #9096a6 !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
@@ -6851,13 +6750,1469 @@ html[data-theme="dark"] body .ac-dash-net-pill.is-neg {
   color: #f87171 !important;
 }
 html[data-theme="dark"] body .ac-chart-tooltip {
-  background: #1d2027 !important;
+  background: #202024 !important;
   border: 1px solid rgba(255, 255, 255, 0.12) !important;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5) !important;
 }
 
+/* Welcome Bento controls & FeatureTour modal buttons — theme-isolated & never solid-black overridden */
+/* Shared structural layout (theme-agnostic) */
+.welcome-skip-btn {
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  min-height: 36px !important;
+  padding: 6px 14px !important;
+}
+.welcome-density-pill {
+  border: 0 !important;
+  box-shadow: none !important;
+  min-height: 30px !important;
+  padding: 6px 14px !important;
+  border-radius: 999px !important;
+}
+.welcome-segment .welcome-seg-btn {
+  border: 0 !important;
+  box-shadow: none !important;
+  min-height: 32px !important;
+  padding: 7px 14px !important;
+  border-radius: 999px !important;
+}
 
+/* Light & unset theme colors */
+html:not([data-theme="dark"]) body .welcome-skip-btn {
+  background: #ffffff !important;
+  background-image: none !important;
+  color: #475569 !important;
+  -webkit-text-fill-color: #475569 !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+}
+html:not([data-theme="dark"]) body .welcome-skip-btn:hover {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+}
+html:not([data-theme="dark"]) body .welcome-density-pill {
+  background: transparent !important;
+  background-image: none !important;
+  color: #475569 !important;
+  -webkit-text-fill-color: #475569 !important;
+}
+html:not([data-theme="dark"]) body .welcome-density-pill:hover:not(.is-active) {
+  background: rgba(15, 23, 42, 0.06) !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+}
+html:not([data-theme="dark"]) body .welcome-density-pill.is-active {
+  background: #0f172a !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+html:not([data-theme="dark"]) body .welcome-segment .welcome-seg-btn {
+  background: transparent !important;
+  background-image: none !important;
+  color: #475569 !important;
+  -webkit-text-fill-color: #475569 !important;
+}
+html:not([data-theme="dark"]) body .welcome-segment .welcome-seg-btn:hover:not(.active) {
+  background: rgba(15, 23, 42, 0.06) !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+}
+html:not([data-theme="dark"]) body .welcome-segment .welcome-seg-btn.active {
+  background: #0f172a !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
 
+/* Dark theme colors (Dimmed Charcoal ramp) */
+html[data-theme="dark"] body .welcome-skip-btn {
+  background: #202024 !important;
+  background-image: none !important;
+  color: #b4b9c6 !important;
+  -webkit-text-fill-color: #b4b9c6 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+html[data-theme="dark"] body .welcome-skip-btn:hover {
+  background: #27272b !important;
+  color: #e4e7ef !important;
+  -webkit-text-fill-color: #e4e7ef !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+}
+html[data-theme="dark"] body .welcome-density-pill {
+  background: transparent !important;
+  background-image: none !important;
+  color: #8a909e !important;
+  -webkit-text-fill-color: #8a909e !important;
+}
+html[data-theme="dark"] body .welcome-density-pill:hover:not(.is-active) {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: #dfe2ea !important;
+  -webkit-text-fill-color: #dfe2ea !important;
+}
+html[data-theme="dark"] body .welcome-density-pill.is-active {
+  background: #d5d8e2 !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
+}
+html[data-theme="dark"] body .welcome-segment .welcome-seg-btn {
+  background: transparent !important;
+  background-image: none !important;
+  color: #8a909e !important;
+  -webkit-text-fill-color: #8a909e !important;
+}
+html[data-theme="dark"] body .welcome-segment .welcome-seg-btn:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: #dfe2ea !important;
+  -webkit-text-fill-color: #dfe2ea !important;
+}
+html[data-theme="dark"] body .welcome-segment .welcome-seg-btn.active {
+  background: #d5d8e2 !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
+}
 
+/* Complete Dimmed Charcoal unification across Settings, ProductHistory, Products, Onboarding, Welcome & Wizards */
+html[data-theme="dark"] body .settings-main .card,
+html[data-theme="dark"] body .settings-main .ac-panel,
+html[data-theme="dark"] body .settings-main .settings-panel,
+html[data-theme="dark"] body .ac-audit-header-panel,
+html[data-theme="dark"] body .ac-audit-kpi,
+html[data-theme="dark"] body .ac-audit-chart-card,
+html[data-theme="dark"] body .ac-audit-table-panel,
+html[data-theme="dark"] body .ac-audit-empty,
+html[data-theme="dark"] body .product-history-card,
+html[data-theme="dark"] body .welcome-card,
+html[data-theme="dark"] body .welcome-compare-card,
+html[data-theme="dark"] body .audit-detail-modal,
+html[data-theme="dark"] body .atlas-restore-dialog,
+html[data-theme="dark"] body .step-wizard {
+  background: #18181b !important;
+  background-color: #18181b !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: #dfe2ea !important;
+}
+html[data-theme="dark"] body .ac-settings-subbox,
+html[data-theme="dark"] body .ac-settings-info-note,
+html[data-theme="dark"] body .product-history-movement,
+html[data-theme="dark"] body .welcome-pick,
+html[data-theme="dark"] body .welcome-summary-card,
+html[data-theme="dark"] body .settings-sticky-save {
+  background: #202024 !important;
+  background-color: #202024 !important;
+  border-color: rgba(255, 255, 255, 0.085) !important;
+  color: #dfe2ea !important;
+}
+html[data-theme="dark"] body .welcome-stage {
+  background: #121215 !important;
+}
+html[data-theme="dark"] body .welcome-pick.is-selected {
+  background: #202024 !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+html[data-theme="dark"] body .ac-danger-zone,
+html[data-theme="dark"] body .settings-danger-zone {
+  background: rgba(239, 68, 68, 0.06) !important;
+  border-color: rgba(239, 68, 68, 0.3) !important;
+}
+html[data-theme="dark"] body .step-wizard__step-btn {
+  background: #202024 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #b4b9c6 !important;
+  -webkit-text-fill-color: #b4b9c6 !important;
+}
+html[data-theme="dark"] body .step-wizard__step-btn.is-active {
+  background: #d5d8e2 !important;
+  border-color: #d5d8e2 !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
+}
+html[data-theme="dark"] body .settings-main button:not(.secondary):not(.ghost):not(.danger):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-audit-hbar-btn):not(.ac-audit-clear-btn):not(.ac-audit-detail-link):not(.step-wizard__step-btn) {
+  background: #d5d8e2 !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  color: #121215 !important;
+  -webkit-text-fill-color: #121215 !important;
+}
+html[data-theme="dark"] body .settings-main button:not(.secondary):not(.ghost):not(.danger):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-audit-hbar-btn):not(.ac-audit-clear-btn):not(.ac-audit-detail-link):not(.step-wizard__step-btn):hover:not(:disabled) {
+  background: #e2e5ee !important;
+}
+html:not([data-theme="dark"]) body .settings-main button:not(.secondary):not(.ghost):not(.danger):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-audit-hbar-btn):not(.ac-audit-clear-btn):not(.ac-audit-detail-link):not(.step-wizard__step-btn) {
+  background: #0f172a !important;
+  border-color: #0f172a !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+html:not([data-theme="dark"]) body .settings-main button:not(.secondary):not(.ghost):not(.danger):not(.ac-timed-undo-btn):not(.ac-btn-delete):not(.ac-seg-btn):not(.ac-audit-hbar-btn):not(.ac-audit-clear-btn):not(.ac-audit-detail-link):not(.step-wizard__step-btn):hover:not(:disabled) {
+  background: #27272b !important;
+}
 
+/* ============================================================================
+   Neutral Charcoal finale — one surface ramp for every page (keep LAST).
+   #121215 canvas · #141417 sidebar · #18181b cards/tables/modals ·
+   #1c1c1f table headers · #202024 inputs/secondary/popover rows · #29292f hover
+   ============================================================================ */
+html[data-theme="dark"] body table thead th,
+html[data-theme="dark"] body .balance-page table thead th,
+html[data-theme="dark"] body .table-wrap table thead th {
+  background: #1c1c1f !important;
+  color: #a1a1aa !important;
+  -webkit-text-fill-color: #a1a1aa !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+html[data-theme="dark"] body table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.035) !important;
+}
+html[data-theme="dark"] body .settings-topbar-theme,
+html[data-theme="dark"] body .settings-topbar-menu,
+html[data-theme="dark"] body .atlas-agent-foot .prompt-bar__field,
+html[data-theme="dark"] body .atlas-agent-prompt-bar,
+html[data-theme="dark"] body .atlas-agent-prompt-bar .prompt-bar__field,
+html[data-theme="dark"] body .prompt-bar__field {
+  background: #18181b !important;
+  background-color: #18181b !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+html[data-theme="dark"] body .settings-topbar-menu button,
+html[data-theme="dark"] body .settings-topbar-menu button.secondary,
+html[data-theme="dark"] body .settings-topbar-menu button.settings-topbar-menu-item,
+html[data-theme="dark"] body .dash-range-btn:not(.is-on),
+html[data-theme="dark"] body .atlas-agent-suggest--readable button,
+html[data-theme="dark"] body .atlas-agent-nav button.secondary,
+html[data-theme="dark"] body .atlas-agent-chips button.secondary {
+  background: #202024 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+html[data-theme="dark"] body .settings-topbar-menu button:hover,
+html[data-theme="dark"] body .settings-topbar-menu button.settings-topbar-menu-item:hover,
+html[data-theme="dark"] body .dash-range-btn:not(.is-on):hover,
+html[data-theme="dark"] body .atlas-agent-suggest--readable button:hover,
+html[data-theme="dark"] body .atlas-agent-nav button.secondary:hover,
+html[data-theme="dark"] body .atlas-agent-chips button.secondary:hover,
+html[data-theme="dark"] body button.secondary:hover:not(:disabled),
+html[data-theme="dark"] body .btn.secondary:hover:not(:disabled) {
+  background: #29292f !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+html[data-theme="dark"] input[type="checkbox"],
+html[data-theme="dark"] body input[type="checkbox"] {
+  background-color: #202024 !important;
+}
 
+/* Charts: neutral tracks/grid, keep series colours vivid on charcoal */
+html[data-theme="dark"] body .ac-hbar-track,
+html[data-theme="dark"] body .balance-chart-track {
+  background: var(--ac-chart-track, rgba(255, 255, 255, 0.09)) !important;
+}
+html[data-theme="dark"] body .ac-hbar-val em,
+html[data-theme="dark"] body .ac-donut-legend li span {
+  color: #a1a1aa !important;
+}
+html[data-theme="dark"] body .ac-donut-center strong {
+  color: #f4f4f6 !important;
+}
+html[data-theme="dark"] body .ac-donut-center span {
+  color: #a1a1aa !important;
+}
+
+/* User menu (topbar avatar dropdown): flat rows on the charcoal panel — never grey slabs or lavender hover */
+html[data-theme="dark"] body .ac-user-dropdown {
+  background: #18181b !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+html[data-theme="dark"] body .ac-user-dropdown-head {
+  background: #202024 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+html[data-theme="dark"] body .ac-user-dropdown button.ac-user-dropdown-item,
+html[data-theme="dark"] body .ac-user-dropdown-item {
+  background: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .ac-user-dropdown button.ac-user-dropdown-item:is(:hover, :focus-visible),
+html[data-theme="dark"] body .ac-user-dropdown-item:is(:hover, :focus-visible) {
+  background: #202024 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: #f4f4f6 !important;
+  -webkit-text-fill-color: #f4f4f6 !important;
+}
+html[data-theme="dark"] body .ac-user-dropdown-item :is(b, i, span) { -webkit-text-fill-color: currentColor !important; }
+html[data-theme="dark"] body .ac-user-dropdown-item i,
+html[data-theme="dark"] body .ac-user-dropdown-item > span i { color: #a1a1aa !important; -webkit-text-fill-color: #a1a1aa !important; }
+html[data-theme="dark"] body .ac-user-dropdown-ico {
+  background: #202024 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  color: #d4d4d8 !important;
+}
+html[data-theme="dark"] body .ac-user-dropdown-item:is(:hover, :focus-visible) .ac-user-dropdown-ico { background: #29292f !important; }
+html[data-theme="dark"] body .ac-user-dropdown-item--danger,
+html[data-theme="dark"] body .ac-user-dropdown-item--danger b { color: #f87171 !important; -webkit-text-fill-color: #f87171 !important; }
+html[data-theme="dark"] body .ac-user-dropdown-item--danger .ac-user-dropdown-ico {
+  background: rgba(239, 68, 68, 0.1) !important;
+  border-color: rgba(248, 113, 113, 0.25) !important;
+  color: #f87171 !important;
+}
+html[data-theme="dark"] body .ac-user-dropdown-item--danger:is(:hover, :focus-visible) { background: rgba(239, 68, 68, 0.08) !important; }
+
+/* Notifications popover (dark) — it lives inside .ac-topbar-right, so the dock
+   button/span dark rules leaked in (grey 999px pills, #1c1c1f text slabs).
+   Restore the shell.css geometry: flat transparent rows, 10px radius. */
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel button.ac-notif-item,
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-item {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  padding: 9px 10px !important;
+  gap: 10px !important;
+  min-height: 0 !important;
+  height: auto !important;
+  color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel button.ac-notif-item:is(:hover, :focus-visible) {
+  background: #27272b !important;
+  background-color: #27272b !important;
+}
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel :is(.ac-notif-copy, .ac-notif-copy strong, .ac-notif-copy em, .ac-notif-chev, .ac-notif-head, .ac-notif-head-title, .ac-notif-head-title strong, .ac-notif-list) {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-copy strong { color: #f4f4f5 !important; font-weight: 600 !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-copy em { color: #a1a1aa !important; font-weight: 400 !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-chev { color: #a1a1aa !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel button.ac-notif-all {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: 0 !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 11px 14px !important;
+  font-size: 0.8125rem !important;
+  height: auto !important;
+  color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel button.ac-notif-all:hover { background: #27272b !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-head { background: #18181b !important; border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important; }
+
+/* ==========================================================================
+   v0.9.3 — dark sweep + polish
+   Audit journal, cookie banner, QR popup, floating dock title, settings
+   floating save popup, language « bientôt » dialog, reconcile/legend leaks.
+   Selectors carry an id-style boost (:not(#…)) so they win over the long
+   global button chains without editing them; light mode keeps its looks.
+   ========================================================================== */
+
+/* --- Audit journal: the global `.content table tbody tr` white paint
+       (`!important`) beat the dark row colour and the cells are transparent,
+       so every row showed white with light text on top. */
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table,
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table tbody,
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table tbody tr,
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table tbody tr:nth-child(odd),
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table tbody tr:nth-child(even),
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table tbody td {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table tbody tr:hover,
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.035) !important;
+  background-color: rgba(255, 255, 255, 0.035) !important;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table tbody td {
+  color: #d4d4d8 !important;
+  -webkit-text-fill-color: #d4d4d8 !important;
+  border-bottom-color: rgba(255, 255, 255, 0.06) !important;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table td.ac-audit-time,
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table td.audit-ip {
+  color: #a1a1aa !important;
+  -webkit-text-fill-color: #a1a1aa !important;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-table td.ac-audit-resource {
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-actor strong {
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-actor span {
+  color: #8b8b94 !important;
+  -webkit-text-fill-color: #8b8b94 !important;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-detail a {
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+  text-decoration-color: rgba(255, 255, 255, 0.3) !important;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-detail a:hover {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  text-decoration-color: rgba(255, 255, 255, 0.7) !important;
+}
+html[data-theme="dark"] body .ac-audit-table-wrap:not(#ac-audit) .audit-empty {
+  color: #a1a1aa !important;
+  -webkit-text-fill-color: #a1a1aa !important;
+}
+/* Search icon sat on top of the placeholder (« Qechercher ») because later
+   input rules reset the left padding. */
+html body .ac-audit-search-wrap:not(#ac-audit) input[type="search"] {
+  padding-left: 38px !important;
+}
+
+/* --- Settings « À jour » / « Enregistrer » toggle: a generic dark button
+       rule painted it white (and light-grey on hover) under light text. */
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="idle"],
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="idle"]:hover,
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="idle"]:disabled,
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="saved"],
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="saved"]:hover {
+  background: #27272a !important;
+  background-color: #27272a !important;
+  background-image: none !important;
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="idle"] {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="idle"]:hover:not(:disabled) {
+  background: #323236 !important;
+  background-color: #323236 !important;
+}
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="loading"],
+html[data-theme="dark"] body .ac-save-toggle:not(#ac-st)[data-status="success"] {
+  background: #fafafa !important;
+  background-color: #fafafa !important;
+  background-image: none !important;
+}
+
+/* --- Focus sidebar neutral badge (« Bientôt ») readable in dark. */
+html[data-theme="dark"] body .atlas-focus-badge--neutral:not(#ac-fb) {
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #a1a1aa !important;
+  -webkit-text-fill-color: #a1a1aa !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+/* --- Balance « Rapprochement comptable » head was hard-coded white. */
+html[data-theme="dark"] body .balance-reconcile-head:not(#ac-bal) {
+  background: transparent !important;
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+html[data-theme="dark"] body .balance-reconcile-head:not(#ac-bal)[style*="239, 68, 68"] {
+  background: rgba(239, 68, 68, 0.08) !important;
+}
+html[data-theme="dark"] body .balance-reconcile-head:not(#ac-bal) strong {
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .balance-reconcile-head:not(#ac-bal) p[style*="b91c1c"] {
+  color: #fca5a5 !important;
+  -webkit-text-fill-color: #fca5a5 !important;
+}
+html[data-theme="dark"] body .bal-tx-toolbar:not(#ac-bal) {
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* --- Products legend divider was a light hairline. */
+html[data-theme="dark"] body .ac-products-legend:not(#ac-pl) {
+  border-top-color: rgba(255, 255, 255, 0.08) !important;
+  color: #a1a1aa !important;
+}
+
+/* --- Cookie banner (dark): neutral card, real buttons, no grey slab
+       behind « Personnaliser ». */
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) {
+  background: #18181b !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55) !important;
+  color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-consent-head h2 {
+  color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-consent-head p {
+  color: #a1a1aa !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-consent-head a {
+  color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-consent-details {
+  background: #121215 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-consent-row {
+  border-color: rgba(255, 255, 255, 0.06) !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-consent-row input {
+  accent-color: #e4e4e7;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.linkish,
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.linkish:hover,
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.linkish:focus,
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.linkish:active {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+  text-decoration: underline !important;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(255, 255, 255, 0.35) !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.linkish:hover {
+  text-decoration-color: rgba(255, 255, 255, 0.8) !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.secondary,
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.secondary:focus {
+  background: #202024 !important;
+  background-color: #202024 !important;
+  background-image: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.secondary:hover {
+  background: #2a2a2f !important;
+  background-color: #2a2a2f !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.primary,
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.primary:focus {
+  background: #fafafa !important;
+  background-color: #fafafa !important;
+  background-image: none !important;
+  border: 1px solid #fafafa !important;
+  color: #0a0a0a !important;
+  -webkit-text-fill-color: #0a0a0a !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn.primary:hover {
+  background: #e4e4e7 !important;
+  background-color: #e4e4e7 !important;
+  border-color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .cookie-consent-card:not(#ac-ck) .cookie-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.6) !important;
+  outline-offset: 2px;
+}
+
+/* --- QR popup: the backdrop is now a plain layer (it was a <button>, so the
+       dark hover paint turned it into an opaque light-grey sheet). Dark mode:
+       translucent dim + soft blur so the page stays visible behind. */
+html body .qr-fab-layer .qr-fab-backdrop:not(#ac-qr) {
+  background: transparent !important;
+  background-color: transparent !important;
+  cursor: default;
+}
+html[data-theme="dark"] body .qr-fab-layer .qr-fab-backdrop:not(#ac-qr) {
+  background: rgba(0, 0, 0, 0.38) !important;
+  background-color: rgba(0, 0, 0, 0.38) !important;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  animation: acFade093 0.2s ease both;
+}
+
+/* Full-screen dialog LAYERS (role="dialog" on the wrapper) were painted
+   solid #1c1c1f by the generic dark `[role="dialog"]` surface rule, hiding the
+   whole page. The layer stays transparent; its own backdrop does the dimming. */
+html[data-theme="dark"] body .qr-fab-layer:not(#ac-dlg),
+html[data-theme="dark"] body .ac-lang-layer:not(#ac-dlg),
+html[data-theme="dark"] body .ac-edit-profile-root:not(#ac-dlg) {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body .ia-overlay:not(#ac-dlg) {
+  background: rgba(0, 0, 0, 0.5) !important;
+  background-color: rgba(0, 0, 0, 0.5) !important;
+}
+
+/* Mobile « Accès restreint » : inverted primary (#fafafa) kept white text. */
+html[data-theme="dark"] body .ph-restricted .ph-primary:not(#ac-pr) {
+  color: #0a0a0a !important;
+  -webkit-text-fill-color: #0a0a0a !important;
+}
+
+/* Mobile: Balance notice + native badges had light-only pastel fills. */
+html[data-theme="dark"] body .pb-notice:not(#ac-m) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(245, 158, 11, 0.12) !important;
+  border: 1px solid rgba(245, 158, 11, 0.28) !important;
+  color: #fcd34d !important;
+  -webkit-text-fill-color: #fcd34d !important;
+}
+html[data-theme="dark"] body .ph-native-badges:not(#ac-m) span {
+  background: rgba(96, 165, 250, 0.14) !important;
+  color: #bfdbfe !important;
+  -webkit-text-fill-color: #bfdbfe !important;
+}
+html[data-theme="dark"] body .ph-native-badges:not(#ac-m) span:nth-child(2),
+html[data-theme="dark"] body .ph-native-badges:not(#ac-m) span.neutral {
+  background: #27272a !important;
+  color: #d4d4d8 !important;
+  -webkit-text-fill-color: #d4d4d8 !important;
+}
+html[data-theme="dark"] body .ph-native-badges:not(#ac-m) span:nth-child(3),
+html[data-theme="dark"] body .ph-native-badges:not(#ac-m) .warning {
+  background: rgba(245, 158, 11, 0.14) !important;
+  color: #fcd34d !important;
+  -webkit-text-fill-color: #fcd34d !important;
+}
+html[data-theme="dark"] body .ph-native-badges:not(#ac-m) .positive {
+  background: rgba(34, 197, 94, 0.14) !important;
+  color: #86efac !important;
+  -webkit-text-fill-color: #86efac !important;
+}
+html[data-theme="dark"] body .ph-native-badges:not(#ac-m) .danger {
+  background: rgba(239, 68, 68, 0.14) !important;
+  color: #fca5a5 !important;
+  -webkit-text-fill-color: #fca5a5 !important;
+}
+
+/* --- Floating dock title: never looks like a button (no hover fill, no
+       scale, no pill). Tapping just grows the bar; the controls slide in. */
+html body .ac-desktop-dock button.ac-dock-expand:not(#ac-dock),
+html body .ac-desktop-dock button.ac-dock-expand:not(#ac-dock):hover,
+html body .ac-desktop-dock button.ac-dock-expand:not(#ac-dock):focus,
+html body .ac-desktop-dock button.ac-dock-expand:not(#ac-dock):active {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  transform: none !important;
+  filter: none !important;
+  outline: none;
+  cursor: default;
+  text-transform: none !important;
+}
+html body .ac-desktop-dock button.ac-dock-expand:not(#ac-dock):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+@keyframes acDockReveal093 {
+  from { opacity: 0; transform: translateX(-10px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+html body .ac-desktop-dock .ac-topbar-right {
+  animation: acDockReveal093 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* --- Settings: floating popup whenever a setting changes. */
+@keyframes acFloatIn093 {
+  from { opacity: 0; transform: translate(-50%, 18px) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes acPulse093 {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.35); }
+  50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0); }
+}
+@keyframes acFade093 {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+html body .settings-sticky-save.ac-settings-float:not(#ac-sf) {
+  position: fixed !important;
+  left: 50% !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px)) !important;
+  transform: translateX(-50%);
+  z-index: 1200 !important;
+  display: flex !important;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: nowrap;
+  max-width: calc(100vw - 24px);
+  padding: 8px 8px 8px 16px !important;
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06) !important;
+  color: #0a0a0a !important;
+  animation: acFloatIn093 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+html body .ac-settings-float:not(#ac-sf) .ac-settings-float-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f59e0b;
+  animation: acPulse093 1.8s ease-in-out infinite;
+}
+html body .ac-settings-float.is-saved:not(#ac-sf) .ac-settings-float-dot {
+  background: #22c55e;
+  animation: none;
+}
+html body .ac-settings-float.is-saved:not(#ac-sf) {
+  padding-right: 18px !important;
+}
+html body .ac-settings-float:not(#ac-sf) .ac-settings-float-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+html body .ac-settings-float:not(#ac-sf) .ac-settings-float-text b {
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  color: #0a0a0a;
+}
+html body .ac-settings-float:not(#ac-sf) .ac-settings-float-text i {
+  font-style: normal;
+  font-size: 11.5px;
+  color: #71717a;
+  white-space: nowrap;
+}
+html body .ac-settings-float:not(#ac-sf) .settings-sticky-save-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+html body .ac-settings-float:not(#ac-sf) .settings-sticky-save-actions > button.secondary {
+  min-height: 36px !important;
+  padding: 0 14px !important;
+  border-radius: 999px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+html[data-theme="dark"] body .settings-sticky-save.ac-settings-float:not(#ac-sf) {
+  background: #18181b !important;
+  background-color: #18181b !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55) !important;
+  color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .ac-settings-float:not(#ac-sf) .ac-settings-float-text b {
+  color: #f4f4f5;
+}
+html[data-theme="dark"] body .ac-settings-float:not(#ac-sf) .ac-settings-float-text i {
+  color: #a1a1aa;
+}
+html[data-theme="dark"] body .ac-settings-float:not(#ac-sf) .settings-sticky-save-actions > button.secondary {
+  background: #202024 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .ac-settings-float:not(#ac-sf) .settings-sticky-save-actions > button.secondary:hover {
+  background: #2a2a2f !important;
+}
+@media (max-width: 900px) {
+  html body .settings-sticky-save.ac-settings-float:not(#ac-sf) {
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px)) !important;
+  }
+  html body .ac-settings-float:not(#ac-sf) .ac-settings-float-text i { display: none; }
+}
+
+/* --- Language: « Bientôt » dialog + entry points. */
+.ac-lang-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 12500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.ac-lang-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(9, 9, 11, 0.3);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: acFade093 0.2s ease both;
+}
+@keyframes acLangPop093 {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.ac-lang-card {
+  position: relative;
+  width: min(380px, 100%);
+  padding: 18px;
+  border-radius: 20px;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.22);
+  color: #0a0a0a;
+  animation: acLangPop093 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ac-lang-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.ac-lang-ico {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: #f4f4f5;
+  color: #0a0a0a;
+}
+.ac-lang-titles {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ac-lang-titles strong { font-size: 15px; font-weight: 700; }
+.ac-lang-titles span { font-size: 12.5px; line-height: 1.4; color: #52525b; }
+html body .ac-lang-card button.ac-lang-x:not(#ac-lang) {
+  flex: 0 0 auto;
+  display: grid !important;
+  place-items: center;
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  min-height: 30px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  color: #52525b !important;
+  -webkit-text-fill-color: #52525b !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+html body .ac-lang-card button.ac-lang-x:not(#ac-lang):hover { background: #f4f4f5 !important; }
+.ac-lang-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.ac-lang-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "native badge" "label badge";
+  column-gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+.ac-lang-row:last-child { border-bottom: 0; }
+.ac-lang-native { grid-area: native; font-size: 14px; font-weight: 650; }
+.ac-lang-native[dir="rtl"] { text-align: left; }
+.ac-lang-label { grid-area: label; font-size: 12px; color: #71717a; }
+.ac-lang-row.is-soon .ac-lang-native { color: #52525b; }
+.ac-lang-check,
+.ac-lang-soon { grid-area: badge; align-self: center; }
+.ac-lang-check {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #0a0a0a;
+  color: #ffffff;
+}
+.ac-lang-soon,
+.ac-user-dropdown-soon,
+.ac-settings-lang-soon {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-style: normal;
+  letter-spacing: 0.01em;
+  background: #f4f4f5;
+  color: #52525b;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  white-space: nowrap;
+}
+.ac-lang-foot { display: flex; justify-content: flex-end; margin-top: 14px; }
+html body .ac-lang-card button.ac-lang-ok:not(#ac-lang) {
+  min-height: 38px !important;
+  padding: 0 18px !important;
+  border-radius: 999px !important;
+  background: #0a0a0a !important;
+  border: 1px solid #0a0a0a !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+html body .ac-lang-card button.ac-lang-ok:not(#ac-lang):hover { background: #27272a !important; }
+.ac-user-dropdown-item .ac-user-dropdown-soon { margin-left: auto; }
+.ac-settings-lang-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ac-settings-lang-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.ac-settings-lang-current i { font-style: normal; font-size: 12px; color: var(--muted, #71717a); }
+html body .ac-settings-lang .ac-settings-lang-btn:not(#ac-lang) {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px !important;
+  padding: 0 6px 0 16px !important;
+  border-radius: 999px !important;
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  color: #0a0a0a !important;
+  -webkit-text-fill-color: #0a0a0a !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+html body .ac-settings-lang .ac-settings-lang-btn:not(#ac-lang):hover { background: #f4f4f5 !important; }
+html[data-theme="dark"] body .ac-lang-backdrop { background: rgba(0, 0, 0, 0.45); }
+html[data-theme="dark"] body .ac-lang-card {
+  background: #18181b;
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  color: #f4f4f5;
+}
+html[data-theme="dark"] body .ac-lang-ico { background: #27272a; color: #f4f4f5; }
+html[data-theme="dark"] body .ac-lang-titles strong { color: #f4f4f5; }
+html[data-theme="dark"] body .ac-lang-titles span { color: #a1a1aa; }
+html[data-theme="dark"] body .ac-lang-card button.ac-lang-x:not(#ac-lang) {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #d4d4d8 !important;
+  -webkit-text-fill-color: #d4d4d8 !important;
+}
+html[data-theme="dark"] body .ac-lang-card button.ac-lang-x:not(#ac-lang):hover { background: #27272a !important; }
+html[data-theme="dark"] body .ac-lang-list { border-color: rgba(255, 255, 255, 0.08); }
+html[data-theme="dark"] body .ac-lang-row { border-bottom-color: rgba(255, 255, 255, 0.06); }
+html[data-theme="dark"] body .ac-lang-row:last-child { border-bottom: 0; }
+html[data-theme="dark"] body .ac-lang-native { color: #f4f4f5; }
+html[data-theme="dark"] body .ac-lang-row.is-soon .ac-lang-native { color: #d4d4d8; }
+html[data-theme="dark"] body .ac-lang-label { color: #8b8b94; }
+html[data-theme="dark"] body .ac-lang-check { background: #fafafa; color: #0a0a0a; }
+html[data-theme="dark"] body .ac-lang-soon,
+html[data-theme="dark"] body .ac-user-dropdown-soon,
+html[data-theme="dark"] body .ac-settings-lang-soon {
+  background: #27272a;
+  color: #d4d4d8;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+html[data-theme="dark"] body .ac-lang-card button.ac-lang-ok:not(#ac-lang) {
+  background: #fafafa !important;
+  border-color: #fafafa !important;
+  color: #0a0a0a !important;
+  -webkit-text-fill-color: #0a0a0a !important;
+}
+html[data-theme="dark"] body .ac-lang-card button.ac-lang-ok:not(#ac-lang):hover { background: #e4e4e7 !important; }
+html[data-theme="dark"] body .ac-settings-lang .ac-settings-lang-btn:not(#ac-lang) {
+  background: #202024 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .ac-settings-lang .ac-settings-lang-btn:not(#ac-lang):hover { background: #2a2a2f !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  html body .ac-desktop-dock .ac-topbar-right,
+  html body .settings-sticky-save.ac-settings-float:not(#ac-sf),
+  html body .ac-settings-float:not(#ac-sf) .ac-settings-float-dot,
+  .ac-lang-card,
+  .ac-lang-backdrop,
+  html[data-theme="dark"] body .qr-fab-layer .qr-fab-backdrop:not(#ac-qr) {
+    animation: none !important;
+  }
+}
+
+/* v0.9.3 — Atlas Agent: the header "raccourcis" icon button stayed white in dark. */
+html[data-theme="dark"] body .atlas-agent-panel .atlas-agent-head-actions .atlas-agent-iconbtn:not(#ac-agent) {
+  background: #27272a !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body .atlas-agent-panel .atlas-agent-head-actions .atlas-agent-iconbtn:not(#ac-agent):hover,
+html[data-theme="dark"] body .atlas-agent-panel .atlas-agent-head-actions .atlas-agent-iconbtn.on:not(#ac-agent) {
+  background: #3f3f46 !important;
+}
+
+/* v0.9.3 — ConfirmDialog (déconnexion) : carte .ac-lang-* + deux boutons */
+.ac-confirm-foot { gap: 8px; margin-top: 18px; }
+html body .ac-confirm-card button.ac-confirm-cancel:not(#ac-cf),
+html body .ac-confirm-card button.ac-confirm-ok:not(#ac-cf) {
+  min-height: 38px !important;
+  padding: 0 18px !important;
+  border-radius: 999px !important;
+  font-weight: 600 !important;
+  font-size: 14px !important;
+  box-shadow: none !important;
+  text-decoration: none !important;
+  cursor: pointer;
+}
+html body .ac-confirm-card button.ac-confirm-cancel:not(#ac-cf) {
+  background: #ffffff !important;
+  border: 1px solid #d4d4d8 !important;
+  color: #18181b !important;
+  -webkit-text-fill-color: #18181b !important;
+}
+html body .ac-confirm-card button.ac-confirm-cancel:not(#ac-cf):hover { background: #f4f4f5 !important; }
+html body .ac-confirm-card--danger button.ac-confirm-ok:not(#ac-cf) {
+  background: #dc2626 !important;
+  border: 1px solid #dc2626 !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+html body .ac-confirm-card--danger button.ac-confirm-ok:not(#ac-cf):hover { background: #b91c1c !important; border-color: #b91c1c !important; }
+html body .ac-confirm-card--default button.ac-confirm-ok:not(#ac-cf) {
+  background: #0a0a0a !important;
+  border: 1px solid #0a0a0a !important;
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+html body .ac-confirm-card--danger .ac-confirm-ico { background: #fef2f2; border-color: #fecaca; color: #dc2626; }
+html[data-theme="dark"] body .ac-confirm-layer:not(#ac-dlg) { background: transparent !important; border: 0 !important; box-shadow: none !important; }
+html[data-theme="dark"] body .ac-confirm-card button.ac-confirm-cancel:not(#ac-cf) {
+  background: #202024 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .ac-confirm-card button.ac-confirm-cancel:not(#ac-cf):hover { background: #2a2a2f !important; }
+html[data-theme="dark"] body .ac-confirm-card--danger button.ac-confirm-ok:not(#ac-cf) { background: #ef4444 !important; border-color: #ef4444 !important; }
+html[data-theme="dark"] body .ac-confirm-card--danger button.ac-confirm-ok:not(#ac-cf):hover { background: #dc2626 !important; border-color: #dc2626 !important; }
+html[data-theme="dark"] body .ac-confirm-card--danger .ac-confirm-ico { background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.3); color: #fca5a5; }
+html[data-theme="dark"] body .ac-confirm-card--default button.ac-confirm-ok:not(#ac-cf) { background: #fafafa !important; border-color: #fafafa !important; color: #0a0a0a !important; -webkit-text-fill-color: #0a0a0a !important; }
+
+/* v0.9.3 — headings focused programmatically (welcome steps, route changes) are
+   not controls: keep the focus for screen readers, never paint a ring around them. */
+html body h1[tabindex="-1"]:focus:not(#ac-h),
+html body h2[tabindex="-1"]:focus:not(#ac-h),
+html body h3[tabindex="-1"]:focus:not(#ac-h) {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+/* v0.9.3 — Mon profil : densité d’affichage (sombre) */
+html[data-theme="dark"] body .ac-settings-density-row:not(#ac-dn) {
+  background: rgb(28, 28, 31) !important;
+  border-color: rgb(42, 42, 46) !important;
+  color: #f4f4f5;
+}
+html[data-theme="dark"] body .ac-settings-density-row span:not(#ac-dn) { color: #a1a1aa !important; }
+
+/* v0.9.3 — Welcome note + Visite guidée (sombre) */
+html[data-theme="dark"] body .welcome-tour-note:not(#ac-ob) { background: #1c1c1f; color: #d4d4d8; }
+html[data-theme="dark"] body .welcome-tour-note-icon:not(#ac-ob) { background: #27272a; border-color: #3f3f46; color: #f4f4f5; }
+html[data-theme="dark"] body .welcome-tour-note-text strong:not(#ac-ob) { color: #f4f4f5; }
+html[data-theme="dark"] body .welcome-tour-note-text span:not(#ac-ob) { color: #a1a1aa; }
+html[data-theme="dark"] body .ac-onboard-spot:not(#ac-ob) { box-shadow: 0 0 0 3px #e4e4e7, 0 0 0 9999px rgba(0, 0, 0, 0.58); }
+html[data-theme="dark"] body .ac-onboard-dim:not(#ac-ob) { background: rgba(0, 0, 0, 0.58); }
+html[data-theme="dark"] body .ac-onboard-card:not(#ac-ob) {
+  background: rgb(28, 28, 31) !important;
+  border-color: rgb(42, 42, 46) !important;
+  color: #f4f4f5 !important;
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.7) !important;
+}
+html[data-theme="dark"] body .ac-onboard-kicker:not(#ac-ob) { color: #a1a1aa; }
+html[data-theme="dark"] body .ac-onboard-body:not(#ac-ob) { color: #a1a1aa; }
+html[data-theme="dark"] body .ac-onboard-demo:not(#ac-ob) { background: #27272a; color: #a1a1aa; }
+html[data-theme="dark"] body .ac-onboard-hint:not(#ac-ob),
+html[data-theme="dark"] body .ac-onboard-title:not(#ac-ob) { color: #f4f4f5; }
+html[data-theme="dark"] body .ac-onboard-dot:not(#ac-ob) { background: #3f3f46; }
+html[data-theme="dark"] body .ac-onboard-dot.is-done:not(#ac-ob) { background: #71717a; }
+html[data-theme="dark"] body .ac-onboard-dot.is-active:not(#ac-ob) { background: #e4e4e7; }
+html[data-theme="dark"] body .ac-onboard-card button.ac-onboard-btn--primary:not(#ac-ob):not(#ac-ob2) {
+  background: #3f3f46 !important;
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+  border-color: #52525b !important;
+}
+html[data-theme="dark"] body .ac-onboard-card button.ac-onboard-btn--primary:not(#ac-ob):not(#ac-ob2):hover { background: #52525b !important; }
+html[data-theme="dark"] body .ac-onboard-card button.ac-onboard-btn--ghost:not(#ac-ob):not(#ac-ob2),
+html[data-theme="dark"] body .ac-onboard-card button.ac-onboard-skip:not(#ac-ob):not(#ac-ob2) {
+  background: #27272a !important;
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+  border-color: #3f3f46 !important;
+}
+html[data-theme="dark"] body .ac-onboard-card button.ac-onboard-close:not(#ac-ob):not(#ac-ob2) {
+  background: transparent !important;
+  color: #a1a1aa !important;
+  -webkit-text-fill-color: #a1a1aa !important;
+  border-color: transparent !important;
+}
+html[data-theme="dark"] body .ac-onboard-card button.ac-onboard-close:not(#ac-ob):not(#ac-ob2):hover { background: #27272a !important; color: #f4f4f5 !important; }
+
+/* v0.9.3 — the dock's right-hand controls stay mounted while the dock is compact
+   (they own the user menu, Langue and logout dialogs); `hidden` must win over
+   every display rule above. */
+html body .ac-topbar-right[hidden]:not(#ac-dock-hidden) { display: none !important; }
+
+/* v0.9.3 — À propos: the four « repères » always form a balanced grid
+   (2 × 2, or 4 across on very wide screens) instead of 3 + 1. */
+html body .about-page.ac-about-bento .ac-metric-grid:not(#mg-g1):not(#mg-g2):not(#mg-g3) {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+html body .about-page.ac-about-bento .ac-metric-grid:not(#mg-g1):not(#mg-g2):not(#mg-g3) > .ac-metric {
+  min-width: 0 !important;
+}
+@media (min-width: 1440px) {
+  html body .about-page.ac-about-bento .ac-metric-grid:not(#mg-g1):not(#mg-g2):not(#mg-g3) {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+@media (max-width: 340px) {
+  html body .about-page.ac-about-bento .ac-metric-grid:not(#mg-g1):not(#mg-g2):not(#mg-g3) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+/* Sidebar / anchor links land below the floating public header instead of under it. */
+html body :is(.public-about, .atlas-page) [id] { scroll-margin-top: 88px; }
+/* Floating public header (À propos / Nouveautés): frosted and near-opaque so the
+   scrolled title never shows through it. */
+html body header.public-settings-topbar:not(#pt-g1):not(#pt-g2):not(#pt-g3) {
+  background: rgba(255, 255, 255, 0.94) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.4) !important;
+  backdrop-filter: blur(18px) saturate(1.4) !important;
+}
+html[data-theme="dark"] body header.public-settings-topbar:not(#pt-g1):not(#pt-g2):not(#pt-g3) {
+  background: rgba(17, 17, 19, 0.92) !important;
+}
+
+/* v0.9.3 — wizard footer: a clean two-line step caption instead of a pill
+   holding a black chip (« Étape 1/5 · Identité » + the dialog title below). */
+html body .wizard-foot .wizard-foot-step:not(#wz-g1):not(#wz-g2):not(#wz-g3) {
+  display: inline-flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: center !important;
+  gap: 2px !important;
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #71717a !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  line-height: 1.3 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+}
+html body .wizard-foot .wizard-foot-step:not(#wz-g1):not(#wz-g2):not(#wz-g3) .wz-chip {
+  display: inline-block !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #18181b !important;
+  -webkit-text-fill-color: currentColor !important;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html body .wizard-foot .wizard-foot-step:not(#wz-g1):not(#wz-g2):not(#wz-g3) .wz-step-label {
+  font-weight: 600;
+  color: #52525b;
+}
+html[data-theme="dark"] body .wizard-foot .wizard-foot-step:not(#wz-g1):not(#wz-g2):not(#wz-g3) { color: #a1a1aa !important; }
+html[data-theme="dark"] body .wizard-foot .wizard-foot-step:not(#wz-g1):not(#wz-g2):not(#wz-g3) .wz-chip { color: #fafafa !important; }
+html[data-theme="dark"] body .wizard-foot .wizard-foot-step:not(#wz-g1):not(#wz-g2):not(#wz-g3) .wz-step-label { color: #d4d4d8; }
+html body .wizard-foot .wizard-foot-actions:not(#wz-g1) { gap: 8px !important; }
+html body .wizard-foot .wizard-foot-actions:not(#wz-g1) > button { min-width: 96px; }
+html body .wizard-foot .wizard-foot-actions:not(#wz-g1):not(#wz-g2):not(#wz-g3) > button.secondary { font-weight: 600 !important; }
+@media (max-width: 560px) {
+  html body .wizard-foot .wizard-foot-actions:not(#wz-g1) { width: 100%; }
+  html body .wizard-foot .wizard-foot-actions:not(#wz-g1) > button { flex: 1 1 0; min-width: 0; }
+}
+/* The progress bar spans the whole footer (the dark row layout squeezed it to 0 px). */
+html body .wizard-foot:not(#wz-g1):not(#wz-g2) { flex-wrap: wrap !important; }
+html body .wizard-foot:not(#wz-g1):not(#wz-g2) > .wz-progress { flex: none !important; width: 100% !important; height: 4px !important; align-self: stretch !important; }
+html body .wizard-foot:not(#wz-g1):not(#wz-g2) > .wizard-foot-nav { flex: none !important; width: 100% !important; min-width: 0 !important; }
+/* Dark: « Continuer » / submit is the light primary, like every other dialog. */
+html[data-theme="dark"] body .wizard-foot .wizard-foot-actions:not(#wz-g1):not(#wz-g2):not(#wz-g3) > button:not(.secondary):not(.danger):not(:disabled) {
+  background: #f4f4f5 !important;
+  background-image: none !important;
+  border: 1px solid #f4f4f5 !important;
+  color: #18181b !important;
+  -webkit-text-fill-color: #18181b !important;
+}
+html[data-theme="dark"] body .wizard-foot .wizard-foot-actions:not(#wz-g1):not(#wz-g2):not(#wz-g3) > button:not(.secondary):not(.danger):not(:disabled):hover {
+  background: #ffffff !important;
+  border-color: #ffffff !important;
+}
+
+/* Keep row and cell surfaces dark even when light-theme rules paint white
+   rows or product cells with higher specificity. Preserve badge colours. */
+html[data-theme="dark"] body :is(.content, .atlas-page, .settings-main) table tbody tr,
+html[data-theme="dark"] body :is(.content, .atlas-page, .settings-main) table tbody tr:nth-child(odd),
+html[data-theme="dark"] body :is(.content, .atlas-page, .settings-main) table tbody tr:nth-child(even) {
+  background: #18181b !important;
+}
+html[data-theme="dark"] body :is(.content, .atlas-page, .settings-main) table tbody td {
+  background: transparent !important;
+  color: #e4e4e7 !important;
+  border-bottom-color: #303036 !important;
+}
+html[data-theme="dark"] body :is(.content, .atlas-page, .settings-main) table tbody tr:hover > td {
+  background: #29292f !important;
+}
+
+/* Settings: protect surfaces and button text against light-mode specificity
+   when switching theme without remounting the page. */
+html[data-theme="dark"] body .ac-settings-metrics > .ac-metric:not(#settings-dark-a):not(#settings-dark-b):not(#settings-dark-c) {
+  background: #18181b !important;
+  border-color: #3f3f46 !important;
+  color: #f4f4f5 !important;
+}
+html[data-theme="dark"] body .ac-settings-catalog table tbody td:not(#settings-dark-a):not(#settings-dark-b):not(#settings-dark-c) {
+  background: #18181b !important;
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: currentColor;
+  border-bottom-color: #3f3f46 !important;
+}
+html[data-theme="dark"] body .ac-settings-catalog table tbody tr:hover td:not(#settings-dark-a):not(#settings-dark-b):not(#settings-dark-c) {
+  background: #27272a !important;
+}
+html[data-theme="dark"] body .ac-settings-catalog :is(.catalog-add-cell button, .row-actions-cell button.secondary):not(#settings-dark-a):not(#settings-dark-b):not(#settings-dark-c) {
+  background: #3f3f46 !important;
+  border-color: #71717a !important;
+  color: #fafafa !important;
+  -webkit-text-fill-color: #fafafa !important;
+}
+
+/* Agent: neutral dashboard-style controls rather than a destructive-looking close. */
+html body .atlas-agent-panel .atlas-agent-head-actions button.atlas-agent-close:not(#agent-ui-a):not(#agent-ui-b):not(#agent-ui-c) {
+  background: #f4f4f5 !important;
+  border: 1px solid #d4d4d8 !important;
+  color: #3f3f46 !important;
+  -webkit-text-fill-color: #3f3f46 !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body .atlas-agent-panel .atlas-agent-head-actions button.atlas-agent-close:not(#agent-ui-a):not(#agent-ui-b):not(#agent-ui-c) {
+  background: #27272a !important;
+  border-color: #52525b !important;
+  color: #f4f4f5 !important;
+  -webkit-text-fill-color: #f4f4f5 !important;
+}
+html body .atlas-agent-panel .atlas-agent-head-actions button.atlas-agent-close svg:not(#agent-ui-a):not(#agent-ui-b):not(#agent-ui-c) {
+  stroke: currentColor !important;
+}
+html[data-theme="dark"] body .atlas-agent-panel .atlas-agent-head-actions .atlas-agent-iconbtn:not(#agent-ui-a):not(#agent-ui-b):not(#agent-ui-c) {
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .atlas-agent-panel .atlas-agent-head-actions .atlas-agent-iconbtn svg:not(#agent-ui-a):not(#agent-ui-b):not(#agent-ui-c) {
+  stroke: currentColor !important;
+}
+html body .atlas-agent-panel .atlas-agent-body:not(#agent-ui-a):not(#agent-ui-b) { gap: 16px !important; }
+html body .atlas-agent-panel .atlas-agent-bubble:not(#agent-ui-a):not(#agent-ui-b) { line-height: 1.6 !important; font-weight: 400 !important; }
+
+/* Atlas Agent workspace — dark surfaces and readable controls. */
+html[data-theme="dark"] body aside.atlas-agent-panel:not(#agent-workspace-a):not(#agent-workspace-b) {
+  --agent-surface: #1c1c1f; --agent-canvas: #101012; --agent-ink: #f4f4f5;
+  --agent-muted: #a1a1aa; --agent-line: #3f3f46; --agent-accent: #d4d4d8;
+  background: var(--agent-canvas) !important; color: var(--agent-ink) !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head:not(#agent-workspace-a),
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-history-popover { background: var(--agent-surface) !important; border-color: var(--agent-line) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-body:not(#agent-ui-a):not(#agent-ui-b),
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot:not(#agent-workspace-a) { background: var(--agent-canvas) !important; border-color: var(--agent-line) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-welcome-cards button:not(#agent-ui-a):not(#agent-ui-b),
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot .prompt-bar__field:not(#agent-workspace-a) { background: var(--agent-surface) !important; border-color: var(--agent-line) !important; color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-history-trigger:not(#agent-ui-a),
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-history-choice:not(#agent-ui-a),
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-history-new:not(#agent-ui-a),
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-history-search input { color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important; background: transparent !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-history-choice.is-current:not(#agent-ui-a),
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-history-choice:hover:not(#agent-ui-a) { background: #303036 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-welcome h2,
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-history-trigger strong { color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-welcome-sub,
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-welcome-cards small { color: var(--agent-muted) !important; -webkit-text-fill-color: var(--agent-muted) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-welcome-art { background: linear-gradient(145deg, #34343a, #242428); color: #e4e4e7; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-card-icon { background: #303036; color: #e4e4e7; -webkit-text-fill-color: currentColor; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-msg.user .atlas-agent-bubble:not(#agent-workspace-a) { background: #303036 !important; border-color: #3f3f46 !important; color: #f4f4f5 !important; -webkit-text-fill-color: #f4f4f5 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-msg.assistant .atlas-agent-bubble:not(.thinking):not(#agent-workspace-a) { background: var(--agent-surface) !important; border-color: var(--agent-line) !important; color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important; }
+
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-workspace-sidebar { background: var(--agent-surface) !important; border-color: var(--agent-line) !important; color: var(--agent-ink) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel button.atlas-agent-sidebar-new:not(#agent-ui-a), html[data-theme="dark"] body aside.atlas-agent-panel button.atlas-agent-sidebar-thread:not(#agent-ui-a) { background: transparent !important; color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel button.atlas-agent-sidebar-thread.is-current:not(#agent-ui-a), html[data-theme="dark"] body aside.atlas-agent-panel button.atlas-agent-sidebar-thread:hover:not(#agent-ui-a) { background: #303036 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel.atlas-agent-panel--expanded .atlas-agent-msg.assistant .atlas-agent-bubble:not(.thinking):not(#agent-workspace-a) { background: var(--agent-surface) !important; border: 1px solid var(--agent-line) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-tools-list li { background: #27272a !important; border-color: #3f3f46 !important; color: #e4e4e7 !important; }
+
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-current-title { color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-sync-status { color: var(--agent-ink) !important; background: var(--agent-surface) !important; border-color: var(--agent-line) !important; }
+/* Agent activity and mascot bubble retain their scoped appearance in dark mode. */
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-tools-list li:not(#agent-activity-a) { background: transparent !important; border: 0 !important; color: var(--agent-muted) !important; }
+html[data-theme="dark"] body .atlas-agent-mascot-hint { background: #24344c; color: #eff5ff; border-color: #6683b0; }
+html[data-theme="dark"] body .atlas-agent-mascot-hint::after { border-color: #6683b0; }
+html[data-theme="dark"] body .atlas-agent-mascot-hint button.atlas-agent-hint-open:not(#agent-activity-a), html[data-theme="dark"] body .atlas-agent-mascot-hint button.atlas-agent-hint-close:not(#agent-activity-a) { background: transparent !important; color: #eff5ff !important; -webkit-text-fill-color: #eff5ff !important; box-shadow: none !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-result-link { color: #9fc2ff !important; -webkit-text-fill-color: #9fc2ff !important; }
+/* Neutral Agent controls: override global button/link skins in both themes. */
+html body aside.atlas-agent-panel .atlas-agent-tools button.atlas-agent-tools-toggle:not(#agent-flat-a):not(#agent-flat-b):not(#agent-flat-c) { display: inline-flex !important; align-items: center; gap: 5px; width: auto !important; min-width: 0 !important; min-height: 28px !important; padding: 2px 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; color: var(--agent-muted) !important; -webkit-text-fill-color: var(--agent-muted) !important; text-align: start; }
+html body aside.atlas-agent-panel a.atlas-agent-result-link:not(#agent-flat-a):not(#agent-flat-b):not(#agent-flat-c) { display: inline-flex !important; align-items: center; gap: 6px; padding: 7px 10px !important; border: 1px solid var(--agent-line) !important; border-radius: 9px !important; background: var(--agent-surface) !important; color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important; text-decoration: none !important; }
+html body aside.atlas-agent-panel a.atlas-agent-result-link:hover { border-color: #7898ca !important; background: var(--agent-canvas) !important; }
+html:not(.atlas-agent-docked) body button.atlas-agent-fab.atlas-agent-fab-premium:not(#agent-flat-a) { right: max(20px, env(safe-area-inset-right, 0px)) !important; bottom: max(20px, env(safe-area-inset-bottom, 0px)) !important; padding: 5px !important; overflow: visible !important; }
+/* Prevent the compact header picker from reappearing beside the wide title. */
+@media (min-width: 721px) {
+  html body aside.atlas-agent-panel.atlas-agent-has-sidebar .atlas-agent-head button.atlas-agent-history-trigger:not(#agent-ui-a):not(#agent-ui-b) { display: none !important; }
+}
+html body aside.atlas-agent-panel .agent-markdown { overflow-wrap: anywhere; }
+html body aside.atlas-agent-panel .agent-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 13px; }
+html body aside.atlas-agent-panel .agent-markdown :is(th,td) { border: 1px solid var(--agent-line); padding: 7px 10px; text-align: start; vertical-align: top; }
+html body aside.atlas-agent-panel .agent-markdown pre { max-width: 100%; overflow-x: auto; white-space: pre; }
+html body aside.atlas-agent-panel .agent-clarification { margin-top: 10px; border: 1px solid var(--agent-line); border-radius: 14px; padding: 14px; background: var(--agent-surface); color: var(--agent-ink); }
+html body aside.atlas-agent-panel .agent-clarification fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+html body aside.atlas-agent-panel .agent-clarification legend { font-weight: 700; padding: 0 0 10px; }
+html body aside.atlas-agent-panel .agent-clarification label { display: flex; align-items: center; gap: 8px; padding: 7px 0; font-size: 13px; }
+html body aside.atlas-agent-panel .agent-clarification input[type="radio"] { width: auto; flex: none; }
+html body aside.atlas-agent-panel .agent-clarification input[aria-label="Autre réponse"] { width: 100%; margin: 4px 0 10px; }
+html body aside.atlas-agent-panel .agent-clarification button { margin-top: 8px; white-space: normal; }
+/* Shared Agent response controls on the mobile conversation screen. */
+.ph-agent-shell .agent-markdown { overflow-wrap: anywhere; }
+.ph-agent-shell .agent-markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.ph-agent-shell .agent-markdown :is(th, td) { border: 1px solid currentColor; padding: 6px; text-align: start; }
+.ph-agent-shell .agent-markdown pre { max-width: 100%; overflow-x: auto; }
+.ph-agent-shell .agent-clarification { margin-top: 10px; border: 1px solid currentColor; border-radius: 14px; padding: 12px; }
+.ph-agent-shell .agent-clarification fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ph-agent-shell .agent-clarification legend { font-weight: 700; }
+.ph-agent-shell .agent-clarification label { display: flex; align-items: center; gap: 8px; padding: 7px 0; }
+.ph-agent-shell .agent-clarification input[type="radio"] { width: auto; }
+.ph-agent-shell .agent-clarification input[aria-label="Autre réponse"] { width: 100%; }
+
+/* Keep response prose in the panel; only wide tables/code scroll horizontally. */
+html body aside.atlas-agent-panel .atlas-agent-msg.assistant {
+  width: 100%; max-width: 100%; min-width: 0;
+}
+html body aside.atlas-agent-panel .atlas-agent-msg.assistant .atlas-agent-bubble:not(.thinking) {
+  width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box;
+}
+html body aside.atlas-agent-panel .agent-markdown,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown {
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; word-break: normal;
+}
+html body aside.atlas-agent-panel .agent-markdown-table-scroll,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll {
+  max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; margin: .7em 0;
+}
+html body aside.atlas-agent-panel .agent-markdown-table-scroll table,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll table {
+  display: table; width: 100%; min-width: 30rem; max-width: none; margin: 0; border-collapse: collapse;
+}
+html body aside.atlas-agent-panel .agent-markdown-table-scroll :is(th, td),
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll :is(th, td) {
+  white-space: normal; word-break: normal; overflow-wrap: anywhere; vertical-align: top; text-align: start;
+}
+html body aside.atlas-agent-panel .agent-markdown-table-scroll:focus-visible,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown-table-scroll:focus-visible {
+  outline: 2px solid #6687dd; outline-offset: 2px;
+}
+
+/* Focus pages (including Settings) keep their single grid column beside the dock. */
+@media (min-width: 901px) {
+  html.atlas-agent-docked body .layout.layout--focus { box-sizing: border-box; padding-right: var(--atlas-agent-w, 380px); }
+}
+@media (max-width: 900px) {
+  html.atlas-agent-docked body .layout.layout--focus { padding-right: 0; }
+}
+
+/* Keep attachment guidance aligned with the composer, including RTL. */
+html body .atlas-agent-attachment-note { text-align: start; line-height: 1.5; }
+/* Explicit text fill prevents inherited button skins from hiding selected labels. */
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) { background: #202024 !important; color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; }
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row.is-current:not(#lang-g):not(#lang-h):not(#lang-i) { background: #45454c !important; }
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-native { color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; }
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-label { color: #c4c4ca !important; -webkit-text-fill-color: #c4c4ca !important; }
+html[data-theme="dark"] body .ac-lang-list > li > button.ac-lang-row:not(#lang-g):not(#lang-h):not(#lang-i) .ac-lang-check { background: #d4d4d8; color: #18181b !important; -webkit-text-fill-color: #18181b !important; }
+
+/* Public language control: global dark text-fill rules must not dim its code. */
+html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:not(#lang-contrast-a):not(#lang-contrast-b):not(#lang-contrast-c),
+html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:not(#lang-contrast-a):not(#lang-contrast-b):not(#lang-contrast-c) .public-lang-code {
+  color: #e4e4e7 !important;
+  -webkit-text-fill-color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:not(#lang-contrast-a):not(#lang-contrast-b):not(#lang-contrast-c) svg { color: #e4e4e7 !important; stroke: currentColor !important; }
+html[data-theme="dark"] body .settings-topbar-theme.public-lang-pill button.public-lang-btn:focus-visible { outline: 2px solid #d4d4d8 !important; outline-offset: 2px; }
+
+/* Agent: isolate the dark composer from global form and button skins. */
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head-actions button:is(.atlas-agent-iconbtn, .atlas-agent-close):not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) {
+  background: #29292e !important; border: 1px solid #55555e !important;
+  color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; opacity: 1;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head-actions button:is(.atlas-agent-iconbtn, .atlas-agent-close):not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) svg {
+  color: #e4e4e7 !important; stroke: #e4e4e7 !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head-actions button:is(.atlas-agent-iconbtn, .atlas-agent-close):is(:hover, .on, [aria-pressed="true"]):not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { background: #484850 !important; border-color: #a1a1aa !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-head-actions button:disabled { opacity: .55; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot .prompt-bar__field:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) {
+  background: #242427 !important; border: 1px solid #52525b !important; border-radius: 18px !important;
+  box-shadow: 0 5px 18px #0004 !important; padding: 14px 16px 12px !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot .prompt-bar__field:focus-within:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { border-color: #a1a1aa !important; box-shadow: 0 0 0 3px #a1a1aa33 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot textarea.prompt-bar__input:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) {
+  display: block; width: 100% !important; min-height: 46px !important; padding: 2px 0 8px !important;
+  background: transparent !important; border: 0 !important; outline: 0 !important; box-shadow: none !important;
+  color: #f4f4f5 !important; -webkit-text-fill-color: #f4f4f5 !important; caret-color: #f4f4f5;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot textarea.prompt-bar__input::placeholder { color: #b4b4bd !important; -webkit-text-fill-color: #b4b4bd !important; opacity: 1; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot :is(button.prompt-bar__tool, button.model-coming-soon__button, summary):not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) {
+  background: #34343a !important; border: 1px solid #55555e !important;
+  color: #ededf0 !important; -webkit-text-fill-color: #ededf0 !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot :is(button.prompt-bar__tool, button.model-coming-soon__button, summary) svg { color: #ededf0 !important; stroke: #ededf0 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot button.prompt-bar__send:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { background: #dedee3 !important; color: #202024 !important; border: 1px solid #dedee3 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-foot button.prompt-bar__send:disabled:not(#agent-contrast-a):not(#agent-contrast-b):not(#agent-contrast-c):not(#agent-contrast-d) { background: #3a3a40 !important; color: #a8a8b0 !important; border-color: #55555e !important; opacity: 1 !important; }
+html[data-theme="dark"] body aside.atlas-agent-panel :is(button, summary):focus-visible { outline: 2px solid #d4d4d8 !important; outline-offset: 2px; }
+
+/* ReactMarkdown emits native lists, not the legacy .md-ul/.md-ol classes.
+   Keep markers and wrapped lines inside the bubble in both Agent shells. */
+html body aside.atlas-agent-panel .agent-markdown :is(ul, ol),
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown :is(ul, ol) {
+  box-sizing: border-box;
+  margin: .55em 0;
+  padding-inline-start: 1.65em;
+  padding-inline-end: .15em;
+  list-style-position: outside;
+}
+html body aside.atlas-agent-panel .agent-markdown li,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown li {
+  padding-inline-start: .15em;
+  margin-block: .2em;
+  overflow-wrap: anywhere;
+}
+html body aside.atlas-agent-panel .agent-markdown > p,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown > p { margin: .55em 0; }
+html body aside.atlas-agent-panel .agent-markdown > :first-child,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown > :first-child { margin-block-start: 0; }
+html body aside.atlas-agent-panel .agent-markdown > :last-child,
+html.phone-shell body .ph-agent-bubble.assistant .agent-markdown > :last-child { margin-block-end: 0; }

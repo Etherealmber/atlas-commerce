@@ -1,8 +1,8 @@
+import { useLang } from '../i18n/core';
 import { onAgentDraft } from '../lib/agentDraft';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import EmptyState from '../components/EmptyState';
 import DatePicker from '../components/DatePicker';
-import { draftProductFromFile } from '../lib/assist';
 import { validateProductForm, firstError } from '../lib/formValidate';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -13,25 +13,28 @@ import SaveFeedback from '../components/SaveFeedback';
 import { useUi } from '../components/AppDialogs';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
-import { numStr, numFromInput } from '../lib/numInput';
 import NumberField from '../components/NumberField';
 import VirtualTableBody, { VirtualScroll } from '../components/VirtualTableBody';
 import { canAccessAdminSettings, canSell, sanitizePreviewUrl } from '../auth';
-import { Grid2X2, List, Pencil, Plus, SlidersHorizontal, Sparkles, Tags, ZoomIn } from 'lucide-react';
+import { Check, LayoutGrid, List, Pencil, Plus, SlidersHorizontal, Sparkles, Tags, ZoomIn } from 'lucide-react';
 import ProductArtwork, { productImageUrl } from '../components/ProductArtwork';
 import ImageLightbox from '../components/ui/ImageLightbox';
 import { phoneStockIsLow, phoneStockQuantity } from '../mobile/phoneStock';
 import { dualStockLabel, mergeUnitOptions, type UnitOption } from '../lib/dualUnit';
+import PageSkeleton from '../components/PageSkeleton';
 import './product-history.css';
 import './products-mobile-style.css';
 import './catalog-actions.css';
 import ProductImageEditor, { ImageWorkbench } from '../components/ProductImageEditor';
-import { printProductLabel } from '../lib/printProductLabel';
+import ProductLabelModal from '../components/ProductLabelModal';
 import RefreshIconButton from '../components/RefreshIconButton';
 import '../components/erp/catalog-inventory.css';
+import './products-catalog.css';
 import { FloatingPortal } from '../components/FloatingPortal';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
-import { ModalFormError, FieldHint } from '../components/ModalFormFeedback';
+import { ModalFormError } from '../components/ModalFormFeedback';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+import Select from '../components/ui/Select';
 
 const PRODUCT_CREATE_STEPS: readonly WizardStepDef[] = [
   { id: 'identity', label: 'Identité', hint: 'Nom, référence SKU et description catalogue.' },
@@ -115,7 +118,7 @@ export default function Products() {
   const hideCost = !canAccessAdminSettings();
   const [list, setList] = useState<any[]>([]);
   const [stockLocations, setStockLocations] = useState<any[]>([]);
-  const [placements, setPlacements] = useState<Record<number, any>>({});
+  const [placements] = useState<Record<number, any>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [show, setShow] = useState(false);
@@ -145,16 +148,23 @@ export default function Products() {
   const [adjustQty, setAdjustQty] = useState(1);
   const [adjustType, setAdjustType] = useState('in');
   const [adjustReason, setAdjustReason] = useState('');
+  const [labelProduct, setLabelProduct] = useState<any>(null);
   const [catalogView, setCatalogView] = useState<'list' | 'grid'>(() => { try { return localStorage.getItem('atlas_desktop_products_view') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; } });
   const changeCatalogView = (view: 'list' | 'grid') => { setCatalogView(view); try { localStorage.setItem('atlas_desktop_products_view', view); } catch { /* session only */ } };
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [deleteTargets, setDeleteTargets] = useState<number[] | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [, setDeleteTargets] = useState<number[] | null>(null);
+  const [, setDeleteBusy] = useState(false);
+  const uiLang = useLang();
   const [categories, setCategories] = useState<any[]>([]);
   const [units, setUnits] = useState<UnitOption[]>(() => mergeUnitOptions());
+  const categoryLabel = (name: string) => categories.find(c => c.name === name)?.[`name_${uiLang}`] || name;
+  const unitLabel = (name: string | null | undefined) => units.find(u => u.name === name)?.[`name_${uiLang}`] || name;
+  const localizedStockLabel = (product: any) => dualStockLabel({ ...product, unit: unitLabel(product.unit), secondary_unit: unitLabel(product.secondary_unit) });
   const [variants, setVariants] = useState<any[]>([]);
   const [variantForm, setVariantForm] = useState({ variant_label: '', sku: '', barcode: '', price: '', stock_quantity: '0' });
+  const [lookupFeedback, setLookupFeedback] = useState<{ message: string; kind: 'error' | 'success' } | null>(null);
   const [savingVariant, setSavingVariant] = useState(false);
+  const [variantFeedback, setVariantFeedback] = useState<{ message: string; kind: 'error' | 'success' } | null>(null);
 
   const emptyForm = {
     name: '', sku: '', description: '', category: 'Général', unit: 'unité', secondary_unit: '', secondary_unit_factor: '', price: 0, cost: 0,
@@ -165,13 +175,6 @@ export default function Products() {
   };
   const [form, setForm] = useState<any>(emptyForm);
 
-  const loadPlacements = async (productId: number) => {
-    if (placements[productId]) return;
-    try {
-      const r: any = await api.getProductPlacements(productId);
-      setPlacements((prev) => ({ ...prev, [productId]: r.data }));
-    } catch { /* */ }
-  };
 
   const flash = (msg: string, type: 'success' | 'error' = 'success') => {
     setSaveMsg(msg); setSaveMsgType(type);
@@ -190,13 +193,10 @@ export default function Products() {
   const load = (soft = false) => {
     if (soft) setRefreshing(true);
     else setLoading(true);
-    Promise.all([
-      api.getProducts({ limit: 200 }),
-      api.getStockLocations().catch(() => ({ data: [] as any[] })),
-    ])
-      .then(([prodRes, locRes]: any[]) => {
+    void api.getStockLocations().then(locRes => setStockLocations(locRes?.data || [])).catch(() => {});
+    api.getProducts({ limit: 200, fields: 'desktop', ...(soft ? { fresh: true } : {}) })
+      .then(prodRes => {
         setList(prodRes.data || []);
-        setStockLocations(locRes?.data || []);
         // Placements load on demand via loadPlacements() — avoids N+1 on list
       })
       .catch((e: any) => {
@@ -235,7 +235,7 @@ export default function Products() {
         sku: pre.sku ?? '',
       }));
       setModalError(''); wz.reset();
-      setShow(true);
+      setLookupFeedback(null); setShow(true);
 
     });
   }, []);
@@ -245,13 +245,14 @@ export default function Products() {
   const addCategory = async () => {
     const name = await prompt({ title: 'Nouvelle catégorie', placeholder: 'Nom de la catégorie' });
     if (!name?.trim()) return;
+    setLookupFeedback(null);
     try {
-      const res: any = await api.createCategory({ name: name.trim() });
-      flash(res.message || 'Catégorie créée.');
+      const res: any = await api.createCategory({ name: name.trim() }, { silent: true });
+      setLookupFeedback({ message: res.message || 'Catégorie créée.', kind: 'success' });
       await loadLookups();
       setForm((f: any) => ({ ...f, category: name.trim() }));
     } catch (e: any) {
-      flash(e.message || 'Erreur catégorie', 'error');
+      setLookupFeedback({ message: e.message || 'Erreur catégorie', kind: 'error' });
     }
   };
 
@@ -262,13 +263,14 @@ export default function Products() {
       placeholder: 'Nom de l\'unité',
     });
     if (!name?.trim()) return;
+    setLookupFeedback(null);
     try {
-      const res: any = await api.createUnit({ name: name.trim() });
-      flash(res.message || 'Unité créée.');
+      const res: any = await api.createUnit({ name: name.trim() }, { silent: true });
+      setLookupFeedback({ message: res.message || 'Unité créée.', kind: 'success' });
       await loadLookups();
       setForm((f: any) => ({ ...f, [target]: name.trim() }));
     } catch (e: any) {
-      flash(e.message || 'Erreur unité', 'error');
+      setLookupFeedback({ message: e.message || 'Erreur unité', kind: 'error' });
     }
   };
 
@@ -292,7 +294,7 @@ export default function Products() {
     setEditing(null);
     setVariants([]);
     setVariantForm({ variant_label: '', sku: '', barcode: '', price: '', stock_quantity: '0' });
-    setModalError(''); wz.reset(); setShow(true);
+    setModalError(''); wz.reset(); setLookupFeedback(null); setShow(true);
   };
   // Scan page → "Créer produit" on an open creation request: open the form
   // with the scanned barcode (and optional name) prefilled. Price stays empty
@@ -318,14 +320,16 @@ export default function Products() {
     setEditing(null);
     setVariants([]);
     setVariantForm({ variant_label: '', sku: '', barcode: '', price: '', stock_quantity: '0' });
-    setModalError(''); wz.reset(); setShow(true);
+    setModalError(''); wz.reset(); setLookupFeedback(null); setShow(true);
     window.history.replaceState({}, '');
   }, [location.state]);
   const openEdit = async (p: any) => {
+    setVariantFeedback(null);
+    setLookupFeedback(null);
     setForm({ ...p, tax_rate: p.tax_rate ?? '', ...parseBulkFromProduct(p) });
     setEditing(p);
     setVariantForm({ variant_label: '', sku: '', barcode: '', price: String(p.price ?? ''), stock_quantity: '0' });
-    setModalError(''); wz.reset(); setShow(true);
+    setModalError(''); wz.reset(); setLookupFeedback(null); setShow(true);
     try {
       const res = await api.getVariants(p.id);
       setVariants(res.data || []);
@@ -351,9 +355,10 @@ export default function Products() {
   const saveVariant = async () => {
     if (!editing?.id) return;
     if (!variantForm.variant_label.trim()) {
-      flash('Libellé de variante obligatoire (ex. M / Rouge).', 'error');
+      setVariantFeedback({ message: 'Libellé de variante obligatoire (ex. M / Rouge).', kind: 'error' });
       return;
     }
+    setVariantFeedback(null);
     setSavingVariant(true);
     try {
       await api.createVariant(editing.id, {
@@ -363,12 +368,14 @@ export default function Products() {
         price: variantForm.price !== '' ? Number(variantForm.price) : undefined,
         stock_quantity: Number(variantForm.stock_quantity || 0),
       });
-      flash('Variante créée.');
+      setVariantFeedback({ message: 'Variante créée.', kind: 'success' });
       setVariantForm({ variant_label: '', sku: '', barcode: '', price: String(editing.price ?? ''), stock_quantity: '0' });
-      const res = await api.getVariants(editing.id);
-      setVariants(res.data || []);
+      try {
+        const res = await api.getVariants(editing.id);
+        setVariants(res.data || []);
+      } catch { setVariantFeedback({ message: 'Variante créée. Rechargez pour actualiser la liste.', kind: 'success' }); }
     } catch (e: any) {
-      flash(e.message || 'Erreur variante', 'error');
+      setVariantFeedback({ message: e.message || 'Erreur variante', kind: 'error' });
     } finally {
       setSavingVariant(false);
     }
@@ -379,13 +386,13 @@ export default function Products() {
     if (!ok) return;
     try {
       await api.deleteVariant(vid);
-      flash('Variante désactivée.');
+      setVariantFeedback({ message: 'Variante désactivée.', kind: 'success' });
       if (editing?.id) {
         const res = await api.getVariants(editing.id);
         setVariants(res.data || []);
       }
     } catch (e: any) {
-      flash(e.message || 'Erreur', 'error');
+      setVariantFeedback({ message: e.message || 'Erreur', kind: 'error' });
     }
   };
 
@@ -512,31 +519,7 @@ export default function Products() {
     setStagedErr('');
   };
 
-  const openDelete = (ids?: number[]) => {
-    const targetIds = ids && ids.length ? ids : Array.from(selected);
-    if (!targetIds.length) { flash('Cochez au moins un produit à supprimer.', 'error'); return; }
-    // Do NOT mark rows as selected — only arm timed delete
-    setDeleteTargets(targetIds);
-  };
 
-  const confirmDeleteTargets = async () => {
-    if (!deleteTargets?.length || deleteBusy) return;
-    setDeleteBusy(true);
-    try {
-      const res =
-        deleteTargets.length === 1
-          ? await api.deleteProduct(deleteTargets[0], undefined, { timedUndo: true })
-          : await api.bulkDeleteProducts(deleteTargets, undefined, { timedUndo: true });
-      flash((res as any).message || 'Produit(s) supprimé(s).');
-      setDeleteTargets(null);
-      setSelected(new Set());
-      load(true);
-    } catch (e: any) {
-      flash(e?.message || 'Suppression impossible', 'error');
-    } finally {
-      setDeleteBusy(false);
-    }
-  };
 
   const toggleOne = (id: number) => {
     setSelected((prev) => {
@@ -594,12 +577,7 @@ export default function Products() {
   if (loading) {
     return (
       <div className="atlas-page ac-dash products-page">
-        <div className="ac-metric-grid">
-          {[1,2,3,4,5,6].map((i) => (
-            <div key={i} className="ac-metric skeleton" style={{ minHeight: 88 }} />
-          ))}
-        </div>
-        <div className="skeleton" style={{ height: 320, borderRadius: 16, marginTop: 12 }} />
+        <PageSkeleton variant="products" />
       </div>
     );
   }
@@ -655,8 +633,9 @@ export default function Products() {
       <div className="ac-metric-grid ac-metric-grid--6 ac-products-kpis">
         <div className="ac-metric">
           <div className="as-label">Produits</div>
-          <div className="as-value">{catalogKpis.n}</div>
+          <div className="as-value">{catalogKpis.n}<MetricTrend k="products" /></div>
           <div className="as-hint">catalogue total</div>
+          <MetricSpark k="products" />
         </div>
         <div className="ac-metric">
           <div className="as-label">Affichés</div>
@@ -670,18 +649,21 @@ export default function Products() {
         </div>
         <div className="ac-metric ac-metric--ok">
           <div className="as-label">OK</div>
-          <div className="as-value">{catalogKpis.ok}</div>
+          <div className="as-value">{catalogKpis.ok}<MetricTrend k="in_stock" /></div>
           <div className="as-hint">au-dessus du seuil</div>
+          <MetricSpark k="in_stock" />
         </div>
         <div className="ac-metric ac-metric--warn">
           <div className="as-label">Stock bas</div>
-          <div className="as-value">{catalogKpis.low}</div>
+          <div className="as-value">{catalogKpis.low}<MetricTrend k="low_stock" invert /></div>
           <div className="as-hint">≤ seuil</div>
+          <MetricSpark k="low_stock" invert />
         </div>
         <div className="ac-metric ac-metric--danger">
           <div className="as-label">Rupture</div>
-          <div className="as-value">{catalogKpis.out}</div>
+          <div className="as-value">{catalogKpis.out}<MetricTrend k="out_of_stock" invert /></div>
           <div className="as-hint">quantité 0</div>
+          <MetricSpark k="out_of_stock" invert />
         </div>
       </div>
 
@@ -699,18 +681,18 @@ export default function Products() {
               aria-label="Rechercher produits"
             />
           </div>
-          <select className="ac-filter-select" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} aria-label="Catégorie">
+          <Select className="ac-filter-select" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)} aria-label="Catégorie">
             <option value="">Toutes catégories</option>
             {categories.map((c) => (
-              <option key={c.id ?? c.name} value={c.name}>{c.name}</option>
+              <option key={c.id ?? c.name} value={c.name}>{c[`name_${uiLang}`] || c.name}</option>
             ))}
-          </select>
-          <select className="ac-filter-select" value={stockFilter} onChange={(e) => setStockFilter(e.target.value)} aria-label="Niveau de stock">
+          </Select>
+          <Select className="ac-filter-select" value={stockFilter} onChange={(e) => setStockFilter(e.target.value)} aria-label="Niveau de stock">
             <option value="">Tous les niveaux</option>
             <option value="ok">En stock</option>
             <option value="low">Stock bas</option>
             <option value="out">Rupture</option>
-          </select>
+          </Select>
         </div>
         <div className="atlas-catalog-legend ac-products-legend">
           <span><span className="stock-pill ok">OK</span> au-dessus du seuil</span>
@@ -721,38 +703,83 @@ export default function Products() {
 
       <div className={`ac-panel ac-products-table-panel${catalogView === 'grid' ? ' ac-products-table-panel--grid' : ''}`}>
         <div className="ac-table-pager-bar">
-          <span className="ac-table-pager-meta">{filtered.length} élément{filtered.length === 1 ? '' : 's'} · 20 par page</span>
+          <span className="ac-table-pager-meta">{`${filtered.length} élément${filtered.length === 1 ? '' : 's'} · 20 par page`}</span>
           <div className="ac-table-pager-controls">
-            <div className="desktop-product-viewbar" role="group" aria-label="Affichage des produits">
-              <button type="button" className="secondary" title="Affichage en grille" aria-label="Affichage en grille" aria-pressed={catalogView === 'grid'} onClick={() => changeCatalogView('grid')}><Grid2X2 size={16} /></button>
-              <button type="button" className="secondary" title="Affichage en liste" aria-label="Affichage en liste" aria-pressed={catalogView === 'list'} onClick={() => changeCatalogView('list')}><List size={16} /></button>
+            <div className="pc-view" role="group" aria-label="Affichage des produits">
+              <button type="button" className="ac-seg-btn pc-view-btn" aria-label="Affichage en grille" title="Affichage en grille" aria-pressed={catalogView === 'grid'} onClick={() => changeCatalogView('grid')}>
+                <LayoutGrid size={15} strokeWidth={2.2} aria-hidden="true" />
+                <span>Grille</span>
+              </button>
+              <button type="button" className="ac-seg-btn pc-view-btn" aria-label="Affichage en liste" title="Affichage en liste" aria-pressed={catalogView === 'list'} onClick={() => changeCatalogView('list')}>
+                <List size={15} strokeWidth={2.2} aria-hidden="true" />
+                <span>Liste</span>
+              </button>
             </div>
             <ListPager page={safePage} pageSize={PAGE_SIZE} total={filtered.length} onPageChange={setPage} />
           </div>
         </div>
         {catalogView === 'grid' ? <>
-          {paged.length > 0 && <label className="desktop-product-select-all"><input type="checkbox" checked={paged.every(p => selected.has(p.id))} onChange={() => setSelected(prev => { const next = new Set(prev); const all = paged.every(p => next.has(p.id)); paged.forEach(p => all ? next.delete(p.id) : next.add(p.id)); return next; })} /> Tout sélectionner</label>}
-          {filtered.length === 0 ? <EmptyState title="Aucun produit" description="Essayez une autre recherche ou ajoutez un produit." actionLabel="Ajouter un produit" onAction={openNew} icon="package" /> : <div className="desktop-product-grid">{paged.map(p => { const imgUrl = productImageUrl(p.image_url); return <article className="desktop-product-card" key={p.id}>
-            {imgUrl && (
-              <button
-                type="button"
-                className="desktop-product-zoom-btn"
-                title={`Agrandir la photo de ${p.name}`}
-                aria-label={`Agrandir la photo de ${p.name}`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setPreviewImage({ src: imgUrl, name: p.name });
-                }}
-              >
-                <ZoomIn size={15} aria-hidden="true" />
-              </button>
-            )}
-            <Link to={`/products/${p.id}/historique`} className="desktop-product-card-link"><ProductArtwork url={p.image_url} /><strong>{p.name}</strong><span>{p.sku || p.barcode || 'Sans référence'}</span><div className="desktop-product-chips"><span className={`product-stock-chip ${!p.track_inventory ? 'untracked' : phoneStockQuantity(p) <= 0 ? 'out' : phoneStockIsLow(p) ? 'low' : 'ok'}`}>{p.track_inventory ? `Stock ${dualStockLabel(p)}` : 'Stock non suivi'}</span>{!hideMoney && p.price != null && <span>{fmt(p.price)} MAD</span>}</div></Link>
-            <div className="desktop-product-actions"><label title="Sélectionner le produit"><input type="checkbox" checked={selected.has(p.id)} onChange={() => toggleOne(p.id)} aria-label={`Sélectionner ${p.name}`} /><span>Sélectionner</span></label>{p.track_inventory && <button type="button" className="secondary" title="Ajuster le stock" aria-label={`Ajuster le stock de ${p.name}`} onClick={() => { setModalError(''); setAdjustProduct(p); }}><SlidersHorizontal size={18} aria-hidden="true" /></button>}<button type="button" className="secondary" title="Modifier" aria-label={`Modifier ${p.name}`} onClick={() => openEdit(p)}><Pencil size={18} aria-hidden="true" /></button><button type="button" className="secondary" title="Étiquette" aria-label={`Étiquette de ${p.name}`} onClick={() => window.open(api.labelUrl(p.id), '_blank', 'noopener')}><Tags size={18} aria-hidden="true" /></button><TimedUndoDelete iconOnly width="44px" deleteLabel={`Supprimer ${p.name}`} undoLabel="Annuler la suppression" initialSeconds={10} onConfirm={() => deleteOne(p.id)} /></div>
-          </article>; })}</div>}
+          {paged.length > 0 && (
+            <label className="pc-select-all">
+              <input type="checkbox" className="pc-check-input" checked={paged.every(p => selected.has(p.id))} onChange={() => setSelected(prev => { const next = new Set(prev); const all = paged.every(p => next.has(p.id)); paged.forEach(p => all ? next.delete(p.id) : next.add(p.id)); return next; })} />
+              <span className="pc-check-box" aria-hidden="true"><Check size={13} strokeWidth={3} /></span>
+              <span>Tout sélectionner</span>
+              {selected.size > 0 ? <span className="pc-select-count">{selected.size} sélectionné{selected.size > 1 ? 's' : ''}</span> : null}
+            </label>
+          )}
+          {filtered.length === 0 ? <EmptyState title="Aucun produit" description="Essayez une autre recherche ou ajoutez un produit." actionLabel="Ajouter un produit" onAction={openNew} icon="package" /> : (
+            <div className="pc-grid">
+              {paged.map(p => {
+                const imgUrl = productImageUrl(p.image_url);
+                const stockState = !p.track_inventory ? 'untracked' : phoneStockQuantity(p) <= 0 ? 'out' : phoneStockIsLow(p) ? 'low' : 'ok';
+                const isSel = selected.has(p.id);
+                return (
+                  <article className={`pc-card${isSel ? ' is-selected' : ''}`} key={p.id}>
+                    <div className="pc-media">
+                      <Link to={`/products/${p.id}/historique`} className="pc-media-link" aria-label={`Ouvrir ${p.name}`} tabIndex={-1}>
+                        <ProductArtwork url={p.image_url} largeImageProductId={p.image_inline_large ? p.id : undefined} alt={p.name} className="pc-art" />
+                      </Link>
+                      <label className="pc-check" title={isSel ? 'Désélectionner le produit' : 'Sélectionner le produit'}>
+                        <input type="checkbox" className="pc-check-input" checked={isSel} onChange={() => toggleOne(p.id)} aria-label={`Sélectionner ${p.name}`} />
+                        <span className="pc-check-box" aria-hidden="true"><Check size={14} strokeWidth={3} /></span>
+                      </label>
+                      {imgUrl && (
+                        <button
+                          type="button"
+                          className="pc-zoom desktop-product-zoom-btn"
+                          title={`Agrandir la photo de ${p.name}`}
+                          aria-label={`Agrandir la photo de ${p.name}`}
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); setPreviewImage({ src: imgUrl, name: p.name }); }}
+                        >
+                          <ZoomIn size={15} aria-hidden="true" />
+                        </button>
+                      )}
+                      <span className={`pc-stock pc-stock--${stockState}`}>
+                        {stockState === 'untracked' ? 'Non suivi' : stockState === 'out' ? 'Rupture' : stockState === 'low' ? 'Stock bas' : 'En stock'}
+                      </span>
+                    </div>
+                    <Link to={`/products/${p.id}/historique`} className="pc-body">
+                      <strong className="pc-name">{p.name}</strong>
+                      <span className="pc-ref">{p.sku || p.barcode || 'Sans référence'}{p.category ? ` · ${categoryLabel(p.category)}` : ''}</span>
+                      <span className="pc-meta">
+                        {!hideMoney && p.price != null ? <b className="pc-price">{fmt(p.price)} MAD</b> : <span />}
+                        <span className={`pc-qty pc-qty--${stockState}`}>{p.track_inventory ? localizedStockLabel(p) : '—'}</span>
+                      </span>
+                    </Link>
+                    <div className="pc-actions">
+                      <button type="button" className="secondary pc-act pc-act--label" title={`Modifier ${p.name}`} aria-label={`Modifier ${p.name}`} onClick={() => openEdit(p)}><Pencil size={15} aria-hidden="true" /><span>Modifier</span></button>
+                      {!!p.track_inventory && <button type="button" className="secondary pc-act" title="Ajuster le stock" aria-label={`Ajuster le stock de ${p.name}`} onClick={() => { setModalError(''); setAdjustProduct(p); }}><SlidersHorizontal size={15} aria-hidden="true" /></button>}
+                      <button type="button" className="secondary pc-act" title="Étiquette" aria-label={`Étiquette de ${p.name}`} onClick={() => setLabelProduct(p)}><Tags size={15} aria-hidden="true" /></button>
+                      <span className="pc-actions-spacer" />
+                      <TimedUndoDelete iconOnly width="32px" deleteLabel={`Supprimer ${p.name}`} undoLabel="Annuler la suppression" initialSeconds={10} onConfirm={() => deleteOne(p.id)} />
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </> : <VirtualScroll maxHeight={paged.length > 60 ? 560 : undefined}>
-          <table className="data-dense ac-products-table">
+          <table className="data-dense ac-products-table ac-catalog-table">
             <thead>
               <tr>
                 <th style={{ width: 40 }}>
@@ -782,7 +809,7 @@ export default function Products() {
                       title="Aucun produit"
                       description="Ajoutez des articles avec stock, prix et seuil bas pour piloter les ventes et les alertes."
                       actionLabel="Ajouter mon premier produit"
-                      onAction={() => { setEditing(null); setForm(emptyForm); setModalError(''); wz.reset(); setShow(true); }}
+                      onAction={() => { setEditing(null); setForm(emptyForm); setModalError(''); wz.reset(); setLookupFeedback(null); setShow(true); }}
                       icon="package"
                     />
                   </td>
@@ -805,20 +832,16 @@ export default function Products() {
                       />
                     </td>
                     <td>
-                      <Link className="product-list-open" to={`/products/${p.id}/historique`}><ProductArtwork url={p.image_url} /><strong>{p.name}</strong></Link>
-                      {p.description && <div style={{ fontSize: 12, color: 'var(--muted)' }}>{p.description}</div>}
+                      <Link className="product-list-open pc-list-open" to={`/products/${p.id}/historique`}><ProductArtwork url={p.image_url} largeImageProductId={p.image_inline_large ? p.id : undefined} alt="" className="pc-list-art" /><span className="pc-list-text" translate="no"><strong>{p.name}</strong>{p.description ? <small>{p.description}</small> : null}</span></Link>
                     </td>
                     <td><span className="sku-mono">{p.sku || '—'}</span></td>
-                    <td>{p.category || '—'}</td>
+                    <td translate="no">{p.category ? categoryLabel(p.category) : '—'}</td>
                     {!hideMoney && <td>{fmt(p.price)}</td>}
                     {!hideCost && <td>{fmt(p.cost)}</td>}
                     <td style={{ fontWeight: 700 }}>
                       {p.track_inventory ? (
                         <div>
-                          <span className="stock-cell">{dualStockLabel(p)}</span>
-                        {p.track_inventory && Number(p.stock_quantity) === 0 && <span className="stock-pill out">Rupture</span>}
-                        {p.track_inventory && Number(p.stock_quantity) > 0 && Number(p.stock_quantity) <= Number(p.low_stock_threshold || 0) && <span className="stock-pill low">Bas</span>}
-                        {p.track_inventory && Number(p.stock_quantity) > Number(p.low_stock_threshold || 0) && <span className="stock-pill ok">OK</span>}
+                          <span className={`stock-pill ${phoneStockQuantity(p) <= 0 ? 'out' : phoneStockIsLow(p) ? 'low' : 'ok'}`}><bdi dir="auto">{localizedStockLabel(p)}</bdi></span>
                           {placements[p.id]?.placements ? (
                             <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2, lineHeight: 1.35, fontWeight: 500 }}>
                               {placements[p.id].placements
@@ -839,29 +862,32 @@ export default function Products() {
                     </td>
                     <td>{p.is_active === 0 ? <span className="badge danger">Inactif</span> : <span className="badge success">Actif</span>}</td>
                     <td className="row-actions-cell">
-                      <div className="row-actions row-actions--inline">
-                      {p.track_inventory && (
-                        <button type="button" className="secondary" onClick={() => { setModalError(''); setAdjustProduct(p); }}>
+                      <div className="row-actions row-actions--inline pc-row-actions">
+                      {!!p.track_inventory && (
+                        <button type="button" className="secondary pc-row-act" title="Ajuster le stock" onClick={() => { setModalError(''); setAdjustProduct(p); }}>
                           <SlidersHorizontal size={14} aria-hidden="true" />
                           <span>Ajuster</span>
                         </button>
                       )}
-                      <button type="button" className="secondary" onClick={() => openEdit(p)}>
+                      <button type="button" className="secondary pc-row-act" title={`Modifier ${p.name}`} onClick={() => openEdit(p)}>
                         <Pencil size={14} aria-hidden="true" />
                         <span>Modifier</span>
                       </button>
                       <button
                         type="button"
-                        className="secondary"
-                        onClick={() => window.open(api.labelUrl(p.id), '_blank', 'noopener')}
+                        className="secondary pc-row-act"
+                        title={`Étiquette de ${p.name}`}
+                        onClick={() => setLabelProduct(p)}
                       >
                         <Tags size={14} aria-hidden="true" />
                         <span>Étiquette</span>
                       </button>
                       <TimedUndoDelete
                         key={`del-${p.id}`}
-                        deleteLabel="Supprimer"
-                        undoLabel="Annuler"
+                        iconOnly
+                        width="34px"
+                        deleteLabel={`Supprimer ${p.name}`}
+                        undoLabel="Annuler la suppression"
                         initialSeconds={10}
                         onConfirm={() => deleteOne(p.id)}
                       />
@@ -990,10 +1016,11 @@ export default function Products() {
             })()}
               </StepBody>
             <StepBody active={wz.step === 2}>
+            <ModalFormError message={lookupFeedback?.message} kind={lookupFeedback?.kind} />
             <div className="grid grid-2">
               <div className="form-row">
                 <label>Catégorie</label>
-                <select
+                <Select
                   value={form.category || ''}
                   onChange={(e) => {
                     if (e.target.value === '__new__') { addCategory(); return; }
@@ -1002,17 +1029,17 @@ export default function Products() {
                 >
                   <option value="">— Choisir —</option>
                   {categories.map((c) => (
-                    <option key={c.id ?? c.name} value={c.name}>{c.name}</option>
+                    <option key={c.id ?? c.name} value={c.name}>{c[`name_${uiLang}`] || c.name}</option>
                   ))}
                   {form.category && !categories.some((c) => c.name === form.category) && (
                     <option value={form.category}>{form.category}</option>
                   )}
                   <option value="__new__">+ Nouvelle catégorie…</option>
-                </select>
+                </Select>
               </div>
               <div className="form-row">
                 <label>Unité (m², ML…) *</label>
-                <select
+                <Select
                   value={form.unit || ''}
                   onChange={(e) => {
                     if (e.target.value === '__new__') { void addUnit('unit'); return; }
@@ -1023,20 +1050,20 @@ export default function Products() {
                   <option value="">— Choisir —</option>
                   {units.map((u) => (
                     <option key={u.id ?? u.name} value={u.name}>
-                      {u.symbol ? `${u.name} (${u.symbol})` : u.name}
+                      {u.symbol ? `${u[`name_${uiLang}`] || u.name} (${u.symbol})` : u[`name_${uiLang}`] || u.name}
                     </option>
                   ))}
                   {form.unit && !units.some((u) => u.name === form.unit) && (
                     <option value={form.unit}>{form.unit}</option>
                   )}
                   <option value="__new__">+ Nouvelle unité…</option>
-                </select>
+                </Select>
               </div>
             </div>
             <div className="grid grid-2">
               <div className="form-row">
                 <label htmlFor="product-secondary-unit">Deuxième unité (facultatif)</label>
-                <select
+                <Select
                   id="product-secondary-unit"
                   value={form.secondary_unit || ''}
                   onChange={(e) => {
@@ -1054,14 +1081,14 @@ export default function Products() {
                       value={u.name}
                       disabled={Boolean(form.unit) && u.name.toLowerCase() === String(form.unit).trim().toLowerCase()}
                     >
-                      {u.symbol ? `${u.name} (${u.symbol})` : u.name}
+                      {u.symbol ? `${u[`name_${uiLang}`] || u.name} (${u.symbol})` : u[`name_${uiLang}`] || u.name}
                     </option>
                   ))}
                   {form.secondary_unit && !units.some((u) => u.name === form.secondary_unit) && (
                     <option value={form.secondary_unit}>{form.secondary_unit}</option>
                   )}
                   <option value="__new__">+ Nouvelle unité…</option>
-                </select>
+                </Select>
               </div>
               <div className="form-row"><label htmlFor="product-secondary-factor">Quantité par {form.unit || 'unité'}</label><input id="product-secondary-factor" inputMode="decimal" value={form.secondary_unit_factor ?? ''} onChange={e => { setForm({ ...form, secondary_unit_factor: e.target.value }); if (modalError) setModalError(''); }} placeholder="Ex. 1,59" /></div>
             </div>
@@ -1081,22 +1108,22 @@ export default function Products() {
               <div className="grid grid-2">
                 <div className="form-row"><label>Stock initial ({form.unit || "unité"})</label><NumberField value={form.stock_quantity} onValueChange={(n) => setForm({ ...form, stock_quantity: n })} />{form.secondary_unit && Number(String(form.secondary_unit_factor || "").replace(",", ".")) > 0 && <small>{dualStockLabel({ ...form, secondary_unit_factor: Number(String(form.secondary_unit_factor).replace(",", ".")) })}</small>}</div>
                 <div className="form-row"><label>Entrepôt / emplacement</label>
-                  <select value={form.location_id || ''} onChange={(e) => setForm({ ...form, location_id: Number(e.target.value) || 0 })}>
+                  <Select value={form.location_id || ''} onChange={(e) => setForm({ ...form, location_id: Number(e.target.value) || 0 })}>
                     <option value="0">Emplacement par défaut</option>
                     {stockLocations.map((l: any) => (
                       <option key={l.id} value={l.id}>{l.name} ({l.code})</option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </div>
             )}
             <div className="grid grid-3">
               <div className="form-row"><label>Seuil d'alerte</label><NumberField value={form.low_stock_threshold} onValueChange={(n) => setForm({ ...form, low_stock_threshold: n })} /></div>
               <div className="form-row"><label>Taux TVA %</label><NumberField value={form.tax_rate} onValueChange={(n) => setForm({ ...form, tax_rate: n })} placeholder="Défaut" /></div>
-              <div className="form-row"><label>Prix sur facture</label><select value={form.invoice_price_mode || ''} onChange={(e) => setForm({ ...form, invoice_price_mode: e.target.value })}>
+              <div className="form-row"><label>Prix sur facture</label><Select value={form.invoice_price_mode || ''} onChange={(e) => setForm({ ...form, invoice_price_mode: e.target.value })}>
                 {!form.invoice_price_mode && <option value="">Mode historique (inchangé)</option>}
                 <option value="exclusive">TVA ajoutée au prix (HT)</option><option value="inclusive">TVA incluse dans le prix (TTC)</option>
-              </select></div>
+              </Select></div>
             </div>
             <div className="form-row" style={{ marginBottom: 4 }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
@@ -1154,7 +1181,7 @@ export default function Products() {
                   </div>
                 )}
                 <div className="grid grid-2">
-                  <div className="form-row"><label>Libellé *</label><input value={variantForm.variant_label} onChange={(e) => setVariantForm({ ...variantForm, variant_label: e.target.value })} placeholder="ex. M / Rouge" /></div>
+                  <div className="form-row"><label>Libellé *</label><input value={variantForm.variant_label} onChange={(e) => { setVariantForm({ ...variantForm, variant_label: e.target.value }); if (variantFeedback) setVariantFeedback(null); }} placeholder="ex. M / Rouge" /></div>
                   <div className="form-row"><label>SKU</label><input value={variantForm.sku} onChange={(e) => setVariantForm({ ...variantForm, sku: e.target.value })} /></div>
                 </div>
                 <div className="grid grid-3">
@@ -1162,6 +1189,7 @@ export default function Products() {
                   <div className="form-row"><label>Prix</label><NumberField value={Number(variantForm.price || 0)} onValueChange={(n) => setVariantForm({ ...variantForm, price: String(n) })} /></div>
                   <div className="form-row"><label>Stock initial</label><NumberField value={Number(variantForm.stock_quantity || 0)} onValueChange={(n) => setVariantForm({ ...variantForm, stock_quantity: String(n) })} /></div>
                 </div>
+                <ModalFormError message={variantFeedback?.message} kind={variantFeedback?.kind} />
                 <button type="button" className="secondary" style={{ marginBottom: 4 }} onClick={saveVariant} disabled={savingVariant}>
                   {savingVariant ? 'Ajout…' : '+ Ajouter la variante'}
                 </button>
@@ -1331,11 +1359,11 @@ export default function Products() {
             <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>Stock actuel : <strong>{dualStockLabel(adjustProduct)}</strong></p>
             <div className="form-row">
               <label>Type d'ajustement</label>
-              <select value={adjustType} onChange={(e) => setAdjustType(e.target.value)}>
+              <Select value={adjustType} onChange={(e) => setAdjustType(e.target.value)}>
                 <option value="in">Entrée stock (+)</option>
                 <option value="out">Sortie stock (−)</option>
                 <option value="adjustment">Ajustement manuel</option>
-              </select>
+              </Select>
             </div>
             <div className="form-row"><label>Quantité ({adjustProduct.unit || "unité"})</label><NumberField value={adjustQty} onValueChange={setAdjustQty} min={0.01} step="0.01" />{adjustProduct.secondary_unit && <small>Équivalent : {dualStockLabel(adjustProduct, adjustQty)}</small>}</div>
             <div className="form-row"><label>Raison</label><input value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} placeholder="ex. Réception marchandise, casse, correction..." /></div>
@@ -1354,6 +1382,10 @@ export default function Products() {
           onClose={() => setPreviewImage(null)}
         />
       )}
+      <ProductLabelModal
+        product={labelProduct}
+        onClose={() => setLabelProduct(null)}
+      />
     </div>
   );
 }

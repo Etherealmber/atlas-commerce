@@ -1,66 +1,21 @@
-import { REPORT_TICKET_PATHS, mintScopedReportTicket, verifyScopedReportTicket, mintScopedPrintTicket, verifyScopedPrintTicket } from './lib/report-ticket';
+import { classifyScheduledJob } from './lib/agentCronRouting';
+import { runScheduledAgentCleanup } from './lib/agentCleanupScheduled';
+import { parseJournalDeviceContext } from './lib/journalDeviceContext';
+import { withBufferedJournal } from './lib/journalBuffered';
+import { otpCopy } from './lib/otpCopy';
+import { withAuditShadow } from './lib/auditShadow';
+import { REPORT_TICKET_PATHS, mintScopedReportTicket, verifyScopedReportTicket, verifyScopedPrintTicket } from './lib/report-ticket';
+import { withLedgerCreators } from './lib/documentCreators';
 import { verifyArchiveIdentity } from './lib/finance-report-archive-validation';
-import { readBalanceReport, balanceIsIncome } from './lib/report-balance';
 import { roundDh as coreRoundDh, initWorkerFinanceWasm, verifyWorkerFinanceEngine } from './lib/financeCore';
 import { registerMobilePreferencesRoutes } from './routes/mobilePreferences';
 import { migrateProductImagePage, normalizeProductImageReference, isNormalizedProductUrl, ProductImageError } from './lib/product-images';
-import { recordReportOwner } from './lib/report-ownership';
-import { ensureProductActors, ensureMovementApprover, withInventoryActors } from './lib/inventory-actors';
 import { registerSnakeScoreRoutes } from './routes/snakeScore';
 import { registerWorkStatusRoute } from './routes/workStatus';
 import { Hono } from 'hono';
-import { isQuickSaleIntent } from './lib/quick-assist-intent';
-import { schemaOnce } from './lib/schema';
-import {
-  sha256Hex,
-  ensurePaymentHistoryTable,
-  ensureReceiptsTable,
-  expensesLinkedToReceipt,
-  getInvoiceLinks,
-  cascadeDeleteInvoice,
-  publicRateLimit,
-  ensureReceiptSituationColumn,
-  ensureQrPrivacySettings,
-  ensureInvoicePublicToken,
-  makePublicToken,
-  ensureHmacKeyColumns,
-  publicTokenSecretsAsync,
-  hmacSha256Hex,
-  makeSecureQrPayload,
-  parseSecureQrPayload,
-  documentIntegrityHash,
-  createAtlasTimestampToken,
-  verifyAtlasTimestampToken,
-  invoiceDocHashPayload,
-  digestSignatureImage,
-  validateStoredSignature,
-  ensureInvoiceItemPromoColumns,
-  ensureInvoiceTaxExempt,
-  ensureInvoiceRefundColumns,
-  validateRefundReason,
-  validateCreditPrefix,
-  validateNextCreditNumber,
-  ensureProductBulkDiscounts,
-  tableColumns,
-  hasColumn,
-  applyBulkDiscount,
-  ensureStockMovementsTable,
-  ensureValuationTables,
-  getValuationMethod,
-  runAutoTransfers,
-  applyMovingAverageCost,
-  applyStockDelta,
-  purgeEphemeralSecurityData,
-  ensureIdempotencyTable,
-  extractIdempotencyKey,
-  idempotencyGet,
-  idempotencyPut,
-  ensurePeriodLockColumn,
-  assertPeriodOpen,
-  ensureVoidColumns,
-  archiveInvoiceSnapshot,
-  ensureDocumentActors,
-} from './lib/ledgerHelpers';
+import { schemaOnce, registerDbRoot, resolveRootDb } from './lib/schema';
+import { ensureAutoSqlMigrations, requiresAutoSqlMigrations, runAutoSqlMigrationsForRequest } from './lib/autoMigrations';
+import { sha256Hex, ensurePaymentHistoryTable, ensureReceiptsTable, expensesLinkedToReceipt, getInvoiceLinks, cascadeDeleteInvoice, publicRateLimit, ensureReceiptSituationColumn, ensureQrPrivacySettings, ensureInvoicePublicToken, makePublicToken, ensureHmacKeyColumns, publicTokenSecretsAsync, hmacSha256Hex, makeSecureQrPayload, parseSecureQrPayload, documentIntegrityHash, createAtlasTimestampToken, verifyAtlasTimestampToken, invoiceDocHashPayload, digestSignatureImage, validateStoredSignature, ensureInvoiceItemPromoColumns, ensureInvoiceTaxExempt, ensureInvoiceRefundColumns, validateRefundReason, validateCreditPrefix, ensureProductBulkDiscounts, tableColumns, hasColumn, applyBulkDiscount, ensureStockMovementsTable, ensureValuationTables, getValuationMethod, runAutoTransfers, applyMovingAverageCost, applyStockDelta, purgeEphemeralSecurityData, ensureIdempotencyTable, extractIdempotencyKey, idempotencyGet, idempotencyPut, ensurePeriodLockColumn, assertPeriodOpen, ensureVoidColumns, archiveInvoiceSnapshot, ensureDocumentActors } from './lib/ledgerHelpers';
 import {
   cfGeo,
   touchTrustedDevice,
@@ -94,321 +49,65 @@ import {
   sessionUserFromHeader,
   secretMaterialForUsername,
   nativeCurrentIdentity,
+  runWithRequestAuthContext,
+  parseAuthorizationHeader,
+  isNativeV3AuthHeader,
+  isAnyNativeV3TokenHeader,
 } from './lib/authHelpers';
 import { registerAuthRoutes } from './routes/authRoutes';
 import { registerUsersAdminRoutes, registerSettingsRoutes } from './routes/usersAdmin';
 import { registerCanaryHealthRoutes, registerLedgerMiscRoutes, registerProductRequestRoutes } from './routes/ledgerMisc';
 import { addColumnIfMissing } from './lib/schema';
-import {
-  atlasQrImg,
-  ensureDocAssetColumns,
-  generateReceiptHTMLMinimal,
-  generateReceiptHTML,
-  REFUND_POLICY_TEXT,
-  generateEmployeeFormHTML,
-  generateInvoiceHTML,
-  notifyClientDocument,
-  generateInvoiceEmailHTML,
-  registerEmployeeFormPrintRoutes,
-} from './lib/printTemplates';
-import { hasCredentialAttemptBudget, reserveCredentialAttempt, type CredentialAttemptPurpose } from './lib/credential-attempt-limits';
+import { generateReceiptHTML, generateEmployeeFormHTML, generateInvoiceHTML, registerEmployeeFormPrintRoutes } from './lib/printTemplates';
+import { hasCredentialAttemptBudget } from './lib/credential-attempt-limits';
 import { cors } from 'hono/cors';
-import PostalMime from 'postal-mime';
 import type { Env } from './env';
-import { buildInvoicePdf } from './pdf';
-import { buildInvoicePdfLib } from './pdf-lib-invoice';
-import { buildUblInvoiceXml, invoiceToUblInput, validateUblInvoice } from './ubl';
-import { sendSms, whatsappDeepLink, documentSmsBody } from './sms';
-import {
-  kvGetJson,
-  kvPutJson,
-  doCacheGet,
-  doCachePut,
-  hasLiveCache,
-  checkRefreshLimit,
-  invalidateDashboardCache,
-  dashboardCacheKey,
-  settingsCacheKey,
-  productsCacheKey,
-  DEFAULT_CACHE_TTL,
-  getCacheGen,
-} from './lib/cache';
-import { nextDocumentNumber } from './lib/numbering';
-import {
-  uploadDataUrlImage,
-  companyAssetKey,
-  keyFromCdnUrl,
-  deleteR2Object,
-  publicImageUrl,
-} from './lib/r2';
-import {
-  rateLimit,
-  assertSafeOutboundUrl,
-  isAllowedImageUrl,
-  clientIpFromRequest,
-  normalizeIp,
-  escapeHtml,
-  safeImageSrc,
-} from './lib/security';
-import { canMutateBusiness, canHardDeleteStock, normalizeRole } from './lib/rbac';
+import { doCacheGet, doCachePut, hasLiveCache, checkRefreshLimit, invalidateDashboardCache } from './lib/cache';
+import { keyFromCdnUrl } from './lib/r2';
+import { rateLimit, isAllowedImageUrl, clientIpFromRequest } from './lib/security';
+import { shouldLogApiCall, geoFromCf, isIdleQrPoll } from './lib/apiLog';
+import { recordApiJournal } from './lib/journalSink';
+import { canMutateBusiness, normalizeRole } from './lib/rbac';
 import { apiFail, apiOk } from './lib/api-response';
-import { toClientError, AppError } from './lib/errors';
-import { repairProductSearchIndex, proactiveFtsHealth } from './lib/reliability';
+import { toClientError } from './lib/errors';
+import { SchemaBusyError } from './lib/schema';
+import { repairProductSearchIndex } from './lib/reliability';
 import { androidReleaseRouter, serveAppUpdatesAsset } from './routes/androidRelease';
+import { desktopReleaseRouter } from './routes/desktopRelease';
 import { registerDeviceTokenRoutes } from './routes/deviceToken';
-import { registerDesktopAuthRoutes, isDesktopAuthPath, isPublicDesktopAuthPath, DESKTOP_AUTH } from './routes/desktopAuth';
-import { registerDesktopNativeDiscovery, DESKTOP_NATIVE_V2_CAPABILITIES, DESKTOP_NATIVE_V3_CAPABILITIES } from './routes/desktopNativeDiscovery';
-import { registerDesktopPilotWebView, EMBEDDED_CHALLENGE_PATH, EMBEDDED_CHALLENGE_CSP } from './lib/desktop-pilot-webview';
-import { registerDesktopNativeV2, isNativeV2Operation, NATIVE_V2 } from './routes/desktopNativeV2';
-import { parseNativePilotToken, validateNativePilotToken } from './lib/desktop-native-session';
-import {
-  androidMinVersionGuard,
-  manifestWithPolicy,
-  readMinVersionPolicy,
-  validateMinVersionPolicy,
-  writeMinVersionPolicy,
-  parseMinVersionPolicy,
-  type MinVersionPolicy,
-} from './lib/app-update-policy';
-import { fetchWithTimeout } from './lib/http-client';
-import { searchProducts, reliabilityStatus, ensureProductSearchIndex, reliableFetch } from './lib/reliability';
+import { isDesktopAuthPath, isPublicDesktopAuthPath, DESKTOP_AUTH } from './routes/desktopAuth';
+import { DESKTOP_NATIVE_V2_CAPABILITIES, DESKTOP_NATIVE_V3_CAPABILITIES } from './routes/desktopNativeDiscovery';
+import { EMBEDDED_CHALLENGE_PATH, EMBEDDED_CHALLENGE_CSP } from './lib/desktop-pilot-webview';
+import { isNativeV2Operation, NATIVE_V2 } from './routes/desktopNativeV2';
+import { isNativeV3PublicPost, NATIVE_V3 } from './routes/desktopNativeV3';
+import { V3_WEBVIEW_CHALLENGE_PATH, V3_BROWSER_CHALLENGE_PATH, V3_CHALLENGE_CSP } from './lib/desktop-v3-webview';
+import { androidMinVersionGuard, readMinVersionPolicy } from './lib/app-update-policy';
+import { reliabilityStatus } from './lib/reliability';
 import { detectBffSurface } from './lib/bff';
-import { enqueue } from './lib/job-queue';
-import { ensureMailSchema } from './routes/mailbox';
-import { ensureClientTaxExempt, ensureClientCreditLimit, checkClientCreditLimit } from './lib/clients-schema';
-import { validateClientWrite, validateProductWrite, validateInvoiceWrite, validateVendorWrite, validateExpenseWrite, validateReceiptWrite, validateBillWrite } from './lib/validate';
-import {
-  deleteProductImagesFromR2,
-  afterBusinessMutation,
-  listR2Prefix,
-} from './lib/delete-coord';
-import { icebergCatalogInfo } from './lib/iceberg';
-import {
-  listAllToolNames,
-  listAllToolsMeta,
-  toolsForRole,
-  buildNextActions,
-  runAssistTool,
-  auditAssist,
-} from './lib/agent';
-import {
-  atlasAgentSystem,
-  scrubVendorNames,
-  normalizeResponseLanguage,
-  groqChat,
-  groqChatStream,
-  groqChatStreamWithTools,
-  groqChatWithTools,
-  proposalsFromToolTrace,
-  type AgentToolTrace,
-  type AgentToolResult,
-} from './lib/assist';
-import { pickUiLang, tr } from './lib/error-i18n';
-import {
-  loadAgentKnowledge,
-  addMemory,
-  deleteMemory,
-  setContext,
-  addGuardrail,
-  setGuardrailActive,
-  deleteGuardrail,
-  setToolPref,
-  addDoc,
-  deleteDoc,
-  retrieveKnowledge,
-  knowledgePromptSections,
-  KNOWLEDGE_TOOL_DEFS,
-} from './lib/agent-knowledge';
-import { parseAgentDocumentsAsync, agentDocumentPromptSection } from './lib/agent-docs';
-import {
-  upsertDeviceToken,
-  notifyAssistApproval as fcmNotifyAssistApproval,
-  notifyLowStock as fcmNotifyLowStock,
-  sendFcmToUser as fcmSendToUser,
-} from './lib/fcm';
+import { afterBusinessMutation } from './lib/delete-coord';
+import { notifyAssistApproval as fcmNotifyAssistApproval } from './lib/fcm';
 import { MobileHub } from './durable/MobileHub';
 import { AgentQuotaHub } from './durable/AgentQuotaHub';
 export { AgentQuotaHub };
+import { DemoHub } from './durable/DemoHub';
+export { DemoHub };
+import { handleDemoRequest } from './lib/demo/gateway';
 import { RestoreHub } from './durable/RestoreHub';
 import { NumberHub } from './durable/NumberHub';
-import {
-  registerAdminReadRoutes,
-  registerInvoiceReadRoutes,
-  registerStockReadRoutes,
-  registerWholesaleRoutes,
-  registerEmployeeRoutes,
-  registerPublicRoutes,
-  registerClientRoutes,
-  registerMailboxRoutes,
-  registerPartnerV1Routes,
-  registerAtlasV209Routes,
-  registerFinanceRoutes,
-  registerExpenseWriteRoutes,
-  registerVendorRoutes,
-  registerExportRoutes,
-  registerMobileActionsRoutes,
-  registerAttendanceRoutes,
-  registerCatalogRoutes,
-  registerCategoriesUnitsRoutes,
-  registerDataImportRoutes,
-  registerBackupRoutes,
-  purgeExpiredBackups,
-  makeVerifyBackupAccess,
-  registerReportRoutes,
-  reportShell,
-  registerInventoryOpsRoutes,
-  ensureMarbleUnits,
-  ensureStockLocations,
-  placeProductStockOnDefault,
-  getDefaultLocationId,
-  adjustLocationStock,
-  ensureBillReceive,
-  registerAssistRoutes,
-  purgeAgentConversationsOlderThan,
-  registerReportsAndUpdatesRoutes,
-  readAppUpdateState,
-  registerPublicSignedRoutes,
-  ensureReceiptPublicToken,
-  renderPublicReceiptVerify,
-  registerProductsScanRoutes,
-  registerDashboardIntegrityRoutes,
-  registerInvoicesWriteRoutes,
-  registerBillsReceiptsRoutes,
-  ensureBillPaymentsTable,
-} from './routes';
-import { countEmployeesPayDue } from './routes/employees';
+import { registerAdminReadRoutes, registerInvoiceReadRoutes, registerStockReadRoutes, registerWholesaleRoutes, registerEmployeeRoutes, registerPublicRoutes, registerClientRoutes, registerMailboxRoutes, registerPartnerV1Routes, registerAtlasV209Routes, dispatchWebhook, registerFinanceRoutes, registerExpenseWriteRoutes, registerVendorRoutes, registerExportRoutes, registerMobileActionsRoutes, registerAttendanceRoutes, registerCatalogRoutes, registerCategoriesUnitsRoutes, registerDataImportRoutes, registerBackupRoutes, makeVerifyBackupAccess, registerReportRoutes, reportShell, registerInventoryOpsRoutes, ensureStockLocations, getDefaultLocationId, adjustLocationStock, registerAssistRoutes, purgeAgentConversationsOlderThan, readAppUpdateState, registerPublicSignedRoutes, registerProductsScanRoutes, registerDashboardIntegrityRoutes, registerMetricsRoutes, registerInvoicesWriteRoutes, registerBillsReceiptsRoutes, registerCashShiftRoutes, registerPayrollRoutes, registerFecRoutes, registerDunningRoutes, runDailyDunning, registerDgiRoutes, ensureBillPaymentsTable } from './routes';
 import { registerStockAdjustmentRoutes } from './routes/stockAdjustments';
 import { registerDeviceRoutes } from './routes/devices';
 import { registerDocPreviewRoutes } from './routes/docPreviews';
 import { DEFAULT_CATEGORIES, DEFAULT_UNITS } from './lib/product-defaults';
-import {
-  normalizeInventoryRole,
-  roleCanDirectAdjustStock,
-  roleCanSeeFinancial,
-  roleCanSeeSellPrices,
-  scrubProductForRole,
-  deviceLabelFromUA,
-} from './lib/inventory-policy';
-import { localTodayYmd, notifyPaymentRecorded, runFinanceReminders } from './lib/finance';
-import { buildReportLinkQuery, computePeriodBounds } from './lib/report-period';
-import {
-  consumeChallenge as waConsumeChallenge,
-  createChallenge as waCreateChallenge,
-  androidLegacyOrigin,
-  androidOrigin,
-  androidOrigins,
-  credentialDescriptors,
-  expectedOrigin,
-  parseClientData,
-  policyFromEnv,
-  userHandleFor,
-  verifyAuthentication,
-  verifyRegistration,
-  type WebAuthnPolicy,
-} from './lib/webauthn';
-import {
-  ensureReportTables,
-  githubConfig,
-  listReports,
-  reportCrash,
-  reportUser,
-  retryPendingReports,
-  saveGithubConfig,
-  validateGithubToken,
-  REPORTS_REPO_DEFAULT,
-} from './lib/reports';
+import { normalizeInventoryRole, roleCanSeeFinancial, deviceLabelFromUA } from './lib/inventory-policy';
+import { runFinanceReminders } from './lib/finance';
+import { runScheduledMetricSnapshot } from './lib/metricSnapshotScheduled';
+import { buildReportLinkQuery } from './lib/report-period';
+import { retryPendingReports } from './lib/reports';
 import { qrToSvg } from './qrSvg';
 
-/** Signed short-lived tokens for external viewers (Google / Microsoft) — works across Worker isolates. */
-function b64urlBytes(bytes: ArrayBuffer | Uint8Array): string {
-  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  let s = '';
-  for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]!);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-function b64urlJson(obj: unknown): string {
-  return b64urlBytes(new TextEncoder().encode(JSON.stringify(obj)));
-}
-async function mailPreviewSecret(env: any): Promise<string> {
-  return String(env.MAIL_PREVIEW_SECRET || env.JWT_SECRET || env.BACKUP_TOKEN || env.RESEND_API_KEY || 'atlas-mail-preview').slice(0, 128);
-}
-async function signMailPreviewToken(
-  env: any,
-  data: { key: string; filename: string; contentType: string; exp: number },
-): Promise<string> {
-  const payload = b64urlJson(data);
-  const secret = await mailPreviewSecret(env);
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const sig = await crypto.subtle.sign('HMAC', cryptoKey, new TextEncoder().encode(payload));
-  return `${payload}.${b64urlBytes(sig)}`;
-}
-async function verifyMailPreviewToken(
-  env: any,
-  token: string,
-): Promise<{ key: string; filename: string; contentType: string; exp: number } | null> {
-  const parts = String(token || '').split('.');
-  if (parts.length !== 2) return null;
-  const [payload, sig] = parts;
-  if (!payload || !sig || payload.length < 8 || sig.length < 8) return null;
-  const secret = await mailPreviewSecret(env);
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['verify'],
-  );
-  const pad = sig.length % 4 === 0 ? '' : '='.repeat(4 - (sig.length % 4));
-  const bin = atob(sig.replace(/-/g, '+').replace(/_/g, '/') + pad);
-  const sigBytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) sigBytes[i] = bin.charCodeAt(i);
-  const ok = await crypto.subtle.verify('HMAC', cryptoKey, sigBytes, new TextEncoder().encode(payload));
-  if (!ok) return null;
-  try {
-    const pad2 = payload.length % 4 === 0 ? '' : '='.repeat(4 - (payload.length % 4));
-    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/') + pad2);
-    const data = JSON.parse(json) as { key: string; filename: string; contentType: string; exp: number };
-    if (!data?.key || !data.exp || data.exp < Date.now()) return null;
-    if (!String(data.key).startsWith('mail/')) return null;
-    return data;
-  } catch {
-    return null;
-  }
-}
-function officeMimeFromName(name: string, fallback = 'application/octet-stream'): string {
-  const n = name.toLowerCase();
-  if (n.endsWith('.pdf')) return 'application/pdf';
-  if (n.endsWith('.png')) return 'image/png';
-  if (n.endsWith('.jpg') || n.endsWith('.jpeg')) return 'image/jpeg';
-  if (n.endsWith('.gif')) return 'image/gif';
-  if (n.endsWith('.webp')) return 'image/webp';
-  if (n.endsWith('.doc')) return 'application/msword';
-  if (n.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-  if (n.endsWith('.xls')) return 'application/vnd.ms-excel';
-  if (n.endsWith('.xlsx')) return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  if (n.endsWith('.ppt')) return 'application/vnd.ms-powerpoint';
-  if (n.endsWith('.pptx')) return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-  if (n.endsWith('.odt')) return 'application/vnd.oasis.opendocument.text';
-  if (n.endsWith('.ods')) return 'application/vnd.oasis.opendocument.spreadsheet';
-  if (n.endsWith('.odp')) return 'application/vnd.oasis.opendocument.presentation';
-  if (n.endsWith('.txt') || n.endsWith('.csv')) return 'text/plain; charset=utf-8';
-  return fallback;
-}
 
 
-/** No truncation — Gemini finishReason handles length. */
-function briefen(s: string): string {
-  let t = String(s || '').trim();
-  if (!t) return t;
-  t = t.replace(/^(NO introductory phrases|No introductory phrases)[.\s]*/i, '');
-  return t.trim();
-}
 
 
 
@@ -650,6 +349,53 @@ const app = new Hono<{
 // Initialize compiled Rust/WASM finance core once per Worker isolate if bundled.
 initWorkerFinanceWasm();
 
+/* ── Journal des appels API (all /api/* calls, failures included; 30 days) ──
+ * Registered first so it also sees requests rejected by later middleware
+ * (401, 403, 413, 426, 503…). The INSERT runs in waitUntil after the
+ * response, so it never adds latency. */
+app.use('/api/*', async (c, next) => {
+  const started = Date.now();
+  let status = 500;
+  try {
+    await next();
+    status = c.res?.status || 200;
+  } finally {
+    try {
+      const path = new URL(c.req.url).pathname;
+      const auth = c.req.header('Authorization');
+      const db = (c.env as any)?.DB as D1Database | undefined;
+      let ctx: { waitUntil(p: Promise<unknown>): void } | undefined;
+      try { ctx = c.executionCtx; } catch { ctx = undefined; }
+      if (db && ctx && shouldLogApiCall(path, auth)) {
+        const who = sessionUserFromHeader(auth);
+        const row = {
+          method: c.req.method.toUpperCase(),
+          path,
+          status,
+          ms: Date.now() - started,
+          username: who.username || null,
+          role: who.role || null,
+          ip: clientIpFromRequest(c),
+          ua: c.req.header('User-Agent') || null,
+          request_id: String(c.get('requestId') || '') || null,
+          surface: String(c.get('bffSurface') || '') || null,
+          device_context: parseJournalDeviceContext(c.req.header('X-Atlas-Journal-Context')),
+          ...geoFromCf((c.req.raw as any).cf),
+        };
+        const response = c.res;
+        const journalWrite = (async () => {
+          await recordApiJournal(c.env, db, row, await isIdleQrPoll(row.method, path, status, response));
+        })();
+        if (c.env.JOURNAL_ARCHIVE_MODE === 'buffered' || c.env.JOURNAL_ARCHIVE_MODE === 'supabase') {
+          // Wait for durable acceptance rather than returning a response while
+          // the first enqueue still exists only in request-owned waitUntil.
+          try { await journalWrite; } catch { console.error('journal_buffer_enqueue_failed'); }
+        } else ctx.waitUntil(journalWrite);
+      }
+    } catch { /* journaling never breaks a request */ }
+  }
+});
+
 app.use('/api/*', async (c, next) => {
   const path = new URL(c.req.url).pathname;
   if (path !== '/api/health' && path !== '/api/canary') {
@@ -749,7 +495,7 @@ app.use('*', cors({
     return 'https://stock.afmarbre.com';
   },
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Authorization', 'X-Api-Key', 'Idempotency-Key', 'X-Device-Fingerprint', 'X-Admin-Backup-Token', 'X-Backup-Signature', 'X-Backup-Timestamp'],
+  allowHeaders: ['Content-Type', 'Accept-Language', 'Authorization', 'DPoP', 'X-Api-Key', 'Idempotency-Key', 'X-Device-Fingerprint', 'X-Atlas-Journal-Context', 'X-Atlas-Client', 'X-Admin-Backup-Token', 'X-Backup-Signature', 'X-Backup-Timestamp'],
   maxAge: 86400,
 }));
 
@@ -802,22 +548,29 @@ app.use('*', async (c, next) => {
     const method = c.req.method.toUpperCase();
     const bm = readD1BookmarkFromReq(c);
 
+    const authHeader = c.req.header('Authorization');
+    const isNativeAuth =
+      path.startsWith(`${NATIVE_V2}/`) ||
+      path.startsWith(`${NATIVE_V3}/`) ||
+      !!authHeader?.startsWith('Bearer np1.') ||
+      isAnyNativeV3TokenHeader(authHeader);
     try {
-      if (path.startsWith('/api/reports/') || path.startsWith(`${NATIVE_V2}/`) || c.req.header('Authorization')?.startsWith('Bearer np1.') || path === '/api/mobile/work-status' || path === '/api/mobile/snake-score' || path === '/api/mobile/preferences' || path === '/api/reports' || path === '/api/admin/product-images/normalize') {
+      if (path.startsWith('/api/reports/') || isNativeAuth || path === '/api/auth/logout' || path === '/api/auth/role-refresh' || path === '/api/mobile/work-status' || path === '/api/mobile/snake-score' || path === '/api/mobile/preferences' || path === '/api/reports' || path === '/api/admin/product-images/normalize') {
         session = rawDb.withSession('first-primary');
       } else if (path === '/api/health') {
         // Health check: can use unconstrained replica or available session
         session = rawDb.withSession();
-      } else if (isCriticalSecurityPath(path, method)) {
-        // Security-sensitive reads and business mutations: first-primary or trustworthy bookmark
+      } else if (isCriticalSecurityPath(path, method) || (Boolean(authHeader) && !bm)) {
+        // Security-sensitive reads, business mutations, and bookmarkless authenticated reads:
+        // first-primary or trustworthy bookmark so revocation checks never hit a stale replica.
         session = bm ? rawDb.withSession(bm) : rawDb.withSession('first-primary');
       } else {
         // Replica-eligible reads: use bookmark if available, else standard session
         session = bm ? rawDb.withSession(bm) : rawDb.withSession();
       }
     } catch {
-      // Native v2 must never silently fall back to an unconstrained D1 replica.
-      if (path.startsWith(`${NATIVE_V2}/`) || c.req.header('Authorization')?.startsWith('Bearer np1.')) {
+      // Native v2/v3 and session revocation paths must never silently fall back to an unconstrained D1 replica.
+      if (isNativeAuth || path === '/api/auth/logout') {
         return c.json({ success: false, code: 'UNAVAILABLE', error: 'Connexion indisponible.' }, 503);
       }
       try {
@@ -828,6 +581,7 @@ app.use('*', async (c, next) => {
     }
 
     if (session) {
+      registerDbRoot(session, rawDb);
       (c.env as any).DB = session;
     }
   }
@@ -899,29 +653,87 @@ async function dbPrimaryFlag(env: Env): Promise<string> {
   dbPrimaryCache = { value, at: now };
   return value;
 }
+/**
+ * Strict variant for private resources (native auth, reports, preferences):
+ * only a SUCCESSFUL read is memoised, for 15 s per source binding, and any
+ * read error still propagates (fail closed → 503). Saves one D1 read on every
+ * private request without ever guessing the cutover state.
+ */
+const PRIVATE_DB_PRIMARY_TTL_MS = 15_000;
+let privateDbPrimaryCache = new WeakMap<object, { value: string | undefined; at: number }>();
+async function strictDbPrimaryFlag(db: D1Database): Promise<string | undefined> {
+  const now = Date.now();
+  const hit = privateDbPrimaryCache.get(db as object);
+  if (hit && now - hit.at < PRIVATE_DB_PRIMARY_TTL_MS) return hit.value;
+  const value = (await db.prepare(`SELECT value FROM app_config WHERE key = 'db_primary'`).first() as any)?.value as string | undefined;
+  privateDbPrimaryCache.set(db as object, { value, at: now });
+  return value;
+}
 app.use('*', async (c, next) => {
   if (c.env.DB_TARGET) {
     (c.env as any).DB_SOURCE = c.env.DB; // remember the physical source before any swap
     try {
-      const privateResource = new URL(c.req.url).pathname === '/api/mobile/preferences' || new URL(c.req.url).pathname.startsWith('/api/reports/') || new URL(c.req.url).pathname.startsWith(`${NATIVE_V2}/`) || !!c.req.header('Authorization')?.startsWith('Bearer np1.');
+      const reqPath = new URL(c.req.url).pathname;
+      const authHeader = c.req.header('Authorization');
+      const isNativeReq =
+        reqPath.startsWith(`${NATIVE_V2}/`) ||
+        reqPath.startsWith(`${NATIVE_V3}/`) ||
+        !!authHeader?.startsWith('Bearer np1.') ||
+        isAnyNativeV3TokenHeader(authHeader);
+      const privateResource = reqPath === '/api/mobile/preferences' || reqPath.startsWith('/api/reports/') || reqPath === '/api/auth/logout' || reqPath === '/api/auth/role-refresh' || isNativeReq;
       // These resources must not fall back to the wrong database if
       // cutover state cannot be read; do not use the cached, fail-open flag.
       const flag = privateResource
-        ? (await c.env.DB.prepare(`SELECT value FROM app_config WHERE key = 'db_primary'`).first() as any)?.value
+        ? await strictDbPrimaryFlag(c.env.DB)
         : await dbPrimaryFlag(c.env);
       if (flag === 'target') {
         const target = c.env.DB_TARGET as any;
-        if ((new URL(c.req.url).pathname.startsWith(`${NATIVE_V2}/`) || c.req.header('Authorization')?.startsWith('Bearer np1.')) && typeof target.withSession !== 'function') throw new Error('Native v2 requires a primary D1 session');
-        (c.env as any).DB = privateResource && typeof target.withSession === 'function'
+        if (isNativeReq && typeof target.withSession !== 'function') throw new Error('Native auth requires a primary D1 session');
+        const targetDb = privateResource && typeof target.withSession === 'function'
           ? target.withSession('first-primary') : target;
+        registerDbRoot(targetDb, target);
+        (c.env as any).DB = targetDb;
       }
     } catch {
       // Never silently switch this private resource back to the source database
       // if the configured target's primary session cannot be established.
-      if (new URL(c.req.url).pathname === '/api/mobile/preferences' || new URL(c.req.url).pathname.startsWith('/api/reports/') || new URL(c.req.url).pathname.startsWith(`${NATIVE_V2}/`) || c.req.header('Authorization')?.startsWith('Bearer np1.')) {
+      const reqPath = new URL(c.req.url).pathname;
+      const authHeader = c.req.header('Authorization');
+      if (reqPath === '/api/mobile/preferences' || reqPath.startsWith('/api/reports/') || reqPath === '/api/auth/logout' || reqPath === '/api/auth/role-refresh' || reqPath.startsWith(`${NATIVE_V2}/`) || reqPath.startsWith(`${NATIVE_V3}/`) || authHeader?.startsWith('Bearer np1.') || isAnyNativeV3TokenHeader(authHeader)) {
         return c.json({ success: false, code: 'SERVICE_UNAVAILABLE', error: 'Service indisponible' }, 503);
       }
     }
+  }
+  if ((c.env.JOURNAL_ARCHIVE_MODE === 'buffered' || c.env.JOURNAL_ARCHIVE_MODE === 'supabase') && c.env.ATLAS_DEMO !== '1') {
+    await withBufferedJournal(c.env, () => next(), {
+      ip: clientIpFromRequest(c), ua: (c.req.header('User-Agent') || '').slice(0, 200) || null,
+      surface: String(c.get('bffSurface') || '') || null,
+      device_context: parseJournalDeviceContext(c.req.header('X-Atlas-Journal-Context')),
+      ...geoFromCf((c.req.raw as any).cf),
+    });
+  } else if (c.env.JOURNAL_AUDIT_SHADOW === '1' && c.env.ATLAS_DEMO !== '1') {
+    // Some test/embedded callers have no ExecutionContext. Do not break the
+    // request when shadow scheduling is unavailable; emit a fixed diagnostic.
+    let executionCtx: { waitUntil(promise: Promise<unknown>): void } | undefined;
+    try { executionCtx = c.executionCtx; } catch { console.error('audit_shadow_context_unavailable'); }
+    if (executionCtx) await withAuditShadow(c.env, executionCtx, () => next());
+    else await next();
+  } else {
+    await next();
+  }
+});
+
+app.use('/api/*', async (c, next) => {
+  // Widget configuration only reads environment keys. Database migrations can
+  // fail or be slow even though the public configuration itself is available.
+  // Login and all database-backed endpoints retain their normal checks.
+  if (c.req.method === 'GET' && new URL(c.req.url).pathname === '/api/auth/turnstile-config') return next();
+  const path = new URL(c.req.url).pathname;
+  if (requiresAutoSqlMigrations(c.req.method, path)) {
+    const migrationDb = (resolveRootDb((c.env as any).DB) || (c.env as any).DB) as D1Database | undefined;
+    let executionContext: { waitUntil(promise: Promise<unknown>): void } | undefined;
+    try { executionContext = c.executionCtx; } catch { /* absent in some tests */ }
+    await runAutoSqlMigrationsForRequest(migrationDb, executionContext);
   }
   await next();
 });
@@ -988,14 +800,28 @@ app.use(`${NATIVE_V2}/*`, async (c, next) => {
   c.header('Referrer-Policy', 'no-referrer');
 });
 
+app.use(`${NATIVE_V3}/*`, async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'no-store');
+  c.header('CDN-Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'no-referrer');
+});
+
 app.use('/api/*', async (c, next) => {
   const path = new URL(c.req.url).pathname;
-  // A staging native session must not be used to bootstrap a legacy web/QR
+  // A staging/v3 native session must not be used to bootstrap a legacy web/QR
   // session or to activate fingerprint-based trust. Native refresh/logout use
   // their own proof-bearing POST bodies instead of Authorization.
-  const nativeHeader = c.req.header('Authorization')?.startsWith('Bearer np1.');
+  const parsedAuth = parseAuthorizationHeader(c.req.header('Authorization'));
+  const authTok = parsedAuth?.token || '';
+  const nativeHeader = parsedAuth?.scheme === 'Bearer' && authTok.startsWith('np1.');
+  const nv3Header = isNativeV3AuthHeader(c.req.header('Authorization'));
+  const nv3MisusedBearer = parsedAuth?.scheme === 'Bearer' && authTok.startsWith('nv3.');
+  if (nv3MisusedBearer) return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Non autorisé' }, 401);
   if (nativeHeader && path.startsWith('/api/auth/') && path !== '/api/auth/me') return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Non autorisé' }, 401);
-  if ((c.req.query('token') || '').startsWith('np1.')) return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Non autorisé' }, 401);
+  if (nv3Header && path.startsWith('/api/auth/') && path !== '/api/auth/me' && !path.startsWith(`${NATIVE_V3}/`)) return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Non autorisé' }, 401);
+  const queryTok = c.req.query('token') || '';
+  if (queryTok.startsWith('np1.') || queryTok.startsWith('nv3.')) return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Non autorisé' }, 401);
   if (
     path.startsWith('/api/public/') ||
     path.startsWith('/api/cron/') ||
@@ -1005,20 +831,23 @@ app.use('/api/*', async (c, next) => {
     // designed to expose no secrets (subsystem ok flags + WAF counters).
     path === '/api/health' ||
     path === '/api/canary' ||
-    // Read-only APK update manifest check — called by the app before login
-    // (mandatory-update flow). Exposes only public CDN info.
+    // Read-only APK & Desktop update manifest checks — called before login
+    // (mandatory-update flow). Expose only public CDN info.
     path === '/api/app/android-update' ||
-    // CI release ingestion — Bearer ANDROID_RELEASE_TOKEN, no session/CSRF.
+    path === '/api/app/desktop-update' ||
+    // CI release ingestion — Bearer release token, no session/CSRF.
     path === '/api/admin/android-release' ||
+    path === '/api/admin/desktop-release' ||
     // QR login bridge: the PC creates/polls its session ANONYMOUSLY (the
     // phone side authenticates with its Bearer + the one-time QR token).
     path.startsWith('/api/auth/qr/') ||
     // Exact public desktop endpoints verify PKCE + state + creation IP/FP themselves.
     // prepare/authorize stay behind this normal web session gate.
     isPublicDesktopAuthPath(path) ||
-    // Exact v2 operations enforce their own PKCE or authenticated-phone checks and D1 budgets.
+    // Exact v2/v3 operations enforce their own PKCE/DPoP or authenticated-phone checks and D1 budgets.
     ((path === DESKTOP_NATIVE_V2_CAPABILITIES || path === DESKTOP_NATIVE_V3_CAPABILITIES) && c.req.method === 'GET') ||
     (isNativeV2Operation(path) && c.req.method === 'POST') ||
+    (isNativeV3PublicPost(path) && c.req.method === 'POST') ||
     path === '/api/auth/login' ||
     path === '/api/auth/verify-otp' ||
     path === '/api/auth/verify-link' ||
@@ -1027,6 +856,7 @@ app.use('/api/*', async (c, next) => {
     path === '/api/auth/webauthn/login/verify' ||
     path === '/api/auth/webauthn/status' ||
     path === '/.well-known/assetlinks.json' ||
+    path === '/.well-known/apple-app-site-association' ||
     // v260 — crash intake is public by design (fire-and-forget from global
     // error handlers, incl. logged-out sessions); rate-limited + sanitized.
     path === '/api/crash-reports' ||
@@ -1058,10 +888,16 @@ app.use('/api/*', async (c, next) => {
     path.match(/^\/api\/invoices\/\d+\/ubl$/) ||
     path.match(/^\/api\/invoices\/\d+\/ubl\.xml$/) ||
     path.match(/^\/api\/bills\/\d+\/print$/) ||
+    path.match(/^\/api\/delivery-notes\/\d+\/print$/) ||
     path.match(/^\/api\/bills\/\d+\/pdf$/) ||
     path.match(/^\/api\/receipts\/\d+\/print$/) ||
     path.match(/^\/api\/receipts\/\d+\/pdf$/) ||
     path.match(/^\/api\/print\/thermal\/\d+$/) ||
+    path.match(/^\/api\/cash-shifts\/\d+\/(x-report|z-report)$/) ||
+    path.match(/^\/api\/payroll\/runs\/\d+\/lines\/\d+\/bulletin$/) ||
+    path.match(/^\/api\/payroll\/runs\/\d+\/declaration$/) ||
+    path === '/api/accounting/fec/export' ||
+    path.match(/^\/api\/invoices\/\d+\/dgi\/archive$/) ||
     path === '/api/settings/invoice-preview' ||
     path.startsWith('/api/attendance/export') ||
     path === '/api/employees/form/print' ||
@@ -1075,7 +911,8 @@ app.use('/api/*', async (c, next) => {
     if (c.req.method !== 'GET') return deny(403, 'FORBIDDEN');
     const auth = c.req.header('Authorization');
     const queryToken = extractQueryToken(c.req.url);
-    if (queryToken?.startsWith('np1.')) return deny(401, 'INVALID_TOKEN');
+    if (queryToken?.startsWith('np1.') || queryToken?.startsWith('nv3.')) return deny(401, 'INVALID_TOKEN');
+    if (isAnyNativeV3TokenHeader(auth) && !isNativeV3AuthHeader(auth)) return deny(401, 'INVALID_TOKEN');
     const rt = c.req.query('rt');
     if (rt && !auth && !queryToken && path !== '/api/reports/link-ticket') {
       const verified = await verifyScopedReportTicket(reportTicketEnvironment(c.env), rt, getOwnerUsername(c.env));
@@ -1084,30 +921,57 @@ app.use('/api/*', async (c, next) => {
       (c as any).set('reportTicket', rt);
       return next();
     }
-    const identity = await verifyArchiveIdentity(c.env, auth || (queryToken ? `Bearer ${queryToken}` : undefined), clientIp(c), undefined, {
-      authFailReason: (header, env, db, ip, fp) => authFailReason(header, env as Env, db, ip, fp, { relaxSession: true }),
-      sessionUserFromHeader,
-      ownerUsername: (env) => getOwnerUsername(env as Env),
-    });
-    if (!identity.ok) return deny(identity.status, identity.code);
-    (c as any).set('reportIdentity', identity.identity);
-    if (path !== '/api/reports/link-ticket' && REPORT_TICKET_PATHS.has(path)) {
-      try {
-        const ticket = await mintScopedReportTicket(reportTicketEnvironment(c.env), identity.identity as any, getOwnerUsername(c.env));
-        (c as any).set('reportTicket', ticket.rt);
-      } catch { return deny(503, 'REPORT_TICKET_UNAVAILABLE'); }
-    }
-    return next();
+    const reqAuthCtx = {
+      dpopHeader: c.req.header('DPoP'),
+      method: 'GET',
+      requestUrl: c.req.url,
+    };
+    const isNativeV3Dpop = isNativeV3AuthHeader(auth);
+    const runReport = async () => {
+      let lastFailReason = 'bad_token';
+      const identity = await verifyArchiveIdentity(c.env, auth || (queryToken ? `Bearer ${queryToken}` : undefined), clientIp(c), undefined, {
+        authFailReason: async (header, env, db, ip, fp) => {
+          const r = await authFailReason(header, env as Env, db, ip, fp, {
+            relaxSession: !isNativeV3Dpop,
+            dpopHeader: reqAuthCtx.dpopHeader,
+            method: reqAuthCtx.method,
+            requestUrl: reqAuthCtx.requestUrl,
+          });
+          lastFailReason = r;
+          return r;
+        },
+        sessionUserFromHeader,
+        ownerUsername: (env) => getOwnerUsername(env as Env),
+        allowSecretaire: true,
+      });
+      if (!identity.ok) {
+        return deny(
+          identity.status,
+          identity.status === 401 && lastFailReason === 'invalid_dpop' ? 'INVALID_DPOP' : identity.code,
+        );
+      }
+      (c as any).set('reportIdentity', identity.identity);
+      if (path !== '/api/reports/link-ticket' && REPORT_TICKET_PATHS.has(path)) {
+        try {
+          const ticket = await mintScopedReportTicket(reportTicketEnvironment(c.env), identity.identity as any, getOwnerUsername(c.env));
+          (c as any).set('reportTicket', ticket.rt);
+        } catch { return deny(503, 'REPORT_TICKET_UNAVAILABLE'); }
+      }
+      return next();
+    };
+    return isNativeV3Dpop ? runWithRequestAuthContext(reqAuthCtx, runReport) : runReport();
   }
 
   if (isPrintLike) {
     const ip = clientIp(c);
     const queryToken = extractQueryToken(c.req.url);
     const authHeader = c.req.header('Authorization');
+    const isNativeV3Dpop = isNativeV3AuthHeader(authHeader);
     const wantsJson =
       (c.req.header('Accept') || '').includes('application/json') ||
       (c.req.header('Content-Type') || '').includes('application/json') ||
-      !!authHeader?.startsWith('Bearer ');
+      !!authHeader?.startsWith('Bearer ') ||
+      isNativeV3Dpop;
 
     const reportForbidden = (title: string, message: string, reason?: string) => {
       if (wantsJson) {
@@ -1131,16 +995,16 @@ app.use('/api/*', async (c, next) => {
     } catch { /* */ }
 
     // 1) Query token (PDF tab / openReport)
-    if (queryToken && !queryToken.startsWith('np1.')) {
+    if (queryToken && !queryToken.startsWith('np1.') && !queryToken.startsWith('nv3.')) {
       const reason = await authFailReason(`Bearer ${queryToken}`, c.env, c.env.DB, ip, undefined, { relaxSession: true });
       if (reason === 'ok') {
         if (isReport) {
           const sess = sessionUserFromHeader(`Bearer ${queryToken}`);
           const role = (sess.role || '').toLowerCase();
-          if (role !== 'owner' && role !== 'admin') {
+          if (role !== 'owner' && role !== 'admin' && role !== 'secretaire') {
             return reportForbidden(
               'Accès réservé',
-              'Les rapports comptables sont réservés au propriétaire et aux administrateurs.',
+              'Les rapports comptables sont réservés au propriétaire, aux administrateurs et aux secrétaires.',
               'FORBIDDEN_ROLE'
             );
           }
@@ -1162,10 +1026,10 @@ app.use('/api/*', async (c, next) => {
       if (reason === 'ok') {
         const sess = sessionUserFromHeader(authHeader);
         const role = (sess.role || '').toLowerCase();
-        if (role !== 'owner' && role !== 'admin') {
+        if (role !== 'owner' && role !== 'admin' && role !== 'secretaire') {
           return reportForbidden(
             'Accès réservé',
-            'Les rapports sont réservés au propriétaire et aux administrateurs.',
+            'Les rapports sont réservés au propriétaire, aux administrateurs et aux secrétaires.',
             'FORBIDDEN_ROLE'
           );
         }
@@ -1183,7 +1047,7 @@ app.use('/api/*', async (c, next) => {
       );
     }
 
-    // Print-like via Authorization (SPA fetch) or remaining cases — relax session
+    // Print-like via Authorization (SPA fetch / Desktop DPoP) or remaining cases — relax session
     if (authHeader?.startsWith('Bearer ')) {
       const reason = await authFailReason(authHeader, c.env, c.env.DB, ip, undefined, { relaxSession: true });
       if (reason === 'ok') return next();
@@ -1192,6 +1056,28 @@ app.use('/api/*', async (c, next) => {
         'Reconnectez-vous puis rouvrez le document depuis l’application.',
         reason || 'UNAUTHORIZED',
       );
+    }
+    if (isNativeV3Dpop) {
+      const reqAuthCtx = {
+        dpopHeader: c.req.header('DPoP'),
+        method: c.req.method.toUpperCase(),
+        requestUrl: c.req.url,
+      };
+      return runWithRequestAuthContext(reqAuthCtx, async () => {
+        const reason = await authFailReason(authHeader, c.env, c.env.DB, ip, undefined, {
+          dpopHeader: reqAuthCtx.dpopHeader,
+          method: reqAuthCtx.method,
+          requestUrl: reqAuthCtx.requestUrl,
+        });
+        if (reason === 'ok') return next();
+        return reportForbidden(
+          'Session requise',
+          reason === 'invalid_dpop'
+            ? 'Preuve DPoP invalide ou expirée.'
+            : 'Reconnectez-vous puis rouvrez le document depuis l’application.',
+          reason === 'invalid_dpop' ? 'INVALID_DPOP' : reason || 'UNAUTHORIZED',
+        );
+      });
     }
     // No token / no rt on print-like → friendly HTML (not raw JSON)
     return reportForbidden(
@@ -1204,52 +1090,79 @@ app.use('/api/*', async (c, next) => {
   const fp = c.req.header('X-Device-Fingerprint') || undefined;
   if (c.req.header('Authorization')?.slice(7).startsWith('np1.') && new URL(c.req.url).origin !== c.env.DESKTOP_NATIVE_V2_PILOT_ORIGIN) return c.json({ success: false, code: 'UNAUTHORIZED', error: 'Non autorisé' }, 401);
   const roleRefreshPath = path === '/api/auth/role-refresh' && c.req.method === 'POST';
-  const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, ip, fp, { allowRoleRefresh: roleRefreshPath });
-  if (reason === 'role_changed') return c.json({ success: false, error: 'Votre rôle a changé. Actualisez votre session.', code: 'ROLE_CHANGED' }, 409);
-  if (reason !== 'ok') {
-    return c.json({
-      success: false,
-      error:
-        reason === 'ip_changed' ? 'Adresse IP modifiée — reconnexion requise'
-        : reason === 'fp_changed' ? 'Appareil différent — reconnexion requise'
-        : reason === 'device_revoked' ? 'Appareil révoqué — reconnexion requise'
-        : 'Non autorisé',
-      code:
-        reason === 'ip_changed' ? 'IP_CHANGED'
-        : reason === 'fp_changed' ? 'DEVICE_CHANGED'
-        : reason === 'device_revoked' ? 'DEVICE_REVOKED'
-        : 'UNAUTHORIZED',
-    }, 401);
-  }
-  if (
-    path !== '/api/auth/logout' &&
-    path !== '/api/auth/devices/revoke' &&
-    !path.startsWith('/api/auth/trusted-devices/')
-  ) {
+  const reqAuthCtx = {
+    dpopHeader: c.req.header('DPoP'),
+    method: c.req.method.toUpperCase(),
+    requestUrl: c.req.url,
+  };
+  return runWithRequestAuthContext(reqAuthCtx, async () => {
+    let reason: string;
     try {
-      const authStr = c.req.header('Authorization');
-      const parsedTok =
-        authStr?.startsWith('Bearer ') && !authStr.slice(7).startsWith('np1.')
-          ? parseToken(authStr.slice(7))
-          : null;
-      const effectiveFp =
-        (fp && fp !== 'none' ? fp : '') ||
-        (parsedTok?.fingerprint && parsedTok.fingerprint !== 'none' ? parsedTok.fingerprint : '');
-      const sess = sessionUserFromHeader(authStr);
-      if (effectiveFp && sess.username) {
-        await touchTrustedDevice(
-          c.env.DB,
-          sess.username,
-          effectiveFp,
-          ip,
-          c.req.header('User-Agent') || '',
-          cfGeo(c),
-          { updateOnly: true },
+      reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, ip, fp, {
+        allowRoleRefresh: roleRefreshPath,
+        dpopHeader: reqAuthCtx.dpopHeader,
+        method: reqAuthCtx.method,
+        requestUrl: reqAuthCtx.requestUrl,
+      });
+    } catch (err) {
+      if (path === '/api/auth/logout' && c.req.method === 'POST') {
+        return c.json(
+          { success: false, resume_prepared: false, code: 'LOGOUT_REVOCATION_FAILED', error: 'Déconnexion serveur impossible.' },
+          503,
         );
       }
-    } catch { /* best-effort */ }
-  }
-  return next();
+      throw err;
+    }
+    if (reason === 'role_changed') return c.json({ success: false, error: 'Votre rôle a changé. Actualisez votre session.', code: 'ROLE_CHANGED' }, 409);
+    if (reason !== 'ok') {
+      return c.json({
+        success: false,
+        error:
+          reason === 'ip_changed' ? 'Adresse IP modifiée — reconnexion requise'
+          : reason === 'fp_changed' ? 'Appareil différent — reconnexion requise'
+          : reason === 'device_revoked' ? 'Appareil révoqué — reconnexion requise'
+          : reason === 'invalid_dpop' ? 'Preuve DPoP invalide ou expirée'
+          : 'Non autorisé',
+        code:
+          reason === 'ip_changed' ? 'IP_CHANGED'
+          : reason === 'fp_changed' ? 'DEVICE_CHANGED'
+          : reason === 'device_revoked' ? 'DEVICE_REVOKED'
+          : reason === 'invalid_dpop' ? 'INVALID_DPOP'
+          : 'UNAUTHORIZED',
+      }, 401);
+    }
+    if (
+      path !== '/api/auth/logout' &&
+      path !== '/api/auth/devices/revoke' &&
+      !path.startsWith('/api/auth/trusted-devices/')
+    ) {
+      try {
+        const authStr = c.req.header('Authorization');
+        const pAuth = parseAuthorizationHeader(authStr);
+        const rawAuthTok = pAuth?.scheme === 'Bearer' ? pAuth.token : '';
+        const parsedTok =
+          rawAuthTok && !rawAuthTok.startsWith('np1.') && !rawAuthTok.startsWith('nv3.')
+            ? parseToken(rawAuthTok)
+            : null;
+        const effectiveFp =
+          (fp && fp !== 'none' ? fp : '') ||
+          (parsedTok?.fingerprint && parsedTok.fingerprint !== 'none' ? parsedTok.fingerprint : '');
+        const sess = sessionUserFromHeader(authStr);
+        if (effectiveFp && sess.username && !isAnyNativeV3TokenHeader(authStr) && !rawAuthTok.startsWith('nv3.')) {
+          await touchTrustedDevice(
+            c.env.DB,
+            sess.username,
+            effectiveFp,
+            ip,
+            c.req.header('User-Agent') || '',
+            cfGeo(c),
+            { updateOnly: true },
+          );
+        }
+      } catch { /* best-effort */ }
+    }
+    return next();
+  });
 });
 
 app.use('*', async (c, next) => {
@@ -1261,7 +1174,7 @@ app.use('*', async (c, next) => {
   if (
     reqPath.startsWith('/api/') &&
     ['POST', 'PUT', 'PATCH'].includes(c.req.method.toUpperCase()) &&
-    !/\/(android-release|backups\/restore|image|agent\/files|import|parse-document|parse-id|id-document|cdn-upload)/.test(reqPath)
+    !/\/(android-release|desktop-release|desktop-update\/installer|backups\/restore|image|agent\/files|import|parse-document|parse-id|id-document|cdn-upload)/.test(reqPath)
   ) {
     const cl = Number(c.req.header('Content-Length') || 0);
     if (Number.isFinite(cl) && cl > 2_000_000) {
@@ -1286,7 +1199,7 @@ app.use('*', async (c, next) => {
   //    Cloudflare edge with CDN-Cache-Control: no-store (CF-specific header
   //    that survives even misconfigured cache rules)
   //  - public Cache-Control → deliberate (public images/SVG); left as-is.
-  if (path === '/login/desktop' || path === '/login/desktop-phone' || path === '/login/desktop-challenge' || path === EMBEDDED_CHALLENGE_PATH || path === `${EMBEDDED_CHALLENGE_PATH}.js`) {
+  if (path === '/login/desktop' || path === '/login/desktop-phone' || path === '/login/desktop-challenge' || path === EMBEDDED_CHALLENGE_PATH || path === `${EMBEDDED_CHALLENGE_PATH}.js` || path === V3_WEBVIEW_CHALLENGE_PATH || path === `${V3_WEBVIEW_CHALLENGE_PATH}.js` || path === V3_BROWSER_CHALLENGE_PATH || path === `${V3_BROWSER_CHALLENGE_PATH}.js`) {
     c.header('Cache-Control', 'no-store');
     c.header('CDN-Cache-Control', 'no-store');
   }
@@ -1307,7 +1220,7 @@ app.use('*', async (c, next) => {
   // SAMEORIGIN suffit à bloquer le clickjacking externe tout en laissant
   // passer notre propre modal. Tout le reste reste DENY.
   c.header('X-Frame-Options', c.req.path === '/api/settings/invoice-preview' ? 'SAMEORIGIN' : 'DENY');
-  c.header('Referrer-Policy', path === '/login/desktop' || path === '/login/desktop-phone' || path === '/login/desktop-challenge' || path === EMBEDDED_CHALLENGE_PATH || path === `${EMBEDDED_CHALLENGE_PATH}.js` || isDesktopAuthPath(path) || path.startsWith(`${NATIVE_V2}/`) ? 'no-referrer' : 'strict-origin-when-cross-origin');
+  c.header('Referrer-Policy', path === '/login/desktop' || path === '/login/desktop-phone' || path === '/login/desktop-challenge' || path === EMBEDDED_CHALLENGE_PATH || path === `${EMBEDDED_CHALLENGE_PATH}.js` || path === V3_WEBVIEW_CHALLENGE_PATH || path === `${V3_WEBVIEW_CHALLENGE_PATH}.js` || path === V3_BROWSER_CHALLENGE_PATH || path === `${V3_BROWSER_CHALLENGE_PATH}.js` || isDesktopAuthPath(path) || path.startsWith(`${NATIVE_V2}/`) || path.startsWith(`${NATIVE_V3}/`) ? 'no-referrer' : 'strict-origin-when-cross-origin');
   c.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
   c.header('X-Robots-Tag', 'noindex, nofollow');
   c.header('Cross-Origin-Opener-Policy', 'same-origin');
@@ -1319,7 +1232,11 @@ app.use('*', async (c, next) => {
   // Report-only style violations from browser extensions are expected and harmless.
   c.header(
     'Content-Security-Policy',
-    path === EMBEDDED_CHALLENGE_PATH ? EMBEDDED_CHALLENGE_CSP : [
+    path === EMBEDDED_CHALLENGE_PATH
+      ? EMBEDDED_CHALLENGE_CSP
+      : (path === V3_WEBVIEW_CHALLENGE_PATH || path === V3_BROWSER_CHALLENGE_PATH)
+        ? V3_CHALLENGE_CSP
+        : [
       "default-src 'self'",
       // The bundled barcode decoder uses WebAssembly; do not enable JavaScript unsafe-eval.
       "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://static.cloudflareinsights.com",
@@ -1390,7 +1307,7 @@ app.use('/api/auth/*', async (c, next) => {
   if (c.req.method === 'OPTIONS' || c.req.method === 'GET') return next();
   // Desktop PKCE has separate atomic D1 budgets and a per-request poll cap.
   // Credential paths below have account-aware budgets; legacy auth retains 8/min.
-  if (isDesktopAuthPath(c.req.path) || isNativeV2Operation(c.req.path)) return next();
+  if (isDesktopAuthPath(c.req.path) || isNativeV2Operation(c.req.path) || c.req.path.startsWith(`${NATIVE_V3}/`)) return next();
   // These exact handlers reserve persistent per-account and shared-IP budgets.
   // Do not apply the old 8/min shared-IP gate on top of those budgets.
   if (hasCredentialAttemptBudget(c.req.path)) return next();
@@ -1422,12 +1339,17 @@ app.use('/api/public/*', async (c, next) => {
 
 /** Never leak SQL / D1 / stack traces — always safe JSON. */
 app.onError(async (err, c) => {
-  if (new URL(c.req.url).pathname.startsWith(`${NATIVE_V2}/`)) {
+  const errPath = new URL(c.req.url).pathname;
+  if (errPath.startsWith(`${NATIVE_V2}/`) || errPath.startsWith(`${NATIVE_V3}/`)) {
     return c.json({ success: false, code: 'UNAVAILABLE', error: 'Connexion indisponible.' }, 503);
   }
+  if (err instanceof SchemaBusyError) {
+    c.header('Retry-After', '3');
+    return apiFail(c, err.message, 'SERVICE_UNAVAILABLE', { reason: 'SCHEMA_INITIALIZING', migration: err.migration, phase: err.phase, age: err.age });
+  }
   // Authentication errors may contain request secrets; never log their raw exceptions.
-  try { if (!new URL(c.req.url).pathname.startsWith('/api/reports/') && !new URL(c.req.url).pathname.startsWith('/api/auth/') && !new URL(c.req.url).pathname.startsWith(EMBEDDED_CHALLENGE_PATH)) console.error('[onError]', c.get('requestId') || '-', c.req.method, new URL(c.req.url).pathname, String((err as any)?.stack || err || '').slice(0, 500)); } catch { /* */ }
-  const safe = toClientError(err, { log: !new URL(c.req.url).pathname.startsWith('/api/auth/') && !new URL(c.req.url).pathname.startsWith(EMBEDDED_CHALLENGE_PATH) });
+  try { if (!errPath.startsWith('/api/reports/') && !errPath.startsWith('/api/auth/') && !errPath.startsWith(EMBEDDED_CHALLENGE_PATH) && !errPath.startsWith(V3_WEBVIEW_CHALLENGE_PATH) && !errPath.startsWith(V3_BROWSER_CHALLENGE_PATH)) console.error('[onError]', c.get('requestId') || '-', c.req.method, errPath, String((err as any)?.stack || err || '').slice(0, 500)); } catch { /* */ }
+  const safe = toClientError(err, { log: !errPath.startsWith('/api/auth/') && !errPath.startsWith(EMBEDDED_CHALLENGE_PATH) && !errPath.startsWith(V3_WEBVIEW_CHALLENGE_PATH) && !errPath.startsWith(V3_BROWSER_CHALLENGE_PATH) });
   // v243.4: SQLITE_CORRUPT(_VTAB) on this app almost always means the
   // products_fts FTS5 shadow pages — derived data we can rebuild ourselves.
   // Heal now, tell the client to retry; a TimeTravel restore is NOT needed.
@@ -1473,7 +1395,7 @@ app.post('/api/admin/search-index/rebuild', async (c) => {
 
 /* Domain route modules (extracted from monolith) */
 registerInvoiceReadRoutes(app, { requireBizMutator });
-registerStockReadRoutes(app);
+registerStockReadRoutes(app, { requireFloorStock, sessionUserFromHeader, dispatchWebhook });
 registerWholesaleRoutes(app, { requireBizMutator, sessionUserFromHeader });
 registerPublicRoutes(app);
 registerClientRoutes(app, {
@@ -1496,7 +1418,11 @@ async function requireEmployeeAdmin(c: any): Promise<Response | null> {
   const isPrintRoute =
     path === '/api/settings/invoice-preview' ||
     path === '/api/employees/form/print' ||
-    /^\/api\/employees\/\d+\/form\/print$/.test(path);
+    /^\/api\/employees\/\d+\/form\/print$/.test(path) ||
+    // Opened in a new tab (no Authorization header possible). The global
+    // print-like gate already validated the ?token= session for these paths.
+    /^\/api\/payroll\/runs\/\d+\/lines\/\d+\/bulletin$/.test(path) ||
+    /^\/api\/payroll\/runs\/\d+\/declaration$/.test(path);
   const authHeader = c.req.header('Authorization');
   const queryToken = isPrintRoute ? extractQueryToken(c.req.url) : undefined;
   const effectiveHeader = authHeader || (queryToken && !queryToken.startsWith('np1.') ? `Bearer ${queryToken}` : undefined);
@@ -1536,6 +1462,11 @@ async function requireEmployeeDirectory(c: any): Promise<Response | null> {
 registerEmployeeRoutes(app, { checkConfirmPassword, requireEmployeeAdmin, requireEmployeeDirectory });
 /* v254 — role-safe finance, payroll & reminders (owner/admin gated, server-computed) */
 registerFinanceRoutes(app, { sessionUserFromHeader, authFailReason, clientIp, writeAudit, requireEmployeeAdmin });
+registerCashShiftRoutes(app, { sessionUserFromHeader, writeAudit, reportShell });
+registerPayrollRoutes(app, { requireEmployeeAdmin, loadAttendanceRules, writeAudit, sessionUserFromHeader, clientIp });
+registerFecRoutes(app, { requireOwner, requireFecAccess, writeAudit, clientIp });
+registerDunningRoutes(app, { requireEmployeeAdmin, sessionUserFromHeader, writeAudit, clientIp });
+registerDgiRoutes(app, { requireBizMutator, requireOwner, writeAudit, clientIp });
 registerAtlasV209Routes(app, { sessionUserFromHeader, applyStockDelta, adjustLocationStock, getDefaultLocationId });
 // Admin read routes need helpers defined later — registered near Users & Admin section
 
@@ -1546,7 +1477,7 @@ registerCanaryHealthRoutes(app, {
   authFailReason,
   clientIp,
   dbPrimaryFlag,
-  setDbPrimaryCache: (v: { value: string; at: number } | null) => { dbPrimaryCache = v; },
+  setDbPrimaryCache: (v: { value: string; at: number } | null) => { dbPrimaryCache = v; privateDbPrimaryCache = new WeakMap(); },
   getConfig,
   issueDeleteOtp,
   requireOwner,
@@ -1660,6 +1591,37 @@ function requireOwner(c: any): { ok: true; username: string } | { ok: false; res
     };
   }
   return { ok: true, username: session.username };
+}
+
+/** Accounting / FEC access: owner, admin, and secretaire (supports validated query ?token= on /export). */
+function requireFecAccess(c: any): { ok: true; username: string; role: string } | { ok: false; response: Response } {
+  if ((c as any).get('printTicketOk')) {
+    return { ok: true, username: 'ticket', role: 'owner' };
+  }
+  let authHeader = c.req.header('Authorization');
+  if (!authHeader && c.req.path === '/api/accounting/fec/export') {
+    const qt = extractQueryToken(c.req.url);
+    if (qt && !qt.startsWith('np1.') && !qt.startsWith('nv3.')) {
+      authHeader = `Bearer ${qt}`;
+    }
+  }
+  const session = sessionUserFromHeader(authHeader);
+  const role = normalizeRole(session.role);
+  if (!canMutateBusiness(role)) {
+    return {
+      ok: false,
+      response: c.json(
+        {
+          success: false,
+          error: 'Réservé aux rôles administrateur ou secrétaire.',
+          code: 'FORBIDDEN_ROLE',
+          role,
+        },
+        403,
+      ),
+    };
+  }
+  return { ok: true, username: session.username || 'user', role };
 }
 
 /** Business mutations (invoices, products, clients…): secretaire / admin / owner. */
@@ -1788,6 +1750,9 @@ async function ensureHrSettings(db: D1Database) {
     await addColumnIfMissing(db, 'company_settings', 'attendance_late_block_pct', `REAL DEFAULT 10`);
     await addColumnIfMissing(db, 'company_settings', 'attendance_late_half_days', `REAL DEFAULT 0.5`);
     await addColumnIfMissing(db, 'company_settings', 'attendance_late_threshold', `TEXT DEFAULT '09:15'`);
+    await addColumnIfMissing(db, 'company_settings', 'attendance_early_threshold', `TEXT DEFAULT '18:00'`);
+    await addColumnIfMissing(db, 'company_settings', 'attendance_overtime_after_hours', `REAL DEFAULT 8`);
+    await addColumnIfMissing(db, 'company_settings', 'attendance_overtime_multiplier', `REAL DEFAULT 1.25`);
     await addColumnIfMissing(db, 'company_settings', 'attendance_half_morning', `TEXT DEFAULT '09:00-13:00'`);
     await addColumnIfMissing(db, 'company_settings', 'attendance_half_afternoon', `TEXT DEFAULT '14:00-18:00'`);
     await addColumnIfMissing(db, 'company_settings', 'attendance_workday_hours', `REAL DEFAULT 8`);
@@ -1813,6 +1778,9 @@ export type AttendanceRules = {
   block_pct: number;
   half_days: number;
   late_threshold: string;
+  early_threshold: string;
+  overtime_after_hours: number;
+  overtime_multiplier: number;
   half_morning: string;
   half_afternoon: string;
   workday_hours: number;
@@ -1838,6 +1806,9 @@ async function loadAttendanceRules(db: D1Database): Promise<AttendanceRules> {
     block_pct: 10,
     half_days: 0.5,
     late_threshold: '09:15',
+    early_threshold: '18:00',
+    overtime_after_hours: 8,
+    overtime_multiplier: 1.25,
     half_morning: '09:00-13:00',
     half_afternoon: '14:00-18:00',
     workday_hours: 8,
@@ -1862,6 +1833,9 @@ async function loadAttendanceRules(db: D1Database): Promise<AttendanceRules> {
       block_pct: Math.max(1, Math.min(50, Number(s.attendance_late_block_pct ?? 10))),
       half_days: Math.max(0, Math.min(5, Number(s.attendance_late_half_days ?? 0.5))),
       late_threshold: String(s.attendance_late_threshold || '09:15').slice(0, 5),
+      early_threshold: String(s.attendance_early_threshold || '18:00').slice(0, 5),
+      overtime_after_hours: Math.max(1, Math.min(24, Number(s.attendance_overtime_after_hours ?? s.attendance_workday_hours ?? 8))),
+      overtime_multiplier: Math.max(1, Math.min(3, Number(s.attendance_overtime_multiplier ?? 1.25))),
       half_morning: String(s.attendance_half_morning || '09:00-13:00'),
       half_afternoon: String(s.attendance_half_afternoon || '14:00-18:00'),
       workday_hours: Math.max(1, Math.min(24, Number(s.attendance_workday_hours ?? 8))),
@@ -1977,7 +1951,6 @@ registerCatalogRoutes(app, {
   productImageFailure,
   isAllowedImageUrl,
   keyFromCdnUrl,
-  deleteR2Object,
   normalizeProductImageReference,
   isNormalizedProductUrl,
   migrateProductImagePage,
@@ -2072,87 +2045,141 @@ function otpEmailHTML(
     fingerprint?: string;
     username?: string;
     verifyUrl?: string;
+    language?: string;
   },
 ): string {
+  const esc = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  const safeOtp = esc(otp.trim());
+  const safeResource = esc(resourceLabel);
+  const safeCompany = esc(companyName || 'Atlas Commerce');
   const isLogin = purpose === 'login';
-  const tag = isLogin ? 'VÉRIFICATION DE CONNEXION' : 'VÉRIFICATION DU COMPTE';
-  const h1 = isLogin
-    ? 'Confirmez cette connexion pour sécuriser votre'
-    : 'Confirmez votre e-mail pour sécuriser votre';
-  const intro = isLogin
-    ? 'Une nouvelle connexion vient d’être demandée sur votre compte. Confirmez-la en tapant le code ci-dessous, ou en un seul tap sur le bouton.'
-    : `Une opération sensible concernant ${resourceLabel} nécessite votre confirmation. Utilisez le code ci-dessous depuis l’application.`;
+  const copy = otpCopy(meta?.language);
+  const tag = isLogin ? copy.loginTag : copy.deleteTag;
+  const h1 = isLogin ? copy.loginHeading : copy.deleteHeading;
+  const intro = isLogin ? copy.loginIntro : `${copy.deleteIntro} (${safeResource})`;
   const ORANGE = '#c45c26'; /* terracotta Atlas */
-  const SALMON = '#d4a017'; /* saffron Atlas */
-  // v0.7.2 — le mail suit le thème du serveur : palette zinc sombre de l'app.
-  const CANVAS = '#09090b'; /* zinc-950 */
-  const CARD = '#18181b'; /* zinc-900 */
-  const LINE = '#27272a'; /* zinc-800 */
-  const INK = '#fafafa'; /* zinc-50 */
-  const VAL = '#e4e4e7'; /* zinc-200 */
-  const GREY = '#a1a1aa'; /* zinc-400 */
-  const FAINT = '#71717a'; /* zinc-500 */
+  const LIGHT_TAG = '#9a461c';
+  const DARK_SALMON = '#d4a017';
+  const LIGHT_CANVAS = '#f4f4f5';
+  const LIGHT_CARD = '#ffffff';
+  const LIGHT_LINE = '#e4e4e7';
+  const LIGHT_INK = '#09090b';
+  const LIGHT_VAL = '#18181b';
+  const LIGHT_GREY = '#52525b';
+  const LIGHT_FAINT = '#71717a';
+  const DARK_CANVAS = '#09090b';
+  const DARK_CARD = '#18181b';
+  const DARK_LINE = '#27272a';
+  const DARK_INK = '#fafafa';
+  const DARK_VAL = '#e4e4e7';
+  const DARK_GREY = '#a1a1aa';
+  const DARK_FAINT = '#71717a';
   const rows = [
-    meta?.username ? ['Compte', meta.username] : null,
-    meta?.ip ? ['Adresse IP', meta.ip] : null,
-    meta?.ua ? ['Appareil', meta.ua.slice(0, 120)] : null,
-    meta?.fingerprint ? ['Empreinte', meta.fingerprint.slice(0, 24)] : null,
+    meta?.username ? [copy.account, esc(meta.username)] : null,
+    meta?.ip ? [copy.ip, esc(meta.ip)] : null,
+    meta?.ua ? [copy.device, esc(meta.ua.slice(0, 120))] : null,
+    meta?.fingerprint ? [copy.fingerprint, esc(meta.fingerprint.slice(0, 24))] : null,
   ].filter(Boolean) as [string, string][];
-  // v0.7.2 — tableau role=presentation : les clients mail (Gmail…) cassent
-  // display:flex et collaient libellé + valeur (« Compteadmin »).
+  // tableau role=presentation : évite que Gmail colle libellé et valeur.
   const deviceBlock = rows.length
-    ? `<div style="margin:26px 0 0;background:${CARD};border:1px solid ${LINE};border-radius:12px;padding:10px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${rows
+    ? `<div class="ac-mail-card" style="margin:24px 0 0;background:${LIGHT_CARD};border:1px solid ${LIGHT_LINE};border-radius:12px;padding:10px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${rows
         .map(
           ([k, v]) =>
-            `<tr><td style="padding:5px 14px 5px 0;font-size:12px;color:${GREY};white-space:nowrap;vertical-align:top">${k}</td><td style="padding:5px 0;font-size:12px;font-weight:600;color:${VAL};text-align:right;word-break:break-word">${v}</td></tr>`,
+            `<tr><td class="ac-mail-muted" style="padding:5px 14px 5px 0;font-size:12px;color:${LIGHT_GREY};white-space:nowrap;vertical-align:top;text-align:left">${k}</td><td class="ac-mail-val" style="padding:5px 0;font-size:12px;font-weight:600;color:${LIGHT_VAL};text-align:right;word-break:break-word">${v}</td></tr>`,
         )
         .join('')}</table></div>`
     : '';
   const button = meta?.verifyUrl
-    ? `<a href="${meta.verifyUrl}" style="display:block;width:100%;box-sizing:border-box;background:${ORANGE};border-radius:10px;padding:18px 12px;text-align:center;color:#ffffff;font-size:15px;font-weight:800;letter-spacing:1.5px;text-decoration:none;text-transform:uppercase">Vérifier &amp; continuer</a>`
+    ? `<a href="${esc(meta.verifyUrl)}" style="display:block;width:100%;box-sizing:border-box;background:${ORANGE};border-radius:10px;padding:16px 12px;text-align:center;color:#ffffff;font-size:15px;font-weight:800;letter-spacing:1.2px;text-decoration:none;text-transform:uppercase">${copy.button}</a>`
     : '';
   const social = (href: string, d: string) =>
-    `<a href="${href}" style="display:inline-block;margin-left:14px;text-decoration:none"><svg width="17" height="17" viewBox="0 0 24 24" fill="#6b7280" xmlns="http://www.w3.org/2000/svg"><path d="${d}"/></svg></a>`;
+    `<a href="${href}" style="display:inline-block;margin-left:14px;text-decoration:none"><svg width="17" height="17" viewBox="0 0 24 24" fill="#71717a" xmlns="http://www.w3.org/2000/svg"><path d="${d}"/></svg></a>`;
   return `<!doctype html>
-<html>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${tag}</title></head>
-<body style="margin:0;padding:0;background:${CANVAS};font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:${INK}">
-  <div style="display:none;max-height:0;overflow:hidden">Votre code : ${otp}</div>
-  <div style="max-width:600px;margin:0 auto;padding:38px 22px 30px;text-align:center">
-    <img src="https://stock.afmarbre.com/atlas-logo-dark.png" alt="Atlas" width="173" height="56" style="display:block;height:42px;width:auto;max-width:100%;margin:0 auto" />
-    <div style="height:34px"></div>
-    <div style="font-size:12px;font-weight:800;letter-spacing:2px;color:${SALMON};text-transform:uppercase">${tag}</div>
-    <h1 style="margin:14px 0 0;font-size:33px;line-height:1.18;font-weight:800;color:${INK}">${h1} <em style="font-family:Georgia,'Times New Roman',serif;font-style:italic;font-weight:600;color:${SALMON}">compte</em></h1>
-    <p style="margin:18px auto 0;max-width:420px;font-size:15px;line-height:1.7;color:${GREY}">${intro}</p>
-    <div style="margin:30px 0 0;background:${CARD};border:1px solid ${LINE};border-radius:12px;padding:30px 16px">
-      <div style="font-size:34px;font-weight:800;letter-spacing:3px;color:${VAL}">${otp}</div>
+<html lang="${copy.lang}" dir="${copy.dir}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>${safeOtp} — ${tag}</title>
+<style>
+  :root { color-scheme: light dark; supported-color-schemes: light dark; }
+  .ac-logo-dark { display: none !important; }
+  .ac-logo-light { display: block !important; }
+  @media (prefers-color-scheme: dark) {
+    .ac-mail-body, .ac-mail-canvas { background-color: ${DARK_CANVAS} !important; color: ${DARK_INK} !important; }
+    .ac-mail-card { background-color: ${DARK_CARD} !important; border-color: ${DARK_LINE} !important; }
+    .ac-mail-ink, .ac-otp-code { color: ${DARK_INK} !important; }
+    .ac-mail-val { color: ${DARK_VAL} !important; }
+    .ac-mail-muted { color: ${DARK_GREY} !important; }
+    .ac-mail-faint { color: ${DARK_FAINT} !important; }
+    .ac-mail-tag, .ac-mail-em { color: ${DARK_SALMON} !important; }
+    .ac-logo-pill { background-color: ${DARK_CARD} !important; background-image: none !important; border-color: ${DARK_LINE} !important; }
+    .ac-logo-light { display: none !important; }
+    .ac-logo-dark { display: block !important; }
+    .ac-mail-footer { background-color: #0b0b0d !important; border-top-color: ${DARK_LINE} !important; }
+    .ac-mail-footer-ink { color: #a1a1aa !important; }
+  }
+  [data-ogsc] .ac-mail-body, [data-ogsc] .ac-mail-canvas, [data-ogsb] .ac-mail-body, [data-ogsb] .ac-mail-canvas { background-color: ${DARK_CANVAS} !important; color: ${DARK_INK} !important; }
+  [data-ogsc] .ac-mail-card, [data-ogsb] .ac-mail-card { background-color: ${DARK_CARD} !important; border-color: ${DARK_LINE} !important; }
+  [data-ogsc] .ac-mail-ink, [data-ogsc] .ac-otp-code { color: ${DARK_INK} !important; }
+  [data-ogsc] .ac-mail-val { color: ${DARK_VAL} !important; }
+  [data-ogsc] .ac-mail-muted { color: ${DARK_GREY} !important; }
+  [data-ogsc] .ac-mail-faint { color: ${DARK_FAINT} !important; }
+  [data-ogsc] .ac-mail-tag, [data-ogsc] .ac-mail-em { color: ${DARK_SALMON} !important; }
+  [data-ogsc] .ac-logo-pill, [data-ogsb] .ac-logo-pill { background-color: ${DARK_CARD} !important; background-image: none !important; border-color: ${DARK_LINE} !important; }
+  [data-ogsc] .ac-logo-light { display: none !important; }
+  [data-ogsc] .ac-logo-dark { display: block !important; }
+</style>
+</head>
+<body class="ac-mail-body" style="margin:0;padding:0;background-color:${LIGHT_CANVAS};font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;color:${LIGHT_INK}">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${copy.preheader}&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>
+  <div class="ac-mail-canvas" style="background-color:${LIGHT_CANVAS};padding:28px 16px 24px">
+    <div style="max-width:580px;margin:0 auto;text-align:center">
+      <div class="ac-logo-pill" style="display:inline-block;padding:10px 18px;border-radius:14px;background-color:${LIGHT_CARD};background-image:linear-gradient(${LIGHT_CARD},${LIGHT_CARD});border:1px solid ${LIGHT_LINE}">
+        <img src="https://stock.afmarbre.com/atlas-logo-light.png" alt="Atlas" class="ac-logo-light" width="148" height="48" style="display:block;height:36px;width:auto;max-width:100%;margin:0 auto" />
+        <!--[if !mso]><!--><img src="https://stock.afmarbre.com/atlas-logo-dark.png" alt="Atlas" class="ac-logo-dark" width="148" height="48" style="display:none;height:36px;width:auto;max-width:100%;margin:0 auto" /><!--<![endif]-->
+      </div>
+      <div style="height:26px"></div>
+      <div class="ac-mail-tag" style="font-size:12px;font-weight:800;letter-spacing:2px;color:${LIGHT_TAG};text-transform:uppercase">${tag}</div>
+      <h1 class="ac-mail-ink" style="margin:12px 0 0;font-size:30px;line-height:1.2;font-weight:800;color:${LIGHT_INK}">${h1}</h1>
+      <p class="ac-mail-muted" style="margin:16px auto 0;max-width:440px;font-size:15px;line-height:1.65;color:${LIGHT_GREY}">${intro}</p>
+      <div class="ac-mail-card" style="margin:26px 0 0;background:${LIGHT_CARD};border:1px solid ${LIGHT_LINE};border-radius:14px;padding:24px 16px">
+        <div class="ac-mail-muted" style="font-size:12px;font-weight:600;letter-spacing:0.6px;text-transform:uppercase;color:${LIGHT_GREY};margin-bottom:8px">${copy.code}</div>
+        <code dir="ltr" class="ac-otp-code" style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:36px;font-weight:800;letter-spacing:6px;font-variant-numeric:tabular-nums;color:${LIGHT_INK};background:transparent;display:inline-block;user-select:all;-webkit-user-select:all">${safeOtp}</code>
+      </div>
+      ${button ? `<div style="margin:20px 0 0">${button}</div>` : ''}
+      ${deviceBlock}
+      <p class="ac-mail-muted" style="margin:24px auto 0;max-width:400px;font-size:14px;line-height:1.6;color:${LIGHT_GREY}">${copy.warning}</p>
+      <p class="ac-mail-faint" style="margin:8px auto 0;max-width:440px;font-size:12px;line-height:1.6;color:${LIGHT_FAINT}">${copy.expiry} · ${safeCompany}</p>
     </div>
-    <div style="margin:22px 0 0">${button}</div>
-    ${deviceBlock}
-    <p style="margin:28px auto 0;max-width:380px;font-size:14px;line-height:1.65;color:${GREY}">Vous n’êtes pas à l’origine de cette demande ? Ignorez simplement ce message.</p>
-    <p style="margin:10px auto 0;max-width:420px;font-size:12px;line-height:1.6;color:${FAINT}">Code à usage unique, valable 10 minutes. Ne le partagez jamais, y compris avec un membre de votre équipe. · ${companyName}</p>
   </div>
-  <div style="background:#0b0b0d;padding:34px 22px 30px;text-align:center">
-    <div style="max-width:600px;margin:0 auto">
+  <div class="ac-mail-footer" style="background-color:${LIGHT_CARD};border-top:1px solid ${LIGHT_LINE};padding:26px 22px 24px;text-align:center">
+    <div style="max-width:580px;margin:0 auto">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-        <div style="display:flex;align-items:center;gap:9px;font-size:19px;font-weight:800;color:#9aa2b1"><span style="font-size:22px">🏬</span>Atlas</div>
+        <div class="ac-mail-footer-ink" style="display:flex;align-items:center;gap:9px;font-size:18px;font-weight:800;color:${LIGHT_GREY}">Atlas</div>
         <div style="white-space:nowrap">${social('https://www.facebook.com/', 'M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.4h-1.2c-1.2 0-1.6.8-1.6 1.6V12h2.7l-.4 2.9h-2.3v7A10 10 0 0 0 22 12Z')}
 ${social('https://x.com/', 'M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L1 2h6.4l4.4 5.9L18.9 2Zm-1.1 18h1.7L7.7 3.9H5.9L17.8 20Z')}
 ${social('https://www.linkedin.com/', 'M20.4 20.4h-3.6v-5.6c0-1.3 0-3-1.9-3s-2.1 1.4-2.1 2.9v5.7H9.4V9h3.4v1.6h.1c.5-.9 1.6-1.9 3.4-1.9 3.6 0 4.3 2.4 4.3 5.5v6.2ZM5.3 7.4a2.1 2.1 0 1 1 0-4.2 2.1 2.1 0 0 1 0 4.2Zm1.8 13H3.5V9h3.6v11.4Z')}
 ${social('https://www.youtube.com/', 'M23 12s0-3.9-.5-5.7c-.3-1-1.1-1.8-2.1-2.1C18.6 3.7 12 3.7 12 3.7s-6.6 0-8.4.5c-1 .3-1.8 1.1-2.1 2.1C1 8.1 1 12 1 12s0 3.9.5 5.7c.3 1 1.1 1.8 2.1 2.1 1.8.5 8.4.5 8.4.5s6.6 0 8.4-.5c1-.3 1.8-1.1 2.1-2.1.5-1.8.5-5.7.5-5.7ZM9.8 15.5v-7l6 3.5-6 3.5Z')}
 ${social('https://www.instagram.com/', 'M12 2.2c3.2 0 3.6 0 4.9.1 1.2.1 1.9.2 2.3.4.6.2 1 .5 1.4.9.4.4.7.8.9 1.4.2.4.4 1.1.4 2.3.1 1.3.1 1.7.1 4.9s0 3.6-.1 4.9c-.1 1.2-.2 1.9-.4 2.3-.2.6-.5 1-.9 1.4-.4.4-.8.7-1.4.9-.4.2-1.1.4-2.3.4-1.3.1-1.7.1-4.9.1s-3.6 0-4.9-.1c-1.2-.1-1.9-.2-2.3-.4-.6-.2-1-.5-1.4-.9-.4-.4-.7-.8-.9-1.4-.2-.4-.4-1.1-.4-2.3-.1-1.3-.1-1.7-.1-4.9s0-3.6.1-4.9c.1-1.2.2-1.9.4-2.3.2-.6.5-1 .9-1.4.4-.4.8-.7 1.4-.9.4-.2 1.1-.4 2.3-.4 1.3-.1 1.7-.1 4.9-.1Zm0 3.8a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 9.9a3.9 3.9 0 1 1 0-7.8 3.9 3.9 0 0 1 0 7.8Zm6.2-10.1a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 0 1 2.8 0Z')}</div>
       </div>
-      <div style="margin-top:26px;font-size:13px;color:#9aa2b1">
-        <a href="https://stock.afmarbre.com/" style="color:#9aa2b1;text-decoration:underline">Notre blog</a>
-        <span style="margin:0 8px;color:#3a3f4a">|</span>
-        <a href="https://stock.afmarbre.com/" style="color:#9aa2b1;text-decoration:underline">À propos</a>
-        <span style="margin:0 8px;color:#3a3f4a">|</span>
-        <a href="https://stock.afmarbre.com/" style="color:#9aa2b1;text-decoration:underline">Contact</a>
-        <span style="margin:0 8px;color:#3a3f4a">|</span>
-        <a href="https://stock.afmarbre.com/" style="color:#9aa2b1;text-decoration:underline">Centre d’aide</a>
+      <div class="ac-mail-footer-ink" style="margin-top:20px;font-size:13px;color:${LIGHT_GREY}">
+        <a href="https://stock.afmarbre.com/" style="color:inherit;text-decoration:underline">${copy.home}</a>
+        <span style="margin:0 8px;opacity:0.45">|</span>
+        <a href="https://stock.afmarbre.com/about" style="color:inherit;text-decoration:underline">${copy.about}</a>
+        <span style="margin:0 8px;opacity:0.45">|</span>
+        <a href="https://stock.afmarbre.com/whats-new" style="color:inherit;text-decoration:underline">${copy.news}</a>
+        <span style="margin:0 8px;opacity:0.45">|</span>
+        <a href="https://stock.afmarbre.com/privacy" style="color:inherit;text-decoration:underline">${copy.privacy}</a>
       </div>
-      <div style="margin-top:14px;font-size:12px;line-height:1.6;color:#7c8494">Atlas — stock.afmarbre.com<br/>© ${new Date().getUTCFullYear()} Etherealmber · MIT ou Apache-2.0</div>
-      <div style="margin-top:10px"><a href="https://stock.afmarbre.com/settings" style="font-size:12px;color:#9aa2b1;text-decoration:underline">Se désabonner</a></div>
+      <div class="ac-mail-faint" style="margin-top:12px;font-size:12px;line-height:1.6;color:${LIGHT_FAINT}">Atlas — stock.afmarbre.com<br/>© ${new Date().getUTCFullYear()} Etherealmber · MIT ou Apache-2.0</div>
+      <div style="margin-top:8px"><a href="https://stock.afmarbre.com/settings" class="ac-mail-footer-ink" style="font-size:12px;color:${LIGHT_GREY};text-decoration:underline">${copy.settings}</a></div>
     </div>
   </div>
 </body>
@@ -2187,6 +2214,7 @@ async function sendOtpMail(
       console.error('otp_binding_failed');
     }
   }
+  if (!key && !env.EMAIL?.send) console.error('otp_transport_unconfigured');
   return false;
 }
 
@@ -2206,7 +2234,7 @@ async function issueDeleteOtp(
   resourceId: string,
   resourceLabel: string,
   emailSubject: string,
-  opts?: { toEmail?: string },
+  opts?: { toEmail?: string; language?: string },
 ): Promise<{ otp: string; emailed: boolean; to: string; message: string }> {
   await ensureSecurityTables(env.DB);
   const otp = generateOTP();
@@ -2228,12 +2256,16 @@ async function issueDeleteOtp(
     env.OTP_TO ||
     'admin@afmarbre.com';
 
+  const copy = otpCopy(opts?.language);
+  const label = resourceType === 'agent-data'
+    ? copy.lang === 'ar' ? 'حذف جميع محادثات Atlas Agent' : copy.lang === 'en' ? 'Delete all Atlas Agent conversations' : resourceLabel
+    : resourceLabel;
   const sendPromise = sendOtpMail(env, {
     to: toAddr,
     from: fromAddr,
-    subject: emailSubject,
-    html: otpEmailHTML(otp, resourceLabel, companyName),
-    text: `Code de confirmation pour ${resourceLabel} : ${otp}. Valable 10 minutes.`,
+    subject: copy.lang === 'fr' ? emailSubject : `${copy.deleteTag} — ${label}`,
+    html: otpEmailHTML(otp, label, companyName, 'delete', { language: opts?.language }),
+    text: `${copy.deleteIntro} ${label}\n${copy.code}: ${otp}\n${copy.expiry}\n${copy.warning}`,
   });
   let emailed = false;
   try {
@@ -2347,7 +2379,9 @@ app.get('/api/expenses', async (c) => {
     if (hit) return c.json({ success: true, data: hit, cached: true });
   }
   await ensureExpenseTypeColumn(c.env.DB);
-  const { results } = await c.env.DB.prepare(`SELECT * FROM expenses ORDER BY expense_date DESC, created_at DESC`).all();
+  const { results: rawExpenses } = await c.env.DB.prepare(`SELECT * FROM expenses ORDER BY expense_date DESC, created_at DESC`).all();
+  // « Créé par » : a transaction generated by an invoice / quick sale / receipt / bill carries that document's creator.
+  const results = await withLedgerCreators(c.env.DB, (rawExpenses || []) as any[]);
   if (hasLiveCache(c.env)) {
     await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'expenses:list', results || [], 300);
   }
@@ -2387,6 +2421,10 @@ async function ensureCategoriesTable(db: D1Database) {
       created_at TEXT DEFAULT (datetime('now'))
     )
   `).run();
+  for (const lang of ['fr', 'en', 'ar']) await addColumnIfMissing(db, 'product_categories', `name_${lang}`, "TEXT NOT NULL DEFAULT ''");
+  const catalogColumns = await db.prepare(`PRAGMA table_info(product_categories)`).all();
+  const catalogColumnNames = new Set((catalogColumns.results || []).map((row: any) => row.name));
+  if (!['name_fr', 'name_en', 'name_ar'].every(column => catalogColumnNames.has(column))) throw new Error('Catalog language schema unavailable');
   const count = await db.prepare(`SELECT COUNT(*) as c FROM product_categories`).first() as any;
   if (!Number(count?.c || 0)) {
     for (const cat of DEFAULT_CATEGORIES) {
@@ -2411,6 +2449,10 @@ async function ensureUnitsTable(db: D1Database) {
       created_at TEXT DEFAULT (datetime('now'))
     )
   `).run();
+  for (const lang of ['fr', 'en', 'ar']) await addColumnIfMissing(db, 'product_units', `name_${lang}`, "TEXT NOT NULL DEFAULT ''");
+  const catalogColumns = await db.prepare(`PRAGMA table_info(product_units)`).all();
+  const catalogColumnNames = new Set((catalogColumns.results || []).map((row: any) => row.name));
+  if (!['name_fr', 'name_en', 'name_ar'].every(column => catalogColumnNames.has(column))) throw new Error('Catalog language schema unavailable');
   const count = await db.prepare(`SELECT COUNT(*) as c FROM product_units`).first() as any;
   if (!Number(count?.c || 0)) {
     for (const u of DEFAULT_UNITS) {
@@ -2443,7 +2485,7 @@ async function ensureCatalogTables(db: D1Database) {
   const row = await db.prepare(`SELECT id FROM catalog_settings WHERE id = 1`).first();
   if (!row) {
     await db.prepare(`
-      INSERT INTO catalog_settings (id, site_title, site_tagline, show_prices, show_stock)
+      INSERT OR IGNORE INTO catalog_settings (id, site_title, site_tagline, show_prices, show_stock)
       VALUES (1, 'Catalogue', '', 1, 0)
     `).run();
   }
@@ -2562,6 +2604,11 @@ async function ensureCoreIndexes(db: D1Database) {
       `CREATE INDEX IF NOT EXISTS idx_products_active_track ON products(is_active, track_inventory)`,
       `CREATE INDEX IF NOT EXISTS idx_stock_movements_prod_created ON stock_movements(product_id, created_at DESC)`,
       `CREATE INDEX IF NOT EXISTS idx_clients_name ON clients(name)`,
+      // Same as migrations/0023 — for databases that skipped it.
+      `CREATE INDEX IF NOT EXISTS idx_invoices_client ON invoices(client_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_invoices_created ON invoices(created_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_bills_vendor ON bills(vendor_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_receipts_invoice ON receipts(invoice_id)`,
     ];
     for (const sql of stmts) {
       try { await db.prepare(sql).run(); } catch { /* table may not exist yet */ }
@@ -2589,6 +2636,7 @@ function refreshLimitGate(c: any, endpoint: string, maxPerMinute = 45): Response
   return null;
 }
 
+registerMetricsRoutes(app, { sessionUserFromHeader, refreshLimitGate });
 registerDashboardIntegrityRoutes(app, {
   requireOwner,
   requireBizMutator,
@@ -2658,6 +2706,7 @@ registerDeviceTokenRoutes(app, sessionUserFromHeader);
  * { "versionCode": 10, "versionName": "0.9.4", "apkUrl": "https://cdn.../atlas.apk", "mandatory": false, "notes": "..." }
  */
 app.route('/', androidReleaseRouter);
+app.route('/', desktopReleaseRouter);
 
 /* ────────────────────────────────────────────────────────────────────────────
  * App update management (owner/admin only) — Cloudflare R2 `IMAGES` bucket:
@@ -2770,6 +2819,7 @@ app.get('/.well-known/assetlinks.json', async (c) => {
 registerEmployeeFormPrintRoutes(app, requireEmployeeAdmin);
 
 export { MobileHub, RestoreHub, NumberHub };
+export { JournalBuffer } from './durable/JournalBuffer';
 
 /* Mailbox module removed (v240): signed deep-links + CF Email Routing inbound deleted. */
 
@@ -2814,7 +2864,32 @@ export default {
    * worker restarts and duplicate triggers can never double-notify. Delivery
    * failures stay 'pending' with exponential backoff (max 5 attempts).
    */
-  async scheduled(event: any, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(event: any, env: Env, _ctx: ExecutionContext): Promise<void> {
+    const job = classifyScheduledJob(event?.cron);
+    if (job === 'agent-cleanup') {
+      try {
+        const hub = env.DEMO_HUB?.get(env.DEMO_HUB.idFromName('demo-legacy-cleanup'));
+        if (hub) {
+          const response = await hub.fetch('https://demo-hub/legacy-r2-cleanup', { method: 'POST' });
+          if (!response.ok) throw new Error('cleanup unavailable');
+        }
+      } catch { console.error('[cron-demo-cleanup] unavailable'); }
+      try {
+        const result = await runScheduledAgentCleanup(env);
+        if (!result.skipped) console.log('[cron-agent-cleanup]', JSON.stringify(result));
+      } catch { console.error('[cron-agent-cleanup] unavailable'); }
+      return;
+    }
+    // Never run finance and dunning for an unexpected or newly configured cron.
+    if (job !== 'daily-business') { console.error('[cron] unknown schedule'); return; }
+    try {
+      await ensureAutoSqlMigrations(env.DB);
+    } catch (e) {
+      console.error('[cron-migrations] auto schema failed:', String((e as any)?.message || e));
+    }
+    try {
+      await runScheduledMetricSnapshot(env.DB);
+    } catch { console.error('[cron-metrics] snapshot unavailable'); }
     try {
       const report = await runFinanceReminders(env);
       console.log('[cron-finance]', JSON.stringify(report));
@@ -2829,6 +2904,13 @@ export default {
     } catch (e) {
       console.error('[cron-reports] retry failed:', String((e as any)?.message || e));
     }
+    // Part 6 — daily unpaid invoice dunning (Email / RESEND_API_KEY + dedup)
+    try {
+      const dun = await runDailyDunning(env as any);
+      if (!dun.skipped) console.log('[cron-dunning]', JSON.stringify(dun));
+    } catch (e) {
+      console.error('[cron-dunning] failed:', String((e as any)?.message || e));
+    }
   },
 
   /**
@@ -2840,7 +2922,7 @@ export default {
    * "Handler does not export an email() function". The Mailbox feature is
    * gone, so inbound mail has no job here: log one line and consume it.
    */
-  async email(message: any, env: Env, ctx: ExecutionContext): Promise<void> {
+  async email(message: any, _env: Env, _ctx: ExecutionContext): Promise<void> {
     try {
       console.log(
         '[email-event] inbound mail received and discarded:',
@@ -2867,13 +2949,23 @@ export default {
     // still return JSON so the service worker / front-end never see HTML.
     if (url.pathname.startsWith('/api/')) {
       try {
+        // Demo sandbox (« test / test »): same app, isolated SQLite database.
+        const demo = await handleDemoRequest(
+          request,
+          env,
+          ctx,
+          (req, demoEnv, demoCtx) => app.fetch(req, demoEnv, demoCtx),
+          (e, token, ip, native) => verifyTurnstile(e, token, ip, { native }),
+          async (req) => (await authFailReason(req.headers.get('Authorization') || undefined, env, env.DB, (req.headers.get('CF-Connecting-IP') || 'unknown').trim(), req.headers.get('X-Device-Fingerprint') || undefined)) === 'ok',
+        );
+        if (demo) return demo;
         return await app.fetch(request, env, ctx);
       } catch (err: any) {
-        if (!url.pathname.startsWith('/api/reports/') && !url.pathname.startsWith(`${NATIVE_V2}/`)) console.error('api_fetch_fatal', String(err?.message || err));
+        if (!url.pathname.startsWith('/api/reports/') && !url.pathname.startsWith(`${NATIVE_V2}/`) && !url.pathname.startsWith(`${NATIVE_V3}/`)) console.error('api_fetch_fatal', String(err?.message || err));
         return new Response(
           JSON.stringify({
             success: false,
-            error: url.pathname.startsWith('/api/reports/') ? 'Rapport indisponible' : url.pathname.startsWith(`${NATIVE_V2}/`) ? 'Connexion indisponible' : String(err?.message || 'Erreur interne').slice(0, 300),
+            error: url.pathname.startsWith('/api/reports/') ? 'Rapport indisponible' : (url.pathname.startsWith(`${NATIVE_V2}/`) || url.pathname.startsWith(`${NATIVE_V3}/`)) ? 'Connexion indisponible' : String(err?.message || 'Erreur interne').slice(0, 300),
             code: 'INTERNAL_ERROR',
           }),
           { status: 500, headers: { 'Content-Type': 'application/json' } }

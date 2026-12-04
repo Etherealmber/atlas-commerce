@@ -1,0 +1,38 @@
+name: Agent functional browser contract
+# Functional Chromium test with mocked services; no screenshots, secrets or deployment.
+on:
+  pull_request:
+    paths:
+      - 'src/mobile/**'
+      - 'src/api.ts'
+      - 'src/lib/agent*'
+      - 'scripts/agent-functional-browser*'
+      - 'package*.json'
+      - '.github/workflows/agent-browser-functional.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  chromium:
+    name: Agent mobile web — synthetic Chromium test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Exercise mobile Agent in Chromium with a fake backend
+        run: |
+          npx vite --config scripts/vite-visual.config.mjs > /tmp/agent-vite.log 2>&1 &
+          VITE=$!
+          trap 'kill "$VITE" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5173/scripts/agent-functional-browser.html >/dev/null; then break; fi
+            if ! kill -0 "$VITE" 2>/dev/null; then cat /tmp/agent-vite.log; exit 1; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5173/scripts/agent-functional-browser.html >/dev/null
+          node scripts/agent-functional-browser.mjs

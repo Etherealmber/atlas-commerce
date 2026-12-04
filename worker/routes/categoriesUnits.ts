@@ -1,13 +1,41 @@
 import type { Hono } from 'hono';
+import { rateLimit } from '../lib/security';
 import { canFloorStock, canMutateBusiness } from '../lib/rbac';
 import { sessionUserFromHeader } from '../lib/authHelpers';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
 import { afterBusinessMutation } from '../lib/delete-coord';
 
-export interface CategoriesUnitsRouteDeps {
+interface CategoriesUnitsRouteDeps {
   ensureCategoriesTable: (db: D1Database) => Promise<void>;
   ensureUnitsTable: (db: D1Database) => Promise<void>;
   checkConfirmPassword: (env: any, db: D1Database, authHeader: string | undefined, body: any) => Promise<any>;
+}
+
+const catalogLanguages = ['fr', 'en', 'ar'] as const;
+function localizedNames(body: any, existing: any = {}) {
+  return catalogLanguages.map(lang => {
+    const value = body[`name_${lang}`];
+    return value === undefined ? String(existing[`name_${lang}`] || '') : String(value || '').trim();
+  });
+}
+function validLocalizedNames(names: string[]) {
+  return names.every(value => value.length <= 80 && !Array.from(value).some(char => char.charCodeAt(0) < 32));
+}
+
+async function readBounded(stream: ReadableStream<Uint8Array> | null, max: number): Promise<string> {
+  if (!stream) throw new Error('empty');
+  const reader = stream.getReader();
+  let size = 0; const chunks: Uint8Array[] = [];
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) { await reader.cancel(); throw new Error('too large'); }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size); let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+  return new TextDecoder().decode(bytes);
 }
 
 export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUnitsRouteDeps): void {
@@ -27,6 +55,52 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     }
     return null;
   };
+
+  // The outer API middleware verifies the session. MyMemory receives one label and language pair per request.
+  app.post('/api/catalog/translate', async (c) => {
+    const denied = gateFloor(c);
+    if (denied) return denied;
+    c.header('Cache-Control', 'no-store');
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
+    const limit = await rateLimit(c.env.CACHE, `catalog-translate:${session.username}`, 30, 60);
+    if (!limit.ok) {
+      c.header('Retry-After', String(limit.retryAfter || 60));
+      return c.json({ success: false, code: 'RATE_LIMITED' }, 429);
+    }
+    // Reject oversized bodies even when Content-Length is missing or inaccurate.
+    let body: any;
+    try { body = JSON.parse(await readBounded(c.req.raw.body, 1024)); } catch { return c.json({ success: false, code: 'INVALID_INPUT' }, 400); }
+    if (!body || typeof body.name !== 'string' || typeof body.language !== 'string' ||
+        !catalogLanguages.includes(body.language as typeof catalogLanguages[number]) ||
+        typeof body.target !== 'string' || !catalogLanguages.includes(body.target as typeof catalogLanguages[number]) ||
+        body.target === body.language || !body.name.trim() || !validLocalizedNames([body.name]) ||
+        new TextEncoder().encode(body.name.trim()).length > 500) {
+      return c.json({ success: false, code: 'INVALID_INPUT' }, 400);
+    }
+    const name = body.name.trim();
+    const url = new URL('https://api.mymemory.translated.net/get');
+    url.searchParams.set('q', name);
+    url.searchParams.set('langpair', `${body.language}|${body.target}`);
+    // A contact email is optional; MyMemory documents a larger free daily allowance with one.
+    if (c.env.MYMEMORY_CONTACT_EMAIL) url.searchParams.set('de', c.env.MYMEMORY_CONTACT_EMAIL);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(url.toString(), { signal: controller.signal });
+      if (response.status === 429) return c.json({ success: false, code: 'TRANSLATION_QUOTA' }, 429);
+      if (!response.ok || !response.body) throw new Error('provider');
+      const result = JSON.parse(await readBounded(response.body, 32768));
+      if (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || ''))) {
+        return c.json({ success: false, code: 'TRANSLATION_QUOTA' }, 429);
+      }
+      const translated = result?.responseData?.translatedText;
+      if (Number(result?.responseStatus) !== 200 || typeof translated !== 'string' || !translated.trim() || !validLocalizedNames([translated])) throw new Error('provider');
+      return c.json({ success: true, data: { target: body.target, name: translated.trim() } });
+    } catch {
+      controller.abort();
+      return c.json({ success: false, code: 'TRANSLATION_UNAVAILABLE' }, 502);
+    } finally { clearTimeout(timer); }
+  });
 
   app.get('/api/categories', async (c) => {
     if (hasLiveCache(c.env)) {
@@ -58,10 +132,12 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     const body = await c.req.json().catch(() => ({}));
     const name = String(body.name || '').trim();
     if (!name) return c.json({ success: false, error: 'Nom de catégorie obligatoire' }, 400);
+    const names = localizedNames(body);
+    if (!validLocalizedNames(names)) return c.json({ success: false, error: 'Nom traduit invalide.' }, 400);
     try {
       const r = await c.env.DB.prepare(
-        `INSERT INTO product_categories (name, description, sort_order) VALUES (?, ?, ?)`,
-      ).bind(name, String(body.description || ''), Number(body.sort_order || 0)).run();
+        `INSERT INTO product_categories (name, description, sort_order, name_fr, name_en, name_ar) VALUES (?, ?, ?, ?, ?, ?)`,
+      ).bind(name, String(body.description || ''), Number(body.sort_order || 0), ...names).run();
       const row = await c.env.DB.prepare(`SELECT * FROM product_categories WHERE id = ?`).bind(r.meta.last_row_id).first();
       await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
       return c.json({ success: true, data: row, message: 'Catégorie créée.' }, 201);
@@ -83,11 +159,13 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     if (!existing) return c.json({ success: false, error: 'Catégorie introuvable' }, 404);
     const name = body.name !== undefined ? String(body.name).trim() : existing.name;
     if (!name) return c.json({ success: false, error: 'Nom obligatoire' }, 400);
+    const names = localizedNames(body, existing);
+    if (!validLocalizedNames(names)) return c.json({ success: false, error: 'Nom traduit invalide.' }, 400);
     const description = body.description !== undefined ? String(body.description) : existing.description;
     const sort_order = body.sort_order !== undefined ? Number(body.sort_order) : existing.sort_order;
     await c.env.DB.prepare(
-      `UPDATE product_categories SET name = ?, description = ?, sort_order = ? WHERE id = ?`,
-    ).bind(name, description, sort_order, id).run();
+      `UPDATE product_categories SET name = ?, description = ?, sort_order = ?, name_fr = ?, name_en = ?, name_ar = ? WHERE id = ?`,
+    ).bind(name, description, sort_order, ...names, id).run();
     if (name !== existing.name) {
       await c.env.DB.prepare(`UPDATE products SET category = ? WHERE category = ?`).bind(name, existing.name).run();
     }
@@ -166,10 +244,12 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     const body = await c.req.json().catch(() => ({}));
     const name = String(body.name || '').trim();
     if (!name) return c.json({ success: false, error: "Nom d'unité obligatoire" }, 400);
+    const names = localizedNames(body);
+    if (!validLocalizedNames(names)) return c.json({ success: false, error: 'Nom traduit invalide.' }, 400);
     try {
       const r = await c.env.DB.prepare(
-        `INSERT INTO product_units (name, symbol, sort_order) VALUES (?, ?, ?)`,
-      ).bind(name, String(body.symbol || ''), Number(body.sort_order || 0)).run();
+        `INSERT INTO product_units (name, symbol, sort_order, name_fr, name_en, name_ar) VALUES (?, ?, ?, ?, ?, ?)`,
+      ).bind(name, String(body.symbol || ''), Number(body.sort_order || 0), ...names).run();
       const row = await c.env.DB.prepare(`SELECT * FROM product_units WHERE id = ?`).bind(r.meta.last_row_id).first();
       await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
       return c.json({ success: true, data: row, message: 'Unité créée.' }, 201);
@@ -191,11 +271,13 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     if (!existing) return c.json({ success: false, error: 'Unité introuvable' }, 404);
     const name = body.name !== undefined ? String(body.name).trim() : existing.name;
     if (!name) return c.json({ success: false, error: 'Nom obligatoire' }, 400);
+    const names = localizedNames(body, existing);
+    if (!validLocalizedNames(names)) return c.json({ success: false, error: 'Nom traduit invalide.' }, 400);
     const symbol = body.symbol !== undefined ? String(body.symbol) : existing.symbol;
     const sort_order = body.sort_order !== undefined ? Number(body.sort_order) : existing.sort_order;
     await c.env.DB.prepare(
-      `UPDATE product_units SET name = ?, symbol = ?, sort_order = ? WHERE id = ?`,
-    ).bind(name, symbol, sort_order, id).run();
+      `UPDATE product_units SET name = ?, symbol = ?, sort_order = ?, name_fr = ?, name_en = ?, name_ar = ? WHERE id = ?`,
+    ).bind(name, symbol, sort_order, ...names, id).run();
     if (name !== existing.name) {
       await c.env.DB.prepare(`UPDATE products SET unit = ? WHERE unit = ?`).bind(name, existing.name).run();
     }

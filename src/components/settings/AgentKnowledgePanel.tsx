@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { getToken } from '../../auth';
+import { getApiBase } from '../../config';
 import { api } from '../../api';
 
 type Knowledge = {
@@ -6,6 +8,7 @@ type Knowledge = {
   memory: { id: number; username: string; scope: string; content: string; created_at: string }[];
   context: string;
   guardrails: { id: number; rule: string; active: number; created_at: string }[];
+  guardrailsTruncated: boolean;
   docs: { id: number; name: string; chars: number; created_at: string }[];
   tools: { name: string; description: string; enabled: boolean; allowedForRole: boolean }[];
 };
@@ -38,32 +41,58 @@ export default function AgentKnowledgePanel() {
   const [docName, setDocName] = useState('');
   const [docBody, setDocBody] = useState('');
   const [busy, setBusy] = useState(false);
+  const loadGeneration = useRef(0);
+  const sessionGeneration = useRef(0);
 
   const reload = useCallback(async () => {
+    const generation = ++loadGeneration.current;
+    const token = getToken(), base = getApiBase();
+    const current = () => generation === loadGeneration.current && token === getToken() && base === getApiBase();
     try {
       const r = await api.getAgentKnowledge();
-      setK((r as any)?.data || null);
+      if (!current()) return;
+      const d = (r as any)?.data;
+      setK(d ? {
+        isAdmin: !!d.isAdmin,
+        context: String(d.context ?? ''),
+        memory: Array.isArray(d.memory) ? d.memory : [],
+        guardrails: Array.isArray(d.guardrails) ? d.guardrails : [],
+        guardrailsTruncated: d.guardrailsTruncated === true,
+        docs: Array.isArray(d.docs) ? d.docs : [],
+        tools: Array.isArray(d.tools) ? d.tools : [],
+      } : null);
       setCtx((prev) => prev ?? (r as any)?.data?.context ?? '');
     } catch {
-      setErr('Impossible de charger le savoir de l’Agent.');
+      if (current()) { setK(null); setCtx(null); setErr('Impossible de charger le savoir de l’Agent.'); }
     }
   }, []);
 
   useEffect(() => {
-    void reload();
+    const reset = () => {
+      sessionGeneration.current++; loadGeneration.current++;
+      setK(null); setCtx(null); setErr(''); setMem(''); setRule(''); setDocName(''); setDocBody(''); setBusy(false);
+      void reload();
+    };
+    reset();
+    window.addEventListener('storage', reset);
+    window.addEventListener('atlas-profile-changed', reset);
+    return () => { sessionGeneration.current++; loadGeneration.current++; window.removeEventListener('storage', reset); window.removeEventListener('atlas-profile-changed', reset); };
   }, [reload]);
 
   const run = async (fn: () => Promise<unknown>, okMsg?: string) => {
+    const generation = sessionGeneration.current, token = getToken(), base = getApiBase();
+    const current = () => generation === sessionGeneration.current && token === getToken() && base === getApiBase();
     setBusy(true);
     setErr('');
     try {
       await fn();
+      if (!current()) return;
       await reload();
-      if (okMsg) setErr('');
+      if (current() && okMsg) setErr('');
     } catch (e: any) {
-      setErr(String(e?.message || 'Action refusée.'));
+      if (current()) setErr(String(e?.message || 'Action refusée.'));
     } finally {
-      setBusy(false);
+      if (current()) setBusy(false);
     }
   };
 
@@ -133,7 +162,7 @@ export default function AgentKnowledgePanel() {
         />
         <button
           type="button"
-          className="secondary"
+          className="primary"
           disabled={busy || !mem.trim()}
           onClick={() => {
             const v = mem.trim();
@@ -174,6 +203,8 @@ export default function AgentKnowledgePanel() {
         <>
           <h3 style={{ fontSize: 13, margin: '18px 0 8px' }}>Garde-fous</h3>
           <p style={hint}>Règles absolues imposées à l’Agent (prioritaires sur tout le reste).</p>
+          {k.guardrailsTruncated && <p role="status">Seules les 200 premières règles sont affichées, actives en premier. Supprimez ou désactivez des règles pour afficher les suivantes.</p>}
+          {k.guardrails.filter(g => g.active === 1).length > 40 && <p role="alert">L’Agent ne peut pas discuter avec plus de 40 règles actives. Désactivez ou supprimez les règles en trop.</p>}
           {k.guardrails.map((g) => (
             <div key={g.id} style={row}>
               <input
@@ -206,7 +237,7 @@ export default function AgentKnowledgePanel() {
             />
             <button
               type="button"
-              className="secondary"
+              className="primary"
               disabled={busy || !rule.trim()}
               onClick={() => {
                 const v = rule.trim();

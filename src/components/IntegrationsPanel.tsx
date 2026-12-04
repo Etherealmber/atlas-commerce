@@ -5,7 +5,7 @@ import { useUi } from './AppDialogs';
 import { friendlyError } from '../lib/errors';
 
 export default function IntegrationsPanel() {
-  const { toast, confirm } = useUi();
+  const { confirm } = useUi();
   const [keys, setKeys] = useState<any[]>([]);
   const [hooks, setHooks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -97,7 +97,14 @@ export default function IntegrationsPanel() {
     }
   };
 
-  if (loading) return <p className="muted">Chargement des intégrations…</p>;
+  if (loading) {
+    return (
+      <div style={{ display: 'grid', gap: 10, padding: '8px 0' }} aria-busy="true" aria-label="Chargement des intégrations">
+        <div className="skeleton" style={{ height: 48, borderRadius: 12 }} />
+        <div className="skeleton" style={{ height: 72, borderRadius: 14 }} />
+      </div>
+    );
+  }
 
   return (
     <div>

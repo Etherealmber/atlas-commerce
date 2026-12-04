@@ -5,11 +5,17 @@ export type WorkStatusSource = {
   error?: string | null;
 };
 
+import { journalDeviceContext } from './lib/journalDeviceContext';
+import { reportCrash } from './lib/crashReporter';
+import { isDemoToken } from './lib/demoSession';
+import { returnFromDemo } from './lib/demoSwitch';
+import { readAgentStream } from './lib/agentStream';
 import { getToken, clearToken, refreshSessionRole, getRefreshedTokenFor } from './auth';
+import { getLang } from './i18n/core';
 import { getCachedFingerprint } from './fingerprint';
-import { getApiBase } from './config';
+import { getApiBase, isNativeApp } from './config';
 import { uiToast } from './components/AppDialogs';
-import { dedupedGet, invalidateGetCache } from './lib/perf';
+import { dedupedGet, invalidateGetCache, peekFreshGet } from './lib/perf';
 
 /** Resolve on each use so Capacitor native is detected reliably */
 export function getBase(): string {
@@ -25,35 +31,69 @@ const GET_CACHE_TTL: Record<string, number> = {
   '/api/units': 120_000,
   '/api/stock-locations': 60_000,
   '/api/nav-badges': 15_000,
+  '/api/alerts': 15_000,
   '/api/auth/me': 15_000,
   '/api/hub/snapshot': 10_000,
 };
 
+/** Synchronous fresh cache access for initial rendering; never crosses sessions. */
+export function peekCachedSettings(): { data: any } | undefined {
+  const token = getToken();
+  if (!token) return undefined;
+  return peekFreshGet(cacheKey('/api/settings', token));
+}
+
+export function peekCachedQuotes(): { data: any[] } | undefined {
+  const token = getToken();
+  return token ? peekFreshGet(cacheKey('/api/invoices?status=quote', token)) : undefined;
+}
+
+function cacheKey(path: string, token: string | null): string {
+  return `GET:${path}:session:${token || ''}:base:${getApiBase()}:lang:${getLang()}`;
+}
+
 function cacheTtlForPath(path: string): number {
+  if (path === '/api/invoices?status=quote') return 10_000;
   const base = path.split('?')[0];
+  // Short in-memory cache only: stock may change on other devices.
+  if (base === '/api/products' || /^\/api\/products\/\d+$/.test(base)) return 5_000;
   return GET_CACHE_TTL[base] ?? 0;
 }
 
-async function requestRaw<T>(path: string, options?: RequestInit & { silent?: boolean }): Promise<T> {
+async function requestRaw<T>(path: string, options?: RequestInit & { silent?: boolean; onAgentEvent?: (event: string, data: any) => void }): Promise<T> {
   const token = getToken();
+  const requestBase = getApiBase();
   let requestToken = token;
-  const fp = await getCachedFingerprint().catch(() => 'none');
+  const assertRequestIdentity = () => {
+    if (getToken() !== requestToken || getApiBase() !== requestBase) {
+      throw Object.assign(new Error('La session a changé ou le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
+    }
+  };
+  // Public PC QR creation binds no identity; do not delay its first request
+  // behind canvas/WebGL fingerprinting. Redemption still computes a fingerprint.
+  const fp = path.split('?')[0] === '/api/auth/qr/pc-session' ? 'none' : await getCachedFingerprint().catch(() => 'none');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'Accept-Language': getLang(),
     'X-Device-Fingerprint': fp,
     ...(options?.headers as Record<string, string>),
   };
+  const journalContext = journalDeviceContext();
+  if (journalContext) headers['X-Atlas-Journal-Context'] = journalContext;
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
   const method = String(options?.method || 'GET').toUpperCase();
   const isIdempotentGet = method === 'GET' || method === 'HEAD';
   const maxAttempts = isIdempotentGet ? 3 : 1;
   let res: Response | null = null;
-  let lastNetErr: unknown = null;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
-      res = await fetch(`${getApiBase()}${path}`, { ...options, headers });
+      assertRequestIdentity();
+      res = await fetch(`${requestBase}${path}`, { ...options, headers });
       if (res.status === 409 && token && ((await res.clone().json().catch(() => ({}))) as { code?: string })?.code === 'ROLE_CHANGED') {
+        // Concurrent requests may already have refreshed this token. The base
+        // must still match before any refresh or replay sends credentials.
+        if (getApiBase() !== requestBase) throw Object.assign(new Error('Le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
         const refreshed = await refreshSessionRole(token, fp);
         if (refreshed === 'updated') {
           // A delayed response must never be retried under a different account.
@@ -61,7 +101,8 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
           if (!nextToken) throw Object.assign(new Error('La session a changé. Réessayez.'), { roleRefreshFailure: true });
           headers.Authorization = `Bearer ${nextToken}`;
           requestToken = nextToken;
-          res = await fetch(`${getApiBase()}${path}`, { ...options, headers });
+          assertRequestIdentity();
+          res = await fetch(`${requestBase}${path}`, { ...options, headers });
         } else if (refreshed === 'invalid' && getToken() === token) {
           clearToken();
           if (!window.location.pathname.includes('/login')) window.location.href = '/login?reason=UNAUTHORIZED';
@@ -72,21 +113,36 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
       }
       // Retry transient upstream / edge errors on GET only
       if (isIdempotentGet && (res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts - 1) {
+        const retryAfter = res.headers.get('Retry-After');
+        const body = res.status === 503 ? await res.clone().json().catch(() => ({})) as { code?: string; details?: { reason?: string }; diagnostic?: { reason?: string } } : {};
+        const code = body.code;
+        // Only a confirmed schema-busy response gets one bounded retry. Never
+        // retry a write; this branch is exclusively GET/HEAD. Respect cooldown.
+        if (code === 'SERVICE_UNAVAILABLE' && body.details?.reason === 'SCHEMA_INITIALIZING' && retryAfter) {
+          const seconds = Number(retryAfter);
+          if (attempt === 0 && Number.isFinite(seconds) && seconds > 0 && seconds <= 3) {
+            await new Promise((r) => setTimeout(r, seconds * 1000));
+            continue;
+          }
+          break;
+        }
+        // Retrying a known permanent configuration/decryption failure only adds load.
+        if (code === 'AGENT_STORAGE_UNAVAILABLE' && ['key_missing', 'key_invalid', 'configuration', 'access_denied', 'endpoint_unavailable', 'decrypt_failed', 'invalid_response'].includes(body.diagnostic?.reason || '')) break;
+        // Quota exhaustion and other requested cool-downs are not transient.
+        if (code === 'DB_QUOTA_EXCEEDED' || code === 'JOURNAL_R2_ONLY' || code === 'JOURNAL_SUPABASE_UNAVAILABLE' || retryAfter) break;
         await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
         continue;
       }
-      lastNetErr = null;
       break;
     } catch (e) {
-      if ((e as any)?.roleRefreshFailure) throw e;
-      lastNetErr = e;
+      if ((e as any)?.roleRefreshFailure || (e as any)?.name === 'AbortError') throw e;
       if (isIdempotentGet && attempt < maxAttempts - 1) {
         await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
         continue;
       }
       const msg = 'Pas de connexion réseau — vérifiez internet ou réessayez';
-      try { uiToast(msg, 'error'); } catch { /* */ }
-      throw new Error(msg);
+      if (!options?.silent) { try { uiToast(msg, 'error'); } catch { /* */ } }
+      throw new Error(msg, { cause: e });
     }
   }
   if (!res) {
@@ -96,11 +152,16 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   }
   // Discard late responses from a session that has since been replaced. This
   // also prevents old-account responses from warming the new account's cache.
-  if (requestToken && getToken() !== requestToken) {
-    throw new Error('La session a changé. Réessayez.');
+  assertRequestIdentity();
+  if (res.ok && options?.onAgentEvent && res.headers.get('content-type')?.includes('text/event-stream') && res.body) {
+    const data = await readAgentStream(res.body, options.onAgentEvent, () => {
+      assertRequestIdentity();
+    });
+    return { data } as T;
   }
+  if (res.ok && options?.onAgentEvent) throw new Error('Le flux de l’agent est indisponible. Réessayez.');
   const text = await res.text();
-  if (requestToken && getToken() !== requestToken) throw new Error('La session a changé. Réessayez.');
+  assertRequestIdentity();
   let data: any = {};
   try {
     data = text ? JSON.parse(text) : {};
@@ -160,6 +221,8 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
       err.body = data;
       throw err;
     }
+    if (code === 'DEMO_EXPIRED' && isDemoToken(requestToken) && await returnFromDemo()) throw new Error('Session de démo terminée. Retour au compte.');
+    assertRequestIdentity();
     clearToken();
     try {
       sessionStorage.setItem('atlas_session_toast', data.error || 'Session expirée. Reconnectez-vous.');
@@ -206,9 +269,40 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     if (!silent429) {
       try { uiToast(msg, 'error'); } catch { /* */ }
     }
-    throw new Error(msg);
+    const err: any = new Error(msg);
+    err.code = data.code;
+    err.status = res.status;
+    err.body = data;
+    throw err;
   }
   if (!res.ok || data.success === false) {
+    // Report only the fixed storage failure code on the relevant endpoints.
+    // Never include a thread ID, prompt, URL, upstream message or server body.
+    const agentStoragePath = /^\/api\/admin\/agent\/threads(?:\/[^/?]+)?(?:\?.*)?$/.test(path) || /^\/api\/assist\/chat(?:\/stream)?(?:\?.*)?$/.test(path);
+    if (token && !isDemoToken(token) && agentStoragePath && res.status === 503 && data.code === 'AGENT_STORAGE_UNAVAILABLE') {
+      const error = new Error('Stockage Agent indisponible : réponse 503');
+      error.stack = '';
+      // The server category is untrusted: allowlist it before including it in reports.
+      const categories = ['configuration', 'access_denied', 'endpoint_unavailable', 'upstream', 'network', 'invalid_response', 'key_missing', 'key_invalid', 'decrypt_failed'];
+      const diagnostic = data.diagnostic;
+      const detail = diagnostic?.stage === 'list' && categories.includes(diagnostic?.reason)
+        ? `Étape : liste ; catégorie : ${diagnostic.reason}.` : 'Cause non déterminée.';
+      reportCrash(error, { route: '/application', componentStack: `AGENT_STORAGE_UNAVAILABLE : ${detail} Exécuter le diagnostic propriétaire en lecture seule ; ne pas remplacer la clé existante.` });
+    }
+    // Report this specific exhausted initialization error, without URL, query,
+    // request body or other potentially sensitive request data. Never retry writes.
+    if (res.status === 503 && data.code === 'SERVICE_UNAVAILABLE' &&
+        (data.details?.reason === 'SCHEMA_INITIALIZING' || data.error === 'Initialisation en cours. Réessayez dans quelques instants.')) {
+      // These values are allowlisted: never include paths, query strings, SQL,
+      // database errors or arbitrary server-supplied text in issue diagnostics.
+      const details = data.details || {};
+      const allowed = (value: unknown, values: string[]) => values.includes(String(value)) ? String(value) : 'unknown';
+      const migration = allowed(details.migration, ['auto_sql_migrations_0013_0020', 'offline_ops_schema_v20']);
+      const phase = allowed(details.phase, ['starting', 'offline', 'cash', 'attendance', 'payroll', 'accounting', 'dunning', 'dgi']);
+      const age = allowed(details.age, ['under_10s', '10s_to_1m', '1m_to_5m', 'over_5m']);
+      const componentStack = `SCHEMA_INITIALIZING: migration=${migration}; phase=${phase}; age=${age}; waiter_limit=3s. Observation côté isolate, pas preuve de cause.`;
+      reportCrash(new Error('Initialisation du schéma indisponible après attente'), { route: '/application', componentStack });
+    }
     let msg = data.error || `Erreur (${res.status})`;
     if (/no such column:\s*tax_rate/i.test(msg)) {
       msg = 'Schéma base à jour manquant (TVA). Rechargez après déploiement — migration automatique.';
@@ -241,18 +335,19 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
  * - GET: in-flight dedupe + optional short TTL cache for reference data
  * - Mutations: invalidate related GET caches
  */
-async function request<T>(path: string, options?: RequestInit & { silent?: boolean }): Promise<T> {
+async function request<T>(path: string, options?: RequestInit & { silent?: boolean; onAgentEvent?: (event: string, data: any) => void }): Promise<T> {
   const method = (options?.method || 'GET').toUpperCase();
   if (method === 'GET') {
     // Explicit refreshes must not reuse a request that started before a mutation.
     if (options?.cache === 'no-store') return requestRaw<T>(path, options);
     const ttl = cacheTtlForPath(path);
     // A cached or in-flight response belongs to the exact authenticated session.
-    return dedupedGet(`GET:${path}:session:${getToken() || ''}`, () => requestRaw<T>(path, options), ttl);
+    return dedupedGet(cacheKey(path, getToken()), () => requestRaw<T>(path, options), ttl);
   }
   const result = await requestRaw<T>(path, options);
   // Invalidate list/reference caches after writes
-  if (path.includes('/products')) invalidateGetCache('GET:/api/products');
+  // Stock and sales endpoints also change derived product quantities.
+  if (/\/(products|stock|inventory|invoices|bills|receipts|mobile-actions|adjust-stock|cycle-count|transfer|import)(?:\/|\?|$)/.test(path)) invalidateGetCache('GET:/api/products');
   if (path.includes('/categories')) invalidateGetCache('GET:/api/categories');
   if (path.includes('/units')) invalidateGetCache('GET:/api/units');
   if (path.includes('/settings')) invalidateGetCache('GET:/api/settings');
@@ -261,6 +356,7 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
   if (path.includes('/clients')) invalidateGetCache('GET:/api/clients');
   if (path.includes('/vendors')) invalidateGetCache('GET:/api/vendors');
   invalidateGetCache('GET:/api/nav-badges');
+  invalidateGetCache('GET:/api/alerts');
   invalidateGetCache('GET:/api/dashboard');
   invalidateGetCache('GET:/api/hub/snapshot');
   if (path.includes('/bills')) invalidateGetCache('GET:/api/bills');
@@ -298,7 +394,15 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
   return result;
 }
 
+export type ReportChannel = 'web' | 'android';
+export type GithubChannelStatus = { configured: boolean; source: 'env' | 'app' | null; repo: string; secret?: string };
+export type GithubReportsStatus = GithubChannelStatus & {
+  channels?: Record<ReportChannel, GithubChannelStatus>;
+  triage?: { enabled: boolean; model: string; used_today: number; daily_limit: number; paused_until: number | null };
+};
+
 export const api = {
+  getSystemHealth: () => request<{ data: { d1: boolean } }>('/api/admin/database-health', { silent: true }),
   getEmployees: (opts?: { status?: string; q?: string; category?: string }) => {
     const p = new URLSearchParams();
     if (opts?.status) p.set('status', opts.status);
@@ -354,8 +458,8 @@ export const api = {
       method: 'DELETE',
       body: JSON.stringify({ confirm_password }),
     }),
-  parseEmployeeId: (body: { data_url?: string; text?: string }) =>
-    request<{ data: { fields: Record<string, string>; source: string; review_message: string } }>(
+  parseEmployeeId: (body: { data_url?: string; text?: string; images?: string[] }) =>
+    request<{ data: { fields: Record<string, string>; found: boolean; source: string; review_message: string } }>(
       '/api/employees/parse-id',
       { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -392,13 +496,17 @@ export const api = {
     }),
   getHubSnapshot: () => request<{ data: any }>('/api/hub/snapshot'),
   getDashboard: () => request<{ data: any }>('/api/dashboard'),
+  /** KPI sparklines: 2 × days daily points ending today (see worker/routes/metrics.ts). */
+  getMetricsDaily: (days = 7) => request<{ data: { days: number; dates: string[]; series: Record<string, (number | null)[]>; kinds: Record<string, 'flow' | 'level'> } }>(`/api/metrics/daily?days=${days}`, { silent: true }),
   importValidate: (body: any) =>
     request('/api/import/validate', { method: 'POST', body: JSON.stringify(body) }),
   importCommit: (body: any) =>
     request('/api/import/commit', { method: 'POST', body: JSON.stringify(body) }),
   mobileWorkStatus: (cursor?: { source: 'in_app' | 'github'; value: string }) =>
     request<{ success: boolean; in_app: WorkStatusSource; trackers: { github: WorkStatusSource } }>(`/api/mobile/work-status${cursor ? `?${cursor.source === 'in_app' ? 'in_app_cursor' : 'github_cursor'}=${encodeURIComponent(cursor.value)}` : ''}`),
-  assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; hint?: string } }>('/api/assist/status'),
+  probeExistingAgentKey: () => request<{ data: { result: 'verified' | 'no_sample' | 'inconclusive'; write_test_performed: false } }>('/api/admin/agent-storage-key-check', { method: 'POST', silent: true } as any),
+  probeAgentStorage: () => request<{ data: { key_self_test: 'pass' | 'fail'; key_error?: 'missing' | 'invalid_format' | 'crypto_unavailable'; read_rpc: 'pass' | 'fail' | 'not_checked'; selected_storage?: 'r2' | 'supabase' | 'supabase-preview'; contract_verified?: boolean; supabase_advertised?: boolean; list_rpc?: 'pass' | 'fail'; list_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; read_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; storage_mode_changed: false; write_test_performed: false } }>('/api/admin/agent-storage-probe', { method: 'POST', silent: true } as any),
+  assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; hint?: string; agent_history?: { storage: 'r2' | 'supabase' | 'supabase-preview'; version_type: 'string'; require_expected_version: boolean; retention_days: number | null; image_api: 'experimental' | 'unavailable'; physical_cleanup: 'asynchronous' | 'disabled' | 'legacy'; operation_receipts?: 'preview-v1' } | null } }>('/api/assist/status'),
   getAssistProvider: () =>
     request<{ data: { provider: string; groqConfigured?: boolean; groqModel?: string } }>(
       '/api/settings/assist-provider',
@@ -409,18 +517,27 @@ export const api = {
       body: JSON.stringify({ provider }),
     }),
   listAgentThreads: () =>
-    request<{ data: { id: string; title: string; updated_at?: string; message_count?: number }[] }>('/api/admin/agent/threads'),
+    request<{ data: { id: string; title: string; updated_at?: string; message_count?: number; summary_pending?: boolean }[]; meta?: { unreadable_count?: number; pending_count?: number; storage?: string } }>('/api/admin/agent/threads', { silent: true }),
   getAgentThread: (id: string) =>
-    request<{ data: { title?: string; messages?: any[]; updated_at?: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`),
-  putAgentThread: (id: string, body: { title?: string; messages?: any[] }) =>
-    request(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body), silent: true } as any),
+    request<{ data: { title?: string; messages?: any[]; updated_at?: string }; meta?: { version: string | null; empty?: boolean; storage?: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { silent: true, cache: 'no-store' }),
+  putAgentThread: (id: string, body: { title?: string; messages?: any[]; expected_version?: string | null; operation_id?: string }) =>
+    request<{ data: { id: string; storage: string; version: string; operation_id?: string; current_version?: string; replayed?: boolean } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body), silent: true } as any),
+  /** Isolated preview only; production image routes remain unavailable. */
+  uploadAgentPreviewImage: (threadId: string, dataUrl: string) =>
+    request<{ data: { id: string } }>(`/api/admin/agent/threads/${encodeURIComponent(threadId)}/images`, { method: 'POST', body: JSON.stringify({ data_url: dataUrl }), silent: true }),
+  getAgentPreviewImage: (threadId: string, imageId: string) =>
+    request<{ data: { data_url: string } }>(`/api/admin/agent/threads/${encodeURIComponent(threadId)}/images/${encodeURIComponent(imageId)}`, { silent: true, cache: 'no-store' }),
+  getAgentWriteReceipt: (id: string, operationId: string) =>
+    request<{ data: { operation_id: string; version: string; current_version: string; storage: string } }>(`/api/admin/agent/threads/${encodeURIComponent(id)}/operations/${encodeURIComponent(operationId)}`, { silent: true, cache: 'no-store' }),
   deleteAgentThread: (id: string) =>
-    request(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    request<{ success: boolean }>(`/api/admin/agent/threads/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /* v225 — agent governance, privacy deletes, 2FA, devices */
   dbMigrateStatus: () => request<{ data: { enabled: boolean; primary: string; source: { name: string; rows: number }[]; target: { name: string; rows: number }[] } }>('/api/admin/db-migrate/status'),
   dbMigrateCopy: (body: { tables?: string[]; cursor?: Record<string, number> }) => request<{ data: { copied: Record<string, number>; cursor: Record<string, number>; done: string[]; remainingBudget: number } }>('/api/admin/db-migrate/copy', { method: 'POST', body: JSON.stringify(body) } as any),
   dbMigrateCutover: (on: boolean) => request<{ data: { primary: string } }>('/api/admin/db-migrate/cutover', { method: 'POST', body: JSON.stringify({ on }) } as any),
-  getAgentPolicy: () => request<{ data: { blocked: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyLimit: number; weeklyLimit: number } }>('/api/agent/policy'),
+  getAgentPolicy: () => request<{ data: { blocked: boolean; userId?: number | null; ownerUid?: string | null; quotaPreview?: boolean; isAdmin: boolean; dailyUsed: number; weeklyUsed: number; dailyReserved?: number; weeklyReserved?: number; dailyLimit: number; weeklyLimit: number } }>('/api/agent/policy'),
+  getAgentQuotaPreview: () => request<{ data: { userId: number | null; status: { dailyUsed: number; dailyReserved: number; weeklyUsed: number; weeklyReserved: number; dailyResetsAt: string; weeklyResetsAt: string }; usage: import('./lib/agentUsagePreview').UsageRow[] } }>('/api/agent/quota-preview', { silent: true, cache: 'no-store' }),
+  getAgentAdminUsagePreview: () => request<{ data: { usage: import('./lib/agentUsagePreview').AdminUsageRow[] } }>('/api/agent/quota-preview/admin-usage', { silent: true, cache: 'no-store' }),
   postAgentUsage: (tokens: number) => request<{ data: { unlimited?: boolean; dailyUsed?: number; weeklyUsed?: number } }>('/api/agent/usage', { method: 'POST', body: JSON.stringify({ tokens }), silent: true } as any),
   flagAgentAbuse: (reason: string) => request('/api/agent/flag', { method: 'POST', body: JSON.stringify({ reason }), silent: true } as any),
   getAgentControls: () => request<{ data: any[] }>('/api/admin/agent-controls'),
@@ -439,6 +556,7 @@ export const api = {
     message: string,
     opts?: {
       task?: string;
+      silent?: boolean;
       timezone?: string;
       thread_id?: string;
       user_message?: string;
@@ -446,6 +564,9 @@ export const api = {
       page_title?: string;
       exec_mode?: string;
       agent_perm_mode?: string;
+      reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
+      signal?: AbortSignal;
+      onAgentEvent?: (event: string, data: any) => void;
       images?: string[];
       product?: {
         name: string;
@@ -467,12 +588,16 @@ export const api = {
         tool_trace?: { name: string; ok: boolean; error?: string; data?: unknown }[];
         proposals?: Array<Record<string, unknown> & { proposal_id?: string | null }>;
       };
-    }>('/api/assist/chat', {
+    }>(opts?.onAgentEvent ? '/api/assist/chat/stream' : '/api/assist/chat', {
       method: 'POST',
+      signal: opts?.signal,
+      silent: opts?.silent,
+      onAgentEvent: opts?.onAgentEvent,
       body: JSON.stringify({
         message,
         user_message: opts?.user_message || message,
         task: opts?.task || 'general',
+        response_language: getLang(),
         timezone: opts?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Casablanca',
         thread_id: opts?.thread_id || 'live',
         // v234 — images were never sent before: the model could not see them
@@ -482,6 +607,7 @@ export const api = {
         page_title: opts?.page_title,
         exec_mode: opts?.exec_mode,
         agent_perm_mode: opts?.agent_perm_mode,
+        reasoning_effort: opts?.reasoning_effort,
       }),
     }),
   assistNextActions: () =>
@@ -501,6 +627,7 @@ export const api = {
         memory: { id: number; username: string; scope: string; content: string; created_at: string }[];
         context: string;
         guardrails: { id: number; rule: string; active: number; created_at: string }[];
+        guardrailsTruncated: boolean;
         docs: { id: number; name: string; chars: number; created_at: string }[];
         tools: { name: string; description: string; enabled: boolean; allowedForRole: boolean }[];
       };
@@ -560,7 +687,7 @@ export const api = {
   getSettings: () => request<{ data: any }>('/api/settings'),
   updateSettings: (body: any) => request('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
 
-  getProducts: (params?: { q?: string; category?: string; parent_id?: number; include_variants?: boolean; fields?: 'mobile' | 'light' | string; limit?: number }) => {
+  getProducts: (params?: { q?: string; category?: string; parent_id?: number; include_variants?: boolean; fields?: 'mobile' | 'light' | string; limit?: number; fresh?: boolean }) => {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.category) qs.set('category', params.category);
@@ -568,8 +695,10 @@ export const api = {
     if (params?.include_variants) qs.set('include_variants', '1');
     if (params?.fields) qs.set('fields', params.fields);
     if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.fresh) qs.set('fresh', '1');
     const q = qs.toString();
-    return request<{ data: any[] }>(`/api/products${q ? `?${q}` : ''}`, params?.fields === 'mobile' ? { cache: 'no-store' } : undefined);
+    if (params?.fresh) invalidateGetCache('GET:/api/products');
+    return request<{ data: any[] }>(`/api/products${q ? `?${q}` : ''}`, params?.fields === 'mobile' || params?.fresh ? { cache: 'no-store' } : undefined);
   },
   getProduct: (id: number) => request<{ data: any }>(`/api/products/${id}`),
   createProduct: (body: any) => request('/api/products', { method: 'POST', body: JSON.stringify(body) }),
@@ -618,11 +747,11 @@ export const api = {
   // Variants
   getVariants: (productId: number) => request<{ data: any[]; parent?: any }>(`/api/products/${productId}/variants`),
   createVariant: (productId: number, body: any) =>
-    request(`/api/products/${productId}/variants`, { method: 'POST', body: JSON.stringify(body) }),
+    request(`/api/products/${productId}/variants`, { method: 'POST', body: JSON.stringify(body), silent: true }),
   updateVariant: (variantId: number, body: any) =>
     request(`/api/products/variants/${variantId}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteVariant: (variantId: number, body?: any) =>
-    request(`/api/products/variants/${variantId}`, { method: 'DELETE', body: JSON.stringify(body || {}) }),
+    request(`/api/products/variants/${variantId}`, { method: 'DELETE', body: JSON.stringify(body || {}), silent: true }),
 
   // Barcode scan (mobile APK)
   scanBarcode: (code: string) =>
@@ -683,17 +812,29 @@ export const api = {
   getAlertSettings: () => request<{ data: any[] }>('/api/atlas/alerts'),
   saveAlertSetting: (body: any) => request('/api/atlas/alerts', { method: 'POST', body: JSON.stringify(body) }),
   labelUrl: (id: number) => `/api/products/${id}/label.svg`,
+  fetchLabelSvg: async (id: number): Promise<string> => {
+    const token = getToken();
+    const fp = await getCachedFingerprint().catch(() => 'none');
+    const headers: Record<string, string> = { 'X-Device-Fingerprint': fp };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    const res = await fetch(`${getApiBase()}/api/products/${id}/label.svg`, { headers });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    if (!text.trim().startsWith('<svg')) throw new Error('Invalid label SVG');
+    return text;
+  },
   createVendor: (body: any) => request('/api/vendors', { method: 'POST', body: JSON.stringify(body) }),
   updateVendor: (id: number, body: any) => request(`/api/vendors/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteVendor: (id: number, confirm_password: string) =>
     request(`/api/vendors/${id}`, { method: 'DELETE', body: JSON.stringify({ confirm_password }) }),
 
-  getInvoices: (status?: string, opts?: { kind?: string }) => {
+  getInvoices: (status?: string, opts?: { kind?: string; fresh?: boolean }) => {
     const q = new URLSearchParams();
     if (status) q.set('status', status);
     if (opts?.kind) q.set('kind', opts.kind);
     const qs = q.toString();
-    return request<{ data: any[] }>(qs ? `/api/invoices?${qs}` : '/api/invoices');
+    if (opts?.fresh) invalidateGetCache('GET:/api/invoices');
+    return request<{ data: any[] }>(qs ? `/api/invoices?${qs}` : '/api/invoices', opts?.fresh ? { cache: 'no-store' } : undefined);
   },
   getInvoice: (id: number) => request<{ data: any }>(`/api/invoices/${id}`),
   createInvoice: (body: any) => {
@@ -714,9 +855,6 @@ export const api = {
   exportMonthPack: (month: string, format: 'json' | 'csv' = 'json') => {
     const qs = new URLSearchParams({ month, format });
     return (async () => {
-      const { getToken } = await import('./auth');
-      const { getApiBase } = await import('./config');
-      const { getCachedFingerprint } = await import('./fingerprint');
       const token = getToken();
       const fp = await getCachedFingerprint();
       const res = await fetch(`${getApiBase()}/api/export/month-pack?${qs}`, {
@@ -767,6 +905,30 @@ export const api = {
   },
   getReorderList: () => request<{ data: any[] }>('/api/inventory/reorder'),
   getStockLocations: () => request<{ data: any[] }>('/api/inventory/locations'),
+  getStockLocationsForProduct: (productId: number) =>
+    request<{ data: Array<{ location_id: string; id: number; code: string; name: string; quantity: number; revision: number }> }>(
+      `/api/inventory/locations?product_id=${encodeURIComponent(String(productId))}`,
+    ),
+  postOfflineInventoryOp: (
+    body: {
+      operation_id: string;
+      kind: 'receive' | 'issue' | 'count';
+      product_id: number;
+      location_id: number;
+      quantity_delta?: number;
+      counted_quantity?: number;
+      observed_quantity?: number;
+      observed_revision?: number;
+      note?: string;
+      client_occurred_at?: string;
+    },
+    idempotencyKey: string,
+  ) =>
+    request<{ success: boolean; data: any }>('/api/inventory/offline-operations', {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idempotencyKey },
+      body: JSON.stringify(body),
+    }),
   createStockLocation: (body: { code: string; name: string }) =>
     request('/api/inventory/locations', { method: 'POST', body: JSON.stringify(body) }),
   updateStockLocation: (id: number, body: { name?: string; is_default?: boolean; is_active?: boolean }) =>
@@ -882,7 +1044,7 @@ export const api = {
       headers: { 'Idempotency-Key': idempotency_key },
     });
   },
-  parseBillDocument: (body: { data_url?: string; text?: string }) =>
+  parseBillDocument: (body: { data_url?: string; text?: string; images?: string[] }) =>
     request<{ data: { fields: Record<string, string>; items: any[]; source: string; review_message: string } }>(
       '/api/bills/parse-document',
       { method: 'POST', body: JSON.stringify(body) },
@@ -910,7 +1072,7 @@ export const api = {
   bulkDeleteBills: (ids: number[], confirm_password: string) =>
     request('/api/bills/bulk-delete', { method: 'POST', body: JSON.stringify({ ids, confirm_password }) }),
 
-  getReceipts: () => request<{ data: any[] }>('/api/receipts'),
+  getReceipts: (opts?: { fresh?: boolean }) => request<{ data: any[] }>('/api/receipts', opts?.fresh ? { cache: 'no-store' } : undefined),
   createReceipt: (body: any) => {
     const idempotency_key =
       body?.idempotency_key ||
@@ -950,6 +1112,37 @@ export const api = {
     }),
   updateAdminUser: (id: number, body: any) =>
     request(`/api/admin/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  /** Journal des appels API (owner) — every /api/* call, 30-day retention. */
+  getApiLog: (params?: { limit?: number; cursor?: string | null; range?: string; status?: string; q?: string; ip?: string; stats?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit != null) qs.set('limit', String(params.limit));
+    if (params?.cursor) qs.set('cursor', String(params.cursor));
+    if (params?.range) qs.set('range', params.range);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.q) qs.set('q', params.q);
+    if (params?.ip) qs.set('ip', params.ip);
+    if (params?.stats) qs.set('stats', '1');
+    return request<{ data: any[]; meta?: { limit: number; has_more: boolean; next_cursor: string | null; range: string; stats?: any } }>(`/api/admin/api-log?${qs}`, { silent: true });
+  },
+  getJournalMode: () => request<{ data: { mode: 'r2' | 'legacy' | 'supabase' } }>('/api/admin/journal-mode', { silent: true }),
+  getJournalBufferStatus: () => request<{ data: { pending_at_least: number; has_more: boolean; alarm_scheduled: boolean; config_valid?: boolean; last_failure?: { reason: string; at: string } | null } }>('/api/admin/journal-buffer-status', { silent: true }),
+  listJournalArchive: (day: string, cursor?: string | null, kind: 'api' | 'audit' = 'api') => {
+    const qs = new URLSearchParams({ day, kind });
+    if (cursor) qs.set('cursor', cursor);
+    return request<{ data: string[]; meta: { next_cursor: string | null; mode: string } }>(`/api/admin/journal-archive?${qs}`, { silent: true });
+  },
+  listJournalArchiveEntries: (day: string, cursor?: string | null, kind: 'api' | 'audit' = 'api') => {
+    const qs = new URLSearchParams({ day, kind, include: 'entries' });
+    if (cursor) qs.set('cursor', cursor);
+    return request<{ data: Array<{ key: string; row: Record<string, any> | null; unreadable: boolean }>; meta: { next_cursor: string | null; mode: string; invalid_count?: number } }>(`/api/admin/journal-archive?${qs}`, { silent: true });
+  },
+  getJournalArchiveItem: (key: string, kind: 'api' | 'audit' = 'api') => request<{ data: any }>(`/api/admin/journal-archive/item?${new URLSearchParams({ key, kind })}`, { silent: true }),
+  /** « Expliquer » — Groq (free tier, cached) explanation of one log line. */
+  explainLogLine: (kind: 'audit' | 'api', id: number, language: 'fr' | 'en' | 'ar' = 'fr') =>
+    request<{ data: { summary: string; risk: 'normal' | 'à surveiller' | 'suspect'; advice: string; source: string; model?: string; network?: { kind: string; label: string; risky: boolean } } }>(
+      '/api/admin/audit/explain',
+      { method: 'POST', body: JSON.stringify({ kind, id, language }), headers: { 'Content-Type': 'application/json' } },
+    ),
   getAuditLog: (params?: {
     limit?: number;
     cursor?: string | null;
@@ -984,7 +1177,7 @@ export const api = {
           capped?: boolean;
         } | null;
       };
-    }>(`/api/admin/audit${q ? `?${q}` : ''}`);
+    }>(`/api/admin/audit${q ? `?${q}` : ''}`, { silent: true });
   },
   exportAuditLog: (format: 'csv' | 'json' = 'csv', limit = 500) => {
     const qs = new URLSearchParams({ format, limit: String(limit) });
@@ -993,8 +1186,6 @@ export const api = {
     }
     // CSV: return blob download via fetch with auth
     return (async () => {
-      const { getToken } = await import('./auth');
-      const { getApiBase } = await import('./config');
       const token = getToken();
       const res = await fetch(`${getApiBase()}/api/admin/audit/export?${qs}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -1037,7 +1228,7 @@ export const api = {
   qrPcSession: () =>
     request<{
       data: { token: string; expires_at: string; expires_in: number; qr_url: string; qr_svg?: string };
-    }>('/api/auth/qr/pc-session', { method: 'POST', body: '{}' }),
+    }>('/api/auth/qr/pc-session?format=url', { method: 'POST', body: '{}' }),
   qrPhoneBind: (
     token: string,
     body: { fingerprint: string; user_agent?: string; confirm?: boolean },
@@ -1106,8 +1297,15 @@ export const api = {
 
   updateMe: (body: any) => request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(body) }),
 
+  getAgentSpeech: () => request<{ data: { voices: Record<string, string>; max_chars: number; french_available: boolean; french_mode: 'speechify' | null; self_hosted_french: boolean; models: Array<{ id: string; language: string; label: string; voices: readonly string[] }> } }>('/api/agent/speech', { silent: true }),
+  saveAgentSpeech: (body: Record<string, string>) => request<{ data: Record<string, string>; audit_recorded: boolean }>('/api/admin/agent/speech', { method: 'PUT', body: JSON.stringify(body), silent: true }),
+  agentSpeech: (body: { text: string; language?: string; voice?: string }) => request<{ data: { audio: string; mime: string; chunks: number; truncated: boolean; language: string; voice: string; self_hosted?: boolean } }>('/api/agent/speech', { method: 'POST', body: JSON.stringify(body), silent: true }),
+  getAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models', { silent: true }),
+  refreshAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models/refresh', { method: 'POST', silent: true }),
+  saveAgentModels: (body: { agent: string; identity: string; invoice: string }) => request<{ data: typeof body; audit_recorded: boolean }>('/api/admin/agent/models', { method: 'PUT', body: JSON.stringify(body), silent: true }),
+  translateCatalogNames: (body: { language: string; target: string; name: string }) => request<{ data: { target: string; name: string } }>('/api/catalog/translate', { method: 'POST', body: JSON.stringify(body), silent: true }),
   getCategories: () => request<{ data: any[] }>('/api/categories'),
-  createCategory: (body: any) => request('/api/categories', { method: 'POST', body: JSON.stringify(body) }),
+  createCategory: (body: any, options?: { silent?: boolean }) => request('/api/categories', { method: 'POST', body: JSON.stringify(body), silent: options?.silent }),
   updateCategory: (id: number, body: any) =>
     request(`/api/categories/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteCategory: (id: number | string | null, confirm_password: string = '', name?: string) =>
@@ -1117,7 +1315,7 @@ export const api = {
     }),
 
   getUnits: () => request<{ data: any[] }>('/api/units'),
-  createUnit: (body: any) => request('/api/units', { method: 'POST', body: JSON.stringify(body) }),
+  createUnit: (body: any, options?: { silent?: boolean }) => request('/api/units', { method: 'POST', body: JSON.stringify(body), silent: options?.silent }),
   updateUnit: (id: number, body: any) =>
     request(`/api/units/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteUnit: (id: number | string | null, confirm_password: string = '', name?: string) =>
@@ -1178,14 +1376,105 @@ export const api = {
 
   /** v260 — crash & user reports → GitHub issues (docs/reports-github.md) */
   submitUserReport: (body: { kind: string; message: string; contact?: string; page?: string; version?: string }) =>
-    request<{ data: { reference: string; issue_url: string | null; already_reported: boolean; issue_status: 'open' | 'closed' | null } }>('/api/reports', { method: 'POST', body: JSON.stringify(body) }),
+    // `platform` routes the GitHub issue: Capacitor shell → android repo,
+    // browser / desktop → web repo (separate tokens, see docs/reports-github.md).
+    request<{ data: { reference: string; issue_url: string | null; already_reported: boolean; issue_status: 'open' | 'closed' | null } }>('/api/reports', { method: 'POST', body: JSON.stringify({ ...body, platform: isNativeApp() ? 'android' : 'web' }) }),
   getGithubTokenStatus: () =>
-    request<{ data: { configured: boolean; source: 'env' | 'app' | null; repo: string } }>('/api/admin/github-token'),
-  saveGithubToken: (body: { token: string; repo?: string }) =>
-    request<{ data: { configured: boolean; login?: string | null; repo?: string } }>('/api/admin/github-token', { method: 'PUT', body: JSON.stringify(body) }),
+    request<{ data: GithubReportsStatus }>('/api/admin/github-token'),
+  saveGithubToken: (body: { token: string; repo?: string; channel?: ReportChannel }) =>
+    request<{ data: { configured: boolean; login?: string | null; repo?: string; channel?: ReportChannel } }>('/api/admin/github-token', { method: 'PUT', body: JSON.stringify(body) }),
   listReports: (limit = 25) =>
-    request<{ data: { crashes: any[]; user_reports: any[]; pending: number } }>(`/api/admin/reports?limit=${limit}`),
+    request<{ data: { crashes: any[]; user_reports: any[]; pending: number; pending_by_channel?: Record<ReportChannel, number> } }>(`/api/admin/reports?limit=${limit}`),
   retryReports: () =>
-    request<{ data: { crashes: number; user_reports: number; skipped: boolean } }>('/api/admin/reports/retry', { method: 'POST', body: '{}' }),
+    request<{ data: { crashes: number; user_reports: number; skipped: boolean; more?: boolean; by_channel?: Record<ReportChannel, { crashes: number; user_reports: number; configured: boolean; repo: string }> } }>('/api/admin/reports/retry', { method: 'POST', body: '{}' }),
+
+  // Part 2 — cash shifts + X/Z-report
+  listCashShifts: (params?: { till_id?: string; status?: 'open' | 'closed' }) => {
+    const q = new URLSearchParams();
+    if (params?.till_id) q.set('till_id', params.till_id);
+    if (params?.status) q.set('status', params.status);
+    const s = q.toString();
+    return request<{ data: any[] }>(`/api/cash-shifts${s ? `?${s}` : ''}`);
+  },
+  openCashShift: (body: { till_id?: string; opening_float: number; notes?: string }) =>
+    request<{ data: any }>('/api/cash-shifts/open', { method: 'POST', body: JSON.stringify(body) }),
+  getCashShift: (id: number) =>
+    request<{ data: any }>(`/api/cash-shifts/${id}`),
+  addCashShiftMovement: (id: number, body: { direction: 'in' | 'out'; payment_method?: string; amount: number; reference?: string; label?: string }) =>
+    request<{ data: any }>(`/api/cash-shifts/${id}/movements`, { method: 'POST', body: JSON.stringify(body) }),
+  closeCashShift: (id: number, body: { counted_amount?: number; denominations?: Record<string, number>; counted_by_method?: Record<string, number>; notes?: string }) =>
+    request<{ data: any }>(`/api/cash-shifts/${id}/close`, { method: 'POST', body: JSON.stringify(body) }),
+  cashShiftReportUrl: (id: number, kind: 'x' | 'z', reprint = false) =>
+    `/api/cash-shifts/${id}/${kind}-report${reprint ? '?reprint=1' : ''}`,
+
+  // Part 3 — attendance (pointage)
+  attendanceBadgeCheck: (body: { badge_code: string; action?: 'auto' | 'in' | 'out'; date?: string; time?: string }) =>
+    request<{ data: any }>('/api/attendance/badge-check', { method: 'POST', body: JSON.stringify(body) }),
+  attendanceSelfCheck: (body: { employee_id: number; action: 'in' | 'out'; source?: 'mobile' | 'manual' | 'badge' }) =>
+    request<{ data: any }>('/api/attendance/self-check', { method: 'POST', body: JSON.stringify(body) }),
+  getMonthlyAttendance: (params?: { month?: string; employee_id?: number | string }) => {
+    const q = new URLSearchParams();
+    if (params?.month) q.set('month', params.month);
+    if (params?.employee_id) q.set('employee_id', String(params.employee_id));
+    const s = q.toString();
+    return request<{ data: any }>(`/api/attendance/monthly${s ? `?${s}` : ''}`);
+  },
+
+  // Part 4 — Moroccan payroll (CNSS / AMO / IGR)
+  getPayrollSettings: () => request<{ data: any }>('/api/payroll/settings'),
+  updatePayrollSettings: (body: any) =>
+    request<{ data: any }>('/api/payroll/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  listPayrollRuns: () => request<{ data: any[] }>('/api/payroll/runs'),
+  createPayrollRun: (body: { period_month: string; run_kind?: 'regular' | 'corrective'; corrects_run_id?: number; notes?: string }) =>
+    request<{ data: any }>('/api/payroll/runs', { method: 'POST', body: JSON.stringify(body) }),
+  getPayrollRun: (id: number) => request<{ data: any }>(`/api/payroll/runs/${id}`),
+  updatePayrollLine: (runId: number, lineId: number, body: any) =>
+    request<{ data: any }>(`/api/payroll/runs/${runId}/lines/${lineId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  closePayrollRun: (id: number) =>
+    request<{ data: any }>(`/api/payroll/runs/${id}/close`, { method: 'POST', body: '{}' }),
+  payrollBulletinUrl: (runId: number, lineId: number) =>
+    `/api/payroll/runs/${runId}/lines/${lineId}/bulletin`,
+  payrollDeclarationUrl: (runId: number, format: 'csv' | 'xls' = 'csv') =>
+    `/api/payroll/runs/${runId}/declaration?format=${format}`,
+
+  // Part 5 — FEC accounting export & chart of accounts (owner-only)
+  getAccountingAccounts: () => request<{ data: any[] }>('/api/accounting/accounts'),
+  updateAccountingAccounts: (accounts: { account_key: string; code: string; label: string }[]) =>
+    request<{ data: any[] }>('/api/accounting/accounts', { method: 'PUT', body: JSON.stringify({ accounts }) }),
+  previewFecExport: (from: string, to: string) =>
+    request<{ data: any }>(`/api/accounting/fec/preview?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+  fecExportUrl: (from: string, to: string) =>
+    `/api/accounting/fec/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+
+  // Part 6 — unpaid invoice dunning
+  getDunningSettings: () => request<{ data: any }>('/api/dunning/settings'),
+  updateDunningSettings: (body: any) =>
+    request<{ data: any }>('/api/dunning/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  getInvoiceDunning: (invoiceId: number) =>
+    request<{ data: any }>(`/api/dunning/invoices/${invoiceId}`),
+  setInvoiceDunningPause: (invoiceId: number, paused: boolean, reason?: string) =>
+    request<{ data: any }>(`/api/dunning/invoices/${invoiceId}/pause`, {
+      method: 'POST',
+      body: JSON.stringify({ paused, reason }),
+    }),
+  sendInvoiceDunning: (invoiceId: number, body: { channel: 'email' | 'whatsapp'; stage?: string }) =>
+    request<{ data: any }>(`/api/dunning/invoices/${invoiceId}/send`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  runDunningNow: (body?: { today?: string; force?: boolean }) =>
+    request<{ data: any }>('/api/dunning/run-now', { method: 'POST', body: JSON.stringify(body || {}) }),
+
+  // Part 7 — DGI e-invoicing clearance
+  getDgiClearance: (invoiceId: number) =>
+    request<{ data: any }>(`/api/invoices/${invoiceId}/dgi`),
+  prepareDgiUbl: (invoiceId: number) =>
+    request<{ data: any }>(`/api/invoices/${invoiceId}/dgi/prepare`, { method: 'POST', body: JSON.stringify({}) }),
+  submitDgiInvoice: (invoiceId: number) =>
+    request<{ data: any }>(`/api/invoices/${invoiceId}/dgi/submit`, { method: 'POST', body: JSON.stringify({}) }),
+  retryDgiInvoice: (invoiceId: number) =>
+    request<{ data: any }>(`/api/invoices/${invoiceId}/dgi/retry`, { method: 'POST', body: JSON.stringify({}) }),
+  dgiArchiveUrl: (invoiceId: number, kind: 'xml' | 'pdf' = 'xml') =>
+    `/api/invoices/${invoiceId}/dgi/archive?kind=${kind}`,
 };
 

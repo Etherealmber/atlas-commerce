@@ -10,6 +10,7 @@ import { openPrintDoc } from '../lib/reports';
 import SaveFeedback from '../components/SaveFeedback';
 import EmptyState from '../components/EmptyState';
 import RefreshIconButton from '../components/RefreshIconButton';
+import PageSkeleton from '../components/PageSkeleton';
 import RemboursementModal from '../components/RemboursementModal';
 import PasswordConfirm from '../components/PasswordConfirm';
 import { useUi } from '../components/AppDialogs';
@@ -26,6 +27,7 @@ function isRemboursement(inv: any) {
 export default function Reimbursements() {
   const { confirm } = useUi();
   const [list, setList] = useState<any[]>([]);
+  const [sourceNumbers, setSourceNumbers] = useState<Record<number, string>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
@@ -54,6 +56,9 @@ export default function Reimbursements() {
       .then(([byStatus, all]) => {
         const merged = [...(byStatus.data || []), ...(all.data || [])];
         const map = new Map<number, any>();
+        const numbers: Record<number, string> = {};
+        for (const inv of merged) if (inv?.id != null && inv.number) numbers[inv.id] = String(inv.number);
+        setSourceNumbers(numbers);
         for (const inv of merged) {
           if (inv?.id != null && isRemboursement(inv)) map.set(inv.id, inv);
         }
@@ -143,7 +148,7 @@ export default function Reimbursements() {
     }
   };
 
-  if (loading) return <div className="empty">Chargement des remboursements…</div>;
+  if (loading) return <div><PageSkeleton variant="table-only" /></div>;
 
   return (
     <div>
@@ -200,7 +205,10 @@ export default function Reimbursements() {
           <DocumentActors document={inv} />
                     {inv.refund_of_invoice_id ? (
                       <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                        Source #{inv.refund_of_invoice_id}
+                        Source :{' '}
+                        <Link to={`/invoices/${inv.refund_of_invoice_id}`} style={{ color: 'inherit' }} title="Ouvrir la facture d’origine">
+                          {sourceNumbers[inv.refund_of_invoice_id] || `#${inv.refund_of_invoice_id}`}
+                        </Link>
                       </div>
                     ) : null}
                   </td>
@@ -232,7 +240,7 @@ export default function Reimbursements() {
                         <Mail size={14} aria-hidden="true" />
                         <span>E-mail</span>
                       </button>
-                      <TimedUndoDelete
+                      <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
                         initialSeconds={10}

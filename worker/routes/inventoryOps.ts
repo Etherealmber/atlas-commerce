@@ -1,14 +1,15 @@
 import type { Hono } from 'hono';
 import { schemaOnce, addColumnIfMissing } from '../lib/schema';
+import { bumpPlacementRevision, ensureOfflineOpsSchema } from '../lib/idempotency';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
-import { tr } from '../lib/error-i18n';
-import { round2, roundCurrency } from '../lib/financeCore';
+import { roundCurrency } from '../lib/financeCore';
 import { nextDocumentNumber } from '../lib/numbering';
-import { assertSafeOutboundUrl, escapeHtml } from '../lib/security';
+import { assertSafeOutboundUrl } from '../lib/security';
+import { generateDeliveryNoteHTML } from '../lib/printTemplates';
 import { normalizeInventoryRole, roleCanSeeFinancial, scrubProductForRole } from '../lib/inventory-policy';
 
-export interface InventoryOpsRouteDeps {
+interface InventoryOpsRouteDeps {
   requireOwner: (c: any) => any;
   requireBizMutator: (c: any) => any;
   requireFloorStock: (c: any) => any;
@@ -61,8 +62,8 @@ export async function ensureStockLocations(db: D1Database) {
     await addColumnIfMissing(db, 'stock_locations', 'is_default', 'INTEGER DEFAULT 0');
     const n = await db.prepare(`SELECT COUNT(*) as c FROM stock_locations`).first() as any;
     if (!Number(n?.c)) {
-      await db.prepare(`INSERT INTO stock_locations (code, name, is_default, is_active) VALUES ('MAG', 'Magasin principal', 1, 1)`).run();
-      await db.prepare(`INSERT INTO stock_locations (code, name, is_default, is_active) VALUES ('RES', 'Réserve', 0, 1)`).run();
+      await db.prepare(`INSERT OR IGNORE INTO stock_locations (code, name, is_default, is_active) VALUES ('MAG', 'Magasin principal', 1, 1)`).run();
+      await db.prepare(`INSERT OR IGNORE INTO stock_locations (code, name, is_default, is_active) VALUES ('RES', 'Réserve', 0, 1)`).run();
     }
     await ensureWarehouseSettings(db);
   });
@@ -90,124 +91,6 @@ export async function placeProductStockOnDefault(db: D1Database, productId: numb
   }
 }
 
-/** Align stock_location_qty with products.stock_quantity (source of truth for unallocated stock). */
-async function reconcileStockLocations(db: D1Database) {
-  // Drop rows pointing at deleted products
-  try {
-    await db.prepare(
-      `DELETE FROM stock_location_qty WHERE product_id NOT IN (SELECT id FROM products)`
-    ).run();
-  } catch { /* */ }
-
-  let defId: number | null = null;
-  try {
-    const settings = await db.prepare(`SELECT sales_location_id FROM company_settings WHERE id = 1`).first() as any;
-    if (settings?.sales_location_id) {
-      const ok = await db.prepare(`SELECT id FROM stock_locations WHERE id = ? AND COALESCE(is_active,1)=1`).bind(settings.sales_location_id).first();
-      if (ok) defId = Number(settings.sales_location_id);
-    }
-    if (!defId) {
-      const def = await db.prepare(`SELECT id FROM stock_locations WHERE is_default = 1 ORDER BY id LIMIT 1`).first() as any;
-      if (def?.id) defId = Number(def.id);
-    }
-    if (!defId) {
-      const any = await db.prepare(`SELECT id FROM stock_locations ORDER BY id LIMIT 1`).first() as any;
-      if (any?.id) defId = Number(any.id);
-    }
-  } catch { /* */ }
-  if (!defId) return;
-
-  // All active tracked products
-  let products: any[] = [];
-  try {
-    const r = await db.prepare(
-      `SELECT id, COALESCE(stock_quantity, 0) as stock_quantity,
-              COALESCE(track_inventory, 1) as track_inventory,
-              COALESCE(is_active, 1) as is_active
-       FROM products`
-    ).all();
-    products = (r.results || []) as any[];
-  } catch {
-    try {
-      const r = await db.prepare(`SELECT id, COALESCE(stock_quantity, 0) as stock_quantity FROM products`).all();
-      products = ((r.results || []) as any[]).map((p) => ({ ...p, track_inventory: 1, is_active: 1 }));
-    } catch { return; }
-  }
-
-  for (const p of products) {
-    const pid = Number(p.id);
-    if (!pid) continue;
-    const track = Number(p.track_inventory ?? 1) !== 0;
-    const active = Number(p.is_active ?? 1) !== 0;
-    const productQty = Number(p.stock_quantity || 0);
-
-    let sumLoc = 0;
-    try {
-      const s = await db.prepare(
-        `SELECT COALESCE(SUM(quantity), 0) as s FROM stock_location_qty WHERE product_id = ?`
-      ).bind(pid).first() as any;
-      sumLoc = Number(s?.s || 0);
-    } catch { sumLoc = 0; }
-
-    // Inactive or not tracked: zero out placements
-    if (!active || !track) {
-      if (sumLoc !== 0) {
-        try {
-          await db.prepare(`DELETE FROM stock_location_qty WHERE product_id = ?`).bind(pid).run();
-        } catch { /* */ }
-      }
-      continue;
-    }
-
-    // No warehouse rows but product has stock → put everything in default depot
-    if (sumLoc <= 0.0001 && productQty > 0.0001) {
-      try {
-        const existing = await db.prepare(
-          `SELECT quantity FROM stock_location_qty WHERE location_id = ? AND product_id = ?`
-        ).bind(defId, pid).first() as any;
-        if (existing) {
-          await db.prepare(
-            `UPDATE stock_location_qty SET quantity = ? WHERE location_id = ? AND product_id = ?`
-          ).bind(productQty, defId, pid).run();
-        } else {
-          await db.prepare(
-            `INSERT INTO stock_location_qty (location_id, product_id, quantity) VALUES (?, ?, ?)`
-          ).bind(defId, pid, productQty).run();
-        }
-      } catch (e) {
-        console.error('reconcile insert default', pid, e);
-      }
-      continue;
-    }
-
-    // Product stock is 0 but locations still hold qty → clear placements (stale data)
-    if (productQty <= 0.0001 && sumLoc > 0.0001) {
-      try {
-        await db.prepare(`DELETE FROM stock_location_qty WHERE product_id = ?`).bind(pid).run();
-      } catch { /* */ }
-      continue;
-    }
-
-    // Both non-zero but mismatch: trust product total, scale default location
-    // Only auto-fix when a single location holds all stock (typical MAG-only setup)
-    if (productQty > 0.0001 && Math.abs(sumLoc - productQty) > 0.01) {
-      try {
-        const rows = await db.prepare(
-          `SELECT location_id, quantity FROM stock_location_qty WHERE product_id = ? AND quantity != 0`
-        ).bind(pid).all();
-        const list = (rows.results || []) as any[];
-        if (list.length <= 1) {
-          // Single (or zero) placement → set default to product qty
-          await db.prepare(`DELETE FROM stock_location_qty WHERE product_id = ?`).bind(pid).run();
-          await db.prepare(
-            `INSERT INTO stock_location_qty (location_id, product_id, quantity) VALUES (?, ?, ?)`
-          ).bind(defId, pid, productQty).run();
-        }
-        // Multi-location intentional split: leave as-is (ops manage transfers)
-      } catch { /* */ }
-    }
-  }
-}
 
 export async function getDefaultLocationId(db: D1Database): Promise<number | null> {
   await ensureStockLocations(db);
@@ -279,6 +162,9 @@ export async function adjustLocationStock(
     ).bind(locationId, productId, next).run();
   }
   const total = await syncProductTotalFromLocations(db, productId);
+  try {
+    await bumpPlacementRevision(db, null, productId, locationId);
+  } catch { /* */ }
   return { location_qty: next, product_total: total };
 }
 
@@ -310,10 +196,6 @@ async function ensureApiIntegrations(db: D1Database) {
   });
 }
 
-function hashApiKey(raw: string): string {
-  // Simple stable hash for free-tier (not crypto.subtle sync) — SHA-256 via Web Crypto in handlers
-  return raw;
-}
 
 
 async function ensureDeliveryNotes(db: D1Database) {
@@ -325,6 +207,11 @@ async function ensureDeliveryNotes(db: D1Database) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS delivery_note_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT, delivery_note_id INTEGER NOT NULL, product_id INTEGER,
     product_name TEXT, quantity REAL NOT NULL, unit TEXT DEFAULT 'u')`).run();
+  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_delivery_notes_invoice ON delivery_notes(invoice_id)`).run().catch(() => {});
+  await db.prepare(`CREATE TRIGGER IF NOT EXISTS delivery_notes_invoice_delete AFTER DELETE ON invoices BEGIN
+    DELETE FROM delivery_note_items WHERE delivery_note_id IN (SELECT id FROM delivery_notes WHERE invoice_id = OLD.id);
+    DELETE FROM delivery_notes WHERE invoice_id = OLD.id;
+  END`).run();
 
   });
 }
@@ -355,6 +242,60 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
 
   app.get('/api/inventory/locations', async (c) => {
     try {
+      const productIdParam = String(c.req.query('product_id') || '').trim();
+      if (productIdParam) {
+        await ensureStockLocations(c.env.DB);
+        await ensureOfflineOpsSchema(c.env.DB);
+        const prodIdNum = Number(productIdParam);
+        const prodRow = Number.isInteger(prodIdNum) && prodIdNum > 0
+          ? (await c.env.DB.prepare(`SELECT id, COALESCE(stock_quantity, 0) AS stock_quantity FROM products WHERE id = ?`).bind(prodIdNum).first() as any)
+          : null;
+        const locsRes = await c.env.DB.prepare(
+          `SELECT id, code, name, is_default, COALESCE(is_active, 1) AS is_active
+           FROM stock_locations
+           WHERE COALESCE(is_active, 1) = 1
+           ORDER BY COALESCE(is_default, 0) DESC, name`,
+        ).all();
+        const locs = (locsRes.results || []) as any[];
+        const qtyRes = Number.isInteger(prodIdNum) && prodIdNum > 0
+          ? await c.env.DB.prepare(`SELECT location_id, quantity FROM stock_location_qty WHERE product_id = ?`).bind(prodIdNum).all()
+          : { results: [] };
+        const qtyMap = new Map<number, number>();
+        for (const r of (qtyRes.results || []) as any[]) {
+          qtyMap.set(Number(r.location_id), Number(r.quantity || 0));
+        }
+        const hasAnyQtyRows = qtyMap.size > 0;
+        const unallocatedQty = !hasAnyQtyRows && prodRow ? Number(prodRow.stock_quantity || 0) : 0;
+
+        const revRes = await c.env.DB.prepare(
+          `SELECT location_id, revision FROM stock_location_revisions WHERE product_id = ?`,
+        ).bind(String(prodIdNum || productIdParam)).all();
+        const revMap = new Map<string, number>();
+        for (const r of (revRes.results || []) as any[]) {
+          revMap.set(String(r.location_id), Number(r.revision || 1));
+        }
+
+        const data = locs.map((l: any) => {
+          const lid = Number(l.id);
+          const lidText = String(lid);
+          const quantity = qtyMap.has(lid)
+            ? Number(qtyMap.get(lid) || 0)
+            : Number(l.is_default || 0) === 1
+              ? unallocatedQty
+              : 0;
+          return {
+            location_id: lidText,
+            id: lid,
+            code: l.code,
+            name: l.name,
+            is_default: l.is_default,
+            quantity,
+            revision: revMap.get(lidText) ?? 0,
+          };
+        });
+        return c.json({ success: true, data });
+      }
+
       if (hasLiveCache(c.env)) {
         const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'inventory:locations', 300);
         if (hit) return c.json({ success: true, data: hit, cached: true });
@@ -575,6 +516,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
   /** Product placements (qty per warehouse) */
   app.get('/api/inventory/products/:id/placements', async (c) => {
     await ensureStockLocations(c.env.DB);
+    await ensureOfflineOpsSchema(c.env.DB);
     const productId = c.req.param('id');
     // Seed from global if needed
     const prod = await c.env.DB.prepare(`SELECT id, name, stock_quantity, track_inventory, category, cost FROM products WHERE id = ?`).bind(productId).first() as any;
@@ -592,14 +534,25 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
       `SELECT l.id as location_id, l.code, l.name, l.is_default, COALESCE(q.quantity, 0) as quantity
        FROM stock_locations l
        LEFT JOIN stock_location_qty q ON q.location_id = l.id AND q.product_id = ?
+       WHERE COALESCE(l.is_active, 1) = 1
        ORDER BY COALESCE(l.is_default, 0) DESC, l.name`
     ).bind(productId).all();
+    const revMap = new Map<number, number>();
+    try {
+      const revRows = await c.env.DB.prepare(
+        `SELECT location_id, revision FROM stock_location_revisions WHERE CAST(product_id AS INTEGER) = ?`
+      ).bind(Number(productId)).all();
+      for (const rr of (revRows.results || []) as any[]) {
+        revMap.set(Number(rr.location_id), Number(rr.revision || 0));
+      }
+    } catch { /* */ }
     const placements = (results || []).map((r: any) => ({
       location_id: r.location_id,
       code: r.code,
       name: r.name,
       is_default: !!r.is_default,
       quantity: Number(r.quantity || 0),
+      revision: revMap.get(Number(r.location_id)) ?? 0,
     }));
     const total = placements.reduce((s: number, p: any) => s + p.quantity, 0);
     return c.json({
@@ -823,8 +776,12 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
       await applyStockDelta(c.env.DB, productId, delta, `Inventaire ${theoretical}→${counted} — ${note}`, 'cycle-count', {
         type: 'adjustment',
         allowNegative: true,
+        locationId: body.location_id ? Number(body.location_id) : undefined,
         createdBy: gate.username,
       });
+      if (body.location_id) {
+        try { await bumpPlacementRevision(c.env.DB, null, productId, Number(body.location_id)); } catch { /* */ }
+      }
     } catch (e: any) {
       return c.json({ success: false, error: e?.message || 'Ajustement impossible' }, 400);
     }
@@ -1035,7 +992,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
   
   app.get('/api/delivery-notes', async (c) => {
     await ensureDeliveryNotes(c.env.DB);
-    const { results } = await c.env.DB.prepare(`SELECT * FROM delivery_notes ORDER BY id DESC LIMIT 100`).all();
+    const { results } = await c.env.DB.prepare(`SELECT * FROM delivery_notes WHERE invoice_id IS NULL OR EXISTS (SELECT 1 FROM invoices WHERE invoices.id = delivery_notes.invoice_id) ORDER BY id DESC LIMIT 100`).all();
     return c.json({ success: true, data: results || [] });
   });
   
@@ -1047,6 +1004,14 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     const invoiceId = Number(body.invoice_id || 0);
     const inv = invoiceId ? await c.env.DB.prepare(`SELECT * FROM invoices WHERE id = ?`).bind(invoiceId).first() as any : null;
     if (invoiceId && !inv) return c.json({ success: false, error: 'Facture introuvable' }, 404);
+    if (inv && (inv.status === 'cancelled' || inv.status === 'quote' || inv.status === 'devis' || inv.status === 'remboursement' || inv.doc_kind === 'remboursement')) {
+      return c.json({ success: false, error: 'Pas de bon de livraison pour un devis, un remboursement ou un document annulé.', code: 'BL_NOT_ALLOWED' }, 400);
+    }
+    // One BL per invoice / ticket: opening it again re-prints the same number.
+    if (invoiceId && body.force !== true) {
+      const prev = await c.env.DB.prepare(`SELECT * FROM delivery_notes WHERE invoice_id = ? ORDER BY id DESC LIMIT 1`).bind(invoiceId).first() as any;
+      if (prev) return c.json({ success: true, data: prev, existing: true, message: `Bon de livraison ${prev.number} déjà créé — réouverture.` });
+    }
     const year = new Date().getFullYear();
     const { results: existing } = await c.env.DB.prepare(`SELECT number FROM delivery_notes WHERE number LIKE ?`).bind(`BL-${year}-%`).all();
     let max = 0;
@@ -1064,7 +1029,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     let items: any[] = Array.isArray(body.items) ? body.items : [];
     if (!items.length && invoiceId) {
       const { results: invItems } = await c.env.DB.prepare(
-        `SELECT product_id, product_name, quantity FROM invoice_items WHERE invoice_id = ?`
+        `SELECT product_id, product_name, quantity FROM invoice_items WHERE invoice_id = ? AND COALESCE(quantity, 0) > 0`
       ).bind(invoiceId).all();
       items = invItems || [];
     }
@@ -1079,25 +1044,23 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
   
   app.get('/api/delivery-notes/:id/print', async (c) => {
     await ensureDeliveryNotes(c.env.DB);
-    const id = c.req.param('id');
+    const id = Number(c.req.param('id'));
     const dn = await c.env.DB.prepare(`SELECT * FROM delivery_notes WHERE id = ?`).bind(id).first() as any;
     if (!dn) return c.json({ success: false, error: 'BL introuvable' }, 404);
-    const { results: items } = await c.env.DB.prepare(`SELECT * FROM delivery_note_items WHERE delivery_note_id = ?`).bind(id).all();
-    const settings = await c.env.DB.prepare(`SELECT company_name FROM company_settings WHERE id = 1`).first() as any;
-    const rows = (items || []).map((it: any) =>
-      `<tr><td>${escapeHtml(String(it.product_name || ''))}</td><td style="text-align:right">${Number(it.quantity || 0)}</td></tr>`
-    ).join('');
-    return c.html(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"/><title>${escapeHtml(String(dn.number || ''))}</title>
-    <style>body{font-family:system-ui;max-width:720px;margin:24px auto}table{width:100%;border-collapse:collapse}
-    td,th{border-bottom:1px solid #ddd;padding:8px;text-align:left}</style></head><body>
-    <h1>Bon de livraison ${escapeHtml(String(dn.number || ''))}</h1>
-    <p>${escapeHtml(String(settings?.company_name || ''))}<br/>Client : <strong>${escapeHtml(String(dn.client_name || '—'))}</strong><br/>Date : ${escapeHtml(String(dn.issue_date || ''))}</p>
-    <table><thead><tr><th>Article</th><th style="text-align:right">Qté</th></tr></thead><tbody>${rows}</tbody></table>
-    <p style="margin-top:12px">Réception — signature : _______________</p>
-    <script>window.onload=()=>window.print()</script></body></html>`);
+    const { results: items } = await c.env.DB.prepare(
+      `SELECT d.product_name, d.quantity, COALESCE(NULLIF(d.unit, ''), p.unit, 'u') AS unit, p.sku AS sku
+         FROM delivery_note_items d LEFT JOIN products p ON p.id = d.product_id
+        WHERE d.delivery_note_id = ? ORDER BY d.id`,
+    ).bind(id).all().catch(async () => c.env.DB.prepare(`SELECT product_name, quantity, unit FROM delivery_note_items WHERE delivery_note_id = ? ORDER BY id`).bind(id).all());
+    const settings = await c.env.DB.prepare(`SELECT * FROM company_settings WHERE id = 1`).first() as any;
+    const source = dn.invoice_id
+      ? await c.env.DB.prepare(`SELECT number, doc_kind, client_address, client_phone, client_ice FROM invoices WHERE id = ?`).bind(dn.invoice_id).first().catch(() => null) as any
+      : null;
+    const auto = c.req.query('print') !== '0';
+    return c.html(generateDeliveryNoteHTML(settings, dn, (items || []) as any[], source, auto));
   });
-  
-  
+
+
   app.post('/api/bills/:id/receive', async (c) => {
     const gate = requireBizMutator(c);
     if (!gate.ok) return gate.response;

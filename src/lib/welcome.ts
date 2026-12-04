@@ -5,9 +5,11 @@
  * atlas_welcome_prefs: JSON of theme / density / glass choices.
  */
 
-export const WELCOME_COMPLETED_KEY = 'atlas_welcome_completed';
+import { resetAllOnboarding } from './onboarding';
+
+const WELCOME_COMPLETED_KEY = 'atlas_welcome_completed';
 export const WELCOME_STEP_KEY = 'atlas_welcome_step';
-export const WELCOME_PREFS_KEY = 'atlas_welcome_prefs';
+const WELCOME_PREFS_KEY = 'atlas_welcome_prefs';
 
 export type WelcomeTheme = 'light' | 'dark' | 'system';
 export type WelcomeDensity = 'comfortable' | 'compact';
@@ -18,24 +20,12 @@ export type WelcomePrefs = {
   liquidGlass: boolean;
 };
 
-/** Real captures are individual welcome steps, never a stacked gallery. */
-export const WELCOME_PREVIEWS = [
-  { src: '/shots/demo.gif', title: 'Une session Atlas, en pratique', description: 'Découvrez le parcours de création d’un devis dans l’application.', alt: 'Enregistrement réel d’une session Atlas Commerce', poster: '/shots/devis-modal-dark.png' },
-  { src: '/shots/dashboard-dark.png', title: 'Tableau de bord — sombre', description: 'Suivez votre activité dans une interface sombre.', alt: 'Tableau de bord Atlas Commerce en thème sombre' },
-  { src: '/shots/dashboard-light.png', title: 'Tableau de bord — clair', description: 'Retrouvez les mêmes repères dans le thème clair.', alt: 'Tableau de bord Atlas Commerce en thème clair' },
-  { src: '/shots/devis-modal-dark.png', title: 'Un devis, étape par étape', description: 'Renseignez le client, ajoutez les lignes puis vérifiez votre devis.', alt: 'Assistant de création de devis Atlas Commerce' },
-  { src: '/shots/settings-dark.png', title: 'Une interface à votre goût', description: 'Découvrez les réglages d’apparence de votre espace de travail.', alt: 'Paramètres d’apparence Atlas Commerce' },
-  { src: '/shots/phone-dashboard-dark.png', title: 'Votre activité sur téléphone', description: 'Consultez votre tableau de bord dans un format adapté au mobile.', alt: 'Tableau de bord Atlas Commerce sur téléphone' },
-  { src: '/shots/phone-quotes-dark.png', title: 'Les devis, même sur mobile', description: 'Retrouvez vos devis depuis votre téléphone.', alt: 'Liste des devis Atlas Commerce sur téléphone' },
-] as const;
-
+/** Four focused steps: introduction, appearance, interactive preview, finish. */
 export const WELCOME_PREVIEW_START = 2;
-export const WELCOME_FEATURES_STEP = WELCOME_PREVIEW_START + WELCOME_PREVIEWS.length;
-export const WELCOME_COMPARE_STEP = WELCOME_FEATURES_STEP + 1;
-export const WELCOME_FINAL_STEP = WELCOME_COMPARE_STEP + 1;
-export const WELCOME_STEP_COUNT = WELCOME_FINAL_STEP + 1;
+export const WELCOME_FINAL_STEP = 3;
+export const WELCOME_STEP_COUNT = 4;
 const WELCOME_LAYOUT_KEY = 'atlas_welcome_layout';
-const WELCOME_LAYOUT = 'capture-steps-v2';
+const WELCOME_LAYOUT = 'focused-v3';
 
 export function isWelcomeCompleted(): boolean {
   try {
@@ -73,6 +63,7 @@ export function markWelcomeCompleted(): void {
   }
 }
 
+/** Redo the welcome guide from step 1 — and the guided tour from step 1 after it. */
 export function resetWelcome(): void {
   try {
     localStorage.setItem(WELCOME_COMPLETED_KEY, 'false');
@@ -81,21 +72,19 @@ export function resetWelcome(): void {
   } catch {
     /* */
   }
+  try { sessionStorage.removeItem('atlas_phone_welcome_step'); sessionStorage.removeItem('atlas_phone_welcome_layout'); } catch { /* */ }
+  resetAllOnboarding();
 }
 
 export function getWelcomeStep(): number {
   try {
     const n = parseInt(localStorage.getItem(WELCOME_STEP_KEY) || '0', 10);
-    if (Number.isFinite(n) && n >= 0 && n < WELCOME_STEP_COUNT) {
-      // Keep existing in-progress users on comparison / final screens after
-      // inserting previews. Completed installs are not forced through again.
-      if (localStorage.getItem(WELCOME_LAYOUT_KEY) !== WELCOME_LAYOUT) {
-        if (n === 3) return WELCOME_COMPARE_STEP;
-        if (n === 4) return WELCOME_FINAL_STEP;
-        if (n > 4) return 0;
-      }
-      return n;
-    }
+    if (!Number.isFinite(n) || n < 0) return 0;
+    const layout = localStorage.getItem(WELCOME_LAYOUT_KEY);
+    if (layout === WELCOME_LAYOUT) return Math.min(n, WELCOME_FINAL_STEP);
+    // Preserve the closest screen for users who were midway through either old guide.
+    if (layout === 'capture-steps-v2') return n <= 1 ? n : n <= 8 ? WELCOME_PREVIEW_START : WELCOME_FINAL_STEP;
+    return n <= 1 ? n : n === 2 ? WELCOME_PREVIEW_START : WELCOME_FINAL_STEP;
   } catch {
     /* */
   }

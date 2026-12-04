@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Heart } from 'lucide-react';
 import { APP_CHANNEL, WHATS_NEW_VERSION } from '../version';
+import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
+import { useLang } from '../i18n/core';
 import { RELEASES } from '../pages/WhatsNew';
 import {
   shouldShowWhatsNewModal,
@@ -9,12 +11,18 @@ import {
   markWhatsNewSeen,
 } from '../lib/whatsNew';
 import { getContributorsForRelease } from '../lib/contributors';
+import { isOnboardingPending, isPhoneOnboardingPending } from '../lib/onboarding';
+
+const OTHER_POPUP = '.modal-overlay, .ac-lang-layer, .ac-user-dropdown, .ac-notif-panel, .ac-onboard-layer, .po-layer, .ph-modal-bg, [aria-modal="true"]';
 
 /** Lightweight once-per-version intro modal (P3). */
 export default function WhatsNewModal() {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [times, setTimes] = useState<Record<string, string>>({});
+  const lang = useLang();
+  useEffect(() => { if (!open) return; let alive = true; void fetchGithubReleaseTimes().then(value => { if (alive) setTimes(value); }); return () => { alive = false; }; }, [open]);
 
   useEffect(() => {
     if (
@@ -25,15 +33,32 @@ export default function WhatsNewModal() {
       setOpen(false);
       return;
     }
-    const t = window.setTimeout(() => {
-      if (shouldShowWhatsNewModal()) setOpen(true);
-    }, 900);
+    // Never pop over the guided tour or another open popup (Langue, déconnexion,
+    // assistant…): wait until they are closed, then show once.
+    let t = 0;
+    const tryOpen = () => {
+      window.clearTimeout(t);
+      t = window.setTimeout(() => {
+        if (!shouldShowWhatsNewModal()) return;
+        if (isOnboardingPending() || isPhoneOnboardingPending() || document.querySelector(OTHER_POPUP)) {
+          tryOpen();
+          return;
+        }
+        setOpen(true);
+      }, 900);
+    };
+    tryOpen();
     return () => window.clearTimeout(t);
   }, [location.pathname]);
 
   const release = RELEASES.find((r) => r.version === WHATS_NEW_VERSION);
   if (!open || !release) return null;
 
+  const githubTime = times[release.version];
+  const instant = githubTime || legacyReleaseInstant(release.date);
+  const age = instant ? releaseAge(instant, lang) : null;
+  const approximate = lang === 'en' ? 'Date from release notes; approximate time' : lang === 'ar' ? 'التاريخ من ملاحظات الإصدار؛ الوقت تقريبي' : 'Date des notes de version ; heure approximative';
+  const unavailable = lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible';
   const dismiss = (goFull = false) => {
     markWhatsNewModalSeen();
     setOpen(false);
@@ -60,7 +85,7 @@ export default function WhatsNewModal() {
           Atlas Commerce {release.version}
         </h2>
         <p className="muted" style={{ margin: '0 0 16px', lineHeight: 1.45 }}>
-          Canal <strong>{APP_CHANNEL}</strong> · notes du {release.date}.
+          Canal <strong>{APP_CHANNEL}</strong> · {age ? <time tabIndex={0} dateTime={instant!} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}.
         </p>
         <ul className="whats-new-modal-bullets">
           {release.sections.flatMap((s) => s.items)

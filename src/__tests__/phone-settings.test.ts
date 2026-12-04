@@ -14,13 +14,15 @@ let host: HTMLDivElement; let root: Root;
 beforeEach(() => { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); localStorage.clear(); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const click = (text: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === text)!;
-it('settings apply theme, text scale, animations and show language as coming soon', async () => {
+it('settings apply theme, text scale, animations and open the real language picker', async () => {
   const theme = vi.fn(); const animation = vi.fn(); const scale = vi.fn(); const compact = vi.fn(); const start = vi.fn();
   await act(async () => root.render(createElement(MemoryRouter, { children: createElement(PhoneSettings, { theme: 'system', onTheme: theme, animations: true, onAnimations: animation, compact: false, onCompact: compact, scale: 'md', onScale: scale, startTab: '/m', onStartTab: start }) })));
   await act(async () => { click('Sombre').click(); click('Grande').click(); click('Compact').click(); document.querySelector<HTMLInputElement>('input[type=checkbox]')!.click(); });
   expect(theme).toHaveBeenCalledWith('dark'); expect(scale).toHaveBeenCalledWith('lg'); expect(compact).toHaveBeenCalledWith(true); expect(animation).toHaveBeenCalledWith(false);
   await act(async () => { document.querySelector<HTMLButtonElement>('.ph-setting-link')!.click(); });
-  expect(document.body.textContent).toContain('arrivent bientôt'); await act(async () => click('Compris').click());
+  expect(document.body.textContent).toContain('العربية'); expect(document.body.textContent).toContain('English');
+  expect(document.querySelectorAll('.ac-lang-row[role="radio"]').length).toBe(3);
+  await act(async () => (document.querySelector('.ac-lang-ok') as HTMLButtonElement).click());
   const select = document.querySelector('select') as any;
   await act(async () => { select.value = '/m/products'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(start).toHaveBeenCalledWith('/m/products');
@@ -29,17 +31,17 @@ it('opens the complete version history with platform badges and desktop category
   const settings = createElement(PhoneSettings, { theme: 'system', onTheme: vi.fn(), animations: true, onAnimations: vi.fn(), compact: false, onCompact: vi.fn(), scale: 'md', onScale: vi.fn(), startTab: '/m', onStartTab: vi.fn() });
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/m/settings'] }, createElement(Routes, null, createElement(Route, { path: '/m/settings', element: settings }), createElement(Route, { path: '/m/settings/whats-new', element: createElement(PhoneWhatsNew) })) )));
   await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Nouveautés des versions'))!.click());
-  expect(host.textContent).toContain('Atlas Commerce 0.9.1');
-  expect(host.textContent).toContain('22 novembre 2026');
+  expect(host.textContent).toContain('Atlas Commerce 0.9.5');
   expect(host.textContent).toContain('Produits sur mobile et PC');
   expect(host.textContent).toContain('Rapports mobiles');
   expect(host.textContent).toContain('API de suivi en lecture seule : demandes de stock personnelles');
   for (const platform of ['web', 'android', 'desktop', 'server']) expect(host.querySelector(`.wn-plat--${platform}`)).not.toBeNull();
   const latest = host.querySelector('.ph-release-card')!;
-  for (const icon of ['feature', 'improve', 'fix']) expect(latest.querySelector(`.wn-sec-ico--${icon} svg`)).not.toBeNull();
-  const serverDesktopOnly = [...latest.querySelectorAll('li')].find(li => li.textContent?.includes('Le serveur vérifie le défi'))!;
+  expect(latest.querySelector('.wn-sec-ico--improve svg')).not.toBeNull();
+  const desktopCard = host.querySelectorAll('.ph-release-card')[4]!;
+  const serverDesktopOnly = [...desktopCard.querySelectorAll('li')].find(li => li.textContent?.includes('Le serveur vérifie le défi'))!;
   expect([...serverDesktopOnly.querySelectorAll('.wn-plat')].map(el => el.textContent)).toEqual(['Desktop', 'Serveur']);
-  expect(localStorage.getItem('atlas-whats-new-seen')).toBe('0.9.1');
+  expect(localStorage.getItem('atlas-whats-new-seen')).toBe('0.9.5');
 });
 it('updates only editable profile fields and reports failure without claiming success', async () => {
   vi.spyOn(api, 'getMe').mockResolvedValue({ data: { display_name: 'Atlas', email: 'a@example.com', phone: '123', avatar_url: '/avatar.jpg', notes: 'private' } });
@@ -47,7 +49,7 @@ it('updates only editable profile fields and reports failure without claiming su
   await act(async () => root.render(createElement(MemoryRouter, { children: createElement(PhoneProfile) })));
   await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Modifier le profil"]')!.click(); });
   await act(async () => { document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-  expect(update).toHaveBeenCalledWith({ display_name: 'Atlas', email: 'a@example.com', phone: '123' });
+  expect(update).toHaveBeenCalledWith({ display_name: 'Atlas', email: 'a@example.com', phone: '123', job_title: '', working_hours: '', timezone: 'Africa/Casablanca' });
   expect(document.body.textContent).toContain('Impossible d’enregistrer'); expect(document.body.textContent).not.toContain('Profil enregistré');
 });
 it('saves scanner preferences locally and restores them when settings reopen', async () => {

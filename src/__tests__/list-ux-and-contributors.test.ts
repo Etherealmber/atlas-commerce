@@ -13,12 +13,13 @@ vi.mock('motion/react', async () => {
     element(
       tag,
       Object.fromEntries(
-        Object.entries(props).filter(([key]) => !['initial', 'animate', 'exit', 'custom', 'transition'].includes(key)),
+        Object.entries(props).filter(([key]) => !['initial', 'animate', 'exit', 'custom', 'transition', 'layoutId'].includes(key)),
       ),
     );
   return {
     motion: { h1: plain('h1'), section: plain('section'), span: plain('span') },
     AnimatePresence: ({ children }: { children: unknown }) => children,
+    useReducedMotion: () => false,
   };
 });
 import Products from '../pages/Products';
@@ -167,7 +168,7 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(host.querySelector('.desktop-product-result-count')).toBeNull();
     expect(host.querySelector('.ac-search-result-count')).toBeNull();
     expect(host.querySelector('.ac-products-table-panel .ac-table-pager-meta')?.textContent).toBe('24 éléments · 20 par page');
-    expect(host.querySelector('.ac-products-table-panel .ac-table-pager-controls .desktop-product-viewbar')).not.toBeNull();
+    expect(host.querySelector('.ac-products-table-panel .ac-table-pager-controls .pc-view')).not.toBeNull();
     expect(host.querySelector('.ac-products-table-panel .ac-table-pager-controls .ac-pager')).not.toBeNull();
     expect(host.querySelectorAll('table tbody tr')).toHaveLength(20);
 
@@ -192,7 +193,7 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(host.querySelectorAll('.bal-tx-row')).toHaveLength(50);
   });
 
-  it('WhatsNew and About display thanks-to and tag committers as contributors to releases', async () => {
+  it('WhatsNew shows release credits while About hides contributor listings', async () => {
     await act(async () => {
       root.render(createElement(MemoryRouter, null, createElement(WhatsNew)));
     });
@@ -211,8 +212,8 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
       root.render(createElement(MemoryRouter, null, createElement(About)));
     });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(host.textContent).toContain('Remerciements & contributeurs');
-    expect(host.textContent).toContain('@loxdpsy');
+    expect(host.querySelector('.wn-thanks-card')).toBeNull();
+    expect(host.textContent).not.toContain('Remerciements & contributeurs');
     expect(host.textContent).not.toContain('@arena-agent');
   });
 });

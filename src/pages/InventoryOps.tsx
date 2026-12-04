@@ -3,7 +3,9 @@ import {
   ArrowLeftRight,
   Boxes,
   ClipboardCheck,
+  Pencil,
   Play,
+  Star,
   Warehouse,
 } from 'lucide-react';
 import { api } from '../api';
@@ -12,7 +14,10 @@ import { friendlyError } from '../lib/errors';
 import NumberField from '../components/NumberField';
 import TopPageActions from '../components/TopPageActions';
 import RefreshIconButton from '../components/RefreshIconButton';
+import PageSkeleton from '../components/PageSkeleton';
 import { TimedUndoDelete } from '../components/ui';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+import Select from '../components/ui/Select';
 
 const fmt = (n: number) => Math.round(Number(n || 0)).toLocaleString('fr-FR');
 
@@ -169,44 +174,46 @@ export default function InventoryOps() {
     }
   };
 
+  const maxLine = (valuation?.lines || []).reduce((m: number, x: any) => Math.max(m, Number(x.value || 0)), 0);
+
+  if (loading && !locations.length && !products.length && !valuation) {
+    return (
+      <div className="atlas-page ac-dash inventory-ops-page">
+        <div className="page-header dock-page-header">
+          <h1 className="sr-only">Opérations stock</h1>
+        </div>
+        <PageSkeleton variant="inventory-ops" />
+      </div>
+    );
+  }
+
   return (
     <div className="atlas-page ac-dash inventory-ops-page">
       <div className="page-header dock-page-header">
         <h1 className="sr-only">Opérations stock</h1>
         <TopPageActions>
           <RefreshIconButton onClick={() => void loadAll(reportLoc)} loading={loading} />
-          <button type="button" disabled={busy} onClick={() => void runAutoNow()}>
+          <button type="button" title="Exécuter transferts auto" disabled={busy} onClick={() => void runAutoNow()}>
             <Play size={16} aria-hidden="true" />
             <span className="tpa-label">Exécuter transferts auto</span>
           </button>
         </TopPageActions>
       </div>
 
-      {/* Bento Hero */}
-      <header className="ac-dash-hero">
-        <div className="ac-dash-hero-text">
-          <p className="ac-dash-eyebrow">
-            <span>Logistique &amp; entrepôts</span>
-          </p>
-          <h2>Opérations stock</h2>
-          <p className="ac-dash-lead">
-            Vue unifiée des entrepôts, transferts inter-sites, inventaire physique, valorisation et règles de réapprovisionnement automatique.
-          </p>
+      {/* Scope selector bar (no redundant title — active item is already in the dock) */}
+      <div className="ac-ops-topbar-scope" style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 14 }}>
+        <div className="form-row ac-ops-scope-control" style={{ margin: 0 }}>
+          <label htmlFor="ops-scope-select">Périmètre entrepôt</label>
+          <Select id="ops-scope-select" value={reportLoc} onChange={(e) => setReportLoc(e.target.value)}>
+            <option value="all">Tous les entrepôts (consolidé)</option>
+            {locations.map((l) => (
+              <option key={l.id} value={String(l.id)}>
+                {l.name} ({l.code})
+              </option>
+            ))}
+          </Select>
         </div>
-        <div className="ac-dash-hero-side">
-          <div className="form-row" style={{ margin: 0, minWidth: 220 }}>
-            <label>Périmètre entrepôt</label>
-            <select value={reportLoc} onChange={(e) => setReportLoc(e.target.value)}>
-              <option value="all">Tous les entrepôts (consolidé)</option>
-              {locations.map((l) => (
-                <option key={l.id} value={String(l.id)}>
-                  {l.name} ({l.code})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </header>
+      </div>
 
       {/* Bento 4-Metric Row */}
       <section className="ac-metric-grid" aria-label="Indicateurs stock">
@@ -217,8 +224,9 @@ export default function InventoryOps() {
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Valeur (coût moyen)</span>
-          <strong className="ac-metric-val">{fmt(valuation?.total_value ?? report?.totals?.value ?? 0)} MAD</strong>
+          <strong className="ac-metric-val">{fmt(valuation?.total_value ?? report?.totals?.value ?? 0)} MAD<MetricTrend k="stock_value" /></strong>
           <span className="ac-metric-meta">{valuation?.lines?.length ?? products.length} référence(s)</span>
+          <MetricSpark k="stock_value" unit="money" />
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Entrepôts</span>
@@ -235,8 +243,8 @@ export default function InventoryOps() {
       </section>
 
       {/* Quick Ops: Transfer + Cycle Count (2-column Bento grid) */}
-      <div className="ac-bento-grid-2">
-        <section className="ac-panel">
+      <div className="ac-bento-grid-2 ac-bento-grid-2--stretch">
+        <section className="ac-panel ac-ops-panel-stretch">
           <div className="ac-panel-head">
             <div>
               <h2>Transfert inter-emplacements</h2>
@@ -249,7 +257,7 @@ export default function InventoryOps() {
           </div>
           <div className="form-row">
             <label>Produit</label>
-            <select
+            <Select
               value={transfer.product_id || ''}
               onChange={(e) => setTransfer({ ...transfer, product_id: Number(e.target.value) })}
             >
@@ -257,31 +265,31 @@ export default function InventoryOps() {
               {products.map((p) => (
                 <option key={p.id} value={p.id}>{p.name} (total {p.stock_quantity})</option>
               ))}
-            </select>
+            </Select>
           </div>
-          <div className="grid grid-2" style={{ gap: 12 }}>
+          <div className="ac-ops-form-grid-2">
             <div className="form-row">
               <label>De</label>
-              <select
+              <Select
                 value={transfer.from_location_id || ''}
                 onChange={(e) => setTransfer({ ...transfer, from_location_id: Number(e.target.value) })}
               >
                 <option value="0">Emplacement défaut</option>
                 {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
+              </Select>
             </div>
             <div className="form-row">
               <label>Vers</label>
-              <select
+              <Select
                 value={transfer.to_location_id || ''}
                 onChange={(e) => setTransfer({ ...transfer, to_location_id: Number(e.target.value) })}
               >
                 <option value="0">—</option>
                 {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-              </select>
+              </Select>
             </div>
           </div>
-          <div className="grid grid-2" style={{ gap: 12 }}>
+          <div className="ac-ops-form-grid-2">
             <div className="form-row">
               <label>Quantité</label>
               <NumberField min={0.01} step="0.01" value={transfer.quantity} onValueChange={(n) => setTransfer({ ...transfer, quantity: n })} />
@@ -291,10 +299,12 @@ export default function InventoryOps() {
               <input value={transfer.note} onChange={(e) => setTransfer({ ...transfer, note: e.target.value })} placeholder="Motif ou bon interne" />
             </div>
           </div>
-          <button type="button" disabled={busy} onClick={() => void doTransfer()}>Transférer</button>
+          <div className="ac-ops-panel-foot">
+            <button type="button" disabled={busy} onClick={() => void doTransfer()}>Transférer</button>
+          </div>
         </section>
 
-        <section className="ac-panel">
+        <section className="ac-panel ac-ops-panel-stretch">
           <div className="ac-panel-head">
             <div>
               <h2>Inventaire physique (cycle count)</h2>
@@ -307,7 +317,7 @@ export default function InventoryOps() {
           </div>
           <div className="form-row">
             <label>Produit</label>
-            <select
+            <Select
               value={cycle.product_id || ''}
               onChange={(e) => {
                 const id = Number(e.target.value);
@@ -319,9 +329,9 @@ export default function InventoryOps() {
               {products.map((p) => (
                 <option key={p.id} value={p.id}>{p.name} (théorique {p.stock_quantity})</option>
               ))}
-            </select>
+            </Select>
           </div>
-          <div className="grid grid-2" style={{ gap: 12 }}>
+          <div className="ac-ops-form-grid-2">
             <div className="form-row">
               <label>Quantité comptée</label>
               <NumberField min={0} step="0.01" value={cycle.counted_qty} onValueChange={(n) => setCycle({ ...cycle, counted_qty: n })} />
@@ -331,7 +341,9 @@ export default function InventoryOps() {
               <input value={cycle.note} onChange={(e) => setCycle({ ...cycle, note: e.target.value })} placeholder="Ex. Contrôle rayon" />
             </div>
           </div>
-          <button type="button" disabled={busy} onClick={() => void doCycle()}>Enregistrer le comptage</button>
+          <div className="ac-ops-panel-foot">
+            <button type="button" disabled={busy} onClick={() => void doCycle()}>Enregistrer le comptage</button>
+          </div>
         </section>
       </div>
 
@@ -476,39 +488,40 @@ export default function InventoryOps() {
         </div>
       </section>
 
-      {/* Locations & Valuation (2-column Bento grid) */}
-      <div className="ac-bento-grid-2">
-        <section className="ac-panel">
-          <div className="ac-panel-head">
-            <div>
-              <h2>Emplacements / entrepôts</h2>
-              <span className="ac-panel-sub">Gérez vos magasins, réserves et dépôts</span>
-            </div>
-            <span className="ac-status-pill">
-              <Warehouse size={13} strokeWidth={2} aria-hidden="true" />
-              {locations.length}
-            </span>
+      {/* Locations (full-width Bento panel — prevents cramped vertical wrapping of row actions) */}
+      <section className="ac-panel" style={{ marginBottom: 14 }}>
+        <div className="ac-panel-head">
+          <div>
+            <h2>Emplacements / entrepôts</h2>
+            <span className="ac-panel-sub">Gérez vos magasins, réserves et dépôts</span>
           </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Code</th><th>Nom</th><th>Unités</th><th>SKU</th><th>Défaut</th><th></th></tr>
-              </thead>
-              <tbody>
-                {locations.map((l) => (
-                  <tr key={l.id}>
-                    <td>{l.code}</td>
-                    <td>{l.name}</td>
-                    <td style={{ fontWeight: 700 }}>{fmt(Number(l.total_units || 0))}</td>
-                    <td>{l.sku_count ?? '—'}</td>
-                    <td>{l.is_default ? 'Oui' : '—'}</td>
-                    <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <span className="ac-status-pill">
+            <Warehouse size={13} strokeWidth={2} aria-hidden="true" />
+            {locations.length}
+          </span>
+        </div>
+        <div className="table-wrap">
+          <table className="data-dense ac-products-table">
+            <thead>
+              <tr><th>Code</th><th>Nom</th><th>Unités</th><th>SKU</th><th>Défaut</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
+            </thead>
+            <tbody>
+              {locations.map((l) => (
+                <tr key={l.id}>
+                  <td>{l.code}</td>
+                  <td>{l.name}</td>
+                  <td style={{ fontWeight: 700 }}>{fmt(Number(l.total_units || 0))}</td>
+                  <td>{l.sku_count ?? '—'}</td>
+                  <td>{l.is_default ? 'Oui' : '—'}</td>
+                  <td className="row-actions-cell">
+                    <div className="row-actions row-actions--inline ac-ops-row-actions">
                       {!l.is_default && (
-                        <button type="button" className="secondary" style={{ fontSize: 12, padding: '4px 8px' }} onClick={() => void setDefaultLoc(l.id)}>
-                          Défaut
+                        <button type="button" className="secondary" onClick={() => void setDefaultLoc(l.id)}>
+                          <Star size={14} aria-hidden="true" />
+                          <span>Défaut</span>
                         </button>
                       )}
-                      <button type="button" className="secondary" style={{ fontSize: 12, padding: '4px 8px' }} onClick={async () => {
+                      <button type="button" className="secondary" onClick={async () => {
                         const name = await prompt({ title: "Renommer l'emplacement", placeholder: 'Nom', defaultValue: l.name });
                         if (!name?.trim()) return;
                         try {
@@ -516,8 +529,11 @@ export default function InventoryOps() {
                           toast('Renommé', 'success');
                           void loadAll(reportLoc);
                         } catch (e: any) { toast(friendlyError(e), 'error'); }
-                      }}>Renommer</button>
-                      <TimedUndoDelete
+                      }}>
+                        <Pencil size={14} aria-hidden="true" />
+                        <span>Renommer</span>
+                      </button>
+                      <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
                         initialSeconds={10}
@@ -529,57 +545,95 @@ export default function InventoryOps() {
                           } catch (e: any) { toast(friendlyError(e), 'error'); }
                         }}
                       />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!locations.length && (
+                <tr><td colSpan={6} style={{ color: 'var(--muted)' }}>Aucun — créez Magasin / Réserve.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="ac-ops-form-grid-2" style={{ marginTop: 14 }}>
+          <div className="form-row"><label>Code</label>
+            <input value={newLoc.code} onChange={(e) => setNewLoc({ ...newLoc, code: e.target.value })} placeholder="MAG2" />
+          </div>
+          <div className="form-row"><label>Nom</label>
+            <input value={newLoc.name} onChange={(e) => setNewLoc({ ...newLoc, name: e.target.value })} placeholder="Dépôt Casablanca" />
+          </div>
+        </div>
+        <button type="button" disabled={busy} onClick={() => void createLoc()}>Ajouter un entrepôt</button>
+      </section>
+
+      {/* Valuation (full-width Bento panel — stacks cleanly without leaving blank column voids) */}
+      <section className="ac-panel" style={{ marginBottom: 14 }}>
+        <div className="ac-panel-head">
+          <div>
+            <h2>Valorisation stock (coût moyen)</h2>
+            <span className="ac-panel-sub">
+              Valeur totale : <strong>{fmt(valuation?.total_value || 0)} MAD</strong> · {valuation?.lines?.length || 0} référence(s)
+            </span>
+          </div>
+        </div>
+        <div className="table-wrap ac-valuation-wrap">
+          <table className="ac-valuation-table">
+            <colgroup>
+              <col />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '13%' }} />
+              <col style={{ width: '15%' }} />
+              <col style={{ width: '20%' }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th scope="col">Produit</th>
+                <th scope="col" className="num">Qté</th>
+                <th scope="col" className="num">Coût unitaire</th>
+                <th scope="col" className="num">Valeur (MAD)</th>
+                <th scope="col">Part du stock</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(valuation?.lines || []).map((l: any) => {
+                const total = Number(valuation?.total_value || 0);
+                const share = total > 0 ? (Number(l.value || 0) / total) * 100 : 0;
+                return (
+                  <tr key={l.product_id}>
+                    <td>
+                      <span className="ac-valuation-name">{l.name}</span>
+                      <span className="ac-valuation-meta">{[l.sku, l.category].filter(Boolean).join(' · ')}</span>
+                    </td>
+                    <td className="num">{Number(l.qty || 0).toLocaleString('fr-FR')}</td>
+                    <td className="num">{fmt(l.unit_cost)}</td>
+                    <td className="num"><strong>{fmt(l.value)}</strong></td>
+                    <td>
+                      <span className="ac-valuation-share" title={`${share.toFixed(1)} % de la valeur totale`}>
+                        <span className="ac-valuation-bar" aria-hidden="true"><span style={{ width: `${maxLine > 0 ? Math.max(2, (Number(l.value || 0) / maxLine) * 100) : 0}%` }} /></span>
+                        <span className="ac-valuation-pct">{share.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</span>
+                      </span>
                     </td>
                   </tr>
-                ))}
-                {!locations.length && (
-                  <tr><td colSpan={6} style={{ color: 'var(--muted)' }}>Aucun — créez Magasin / Réserve.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="grid grid-2" style={{ marginTop: 14, gap: 12 }}>
-            <div className="form-row"><label>Code</label>
-              <input value={newLoc.code} onChange={(e) => setNewLoc({ ...newLoc, code: e.target.value })} placeholder="MAG2" />
-            </div>
-            <div className="form-row"><label>Nom</label>
-              <input value={newLoc.name} onChange={(e) => setNewLoc({ ...newLoc, name: e.target.value })} placeholder="Dépôt Casablanca" />
-            </div>
-          </div>
-          <button type="button" disabled={busy} onClick={() => void createLoc()}>Ajouter un entrepôt</button>
-        </section>
-
-        <section className="ac-panel">
-          <div className="ac-panel-head">
-            <div>
-              <h2>Valorisation stock (coût moyen)</h2>
-              <span className="ac-panel-sub">
-                Valeur totale : <strong>{fmt(valuation?.total_value || 0)} MAD</strong> · {valuation?.lines?.length || 0} référence(s)
-              </span>
-            </div>
-          </div>
-          <div className="table-wrap" style={{ maxHeight: 360, overflow: 'auto' }}>
-            <table>
-              <thead>
-                <tr><th>Produit</th><th>Qté</th><th>Coût u.</th><th>Valeur</th></tr>
-              </thead>
-              <tbody>
-                {(valuation?.lines || []).map((l: any) => (
-                  <tr key={l.product_id}>
-                    <td>{l.name}</td>
-                    <td>{l.qty}</td>
-                    <td>{fmt(l.unit_cost)}</td>
-                    <td style={{ fontWeight: 700 }}>{fmt(l.value)}</td>
-                  </tr>
-                ))}
-                {!(valuation?.lines || []).length && (
-                  <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>Aucune ligne valorisée.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
+                );
+              })}
+              {!(valuation?.lines || []).length && (
+                <tr><td colSpan={5} style={{ color: 'var(--muted)' }}>Aucune ligne valorisée.</td></tr>
+              )}
+            </tbody>
+            {(valuation?.lines || []).length > 0 && (
+              <tfoot>
+                <tr>
+                  <th scope="row">Total · {valuation.lines.length} référence(s)</th>
+                  <td className="num">{valuation.lines.reduce((n: number, l: any) => n + Number(l.qty || 0), 0).toLocaleString('fr-FR')}</td>
+                  <td />
+                  <td className="num"><strong>{fmt(valuation.total_value || 0)}</strong></td>
+                  <td />
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      </section>
 
       {/* Auto-transfer rules (full-width Bento panel) */}
       <section className="ac-panel">
@@ -613,7 +667,7 @@ export default function InventoryOps() {
                   <td>{r.threshold}</td>
                   <td>{r.transfer_qty}</td>
                   <td>
-                    <TimedUndoDelete
+                    <TimedUndoDelete iconOnly width="34px"
                       deleteLabel="Supprimer"
                       undoLabel="Annuler"
                       initialSeconds={10}
@@ -638,27 +692,27 @@ export default function InventoryOps() {
         </div>
 
         <h3 style={{ fontSize: 13.5, margin: '18px 0 10px' }}>Nouvelle règle</h3>
-        <div className="grid grid-2" style={{ gap: 12 }}>
+        <div className="ac-ops-form-grid-2">
           <div className="form-row"><label>Nom</label>
             <input value={newRule.name} onChange={(e) => setNewRule({ ...newRule, name: e.target.value })} />
           </div>
           <div className="form-row"><label>Produit (0 = tous)</label>
-            <select value={newRule.product_id || 0} onChange={(e) => setNewRule({ ...newRule, product_id: Number(e.target.value) })}>
+            <Select value={newRule.product_id || 0} onChange={(e) => setNewRule({ ...newRule, product_id: Number(e.target.value) })}>
               <option value={0}>Tous les produits suivis</option>
               {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div className="form-row"><label>Depuis (réserve)</label>
-            <select value={newRule.from_location_id || ''} onChange={(e) => setNewRule({ ...newRule, from_location_id: Number(e.target.value) })}>
+            <Select value={newRule.from_location_id || ''} onChange={(e) => setNewRule({ ...newRule, from_location_id: Number(e.target.value) })}>
               <option value={0}>—</option>
               {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div className="form-row"><label>Vers (magasin)</label>
-            <select value={newRule.to_location_id || ''} onChange={(e) => setNewRule({ ...newRule, to_location_id: Number(e.target.value) })}>
+            <Select value={newRule.to_location_id || ''} onChange={(e) => setNewRule({ ...newRule, to_location_id: Number(e.target.value) })}>
               <option value={0}>—</option>
               {locations.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-            </select>
+            </Select>
           </div>
           <div className="form-row"><label>Seuil bas</label>
             <NumberField min={0} value={newRule.threshold} onValueChange={(n) => setNewRule({ ...newRule, threshold: n })} />

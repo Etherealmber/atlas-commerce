@@ -1,5 +1,7 @@
+import DownloadReceipt from '../components/DownloadReceipt';
 import ReleaseTimeline from '../components/ReleaseTimeline';
 import DownloadPreview from '../components/DownloadPreview';
+import { AtlasLockup } from '../components/brand/AtlasLockup';
 import DownloadHeroVisual from '../components/DownloadHeroVisual';
 /**
  * Download — page publique de l'APK Android, avec navigation Atlas partagée.
@@ -24,6 +26,14 @@ type Manifest = {
   buildDate?: string;
   notes?: string;
   mandatory?: boolean;
+  sha256?: string | null;
+  sizeBytes?: number | null;
+};
+
+const fmtSize = (bytes: number | null | undefined): string => {
+  if (!bytes || !Number.isFinite(bytes)) return '—';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
 };
 
 type GhRelease = {
@@ -183,6 +193,7 @@ export default function Download() {
           { href: '#versions', label: 'Versions' },
           { href: '/desktop', label: 'Bureau' },
           { href: '/whats-new', label: 'Nouveautés' },
+          { href: '/support', label: 'Support' },
         ]}
         cta={<PublicSessionCta />}
         classic
@@ -193,6 +204,7 @@ export default function Download() {
           <div className="dl-container">
             <a className="dl-ed-release-badge" href="#versions"><span aria-hidden="true" />{m?.versionName ? `Version Android · ${m.versionName}` : 'Versions Android'} <b aria-hidden="true">↗</b></a>
             <div className="dl-ed-hero-grid">
+              <DownloadReceipt edition="Android" facts={[{ label: 'Plateforme', value: 'Android' }, { label: 'Format', value: 'APK' }, { label: 'Version', value: m?.versionName || (state === 'loading' ? 'Chargement…' : 'Indisponible') }, { label: 'Taille', value: m?.sizeBytes ? fmtSize(m.sizeBytes) : 'Non indiquée' }]}>
               <div className="dl-hero-content">
                 <h1 className="dl-h1 dl-ed-title"><span className="dl-ed-title-first">Atlas Commerce</span>{' '}<span className="dl-ed-title-second">pour Android.</span></h1>
                 <p className="dl-desc">Stock, ventes, factures et trésorerie : les outils Atlas vous accompagnent sur le terrain.</p>
@@ -202,9 +214,9 @@ export default function Download() {
                 </div>
                 <p className="dl-note">{state === 'ok' ? 'APK officielle · téléchargement sans connexion au compte' : state === 'loading' ? 'Vérification de la version officielle' : 'Consultez le dépôt pour les versions disponibles'}</p>
               </div>
-              <div className="dl-ed-mark" aria-hidden="true"><div><img src="/atlas-icon-light.png" alt="" width="100" height="100" /></div><span>ATLAS · SUR LE TERRAIN</span></div>
+              </DownloadReceipt>
+              <DownloadHeroVisual platform="android" />
             </div>
-            <DownloadHeroVisual platform="android" />
             <ul className="dl-ed-facts">
               <li><b>Stock &amp; scan</b><span>Votre catalogue à portée de main.</span></li>
               <li><b>Ventes &amp; PDF</b><span>Les documents de votre activité.</span></li>
@@ -219,9 +231,9 @@ export default function Download() {
             <div className="dl-ed-heading"><p className="dl-ed-kicker">01 / TÉLÉCHARGER</p><h2 id="android-download-title">Android</h2><p>Retrouvez la dernière APK officielle et les informations de version.</p><a href={ANDROID_REPO} target="_blank" rel="noopener noreferrer">Dépôt Android ↗</a></div>
             <div className="dl-ed-content">
               <div className="dl-ed-platforms" aria-label="Plateforme"><span className="dl-ed-platform-active">Android</span><Link to="/desktop">Bureau</Link></div>
-              <div className="dl-ed-download-row"><div><strong>Application Android</strong><span>{m?.versionName ? `Version ${m.versionName}` : 'Version indisponible'} · APK</span></div>{apkHref ? <a href={apkHref} target="_blank" rel="noopener noreferrer">Télécharger ↗</a> : <span>{state === 'loading' ? 'Chargement…' : 'Indisponible'}</span>}</div>
-              <div className="dl-stats" aria-label="Informations de version"><div className="dl-stat"><strong>{m?.versionName ? `v${m.versionName}` : '—'}</strong><span>Version</span></div><div className="dl-stat"><strong>{m?.versionCode ? `#${m.versionCode}` : '—'}</strong><span>Build</span></div><div className="dl-stat"><strong>{manifestPublished || '—'}</strong><span>Publication de l’APK</span></div></div>
-              <p className="dl-ed-hint">{m?.buildDate && <>Build : {m.buildDate} · </>}Installez uniquement l’APK obtenue depuis la page ou le dépôt officiel.</p>
+              <div className="dl-ed-download-row"><div><strong>Application Android</strong><span>{m?.versionName ? `Version ${m.versionName}` : 'Version indisponible'} · APK{m?.sizeBytes ? ` · ${fmtSize(m.sizeBytes)}` : ''}</span></div>{apkHref ? <a href={apkHref} target="_blank" rel="noopener noreferrer">Télécharger ↗</a> : <span>{state === 'loading' ? 'Chargement…' : 'Indisponible'}</span>}</div>
+              <div className="dl-stats" aria-label="Informations de version"><div className="dl-stat"><strong>{m?.versionName ? `v${m.versionName}` : '—'}</strong><span>Version</span></div><div className="dl-stat"><strong>{m?.versionCode ? `#${m.versionCode}` : '—'}</strong><span>Build</span></div><div className="dl-stat"><strong>{m?.sizeBytes ? fmtSize(m.sizeBytes) : (manifestPublished || '—')}</strong><span>{m?.sizeBytes ? 'Taille APK' : 'Publication de l’APK'}</span></div></div>
+              <p className="dl-ed-hint">{manifestPublished && <>Publiée le {manifestPublished} · </>}{m?.buildDate && <>Build : {m.buildDate} · </>}{m?.sha256 ? <>SHA-256 : <code>{String(m.sha256).slice(0, 16)}…</code> · </> : null}Installez uniquement l’APK obtenue depuis la page ou le dépôt officiel.</p>
             </div>
           </div>
         </section>
@@ -243,12 +255,12 @@ export default function Download() {
       <footer className="dl-foot">
         <div className="dl-foot-inner">
           <div className="dl-foot-brand">
-            <img src="/atlas-logo-dark.png" alt="" className="theme-logo-dark" width={117} height={38} style={{ height: 38, width: 117 }} />
-            <img src="/atlas-logo-light.png" alt={APP_NAME} className="theme-logo-light" width={117} height={38} style={{ height: 38, width: 117 }} />
+            <AtlasLockup play="view" label={APP_NAME} className="dl-foot-lockup" />
             <p>Application Android de gestion commerciale : stock, caisse, facturation et trésorerie, même offline.</p>
           </div>
           <nav aria-label="Liens produit">
             <Link to="/whats-new">Nouveautés</Link>
+            <Link to="/support">Support</Link>
             <Link to="/about">À propos</Link>
             <Link to="/privacy">Confidentialité</Link>
             <Link to="/terms">Conditions</Link> · <Link to="/licenses">Licences</Link>

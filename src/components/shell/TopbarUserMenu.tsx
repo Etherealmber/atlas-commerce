@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type FC } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
-import { LogOut, Sparkles, Settings, Info, Plus, ChevronRight } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { LogOut, Sparkles, Settings, Info, Plus, ChevronRight, LayoutDashboard, Languages } from 'lucide-react';
+import { LanguageSoonDialog } from '../LanguageSoonDialog';
+import { langMeta, useLang } from '../../i18n/core';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { AvatarImage } from '../ui/AvatarImage';
 import { listSavedAccounts, switchSavedAccount, getUsername, clearToken, type SavedAccount } from '../../auth';
 
@@ -10,6 +13,7 @@ type Props = {
   roleLabel: string;
   initials: string;
   onLogout: () => void;
+  showDashboardLink?: boolean;
 };
 
 /** Top-bar account menu — portalled to <body> so no ancestor can clip,
@@ -19,9 +23,14 @@ export const TopbarUserMenu: FC<Props> = ({
   roleLabel,
   initials,
   onLogout,
+  showDashboardLink = false,
 }) => {
   const navigate = useNavigate();
+  const pathname = useLocation().pathname.replace(/\/+$/, '') || '/';
   const [open, setOpen] = useState(false);
+  const [langOpen, setLangOpen] = useState(false);
+  const uiLang = useLang();
+  const [logoutAsk, setLogoutAsk] = useState(false);
   const [accounts, setAccounts] = useState<SavedAccount[]>([]);
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -36,7 +45,8 @@ export const TopbarUserMenu: FC<Props> = ({
     if (!open) return;
     document.documentElement.classList.add('atlas-overlay-open');
     const onDoc = (e: MouseEvent) => {
-      const t = e.target as Node;
+      const t = e.target;
+      if (!(t instanceof Node)) return;
       if (wrapRef.current?.contains(t)) return;
       if (menuRef.current?.contains(t)) return;
       setOpen(false);
@@ -104,7 +114,7 @@ export const TopbarUserMenu: FC<Props> = ({
         aria-haspopup="menu"
         onClick={() => setOpen((v) => !v)}
       >
-        <AvatarImage className="ac-topbar-avatar" loading="lazy" fallback={avatarFallback} />
+        <AvatarImage className="ac-topbar-avatar" loading="eager" fallback={avatarFallback} />
       </button>
       {open &&
         createPortal(
@@ -158,6 +168,20 @@ export const TopbarUserMenu: FC<Props> = ({
                 </div>
               )}
               <div className="ac-user-dropdown-list">
+                {showDashboardLink && pathname !== '/dashboard' && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ac-user-dropdown-item"
+                    onClick={() => go('/dashboard')}
+                  >
+                    <span className="ac-user-dropdown-ico" aria-hidden>
+                      <LayoutDashboard size={16} strokeWidth={1.9} />
+                    </span>
+                    <span><b>Tableau de bord</b><i>Ouvrir l’espace de travail</i></span>
+                    <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -171,29 +195,41 @@ export const TopbarUserMenu: FC<Props> = ({
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
                 </button>
                 <div className="ac-user-dropdown-sep" role="separator" />
-                <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/settings')}>
+                {pathname !== '/settings' && <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/settings')}>
                   <span className="ac-user-dropdown-ico" aria-hidden>
                     <Settings size={16} strokeWidth={1.9} />
                   </span>
                   <span><b>Paramètres</b><i>Compte et préférences</i></span>
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
+                </button>}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ac-user-dropdown-item ac-user-dropdown-lang"
+                  onClick={() => { setOpen(false); setLangOpen(true); }}
+                >
+                  <span className="ac-user-dropdown-ico" aria-hidden>
+                    <Languages size={16} strokeWidth={1.9} />
+                  </span>
+                  <span><b>Langue</b><i className="notranslate" lang={uiLang} dir={langMeta(uiLang).dir}>{langMeta(uiLang).native}</i></span>
+                  <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
                 </button>
-                <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/whats-new')}>
+                {pathname !== '/whats-new' && <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/whats-new')}>
                   <span className="ac-user-dropdown-ico" aria-hidden>
                     <Sparkles size={16} strokeWidth={1.9} />
                   </span>
                   <span><b>Nouveautés</b><i>Journal des versions</i></span>
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
-                </button>
-                <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/about')}>
+                </button>}
+                {pathname !== '/about' && <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/about')}>
                   <span className="ac-user-dropdown-ico" aria-hidden>
                     <Info size={16} strokeWidth={1.9} />
                   </span>
                   <span><b>À propos</b><i>Version et légal</i></span>
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
-                </button>
+                </button>}
                 <div className="ac-user-dropdown-sep" role="separator" />
-                <button type="button" role="menuitem" className="ac-user-dropdown-item ac-user-dropdown-item--danger ac-user-dropdown-logout" onClick={() => { setOpen(false); onLogout(); }}>
+                <button type="button" role="menuitem" className="ac-user-dropdown-item ac-user-dropdown-item--danger ac-user-dropdown-logout" onClick={() => { setOpen(false); setLogoutAsk(true); }}>
                   <span className="ac-user-dropdown-ico" aria-hidden>
                     <LogOut size={16} strokeWidth={1.9} />
                   </span>
@@ -204,6 +240,16 @@ export const TopbarUserMenu: FC<Props> = ({
           </>,
           document.body,
         )}
+      <LanguageSoonDialog open={langOpen} onClose={() => setLangOpen(false)} />
+      <ConfirmDialog
+        open={logoutAsk}
+        title="Se déconnecter ?"
+        message="La session actuelle sera fermée. Les données du serveur ne seront pas supprimées."
+        confirmLabel="Se déconnecter"
+        icon={<LogOut size={17} strokeWidth={1.9} />}
+        onCancel={() => setLogoutAsk(false)}
+        onConfirm={() => { setLogoutAsk(false); onLogout(); }}
+      />
     </div>
   );
 };

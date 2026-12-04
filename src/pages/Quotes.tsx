@@ -1,3 +1,4 @@
+import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
 import { ArrowRight, Ban, FilePlus2, Pencil } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
@@ -6,13 +7,11 @@ import './quote-actions.css';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
 import DatePicker from '../components/DatePicker';
 import { useEffect, useState } from 'react';
-import { api, BASE } from '../api';
+import { api, peekCachedQuotes } from '../api';
 import { openPrintDoc } from '../lib/reports';
-import { getToken } from '../auth';
 import SaveFeedback from '../components/SaveFeedback';
 import { statusFr, statusBadgeClass } from '../lib/labels';
 import { useUi } from '../components/AppDialogs';
-import { numStr, numFromInput } from '../lib/numInput';
 import NumberField from '../components/NumberField';
 import EmptyState from '../components/EmptyState';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
@@ -23,18 +22,22 @@ const QUOTE_STEPS: readonly WizardStepDef[] = [
   { id: 'notes', label: 'Notes', hint: 'Remarques et vérification des totaux.' },
 ];
 import RefreshIconButton from '../components/RefreshIconButton';
+import PageSkeleton from '../components/PageSkeleton';
 import PasswordConfirm from '../components/PasswordConfirm';
 import { FloatingPortal } from '../components/FloatingPortal';
 import { ModalFormError } from '../components/ModalFormFeedback';
 import { computeQuoteDraftTotals } from '../../shared/financeCore';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+import Select from '../components/ui/Select';
 
 export default function Quotes() {
   const [modalError, setModalError] = useState('');
   const { confirm } = useUi();
-  const [list, setList] = useState<any[]>([]);
+  const [initialQuotes] = useState(() => peekCachedQuotes()?.data);
+  const [list, setList] = useState<any[]>(() => (initialQuotes || []).filter((x: any) => x.status === 'quote' || x.status === 'devis'));
   const [clients, setClients] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialQuotes);
   const [refreshing, setRefreshing] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const wz = useWizard(3);
@@ -44,8 +47,6 @@ export default function Quotes() {
   const [clientId, setClientId] = useState('');
   const [clientName, setClientName] = useState('');
   const [clientQuery, setClientQuery] = useState('');
-  const [clientDropOpen, setClientDropOpen] = useState(false);
-  const [productDropIdx, setProductDropIdx] = useState<number | null>(null);
   const [issueDate, setIssueDate] = useState(new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<{ product_id?: number; product_name: string; product_query?: string; quantity: number; list_price: number; unit_price: number; tax_rate: number; sku?: string }[]>([
@@ -86,28 +87,20 @@ export default function Quotes() {
 
   const load = (soft = false) => {
     if (soft) setRefreshing(true);
-    else setLoading(true);
-    Promise.all([api.getInvoices('quote'), api.getClients(), api.getProducts()])
-      .then(([inv, cl, pr]) => {
-        const all = inv.data || [];
-        // also include status devis if filtered only quote misses some
-        setList(all.filter((x: any) => x.status === 'quote' || x.status === 'devis'));
-        setClients(cl.data || []);
-        setProducts(pr.data || []);
-      })
+    else if (!initialQuotes) setLoading(true);
+    // The list must not wait for catalog and client lookups used only by forms.
+    api.getInvoices('quote', soft ? { fresh: true } : undefined)
+      .then(inv => setList((inv.data || []).filter((x: any) => x.status === 'quote' || x.status === 'devis')))
       .catch(async () => {
-        // fallback: get all invoices and filter
         try {
-          const inv = await api.getInvoices();
+          const inv = await api.getInvoices(undefined, { fresh: true });
           setList((inv.data || []).filter((x: any) => x.status === 'quote' || x.status === 'devis'));
-        } catch { /* ignore */ }
+        } catch { /* request layer reports the failure; keep the last list */ }
       })
-      .finally(() => {
-        setLoading(false);
-        setRefreshing(false);
-      });
+      .finally(() => { setLoading(false); setRefreshing(false); });
+    void api.getClients().then(cl => setClients(cl.data || [])).catch(() => {});
+    void api.getProducts().then(pr => setProducts(pr.data || [])).catch(() => {});
   };
-
   
   useEffect(() => {
     const onLists = () => {
@@ -337,7 +330,7 @@ export default function Quotes() {
   const fmt = (n: number) =>
     Math.round(Number(n || 0)).toLocaleString('fr-FR');
 
-  if (loading) return <div className="empty">Chargement des devis...</div>;
+  if (loading) return <div className="atlas-crm quotes-page"><PageSkeleton variant="kpis4-list" /></div>;
 
   return (
     <div className="atlas-crm quotes-page">
@@ -360,20 +353,24 @@ export default function Quotes() {
           <div className="ac-metric-grid" style={{ marginBottom: 16 }}>
             <div className="ac-metric">
               <div className="as-label">Devis</div>
-              <div className="as-value">{list.length}</div>
+              <div className="as-value">{list.length}<MetricTrend k="quotes_count" /></div>
+              <MetricSpark k="quotes_count" />
             </div>
             <div className="ac-metric">
               <div className="as-label">En cours</div>
-              <div className="as-value">{activeCount}</div>
+              <div className="as-value">{activeCount}<MetricTrend k="open_quotes" /></div>
+              <MetricSpark k="open_quotes" />
             </div>
             <div className="ac-metric">
               <div className="as-label">Expirés</div>
-              <div className="as-value">{expiredCount}</div>
+              <div className="as-value">{expiredCount}<MetricTrend k="expired_quotes" invert /></div>
+              <MetricSpark k="expired_quotes" invert />
             </div>
             <div className="ac-metric ac-metric--solde">
               <div className="as-label">Montant devis</div>
-              <div className="as-value">{fmt(totalAmount)} <small>MAD</small></div>
+              <div className="as-value">{fmt(totalAmount)} <small>MAD</small><MetricTrend k="quotes_amount" /></div>
               <div className="as-hint">{filteredQuotes.length} affiché{filteredQuotes.length === 1 ? '' : 's'}</div>
+              <MetricSpark k="quotes_amount" unit="money" />
             </div>
           </div>
         );
@@ -410,7 +407,7 @@ export default function Quotes() {
             <tbody>
               {pagedQuotes.map((q) => (
                 <tr key={q.id}>
-                  <td><button type="button" className="quote-number-link" onClick={() => openDetail(q.id)} disabled={detailLoading} title="Ouvrir le devis">{q.number}</button></td>
+                  <td><button type="button" className="quote-number-link" onClick={() => openDetail(q.id)} disabled={detailLoading} title="Ouvrir le devis">{q.number}</button><DocumentActors document={q} /></td>
                   <td>{q.client_name}</td>
                   <td>{q.issue_date}</td>
                   <td><span className={`badge ${statusBadgeClass(q.status)}`}>{statusFr(q.status)}</span></td>
@@ -433,7 +430,7 @@ export default function Quotes() {
                           <span>Annuler</span>
                         </button>
                       )}
-                      <TimedUndoDelete
+                      <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
                         initialSeconds={10}
@@ -666,6 +663,7 @@ export default function Quotes() {
             <h2 style={{ marginTop: 0 }}>
               {editLocked ? 'Devis (lecture seule)' : 'Modifier le devis'} {detailQuote.number}
             </h2>
+            <DocumentActors document={detailQuote} />
             <p style={{ fontSize: 13, color: 'var(--muted)', marginTop: 0 }}>
               Restez sur cette page — client et lignes sont modifiables ici.
               {editLocked ? ' (annulé : édition bloquée)' : ''}
@@ -674,7 +672,7 @@ export default function Quotes() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div className="form-row">
                 <label>Client</label>
-                <select
+                <Select
                   value={clientId}
                   disabled={editLocked || saving}
                   onChange={(e) => onClient(e.target.value)}
@@ -683,7 +681,7 @@ export default function Quotes() {
                   {clients.map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div className="form-row">
                 <label>Nom client (libre)</label>

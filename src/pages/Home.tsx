@@ -1,5 +1,10 @@
+import WorkflowTimer from '../components/WorkflowTimer';
+import ExcelComparison from '../components/ExcelComparison';
+import ZoomScreenshot from '../components/ZoomScreenshot';
+import DownloadReceipt from '../components/DownloadReceipt';
 import { useRef } from 'react';
 import { useLandingMotion } from '../hooks/useLandingMotion';
+import { AtlasLockup } from '../components/brand/AtlasLockup';
 import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { DISPLAY_VERSION } from '../version';
@@ -11,12 +16,16 @@ import {
   type NavLink,
 } from '../components/PublicChrome';
 import { isLoggedIn } from '../auth';
+import ThemeShot from '../components/ThemeShot';
+import { useThemedShot } from '../lib/useDocTheme';
+import { AgentDemo, AgingDemo, InvoiceDemo, SalesDemo, StockDemo } from '../components/home/FeatureDemos';
+import '../components/home/feature-demos.css';
 
 const NAV: NavLink[] = [
   { href: '#features', label: 'Fonctionnalités' },
   { href: '#plateformes', label: 'Plateformes' },
   { href: '/whats-new', label: 'Nouveautés' },
-  { href: '/about', label: 'À propos' },
+  { href: '/support', label: 'Support' },
 ];
 
 const IC_GLOBE = (
@@ -48,6 +57,9 @@ const IC_REPO = (
 export default function Home() {
   const pageRef = useRef<HTMLDivElement>(null);
   useLandingMotion(pageRef, '.rise', '.hm-showcase');
+  // Phone captures follow the site theme, like the desktop ThemeShot ones.
+  const phoneProductsShot = useThemedShot('/shots/phone-products-demo.webp');
+  const phoneBalanceShot = useThemedShot('/shots/phone-balance-demo.webp');
 
   return (
     <div className="home-landing" ref={pageRef}>
@@ -57,7 +69,9 @@ export default function Home() {
       <main className="hm-main" id="contenu">
         {/* ---------------- Hero ---------------- */}
         <section className="hm-hero">
-          <Link className="hm-eyebrow hm-release-link" to="/whats-new">Atlas Commerce · {DISPLAY_VERSION} <span aria-hidden="true">↗</span></Link>
+          <Link className="hm-eyebrow hm-release-link" to="/whats-new"><AtlasLockup markOnly height={15} label="" className="hm-eyebrow-mark" /><span>Atlas Commerce</span> · {DISPLAY_VERSION} <span aria-hidden="true">↗</span></Link>
+          <div className="hm-hero-split">
+          <DownloadReceipt edition="Web & applications" facts={[{ label: 'Accès', value: 'Gratuit' }, { label: 'Plateformes', value: 'Web · Android · Bureau' }, { label: 'Version web', value: DISPLAY_VERSION }, { label: 'Code', value: 'Open source · MIT' }]}>
           <div className="hm-hero-copy">
           <h1>
             <span className="hm-headline-first">Votre commerce,</span>{' '}
@@ -78,15 +92,13 @@ export default function Home() {
           </p>
 
           </div>
+          </DownloadReceipt>
           <div className="hm-showcase">
-          <div className="hm-window rise">
-            <div className="hm-window-bar" aria-hidden="true">
-              <span /><span /><span />
-              <em>Atlas · Tableau de bord</em>
-            </div>
-            <img src="/shots/desktop-demo.webp" alt="Tableau de bord web Atlas Commerce avec des données fictives" width="1440" height="900" />
+          <div className="hm-window hm-window--shot rise">
+            <ZoomScreenshot label="Tableau de bord web sur ordinateur"><ThemeShot name="site-dashboard" alt="Tableau de bord web Atlas Commerce avec des données fictives" width={1280} height={800} eager /></ZoomScreenshot>
           </div>
-          <img className="hm-phone-shot" src="/shots/phone-products-demo.webp" alt="Catalogue web mobile avec des produits fictifs" width="390" height="844" loading="lazy" />
+          <ZoomScreenshot label="Catalogue web mobile" className="hm-phone-shot"><img src={phoneProductsShot} alt="Catalogue web mobile avec des produits fictifs" width="390" height="844" loading="lazy" /></ZoomScreenshot>
+          </div>
           </div>
           <p className="hm-shot-caption">Interfaces web sur ordinateur et mobile · données fictives de démonstration</p>
           <ul className="hm-facts" aria-label="Les essentiels d’Atlas">
@@ -106,54 +118,22 @@ export default function Home() {
           </div>
           <div className="hm-bento">
             <div className="hm-bento-card rise">
-              <div className="hm-fx hm-fx-stock" aria-hidden="true">
-                <span className="hm-row"><b>Marbre blanc 2&nbsp;cm</b><i className="hm-chip ok">42 u.</i></span>
-                <span className="hm-row"><b>Granit noir</b><i className="hm-chip warn">6 u.</i></span>
-                <span className="hm-row"><b>Quartz beige</b><i className="hm-chip bad">0 u.</i></span>
-              </div>
+              <StockDemo />
               <h3>Stock en temps réel</h3>
               <p>Consultez l’inventaire, les seuils et les mouvements de vos produits.</p>
             </div>
             <div className="hm-bento-card rise">
-              <div className="hm-fx hm-fx-pos" aria-hidden="true">
-                <span className="hm-ticket">
-                  <b>VR-0147</b>
-                  <i>2 × Marbre blanc · 1 × pose</i>
-                  <u>1 687,20 DH</u>
-                </span>
-                <span className="hm-chip ok">Encaissée</span>
-              </div>
+              <SalesDemo />
               <h3>Caisse &amp; ventes</h3>
               <p>Ventes comptoir, tickets, règlements partiels et clôture de caisse sans saisie double.</p>
             </div>
             <div className="hm-bento-card rise">
-              <div className="hm-fx hm-fx-invoice" aria-hidden="true">
-                <span className="hm-doc">
-                  <b>FACT-0001</b>
-                  <i /><i /><i />
-                  <u>Total 1 687,20</u>
-                </span>
-                <span className="hm-chip">PDF + QR</span>
-              </div>
+              <InvoiceDemo />
               <h3>Facturation PDF</h3>
               <p>Devis, factures et reçus en PDF propres, avec QR de vérification publique.</p>
             </div>
             <div className="hm-bento-card rise">
-              <div className="hm-fx hm-fx-aging" aria-hidden="true">
-                <svg viewBox="0 0 220 68" width="100%" height="68" style={{ display: 'block' }}>
-                  <defs>
-                    <linearGradient id="hm-aging-grad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#2563eb" stopOpacity="0.28" />
-                      <stop offset="100%" stopColor="#2563eb" stopOpacity="0.02" />
-                    </linearGradient>
-                  </defs>
-                  <line x1="6" y1="54" x2="214" y2="54" stroke="currentColor" strokeOpacity="0.12" strokeWidth="1" />
-                  <path d="M10,46 C44,44 68,26 102,30 C138,34 162,14 210,12 L210,54 L10,54 Z" fill="url(#hm-aging-grad)" />
-                  <path d="M10,46 C44,44 68,26 102,30 C138,34 162,14 210,12" fill="none" stroke="#2563eb" strokeWidth="2.4" strokeLinecap="round" />
-                  <circle cx="102" cy="30" r="3.2" fill="#fff" stroke="#2563eb" strokeWidth="2" />
-                  <circle cx="210" cy="12" r="3.6" fill="#fff" stroke="#2563eb" strokeWidth="2" />
-                </svg>
-              </div>
+              <AgingDemo />
               <h3>Créances &amp; relances</h3>
               <p>Balance âgée, clients à relancer et historique de paiement — sans Post-it.</p>
             </div>
@@ -182,12 +162,9 @@ export default function Home() {
               <p>Vos clients scannent et vérifient l’authenticité d’un reçu en une seconde.</p>
             </div>
             <div className="hm-bento-card rise">
-              <div className="hm-fx hm-fx-agent" aria-label="Exemple fictif de conversation avec l’agent IA">
-                <span className="hm-bubble right"><b>Vous</b>{' '}Combien de ventes cette semaine ?</span>
-                <span className="hm-bubble left"><b>Agent Atlas</b>{' '}23 ventes, dont 8 aujourd’hui.</span>
-              </div>
+              <AgentDemo />
               <h3>Agent IA intégré</h3>
-              <p>Posez vos questions en français et explorez vos données selon vos permissions. Exemple fictif ci-dessus.</p>
+              <p>Posez vos questions dans votre langue et explorez vos données selon vos permissions. Exemple fictif ci-dessus.</p>
             </div>
           </div>
         </section>
@@ -205,6 +182,9 @@ export default function Home() {
             <li><span className="hm-step-number">03</span><div><h3>Gardez une vue d’ensemble</h3><p>Consultez vos rapports et posez vos questions à l’agent IA selon vos accès.</p></div></li>
           </ol>
         </section>
+
+        <div className="hm-sec"><WorkflowTimer /></div>
+        <div className="hm-sec"><ExcelComparison /></div>
 
         {/* ---------------- Confiance ---------------- */}
         <section className="hm-sec">
@@ -228,7 +208,7 @@ export default function Home() {
           </div>
           <div className="dl-grid hm-platform-grid rise">
             <div className="dl-card hm-platform-card">
-              <figure className="hm-platform-visual hm-platform-visual--phone"><img src="/shots/phone-products-demo.webp" alt="Catalogue web mobile avec produits fictifs" width="390" height="844" loading="lazy" /><figcaption>Web mobile · données fictives</figcaption></figure>
+              <figure className="hm-platform-visual hm-platform-visual--phone"><img src={phoneProductsShot} alt="Catalogue web mobile avec produits fictifs" width="390" height="844" loading="lazy" /><figcaption>Web mobile · données fictives</figcaption></figure>
               <div className="dl-ico">{IC_GLOBE}</div>
               <h3>Web</h3>
               <p>
@@ -239,7 +219,7 @@ export default function Home() {
               <Link to="/login" className="dl-link dl-chip">Ouvrir l’application <span aria-hidden="true">→</span></Link>
             </div>
             <div className="dl-card hm-platform-card">
-              <figure className="hm-platform-visual hm-platform-visual--phone"><img src="/shots/phone-balance-demo.webp" alt="Balance web mobile avec données fictives" width="390" height="844" loading="lazy" /><figcaption>Web mobile · données fictives</figcaption></figure>
+              <figure className="hm-platform-visual hm-platform-visual--phone"><img src={phoneBalanceShot} alt="Balance web mobile avec données fictives" width="390" height="844" loading="lazy" /><figcaption>Web mobile · données fictives</figcaption></figure>
               <div className="dl-ico">{IC_PHONE}</div>
               <h3>Android</h3>
               <p>
@@ -249,7 +229,7 @@ export default function Home() {
               <Link to="/android" className="dl-link dl-chip">Télécharger l’APK <span aria-hidden="true">→</span></Link>
             </div>
             <div className="dl-card hm-platform-card">
-              <figure className="hm-platform-visual hm-platform-visual--desktop"><img src="/shots/desktop-demo.webp" alt="Tableau de bord web sur ordinateur avec données fictives" width="1440" height="900" loading="lazy" /><figcaption>Web sur ordinateur · données fictives</figcaption></figure>
+              <figure className="hm-platform-visual hm-platform-visual--desktop"><ThemeShot name="site-dashboard" alt="Tableau de bord web sur ordinateur avec données fictives" width={1280} height={800} /><figcaption>Web sur ordinateur · données fictives</figcaption></figure>
               <div className="dl-ico">{IC_DESK}</div>
               <h3>Bureau</h3>
               <p>
@@ -280,8 +260,8 @@ export default function Home() {
               <div className="dl-ico">{IC_DESK}</div>
               <h3>Atlas Desktop</h3>
               <p>
-                Le client bureau Tauri (Windows, macOS, Linux) : fenêtre native, mises à jour
-                automatiques et impression directe.
+                Le client bureau natif en Rust (Windows, macOS, Linux) : fenêtre dédiée, coffre
+                système et mises à jour vérifiées via CDN1.
               </p>
               <a className="dl-link dl-chip" href="https://github.com/Etherealmber/atlas-commerce-desktop" target="_blank" rel="noreferrer noopener">
                 Voir le dépôt →
@@ -333,9 +313,10 @@ export default function Home() {
             <details>
               <summary>Comment se passent les mises à jour ?<i aria-hidden="true" /></summary>
               <p>
-                Le web se met à jour tout seul. L’application bureau embarque son propre
-                updater ; sur Android, la dernière version signée est toujours sur{' '}
-                <a href="/android">la page de téléchargement</a>.
+                Le web se met à jour automatiquement. L’application bureau (Windows, macOS et Linux)
+                et l’application Android vérifient leurs manifestes signés sur CDN1, et les
+                installateurs officiels restent accessibles sur{' '}
+                <a href="/desktop">la page Bureau</a> et <a href="/android">la page Android</a>.
               </p>
             </details>
           </div>

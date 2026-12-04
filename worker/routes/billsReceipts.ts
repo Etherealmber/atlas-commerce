@@ -1,3 +1,4 @@
+import { extractDocumentVision, readVisionRequest } from '../lib/documentVision';
 import type { Hono } from 'hono';
 import { schemaOnce, addColumnIfMissing } from '../lib/schema';
 import {
@@ -28,7 +29,7 @@ import {
   subMoneyAmounts,
 } from '../lib/financeCore';
 
-export interface BillsReceiptsRouteDeps {
+interface BillsReceiptsRouteDeps {
   requireBizMutator: (c: any) => any;
   sessionUserFromHeader: (header: string | undefined) => any;
   checkConfirmPassword: (env: any, db: D1Database, authHeader: string | undefined, body: any) => Promise<any>;
@@ -59,7 +60,7 @@ export interface BillsReceiptsRouteDeps {
   generateOTP: () => string;
   otpEmailHTML: (...args: any[]) => string;
   expensesLinkedToReceipt: (db: D1Database, receipt: any) => Promise<any[]>;
-  cascadeDeleteInvoice: (db: D1Database, id: string | number) => Promise<any>;
+  cascadeDeleteInvoice: (db: D1Database, id: string | number, opts?: { createdBy?: string }) => Promise<any>;
 }
 
 function parseBillText(text: string): Record<string, string> {
@@ -129,7 +130,6 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     applyStockDelta,
     applyMovingAverageCost,
     assertPeriodOpen,
-    roundDh,
     moroccoTodayStr,
     makePublicToken,
     makeSecureQrPayload,
@@ -733,82 +733,21 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     return c.json({ success: true, data: { ...bill, items } });
   });
   
-  /* ─── Bills: OCR / document parse (photo or scan → prefilled fields, human reviews) ─── */
-  
+  /* ─── Bills: OCR / document parse (Workers AI Qwen vision — Groq stays dedicated to Atlas Agent chat) ─── */
+
   app.post('/api/bills/parse-document', async (c) => {
-    const body = await c.req.json().catch(() => ({}));
-    const dataUrl = String(body.data_url || body.dataUrl || '');
-    const textHint = String(body.text || '');
-    let fields: Record<string, string> = {};
-    let items: any[] = [];
-    let source = 'none';
-  
-    if (textHint.trim()) {
-      fields = parseBillText(textHint);
-      source = 'text';
-    }
-  
-    // Optional Workers AI vision when the binding exists (same pattern as employee ID parse)
+    const gate = requireBizMutator(c); if (!gate.ok) return gate.response;
     try {
-      const ai = (c.env as any).AI;
-      if (ai && dataUrl.startsWith('data:image')) {
-        const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-        if (m) {
-          const result = await ai.run('@cf/llava-hf/llava-1.5-7b-hf', {
-            image: [...Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0))],
-            prompt:
-              'This is a supplier bill/invoice photo. Extract JSON only: {"vendor_name": string, "issue_date": "YYYY-MM-DD", "bill_number": string, "ice": string, "total": number, "items": [{"product_name": string, "quantity": number, "unit_cost": number}]}. Missing field: use "" or 0.',
-            max_tokens: 700,
-          });
-          const raw = String(result?.description || result?.response || result || '');
-          const jm = raw.match(/\{[\s\S]*\}/);
-          if (jm) {
-            try {
-              const j = JSON.parse(jm[0]);
-              fields = {
-                vendor_name: String(j.vendor_name || fields.vendor_name || ''),
-                issue_date: /^\d{4}-\d{2}-\d{2}$/.test(String(j.issue_date || ''))
-                  ? String(j.issue_date)
-                  : fields.issue_date || '',
-                bill_number: String(j.bill_number || fields.bill_number || ''),
-                ice: String(j.ice || fields.ice || ''),
-                total: String(j.total || fields.total || ''),
-              };
-              if (Array.isArray(j.items)) {
-                items = j.items
-                  .slice(0, 30)
-                  .map((it: any) => ({
-                    product_name: String(it?.product_name || it?.name || ''),
-                    quantity: Math.max(1, Number(it?.quantity || 1)),
-                    unit_cost: Math.max(0, Number(it?.unit_cost || it?.cost || it?.unit_price || 0)),
-                  }))
-                  .filter((it: any) => it.product_name);
-              }
-              source = 'ai';
-            } catch {
-              fields = { ...fields, ...parseBillText(raw) };
-              source = 'ai-text';
-            }
-          } else {
-            fields = { ...fields, ...parseBillText(raw) };
-            source = 'ai-text';
-          }
-        }
+      const body = await readVisionRequest(c.req.raw);
+      // Keep the existing text-only API for callers with their own OCR; image requests always use vision.
+      if (!body.images && !body.data_url && typeof body.text === 'string' && body.text.trim()) {
+        const fields = parseBillText(body.text.slice(0, 50000));
+        return c.json({ success: true, data: { fields, items: [], found: Object.keys(fields).length > 0, source: 'text', review_message: 'Vérifiez les champs avant d’enregistrer.' } }, 200, { 'Cache-Control': 'no-store' });
       }
-    } catch (e) {
-      console.log('parse-bill ai', e);
-    }
-  
-    return c.json({
-      success: true,
-      data: {
-        fields,
-        items,
-        source,
-        review_message:
-          'Champs extraits automatiquement — vérifiez fournisseur, date, lignes et total avant d’enregistrer.',
-      },
-    });
+      const result = await extractDocumentVision(c.env, 'invoice', body.images || (body.data_url ? [body.data_url] : []));
+      return c.json({ success: true, data: { ...result, source: 'groq', steps: [], review_message: result.found ? 'Vérifiez fournisseur, date et articles avant d’enregistrer.' : 'Aucune donnée de facture d’achat reconnue. Vérifiez le document ou saisissez les champs manuellement.' } }, 200, { 'Cache-Control': 'no-store' });
+    } catch (e: any) { return c.json({ success: false, code: e?.code || 'DOCUMENT_AI_UNAVAILABLE', error: e?.code ? e.message : 'Analyse IA indisponible. Réessayez ou saisissez les champs manuellement.' }, e?.status || 503); }
+
   });
   
   app.post('/api/bills', async (c) => {
@@ -1117,7 +1056,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     const bill = await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first() as any;
     if (!bill) return c.json({ success: false, error: 'Facture d\'achat introuvable' }, 404);
     const label = `Facture d'achat ${bill.number}`;
-    const result = await issueDeleteOtp(c.env, 'bill', String(id), label, `Code de suppression — ${label}`);
+    const result = await issueDeleteOtp(c.env, 'bill', String(id), label, `Code de suppression — ${label}`, { language: c.req.header('Accept-Language') });
     return c.json({ success: true, message: result.message, emailed: result.emailed, otp: result.emailed ? undefined : result.otp });
   });
   
@@ -1177,7 +1116,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     if (!bills?.length) return c.json({ success: false, error: 'Aucune facture d\'achat trouvée' }, 404);
     const resourceId = ids.slice().sort((a, b) => a - b).join(',');
     const label = `${bills.length} facture(s) d'achat : ${(bills as any[]).map((x) => x.number).join(', ')}`;
-    const result = await issueDeleteOtp(c.env, 'bills_bulk', resourceId, label, `Code de suppression — ${bills.length} facture(s) d'achat`);
+    const result = await issueDeleteOtp(c.env, 'bills_bulk', resourceId, label, `Code de suppression — ${bills.length} facture(s) d'achat`, { language: c.req.header('Accept-Language') });
     return c.json({ success: true, message: result.message, emailed: result.emailed, otp: result.emailed ? undefined : result.otp, count: bills.length });
   });
   
@@ -1187,7 +1126,6 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     const body = await c.req.json().catch(() => ({}));
     const ids: number[] = Array.isArray(body.ids) ? body.ids.map((x: any) => Number(x)).filter((n: number) => n > 0) : [];
       if (!ids.length) return c.json({ success: false, error: 'Aucune facture d\'achat sélectionnée' }, 400);
-    const resourceId = ids.slice().sort((a, b) => a - b).join(',');
     const pw = await checkConfirmPassword(c.env, c.env.DB, c.req.header('Authorization'), body);
     if (!pw.ok) return c.json({ success: false, error: pw.error, code: pw.code }, pw.status);
     const placeholders = ids.map(() => '?').join(',');
@@ -1348,7 +1286,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       result = await c.env.DB.prepare(
         `INSERT INTO receipts (number, invoice_id, client_name, amount, payment_method, issue_date, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(number, invoice_id || null, client_name, Number(amount), method, paidAt, notes, documentCreator).run();
-    } catch (e: any) {
+    } catch {
       // Retry once with timestamp suffix if unique collision
       number = `${number}-${Date.now().toString(36).slice(-4)}`;
       result = await c.env.DB.prepare(
@@ -1435,7 +1373,6 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     const secureReceipt = await makeSecureQrPayload(c.env, 'receipt', receipt.public_token, 0, c.env.DB);
     const verifyUrl = `${origin}/api/public/verify?p=${encodeURIComponent(secureReceipt)}`;
     // QR 2: client account status (paid + unpaid)
-    const clientKey = String(receipt.client_name || '').trim().toLowerCase();
     let clientIce = receipt.client_ice || '';
     if (!clientIce && receipt.invoice_id) {
       try {
@@ -1700,7 +1637,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     let invMsg = '';
     let ar: any = null;
     if (body.cascade_invoice && receipt.invoice_id) {
-      await cascadeDeleteInvoice(c.env.DB, receipt.invoice_id);
+      await cascadeDeleteInvoice(c.env.DB, receipt.invoice_id, { createdBy: gate.username || undefined });
       invMsg = ' Facture/ticket lié et paiements également supprimés.';
     } else if (receipt.invoice_id) {
       // Master rule: void receipt → reopen exact unpaid AR on FA or VR

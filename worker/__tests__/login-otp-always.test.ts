@@ -310,14 +310,22 @@ describe('shared VPN egress: real password/OTP handlers', () => {
   });
 
   it('a shared-IP spray still hits a global ceiling while health can remain healthy', async () => {
-    for (let i = 0; i < 60; i++) {
-      expect((await login({ username: `spray-${i}`, password: 'wrong' })).status).toBe(401);
+    // Admission uses fixed UTC minute buckets. Keep this integration scenario
+    // within one bucket even if CI is delayed or crosses a real minute boundary.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Math.floor(Date.now() / 60_000) * 60_000 + 5_000);
+    try {
+      for (let i = 0; i < 60; i++) {
+        expect((await login({ username: `spray-${i}`, password: 'wrong' })).status).toBe(401);
+      }
+      const blocked = await login({ username: 'next-account', password: 'wrong' });
+      expect(blocked.status).toBe(429);
+      expect(Number(blocked.headers.get('Retry-After'))).toBe(55);
+      const health = await app.fetch(new Request('http://test.local/api/health', { headers: { 'CF-Connecting-IP': testIp } }), env);
+      expect(health.status).toBe(200);
+      expect((await health.json() as any).data.d1).toBe(true);
+    } finally {
+      clock.mockRestore();
     }
-    const blocked = await login({ username: 'next-account', password: 'wrong' });
-    expect(blocked.status).toBe(429);
-    const health = await app.fetch(new Request('http://test.local/api/health', { headers: { 'CF-Connecting-IP': testIp } }), env);
-    expect(health.status).toBe(200);
-    expect((await health.json() as any).data.d1).toBe(true);
   });
 
   it('does not erase or ignore an explicit unexpired IP ban', async () => {
@@ -378,6 +386,21 @@ describe('legacy IP reputation protections remain effective', () => {
     expect(intake.status).toBe(429);
     expect((await login({ username: 'alice', password: 'Test1234!' })).status).toBe(429);
     expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it('recovers a stale legacy low score for Android without bypassing active bans or credential budgets', async () => {
+    await seedReturningUser();
+    sqlite.prepare(`INSERT INTO ip_reputation (ip, score, blocked_until, updated_at) VALUES (?, 2, datetime('now', '+5 minutes'), datetime('now', '-1 hour'))`).run(testIp);
+    expect((await login({ username: 'alice', password: 'Test1234!', client: 'android', fingerprint: 'phone' })).status).toBe(429);
+    sqlite.prepare(`UPDATE ip_reputation SET blocked_until = datetime('now', '-1 minute') WHERE ip = ?`).run(testIp);
+    expect((await login({ username: 'alice', password: 'wrong', client: 'android', fingerprint: 'same-phone' })).status).toBe(401);
+    const recovered = await login({ username: 'alice', password: 'Test1234!', client: 'android', fingerprint: 'same-phone' });
+    expect(recovered.status).toBe(200);
+    expect(recovered.body.needs_otp).toBe(true);
+    expect(recovered.body.token).toBeUndefined();
+    const otp = sqlite.prepare(`SELECT code FROM otp_codes WHERE resource_type = 'login' AND resource_id = 'fp:same-phone'`).get().code;
+    expect((await verifyFallbackOtp(otp)).status).toBe(200);
+    expect(sqlite.prepare(`SELECT score FROM ip_reputation WHERE ip = ?`).get(testIp).score).toBeGreaterThan(10);
   });
 
   it('successful OTP does not reset the password-attempt bucket', async () => {
@@ -510,6 +533,85 @@ describe('controlled two-account shared-egress regression (local, not staging)',
     expect(accountA.body.needs_otp).toBe(true);
     expect(accountA.body.token).toBeUndefined();
   });
+
+  it('formats the login OTP email for mobile autofill and adaptive light/dark mode logos', async () => {
+    await seedControlledAccounts();
+    const res = await login({ username: 'alice', password: 'Test1234!', fingerprint: 'fp-alice-mail' });
+    expect(res.status).toBe(200);
+    expect(sendSpy).toHaveBeenCalledOnce();
+    const sent = sendSpy.mock.calls[0][0];
+    const otp = sqlite.prepare(`SELECT code FROM otp_codes WHERE resource_type = 'login' AND resource_id = 'fp:fp-alice-mail'`).get().code;
+    expect(sent.subject).toMatch(new RegExp(`^${otp}\\b`));
+    expect(sent.text).toMatch(new RegExp(`^Code de vérification : ${otp}`));
+    expect(sent.html).toContain('name="color-scheme" content="light dark"');
+    expect(sent.html).toContain('@media (prefers-color-scheme: dark)');
+    expect(sent.html).toContain('atlas-logo-light.png');
+    expect(sent.html).toContain('atlas-logo-dark.png');
+    expect(sent.html).toContain(`>${otp}</code>`);
+  });
 });
 
 /* eslint-enable no-await-in-loop */
+
+describe('OTP delivery failures', () => {
+  it('uses the existing email binding when Resend rejects the request', async () => {
+    env.ENVIRONMENT = 'production';
+    env.RESEND_API_KEY = 'test-only-key';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 401 }));
+    try {
+      const result = await login({ username: 'admin', password: 'OwnerPass123!', fingerprint: 'resend-fallback' });
+      expect(result.body.needs_otp).toBe(true);
+      expect(result.body.token).toBeUndefined();
+      expect(sendSpy).toHaveBeenCalledOnce();
+    } finally { fetchSpy.mockRestore(); }
+  });
+  it('fails closed when Resend and the email binding both reject delivery', async () => {
+    env.ENVIRONMENT = 'production';
+    env.RESEND_API_KEY = 'test-only-key';
+    sendSpy.mockRejectedValue(new Error('restricted destination'));
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 403 }));
+    try {
+      const result = await login({ username: 'admin', password: 'OwnerPass123!', fingerprint: 'all-transports-failed' });
+      expect(result.status).toBe(503);
+      expect(result.body.code).toBe('OTP_DELIVERY_FAILED');
+      expect(result.body.token).toBeUndefined();
+    } finally { fetchSpy.mockRestore(); }
+  });
+
+  it('does not bypass OTP or report success when production has no email transport', async () => {
+    env.ENVIRONMENT = 'production';
+    delete env.EMAIL;
+    const result = await login({ username: 'admin', password: 'OwnerPass123!', fingerprint: 'missing-email' });
+    expect(result.status).toBe(503);
+    expect(result.body.token).toBeUndefined();
+  });
+  it('does not report a code was sent when the email provider fails', async () => {
+    env.ENVIRONMENT = 'production';
+    sendSpy.mockRejectedValue(new Error('delivery failed'));
+    const result = await login({ username: 'admin', password: 'OwnerPass123!', fingerprint: 'failed-email' });
+    expect(result.status).toBe(503);
+    expect(result.body.token).toBeUndefined();
+    expect(result.body.emailed).not.toBe(true);
+  });
+});
+
+
+describe('localized OTP email', () => {
+  it.each([['fr', 'fr', 'Code de vérification'], ['en', 'en', 'Your verification code'], ['ar', 'ar', 'رمز التحقق'], ['de', 'fr', 'Code de vérification']])('uses %s requested locale and falls back to French', async (language, expected, phrase) => {
+    const result = await login({ username: 'admin', password: 'OwnerPass123!', fingerprint: `email-${language}` }, testIp, { 'Accept-Language': language });
+    expect(result.status).toBe(200);
+    const sent = sendSpy.mock.calls[0][0];
+    expect(sent.html).toContain(`<html lang="${expected}"`);
+    expect(sent.text).toContain(phrase);
+  });
+
+  it('renders Arabic right to left while keeping the one-time code left to right', async () => {
+    const result = await login({ username: 'admin', password: 'OwnerPass123!', fingerprint: 'arabic-email' }, testIp, { 'Accept-Language': 'ar' });
+    expect(result.status).toBe(200);
+    const sent = sendSpy.mock.calls[0][0];
+    expect(sent.html).toContain('<html lang="ar" dir="rtl">');
+    expect(sent.html).toContain('<code dir="ltr"');
+    expect(sent.html).toContain('رمز التحقق');
+    expect(sent.text).toContain('رمز التحقق');
+  });
+});
