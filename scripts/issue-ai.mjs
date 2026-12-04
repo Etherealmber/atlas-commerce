@@ -4,9 +4,9 @@
 //  issues (opened / labeled / reopened), `/atlas-triage` comment, manual dispatch
 //    → analyse the bug with Groq (free tier), post ONE comment with summary, cause,
 //      files, fix + a copy-paste « fix prompt », add severity/area labels, assign.
-//  pull_request_target (opened / edited / reopened / ready_for_review)
+//  workflow_run for PR metadata signal (opened / edited / reopened / ready_for_review)
 //    → link every referenced issue (comment once, `in-progress` label, assign PR author).
-//  pull_request_target closed + merged
+//  workflow_run for closed + merged PRs
 //    → close the issues the PR fixes (Fixes/Closes/Resolves #n or branch `fix/123-…`).
 //
 // Needs: GITHUB_TOKEN (issues + pull-requests write), GROQ_API_KEY (repo secret).
@@ -259,6 +259,18 @@ async function main() {
   } else if (eventName === 'workflow_dispatch') {
     const n = Number(event.inputs?.issue);
     if (Number.isSafeInteger(n) && n > 0) await triage(n, { force: true });
+  } else if (eventName === 'workflow_run') {
+    const run = event.workflow_run;
+    if (run?.event !== 'pull_request' || run?.conclusion !== 'success' || run?.path !== '.github/workflows/pr-signal.yml' || !/^[a-f0-9]{40}$/.test(String(run.head_sha || ''))) return;
+    // Fetch GitHub-controlled associations, never consume a PR artifact or execute PR code.
+    const prs = await gh(`repos/${REPO}/commits/${run.head_sha}/pulls?per_page=100`);
+    for (const item of Array.isArray(prs) ? prs : []) {
+      if (item.head?.sha !== run.head_sha || item.base?.repo?.full_name !== REPO) continue;
+      const pr = await gh(`repos/${REPO}/pulls/${Number(item.number)}`);
+      if (pr.head?.sha !== run.head_sha || pr.base?.repo?.full_name !== REPO) continue;
+      if (pr.state === 'closed') { if (pr.merged) await closeFixed(pr); else await unlinkClosed(pr); }
+      else await linkPr(pr);
+    }
   } else if (eventName === 'pull_request_target' || eventName === 'pull_request') {
     const number = Number(event.pull_request?.number);
     if (!Number.isSafeInteger(number) || number <= 0) throw new Error('Invalid pull request number');

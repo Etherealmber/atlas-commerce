@@ -79,3 +79,34 @@ it('shows the receipt QR state accessibly and omits the redundant PDF button', a
   expect(toggle?.textContent).toContain('désactivée');
   expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'PDF')).toBe(false);
 });
+
+it('updates the receipt QR label from the confirmed server state and preserves it against stale refreshes', async () => {
+  const old = deferred();
+  const row = { id: 1, number: 'REC-1', client_name: 'Test', amount: 12, issue_date: '2026-01-01', include_client_situation: 0 };
+  vi.spyOn(api, 'getReceipts').mockResolvedValueOnce({ data: [row] } as any).mockReturnValueOnce(old.promise);
+  vi.spyOn(api, 'getInvoices').mockResolvedValue({ data: [] } as any);
+  const change = deferred();
+  const set = vi.spyOn(api, 'setReceiptClientSituation').mockReturnValueOnce(change.promise).mockResolvedValueOnce({ data: { include_client_situation: 0 } } as any);
+  await act(async () => { render(Receipts); });
+  await act(async () => { host.querySelector<HTMLButtonElement>('.receipt-situation-toggle')!.click(); });
+  expect(set).toHaveBeenCalledWith(1, true);
+  await act(async () => { window.dispatchEvent(new Event('atlas-lists-refresh')); });
+  await act(async () => { change.resolve({ data: { include_client_situation: 1 } }); });
+  expect(host.querySelector('.receipt-situation-toggle')?.getAttribute('aria-pressed')).toBe('true');
+  expect(host.querySelector('.receipt-situation-toggle')?.textContent).toContain('activée');
+  await act(async () => { old.resolve({ data: [row] }); });
+  expect(host.querySelector('.receipt-situation-toggle')?.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => { host.querySelector<HTMLButtonElement>('.receipt-situation-toggle')!.click(); });
+  expect(set).toHaveBeenLastCalledWith(1, false);
+  expect(host.querySelector('.receipt-situation-toggle')?.textContent).toContain('désactivée');
+});
+
+it('keeps the previous QR state when the server rejects the update', async () => {
+  vi.spyOn(api, 'getReceipts').mockResolvedValue({ data: [{ id: 2, number: 'REC-2', client_name: 'Test', amount: 12, issue_date: '2026-01-01', include_client_situation: 0 }] } as any);
+  vi.spyOn(api, 'getInvoices').mockResolvedValue({ data: [] } as any);
+  vi.spyOn(api, 'setReceiptClientSituation').mockRejectedValue(new Error('Échec de sauvegarde'));
+  await act(async () => { render(Receipts); });
+  await act(async () => { host.querySelector<HTMLButtonElement>('.receipt-situation-toggle')!.click(); });
+  expect(host.querySelector('.receipt-situation-toggle')?.getAttribute('aria-pressed')).toBe('false');
+  expect(host.textContent).toContain('Échec de sauvegarde');
+});

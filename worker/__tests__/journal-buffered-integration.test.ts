@@ -79,3 +79,15 @@ it('exposes both encrypted outbox journals through the real R2 archive API witho
   expect((await list('audit')).data[0]).toMatchObject({ unreadable: false, row: { action: 'product.create', entity: 'products', username: 'alice' } });
   expect(f.writes()).toBe(0);
 });
+
+it('captures the same request’s bounded context in the encrypted audit event without mixing concurrent requests', async () => {
+  const f = setup();
+  await Promise.all([
+    withBufferedJournal(f.env, () => writeAudit(f.env.DB, { username: 'alice', action: 'update' }), { ip: '192.0.2.1', country: 'MA', device_context: { language: 'fr-FR' }, ua: 'Browser A' }),
+    withBufferedJournal(f.env, () => writeAudit(f.env.DB, { username: 'bob', action: 'update' }), { ip: '192.0.2.2', country: 'JP', device_context: { language: 'ja' }, ua: 'Browser B' }),
+  ]);
+  await f.buffer.alarm();
+  const rows = await Promise.all([...f.objects.keys()].map(path => readArchivedJournal(f.env, path, 'audit')));
+  expect(rows.find((r: any) => r.username === 'alice')).toMatchObject({ ip: '192.0.2.1', country: 'MA', ua: 'Browser A', device_context: { language: 'fr-FR' } });
+  expect(rows.find((r: any) => r.username === 'bob')).toMatchObject({ ip: '192.0.2.2', country: 'JP', ua: 'Browser B', device_context: { language: 'ja' } });
+});

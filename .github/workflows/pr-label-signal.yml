@@ -1,0 +1,13 @@
+name: PR auto-merge label signal
+
+# No checkout, secrets, or artifacts: a trusted follow-up fetches PR metadata.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+permissions: {}
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - run: echo 'PR label event received'

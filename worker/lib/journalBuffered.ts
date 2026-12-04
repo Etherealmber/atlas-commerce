@@ -7,10 +7,11 @@ import { normalizeApiPath, type ApiLogRow } from './apiLog';
 import { resolveRootDb } from './schema';
 import { supabaseJournalConfig } from './journalSupabase';
 
-const scope = new AsyncLocalStorage<{ env: Env; root: object | null }>();
-export function withBufferedJournal<T>(env: Env, fn: () => T): T {
+type AuditRequestContext = { ip?: string | null; ua?: string | null; surface?: string | null; device_context?: Record<string, unknown>; country?: string | null; city?: string | null; region?: string | null; asn?: number | null; as_org?: string | null };
+const scope = new AsyncLocalStorage<{ env: Env; root: object | null; request?: AuditRequestContext }>();
+export function withBufferedJournal<T>(env: Env, fn: () => T, request?: AuditRequestContext): T {
   if (env.JOURNAL_ARCHIVE_MODE !== 'buffered' && env.JOURNAL_ARCHIVE_MODE !== 'supabase' || env.ATLAS_DEMO === '1' || inDemoScope()) return fn();
-  return scope.run({ env, root: resolveRootDb(env.DB) }, fn);
+  return scope.run({ env, root: resolveRootDb(env.DB), request }, fn);
 }
 
 export async function enqueueBufferedJournal(env: Env, kind: 'api' | 'audit', data: unknown): Promise<void> {
@@ -54,6 +55,6 @@ export async function enqueueBufferedAudit(db: D1Database, row: Record<string, u
   const current = scope.getStore();
   if (!current || inDemoScope()) return false;
   if (!current.root || resolveRootDb(db) !== current.root) throw new Error('Journal database scope mismatch');
-  await enqueueBufferedJournal(current.env, 'audit', row);
+  await enqueueBufferedJournal(current.env, 'audit', { ...current.request, ...row, ip: row.ip || current.request?.ip || null });
   return true;
 }

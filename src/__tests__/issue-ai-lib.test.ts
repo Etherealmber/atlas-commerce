@@ -98,10 +98,30 @@ describe('issue AI assistant — pure helpers', () => {
   it('workflow wires the secret, never runs PR code and only reacts to maintainer commands', () => {
     const yml = readFileSync('.github/workflows/issue-ai.yml', 'utf8');
     expect(yml).toContain('secrets.GROQ_API_KEY');
-    expect(yml).toContain('pull_request_target');
+    expect(yml).toContain('workflow_run');
+    expect(yml).not.toContain('pull_request_target:');
+    expect(readFileSync('.github/workflows/pr-signal.yml', 'utf8')).toContain('permissions: {}');
     expect(yml).toMatch(/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
     expect(yml).not.toMatch(/github\.event\.pull_request\.head\.(sha|ref)/);
     const runner = readFileSync('scripts/issue-ai.mjs', 'utf8');
     expect(runner).toContain("['OWNER', 'MEMBER', 'COLLABORATOR']");
   });
+});
+
+it('uses a read-only PR signal and trusted follow-up without pull_request_target', () => {
+  const signal = readFileSync('.github/workflows/pr-signal.yml', 'utf8');
+  const auto = readFileSync('.github/workflows/auto-merge.yml', 'utf8');
+  const issue = readFileSync('.github/workflows/issue-ai.yml', 'utf8');
+  expect(signal).toContain('pull_request:'); expect(signal).toContain('permissions: {}');
+  expect(signal).not.toContain('uses: actions/checkout'); expect(signal).not.toContain('secrets.');
+  for (const workflow of [auto, issue]) {
+    expect(workflow).not.toContain('pull_request_target:');
+    expect(workflow).toContain('workflow_run:');
+    expect(workflow).toContain('github.event.workflow_run.path ==');
+  }
+  expect(auto).toContain('pr-label-signal.yml');
+  expect(readFileSync('.github/workflows/pr-label-signal.yml', 'utf8')).not.toContain('edited');
+  expect(issue).toContain('pr-signal.yml');
+  expect(issue).toContain('ref: ${{ github.event.repository.default_branch }}');
+  expect(issue).not.toContain('download-artifact');
 });
