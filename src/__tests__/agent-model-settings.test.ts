@@ -22,8 +22,30 @@ it('shows separate model settings, warns about missing models and saves an expli
   expect(host.querySelector('#model-agent')?.textContent).not.toContain('openai/gpt-oss-120b');
   const select = host.querySelector('#model-agent') as unknown as HTMLSelectElement;
   await act(async () => { select.value = 'openai/gpt-oss-20b'; select.dispatchEvent(new Event('change', { bubbles: true })); });
-  const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Enregistrer'))!;
+  const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Enregistrer les modèles'))!;
   await act(async () => button.click());
   expect(save).toHaveBeenCalledWith({ ...selections, agent: 'openai/gpt-oss-20b' });
  } finally { await act(async () => root.unmount()); host.remove(); get.mockRestore(); save.mockRestore(); }
+});
+
+it('saves voices even when model verification is unavailable', async () => {
+ (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+ const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+ const getModels = vi.spyOn(api, 'getAgentModels').mockRejectedValue(new Error('offline'));
+ const getSpeech = vi.spyOn(api, 'getAgentSpeech').mockResolvedValue({ data: {
+   voices: { en: 'autumn' }, max_chars: 200, french_available: false, french_mode: null, self_hosted_french: false,
+   models: [{ id: 'voice', language: 'en', label: 'English', voices: ['autumn', 'troy'] }],
+ } });
+ const saveSpeech = vi.spyOn(api, 'saveAgentSpeech').mockImplementation(async voices => ({ data: voices, audit_recorded: true }));
+ const saveModels = vi.spyOn(api, 'saveAgentModels');
+ try {
+  await act(async () => root.render(createElement(AgentModelSettings)));
+  const select = host.querySelector('#speech-en') as unknown as HTMLSelectElement;
+  await act(async () => { select.value = 'troy'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  const voiceButton = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Enregistrer les voix'))!;
+  expect(voiceButton.disabled).toBe(false);
+  await act(async () => voiceButton.click());
+  expect(saveSpeech).toHaveBeenCalledWith({ en: 'troy' });
+  expect(saveModels).not.toHaveBeenCalled();
+ } finally { await act(async () => root.unmount()); host.remove(); getModels.mockRestore(); getSpeech.mockRestore(); saveSpeech.mockRestore(); saveModels.mockRestore(); }
 });

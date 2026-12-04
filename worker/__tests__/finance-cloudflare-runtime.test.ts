@@ -1,8 +1,9 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const DIST_WRANGLER = resolve(process.cwd(), 'dist/company_stock/wrangler.json');
+const FINANCE_TEST_WRANGLER = resolve(process.cwd(), `dist/company_stock/.finance-workerd-${process.pid}.json`);
 const DIST_ASSETS = resolve(process.cwd(), 'dist/company_stock/assets');
 const WASM_PATH = resolve(process.cwd(), 'worker/wasm/atlas_finance_core.wasm');
 const REQUIRE_WASM = process.env.ATLAS_REQUIRE_WASM === '1';
@@ -20,11 +21,23 @@ const VALID_ENGINE_STATUSES = new Set([
 describe('Cloudflare Workers (workerd) Production Integration', () => {
   const workersToDispose: Array<{ dispose: () => Promise<void> }> = [];
 
+  beforeAll(() => {
+    if (!HAS_BUILD) return;
+    // Finance integration never invokes speech. Keep the built Worker, assets and
+    // unrelated local bindings, but omit container provisioning and the remote
+    // Workers AI proxy (neither is used by finance).
+    const config = JSON.parse(readFileSync(DIST_WRANGLER, 'utf8'));
+    delete config.containers;
+    delete config.ai;
+    writeFileSync(FINANCE_TEST_WRANGLER, JSON.stringify(config));
+  });
+
   afterAll(async () => {
     for (const w of workersToDispose) {
       await w.dispose().catch(() => {});
     }
     workersToDispose.length = 0;
+    if (existsSync(FINANCE_TEST_WRANGLER)) unlinkSync(FINANCE_TEST_WRANGLER);
   });
 
   const runtimeIt = HAS_BUILD || REQUIRE_WASM ? it : it.skip;
@@ -39,7 +52,7 @@ describe('Cloudflare Workers (workerd) Production Integration', () => {
 
       const { unstable_startWorker } = await import('wrangler');
       const w = await unstable_startWorker({
-        config: DIST_WRANGLER,
+        config: FINANCE_TEST_WRANGLER,
         dev: { server: { port: 0 }, inspector: false },
       });
       workersToDispose.push(w);
@@ -106,7 +119,7 @@ describe('Cloudflare Workers (workerd) Production Integration', () => {
         // When compiled WASM IS bundled, verify FINANCE_REQUIRE_WASM=true keeps /api/health 200 and does NOT 503.
         const { unstable_startWorker } = await import('wrangler');
         const w = await unstable_startWorker({
-          config: DIST_WRANGLER,
+          config: FINANCE_TEST_WRANGLER,
           bindings: { FINANCE_REQUIRE_WASM: { type: 'plain_text', value: 'true' } },
           dev: { server: { port: 0 }, inspector: false },
         });
@@ -125,7 +138,7 @@ describe('Cloudflare Workers (workerd) Production Integration', () => {
       // When WASM is not bundled, FINANCE_REQUIRE_WASM=true MUST fail closed with 503 on /api/* while /api/health stays 200
       const { unstable_startWorker } = await import('wrangler');
       const w = await unstable_startWorker({
-        config: DIST_WRANGLER,
+        config: FINANCE_TEST_WRANGLER,
         bindings: { FINANCE_REQUIRE_WASM: { type: 'plain_text', value: 'true' } },
         dev: { server: { port: 0 }, inspector: false },
       });
@@ -157,7 +170,7 @@ describe('Cloudflare Workers (workerd) Production Integration', () => {
     async () => {
       const { unstable_startWorker } = await import('wrangler');
       const w = await unstable_startWorker({
-        config: DIST_WRANGLER,
+        config: FINANCE_TEST_WRANGLER,
         bindings: { FINANCE_ENGINE_MODE: { type: 'plain_text', value: 'ts-fallback' } },
         dev: { server: { port: 0 }, inspector: false },
       });

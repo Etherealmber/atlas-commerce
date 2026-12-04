@@ -67,10 +67,8 @@
       "preview_id": "local-company-stock-cache"
     }
   ],
-  // Optional Workers AI (vision OCR for /api/bills/parse-document and
-  // /api/employees/parse-id): routes use env.AI when present and degrade
-  // gracefully when absent. To enable, uncomment and redeploy:
-  // "ai": { "binding": "AI" },
+  // Workers AI remains available for vision OCR, not French speech.
+  "ai": { "binding": "AI" },
   "r2_buckets": [
     {
       "binding": "IMAGES",
@@ -179,9 +177,13 @@
   },
 
 
-  // Free-tier SQLite Durable Objects (100k req/day)
+  // French speech uses a private Cloudflare Container and requires Workers Paid.
+  "containers": [{ "class_name": "FrenchSpeechContainer", "image": "./services/french-speech/Dockerfile", "instance_type": "basic", "max_instances": 1 }],
+
+  // SQLite Durable Objects
   "durable_objects": {
     "bindings": [
+      { "name": "FRENCH_SPEECH", "class_name": "FrenchSpeechContainer" },
       {
         "name": "MOBILE_HUB",
         "class_name": "MobileHub"
@@ -232,7 +234,8 @@
     {
       "tag": "v6-journal-buffer",
       "new_sqlite_classes": ["JournalBuffer"]
-    }
+    },
+    { "tag": "v7-french-speech", "new_sqlite_classes": ["FrenchSpeechContainer"] }
   ],
   // Workers Logs + Traces (dashboard Observability toggles also work after deploy)
   

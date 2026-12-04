@@ -921,3 +921,34 @@ it('persists reply targets across a fresh conversation load', async () => {
     expect(document.activeElement?.getAttribute('data-agent-message-index')).toBe('0');
   } finally { vi.useRealTimers(); }
 });
+
+it('ignores stale speech responses and stops playback when its message is removed', async () => {
+  localStorage.setItem(activeKey(), 'speech-thread');
+  const messages = [{ role: 'user', text: 'Hello' }, { role: 'assistant', text: 'The first answer is ready for you.' }, { role: 'assistant', text: 'The second answer is ready for you.' }];
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Speech', messages }, meta: { version: '1' } } as any);
+  vi.spyOn(api, 'getAgentSpeech').mockResolvedValue({ data: { voices: {}, max_chars: 200, french_available: false, french_mode: null, self_hosted_french: false, models: [] } });
+  let resolveA!: (value: any) => void; let resolveB!: (value: any) => void;
+  vi.spyOn(api, 'agentSpeech').mockImplementationOnce(() => new Promise(resolve => { resolveA = resolve; })).mockImplementationOnce(() => new Promise(resolve => { resolveB = resolve; }));
+  const pause = vi.fn(); const play = vi.fn(async () => {}); const audio = vi.fn(function () { return { play, pause, onended: null, onerror: null }; });
+  vi.stubGlobal('Audio', audio);
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:speech');
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  try {
+    await render();
+    const buttons = host.querySelectorAll<HTMLButtonElement>('[aria-label="Écouter la réponse"]');
+    expect(buttons.length).toBe(2);
+    await act(async () => buttons[0].click());
+    await act(async () => buttons[1].click());
+    const result = { data: { audio: 'AAAA', mime: 'audio/wav', chunks: 1, truncated: false, language: 'en', voice: 'autumn' } };
+    await act(async () => resolveB(result));
+    await act(async () => resolveA(result));
+    expect(audio).toHaveBeenCalledTimes(1);
+    expect(play).toHaveBeenCalledTimes(1);
+    const rows = host.querySelectorAll<HTMLElement>('.atlas-agent-msg.assistant');
+    await act(async () => rows[0].querySelector<HTMLButtonElement>('[title="Retirer"]')!.click());
+    expect(host.querySelector('[aria-label="Arrêter la lecture"]')).not.toBeNull();
+    expect(pause).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLElement>('.atlas-agent-msg.assistant')!.querySelector<HTMLButtonElement>('[title="Retirer"]')!.click());
+    expect(pause).toHaveBeenCalledTimes(1);
+  } finally { vi.unstubAllGlobals(); }
+});

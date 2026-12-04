@@ -377,7 +377,7 @@ html[data-theme="dark"] .ac-valuation-table tfoot td { background: #161b24; }
 html[data-theme="dark"] .ac-valuation-bar { background: rgba(96, 165, 250, 0.16); }
 html[data-theme="dark"] .ac-valuation-bar > span { background: #60a5fa; }
 @media (max-width: 760px) {
-  .ac-valuation-table colgroup col:nth-child(5), .ac-valuation-table th:nth-child(5), .ac-valuation-table td:nth-child(5) { display: none; }
+  .ac-valuation-table { min-width: 700px; }
 }
 
 /* KPI sublines that must stay visible (.as-hint is hidden app-wide). */
@@ -415,3 +415,6 @@ html body .settings-main table.ac-role-matrix :is(th, td):not(:first-child):not(
 html body .settings-main table.ac-team-users-table .row-actions-cell:not(#tb-g):not(#tb-h):not(#tb-i) {
   text-align: center;
 }
+
+/* Show all rows; keep horizontal scrolling for narrow screens. */
+.ac-valuation-wrap { max-height: none; overflow-x: auto; overflow-y: visible; }

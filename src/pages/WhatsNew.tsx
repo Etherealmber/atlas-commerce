@@ -45,6 +45,8 @@ export const UPCOMING_RELEASE_095: Release = {
       { id: '095n3', platforms: ['web', 'server'], text: 'Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.' },
       { id: '095n4', platforms: ['web'], text: 'Atlas Agent : activité détaillée, réponses Markdown, options de clarification et validation des modifications.' },
       { id: '095n5', platforms: ['web'], text: 'Paramètres : export des conversations enregistrées et contrôle de sécurité Atlas Agent.' },
+      { id: '095n7', platforms: ['web'], text: "Affichage : calendrier au-dessus des fenêtres, meilleure lisibilité en mode sombre et tableau de valorisation entièrement accessible." },
+      { id: '095n6', platforms: ['web', 'server'], text: "Atlas Agent : niveaux d’effort de raisonnement nommés et lecture vocale à la demande, avec Groq en anglais et arabe saoudien et Piper en français, sous limites de quota." },
     ] },
     { kind: 'improvements', items: [
       { id: '095i1', platforms: ['web'], text: 'Accueil et téléchargements : nouvelles présentations, captures agrandissables et thèmes clair et sombre améliorés.' },
