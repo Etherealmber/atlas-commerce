@@ -55,6 +55,8 @@ describe('mobile web welcome (PhoneWelcome)', () => {
     expect(localStorage.getItem('atlas-theme')).toBe('dark');
     for (let i = 0; i < 2; i += 1) await click(document.querySelector('button.pw-btn--primary'));
     expect(document.querySelector('.pw-stage')?.getAttribute('data-step')).toBe('ready');
+    expect(document.body.textContent).toContain('Loxdpsy');
+    expect(document.querySelectorAll('.welcome-credits-project')).toHaveLength(3);
     expect(document.body.textContent).toContain('sans modifier vos données');
     await click(byText('button.pw-btn--primary', 'Ouvrir Atlas'));
     expect(localStorage.getItem('atlas_welcome_completed')).toBe('true');
