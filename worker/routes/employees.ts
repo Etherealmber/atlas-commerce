@@ -929,7 +929,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
         return c.json({ success: true, data: { fields, items: [], found: Object.keys(fields).length > 0, source: 'text', review_message: 'Vérifiez les champs avant d’enregistrer.' } }, 200, { 'Cache-Control': 'no-store' });
       }
       const result = await extractDocumentVision(c.env, 'identity', body.images || (body.data_url ? [body.data_url] : []));
-      return c.json({ success: true, data: { ...result, source: 'groq-qwen', review_message: result.found ? 'Vérifiez chaque information avant d’enregistrer.' : 'Aucune donnée de CIN ou pièce d’identité reconnue. Vérifiez le document ou saisissez les champs manuellement.' } }, 200, { 'Cache-Control': 'no-store' });
+      return c.json({ success: true, data: { ...result, source: 'groq', review_message: result.found ? 'Vérifiez chaque information avant d’enregistrer.' : 'Aucune donnée de CIN ou pièce d’identité reconnue. Vérifiez le document ou saisissez les champs manuellement.' } }, 200, { 'Cache-Control': 'no-store' });
     } catch (e: any) { return c.json({ success: false, code: e?.code || 'DOCUMENT_AI_UNAVAILABLE', error: e?.code ? e.message : 'Analyse IA indisponible. Réessayez ou saisissez les champs manuellement.' }, e?.status || 503); }
 
   });

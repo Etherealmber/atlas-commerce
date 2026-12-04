@@ -24,7 +24,7 @@ export async function productionAgentQuotaStatus(env:Env,session:{username:strin
 }
 /** Approximate mode is explicitly opted in and is not a certified bound.
  * Without that opt-in, fail before every provider round. */
-export function productionAgentQuotaGuard(env:Env,account:string) {
-  if (env.AGENT_QUOTA_ESTIMATION === 'beta') return createAgentQuotaRoundGuard({env,account,maximumForRequest:estimateAgentRound,allowOverrun:true});
+export function productionAgentQuotaGuard(env:Env,account:string,additionalTextModels:readonly string[] = []) {
+  if (env.AGENT_QUOTA_ESTIMATION === 'beta') return createAgentQuotaRoundGuard({env,account,maximumForRequest:request => estimateAgentRound(request, additionalTextModels),allowOverrun:true});
   return createAgentQuotaRoundGuard({env,account,maximumForRequest:()=>{throw new AgentQuotaUnavailable('configuration');}});
 }

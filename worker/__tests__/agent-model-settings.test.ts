@@ -53,3 +53,26 @@ it('rejects malformed provider catalogs and invalid settings; estimates text mod
  expect(estimateAgentRound({ model, body: JSON.stringify({ model, messages: [{ role: 'user', content: 'hello' }], max_tokens: 100 }) })).toBeGreaterThan(100);
  expect(() => estimateAgentRound({ model, body: JSON.stringify({ model, messages: [{ url: 'data:image/png;base64,AAAA' }], max_tokens: 100 }) })).toThrow();
 });
+
+it('discovers and tests new models with synthetic data, replaces retired selections, and allows the tested choices', async () => {
+ const f = fixture();
+ try {
+  const calls: any[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: any, init: any) => {
+    if (String(url).endsWith('/models')) return catalog('vendor/vision', 'openai/gpt-oss-20b');
+    const body = JSON.parse(init.body); calls.push(body);
+    if (body.tools) return Response.json({ choices: [{ message: { tool_calls: [{ function: { name: 'atlas_test', arguments: '{}' } }] } }] });
+    return Response.json({ choices: [{ message: { content: 'red' } }] });
+  }));
+  const env = { DB: f.db, GROQ_API_KEY: 'server-secret' };
+  const app = new Hono<any>(); registerAssistRoutes(app, { requireOwnerOrAdmin: async () => ({ ok: true }), sessionUserFromHeader: () => ({ username: 'refresh-test', role: 'admin' }), clientIp: () => 'test', writeAudit: async () => {} } as any);
+  const r = await app.request('/api/admin/agent/models/refresh', { method: 'POST' }, env);
+  expect(r.status).toBe(200); const payload: any = await r.json();
+  expect(calls).toHaveLength(2);
+  expect(JSON.stringify(calls)).not.toContain('national_id');
+  expect(payload.data.models.find((m: any) => m.id === 'vendor/vision')).toMatchObject({ agent: true, vision: true, available: true });
+  expect(payload.data.selections).toEqual({ agent: 'openai/gpt-oss-20b', identity: 'vendor/vision', invoice: 'vendor/vision' });
+  expect(await readModelSelections(f.db)).toEqual(payload.data.selections);
+  expect((await f.request('PUT', { agent: 'vendor/vision', identity: 'vendor/vision', invoice: 'vendor/vision' })).status).toBe(200);
+ } finally { f.sqlite.close(); }
+});

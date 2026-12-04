@@ -277,6 +277,23 @@ async function streamChat(token: string, body: any) {
 const toolNames = (body: any) => (body.tools || []).map((t: any) => t?.function?.name);
 
 describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
+  it('switches a retired model but does not replay an Agent tool request', async () => {
+    const secret = await seedUser('retire', 'Test1234!', 'owner');
+    seedDevice('fpR', 'retire');
+    let attempts = 0;
+    vi.stubGlobal('fetch', (async (url: any) => {
+      if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'openai/gpt-oss-20b', active: true }] });
+      attempts++;
+      return Response.json({ error: { code: 'model_decommissioned' } }, { status: 400 });
+    }) as typeof fetch);
+    const token = await tokenFor('retire', 'owner', secret, 'fpR');
+    const result = await streamChat(token, { message: 'hello' });
+    expect(result.text).toContain('MODEL_REPLACED_RETRY');
+    expect(attempts).toBe(1);
+    const row: any = sqlite.prepare("SELECT value FROM app_config WHERE key = 'agent_models_v1'").get();
+    expect(JSON.parse(row.value).agent).toBe('openai/gpt-oss-20b');
+  });
+
   it('uses the configured text model for streaming and buffered Agent calls', async () => {
     const secret = await seedUser('modeluser', 'Test1234!', 'owner');
     seedDevice('fpM', 'modeluser');

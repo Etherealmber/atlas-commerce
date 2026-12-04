@@ -19,7 +19,7 @@ it('shows separate model settings, warns about missing models and saves an expli
   await act(async () => root.render(createElement(AgentModelSettings)));
   expect(host.querySelectorAll('select')).toHaveLength(3);
   expect(host.querySelector('#model-identity')?.textContent).not.toContain('gpt-oss');
-  expect(host.querySelector('#model-agent')?.textContent).toContain('indisponible');
+  expect(host.querySelector('#model-agent')?.textContent).not.toContain('openai/gpt-oss-120b');
   const select = host.querySelector('#model-agent') as unknown as HTMLSelectElement;
   await act(async () => { select.value = 'openai/gpt-oss-20b'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Enregistrer'))!;

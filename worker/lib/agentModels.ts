@@ -1,3 +1,4 @@
+import { discoverModels, readDiscoveredModels } from './agentModelDiscovery';
 import { DEFAULT_AGENT_MODEL } from './assist';
 
 /** Models are reviewed for the operations Atlas uses; a provider listing alone does not prove compatibility. */
@@ -10,12 +11,13 @@ export type ModelSelections = { agent: string; identity: string; invoice: string
 export const DEFAULT_MODELS: ModelSelections = { agent: DEFAULT_AGENT_MODEL, identity: DEFAULT_AGENT_MODEL, invoice: DEFAULT_AGENT_MODEL };
 const KEY = 'agent_models_v1';
 
-export function validModels(value: unknown): value is ModelSelections {
+export function validModels(value: unknown, discovered: readonly { id: string; agent: boolean; vision: boolean }[] = []): value is ModelSelections {
+  const policy: readonly { id: string; agent: boolean; vision: boolean }[] = [...MODEL_POLICY, ...discovered];
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const v = value as Record<string, unknown>;
   if (Object.keys(v).sort().join(',') !== 'agent,identity,invoice') return false;
-  return MODEL_POLICY.some(m => m.id === v.agent && m.agent) &&
-    MODEL_POLICY.some(m => m.id === v.identity && m.vision) && MODEL_POLICY.some(m => m.id === v.invoice && m.vision);
+  return policy.some(m => m.id === v.agent && m.agent) &&
+    policy.some(m => m.id === v.identity && m.vision) && policy.some(m => m.id === v.invoice && m.vision);
 }
 export function isVisionModel(model: string): boolean { return MODEL_POLICY.some(m => m.id === model && m.vision); }
 export async function readModelSelections(db: D1Database | undefined): Promise<ModelSelections> {
@@ -25,11 +27,11 @@ export async function readModelSelections(db: D1Database | undefined): Promise<M
   if (!row) return { ...DEFAULT_MODELS };
   let value: unknown;
   try { value = JSON.parse(String(row.value)); } catch { throw new Error('Invalid model configuration'); }
-  if (!validModels(value)) throw new Error('Invalid model configuration');
+  if (!validModels(value, await readDiscoveredModels(db))) throw new Error('Invalid model configuration');
   return value;
 }
 export async function writeModelSelections(db: D1Database, value: ModelSelections): Promise<void> {
-  if (!validModels(value)) throw new Error('Invalid model configuration');
+  if (!validModels(value, await readDiscoveredModels(db))) throw new Error('Invalid model configuration');
   await db.prepare("INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(KEY, JSON.stringify(value)).run();
 }
 
@@ -64,4 +66,34 @@ export async function fetchActiveGroqModels(key: string): Promise<string[]> {
   const data = JSON.parse(new TextDecoder().decode(bytes));
   if (!Array.isArray(data?.data) || data.data.length > 1000) throw new Error('Invalid provider response');
   return data.data.flatMap((item: any) => typeof item?.id === 'string' && item.id.length <= 120 && item.active !== false ? [item.id] : []);
+}
+
+/** Replace only selections absent from a successful provider snapshot, without overwriting concurrent admin edits. */
+export async function reconcileModelSelections(db: D1Database, active: string[], discovered: readonly { id: string; agent: boolean; vision: boolean }[]): Promise<ModelSelections> {
+  const current = await readModelSelections(db);
+  const policy: readonly { id: string; agent: boolean; vision: boolean }[] = [...MODEL_POLICY, ...discovered];
+  const next = { ...current };
+  for (const kind of ['agent', 'identity', 'invoice'] as const) {
+    if (active.includes(current[kind])) continue;
+    const replacement = policy.find(m => active.includes(m.id) && (kind === 'agent' ? m.agent : m.vision));
+    if (replacement) next[kind] = replacement.id;
+  }
+  if (JSON.stringify(next) === JSON.stringify(current)) return current;
+  // Re-read and compare-and-swap; never overwrite an administrator's concurrent selection.
+  const row = await db.prepare('SELECT value FROM app_config WHERE key = ?').bind(KEY).first() as { value?: string } | null;
+  if (!row) {
+    await db.prepare("INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO NOTHING").bind(KEY, JSON.stringify(next)).run();
+  } else if (row.value === JSON.stringify(current)) {
+    await db.prepare("UPDATE app_config SET value = ?, updated_at = datetime('now') WHERE key = ? AND value = ?").bind(JSON.stringify(next), KEY, row.value).run();
+  }
+  return readModelSelections(db);
+}
+
+/** Only explicit provider model-unavailable errors trigger a fresh catalog check. */
+export async function recoverUnavailableModels(env: any, rejectedModel: string): Promise<ModelSelections | null> {
+  try {
+    const active = (await fetchActiveGroqModels(String(env.GROQ_API_KEY || '').trim())).filter(id => id !== rejectedModel);
+    const discovered = await discoverModels(env, active, MODEL_POLICY);
+    return await reconcileModelSelections(env.DB, active, discovered);
+  } catch { return null; }
 }

@@ -1,4 +1,5 @@
-import { fetchActiveGroqModels, isVisionModel, MODEL_POLICY, readModelSelections, readModelSettingsBody, validModels, writeModelSelections } from '../lib/agentModels';
+import { discoverModels, readDiscoveredModels } from '../lib/agentModelDiscovery';
+import { fetchActiveGroqModels, isVisionModel, MODEL_POLICY, readModelSelections, reconcileModelSelections, recoverUnavailableModels, readModelSettingsBody, validModels, writeModelSelections } from '../lib/agentModels';
 import { rateLimit } from '../lib/security';
 import { getOwnerUsername } from '../lib/authHelpers';
 import { deleteActiveAgentConversations } from '../lib/agentConversationDeletion';
@@ -609,7 +610,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     notifyAssistApproval,
   } = deps;
 
-  // The provider's catalog is a point-in-time availability check, never an automatic model switch.
+  // A catalog check is a snapshot; explicit refresh can probe and replace unavailable models.
   app.get('/api/admin/agent/models', async (c) => {
     const gate = await requireOwnerOrAdmin(c); if (!gate.ok) return gate.response;
     c.header('Cache-Control', 'no-store');
@@ -618,10 +619,22 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     if (!limit.ok) return c.json({ success: false, code: 'RATE_LIMITED' }, 429);
     try {
       const selections = await readModelSelections(c.env.DB);
+      const discovered = await readDiscoveredModels(c.env.DB);
       let active: string[] | null = null;
       try { active = await fetchActiveGroqModels(String(c.env.GROQ_API_KEY || '').trim()); } catch { /* unknown is not inactive */ }
-      return c.json({ success: true, data: { selections, checked_at: active ? new Date().toISOString() : null, models: MODEL_POLICY.map(m => ({ ...m, available: active ? active.includes(m.id) : null })) } });
+      return c.json({ success: true, data: { selections, checked_at: active ? new Date().toISOString() : null, models: [...MODEL_POLICY, ...discovered.filter(m => m.agent || m.vision)].map(m => ({ ...m, available: active ? active.includes(m.id) : null })) } });
     } catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
+  });
+  // Synthetic probes are explicitly requested by an admin, never run on page load.
+  app.post('/api/admin/agent/models/refresh', async (c) => {
+    const gate = await requireOwnerOrAdmin(c); if (!gate.ok) return gate.response;
+    c.header('Cache-Control', 'no-store');
+    try {
+      const active = await fetchActiveGroqModels(String(c.env.GROQ_API_KEY || '').trim());
+      const discovered = await discoverModels(c.env, active, MODEL_POLICY);
+      const selections = await reconcileModelSelections(c.env.DB, active, discovered);
+      return c.json({ success: true, data: { selections, checked_at: new Date().toISOString(), models: [...MODEL_POLICY, ...discovered.filter(m => m.agent || m.vision)].map(m => ({ ...m, available: active.includes(m.id) })) } });
+    } catch { return c.json({ success: false, code: 'MODEL_CHECK_UNAVAILABLE' }, 503); }
   });
   app.put('/api/admin/agent/models', async (c) => {
     const gate = await requireOwnerOrAdmin(c); if (!gate.ok) return gate.response;
@@ -629,7 +642,9 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const limit = await rateLimit(c.env.CACHE, `agent-model-save:${session.username}`, 10, 60);
     if (!limit.ok) return c.json({ success: false, code: 'RATE_LIMITED' }, 429);
     let body: unknown; try { body = await readModelSettingsBody(c.req.raw); } catch { return c.json({ success: false, code: 'INVALID_MODELS' }, 400); }
-    if (!validModels(body)) return c.json({ success: false, code: 'INVALID_MODELS' }, 400);
+    let discovered;
+    try { discovered = await readDiscoveredModels(c.env.DB); } catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
+    if (!validModels(body, discovered)) return c.json({ success: false, code: 'INVALID_MODELS' }, 400);
     let active: string[];
     try { active = await fetchActiveGroqModels(String(c.env.GROQ_API_KEY || '').trim()); }
     catch { return c.json({ success: false, code: 'MODEL_CHECK_UNAVAILABLE' }, 503); }
@@ -679,7 +694,9 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       // Check the current active account and role, including for exemptions.
       const identity = await resolveAgentQuotaIdentity(c.env, session);
       if (session.role === 'owner' || session.role === 'admin') return undefined;
-      return productionAgentQuotaGuard(c.env, identity.account);
+      let verified: string[] = [];
+      try { verified = (await readDiscoveredModels(c.env.DB)).filter(m => m.agent).map(m => m.id); } catch { /* unknown models stay blocked */ }
+      return productionAgentQuotaGuard(c.env, identity.account, verified);
     }
     if (!useAgentStoragePreview(c.env) || c.env.AGENT_QUOTA_PREVIEW !== '1') return undefined;
     const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
@@ -1179,7 +1196,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     let model: string;
     try { model = (await readModelSelections(c.env.DB)).agent; }
     catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
-    if (images.length && !isVisionModel(model)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
+    if (images.length && !isVisionModel(model) && !(await readDiscoveredModels(c.env.DB)).some(m => m.id === model && m.vision)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
 
     if (task === 'catalog_translation') {
       let input: any;
@@ -1217,6 +1234,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         if (error instanceof AgentQuotaExceeded) return c.json({ success: false, code: 'AGENT_QUOTA', error: 'Quota Agent atteint.' }, 429);
         if (error instanceof AgentQuotaUnavailable) return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503);
         if (error instanceof AgentKnowledgeUnavailable) return c.json({ success: false, code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' }, 503);
+        if (phase === 'provider' && error instanceof AgentProviderError && error.modelUnavailable) await recoverUnavailableModels(c.env, model);
         // No prompts, model output, provider bodies, usernames or secrets in logs.
         console.error('[catalog-translation-failed]', { phase });
         return c.json({ success: false, error: tr(uiLang, 'agent_upstream'), code: 'assist_upstream' }, 502);
@@ -1277,6 +1295,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         if (error instanceof AgentQuotaExceeded) return c.json({ success: false, code: 'AGENT_QUOTA', error: 'Quota Agent atteint.' }, 429);
         if (error instanceof AgentQuotaUnavailable) return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503);
         if (error instanceof AgentKnowledgeUnavailable) return c.json({ success: false, code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' }, 503);
+        if (error instanceof AgentProviderError && error.modelUnavailable) await recoverUnavailableModels(c.env, model);
         await auditAssist(c.env, { username, role, message: descInput.name, tools: 'error', ok: false });
         return c.json({ success: false, error: tr(uiLang, 'agent_upstream'), code: 'assist_upstream' }, 502);
       }
@@ -1352,7 +1371,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       if (error instanceof AgentQuotaExceeded) return c.json({ success: false, code: 'AGENT_QUOTA', error: 'Quota Agent atteint.' }, 429);
       if (error instanceof AgentQuotaUnavailable) return c.json({ success: false, code: 'AGENT_QUOTA_UNAVAILABLE', error: 'Quota Agent indisponible.' }, 503);
       if (error instanceof AgentKnowledgeUnavailable) return c.json({ success: false, code: 'AGENT_KNOWLEDGE_UNAVAILABLE', error: 'Connaissances Agent indisponibles.' }, 503);
-      const failure = agentFailureDetails(error, phase);
+      const replacement = phase === 'provider' && error instanceof AgentProviderError && error.modelUnavailable ? await recoverUnavailableModels(c.env, model) : null;
+      const failure = replacement && replacement.agent !== model ? { code: 'MODEL_REPLACED_RETRY', error: 'Le modèle est indisponible et a été remplacé. Vérifiez la conversation puis réessayez.' } : agentFailureDetails(error, phase);
       console.error('[agent-chat-failed]', { phase, code: failure.code, ...(error instanceof AgentProviderError ? { status: error.status } : {}) });
       try { await auditAssist(c.env, { username, role, message, tools: 'error', ok: false }); } catch { /* preserve original failure */ }
       return c.json({ success: false, ...failure }, 502);
@@ -1422,7 +1442,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     let model: string;
     try { model = (await readModelSelections(c.env.DB)).agent; }
     catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
-    if (images.length && !isVisionModel(model)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
+    if (images.length && !isVisionModel(model) && !(await readDiscoveredModels(c.env.DB)).some(m => m.id === model && m.vision)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
     // v0.7 — same allowlisted response_language as the buffered twin (stream +
     // vision fallback share this `system` prompt).
     const responseLanguage = normalizeResponseLanguage(body.response_language ?? body.responseLanguage);
@@ -1512,7 +1532,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           });
           send('done', { reply, model: usedModel, provider: 'groq', usage: usage || null, documents: docsMeta, thread_id: threadId, tool_trace: toolTrace, proposals: proposalsFromToolTrace(toolTrace), task, history_turns: history ? history.split('\n').length : 0 });
         } catch (error) {
-          const failure = agentFailureDetails(error, phase);
+          const replacement = phase === 'provider' && error instanceof AgentProviderError && error.modelUnavailable ? await recoverUnavailableModels(c.env, model) : null;
+          const failure = replacement && replacement.agent !== model ? { code: 'MODEL_REPLACED_RETRY', error: 'Le modèle est indisponible et a été remplacé. Vérifiez la conversation puis réessayez.' } : agentFailureDetails(error, phase);
           console.error('[agent-stream-failed]', { phase, code: failure.code, ...(error instanceof AgentProviderError ? { status: error.status } : {}) });
           try { await auditAssist(c.env, { username, role, message, tools: 'error', ok: false }); } catch { /* */ }
           if (error instanceof AgentQuotaExceeded) send('error', { code: 'AGENT_QUOTA', error: 'Quota Agent atteint.' });
