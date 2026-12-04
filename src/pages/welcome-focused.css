@@ -24,3 +24,8 @@ html body .welcome-focused .wf-footer button:disabled { opacity:.45; cursor:not-
 html body .welcome-stage.welcome-focused { position:fixed; inset:0; width:100%; height:100dvh; max-height:none; overflow-x:hidden; overflow-y:auto; align-items:stretch; justify-content:flex-start; overscroll-behavior:contain; padding:22px 24px 112px; }
 @media(max-width:650px) { html body .welcome-stage.welcome-focused { padding:14px 16px 100px; } }
 html body .welcome-focused button:focus-visible { outline:3px solid #739af3 !important; outline-offset:3px; }
+/* Match Atlas's neutral primary/secondary actions rather than a separate blue theme. */
+html body .welcome-focused .wf-footer button.wf-next:not(#wf-override) { background:#18181b !important; border-color:#18181b !important; color:#fff !important; -webkit-text-fill-color:#fff !important; }
+html[data-theme="dark"] body .welcome-focused .wf-footer button.wf-next:not(#wf-override) { background:#f4f4f5 !important; border-color:#f4f4f5 !important; color:#18181b !important; -webkit-text-fill-color:#18181b !important; }
+.welcome-focused .wf-tour { width:100%; max-width:none; margin-top:14px; padding:12px; background:var(--wf-soft); color:var(--wf-text); border:1px solid var(--wf-line); border-radius:12px; }
+.welcome-focused .wf-tour strong { color:var(--wf-text); }.welcome-focused .wf-tour small { color:var(--wf-muted); }

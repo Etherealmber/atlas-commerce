@@ -1,3 +1,4 @@
+import { WelcomeCredits } from '../components/WelcomeCredits';
 import DemoWelcomeOption from '../components/DemoWelcomeOption';
 import { startDemoFromRealSession } from '../lib/demoSwitch';
 import { WelcomePreview } from '../components/WelcomePreview';
@@ -189,6 +190,7 @@ export default function PhoneWelcome() {
               </span>
             </div>
             <DemoWelcomeOption selected={demoSelected} onChange={setDemoSelected} busy={leaving} error={demoError} />
+            <WelcomeCredits />
             <button type="button" className="pw-skip-tour" disabled={leaving} onClick={() => finish(false)}>Ouvrir sans la visite</button>
           </section>
         )}

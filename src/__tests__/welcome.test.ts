@@ -48,6 +48,8 @@ describe('focused welcome', () => {
     await act(async () => compact.click()); expect(compact.getAttribute('aria-pressed')).toBe('true');
     await act(async () => next.click()); expect(node.querySelector('.wf-next')).toBe(next);
     expect(node.textContent).toContain('DONNÉES FICTIVES');
+    await act(async () => next.click()); expect(node.textContent).toContain('Etherealmber'); expect(node.textContent).toContain('Loxdpsy');
+    expect(node.querySelectorAll('.welcome-credits-project')).toHaveLength(3);
     await act(async () => root.unmount()); node.remove(); document.documentElement.removeAttribute('data-theme');
   });
   it('lets users explore fictitious dashboard, products, search, filters and details without network access', async () => {
@@ -58,8 +60,15 @@ describe('focused welcome', () => {
     const button = (text: string) => [...node.querySelectorAll('button')].find(b => b.textContent?.includes(text))!;
     await act(async () => button('Produits').click()); expect(node.textContent).toContain('Marbre blanc');
     await act(async () => button('Stock bas').click()); expect(node.textContent).toContain('Carrelage sable'); expect(node.textContent).not.toContain('Marbre blanc');
-    await act(async () => button('Carrelage sable').click()); expect(node.querySelector('[role=status]')?.textContent).toContain('Fiche fictive');
+    await act(async () => button('Carrelage sable').click()); expect(node.querySelector('[aria-label="Historique du produit"]')?.textContent).toContain('Historique des mouvements');
+    expect(node.textContent).toContain('Réapprovisionnement');
+    await act(async () => node.querySelector<HTMLButtonElement>('.wp-back')!.click()); expect(node.textContent).toContain('Carrelage sable');
     await act(async () => button('Ventes').click()); expect(node.textContent).toContain('Dernières ventes');
+    await act(async () => button('Solde').click()); expect(node.textContent).toContain('Transactions récentes');
+    await act(async () => button('Sorties').click()); expect(node.textContent).toContain('Achat fournisseur'); expect(node.textContent).not.toContain('Vente comptoir');
+    await act(async () => button('Factures').click()); expect(node.textContent).toContain('Factures récentes');
+    await act(async () => button('Factures ouvertes').click()); expect(node.textContent).not.toContain('FA-2026-047');
+    await act(async () => button('FA-2026-048').click()); expect(node.querySelector('[role=status]')?.textContent).toContain('Facture fictive');
     expect(fetch).not.toHaveBeenCalled(); fetch.mockRestore(); await act(async () => root.unmount()); node.remove();
   });
 });
