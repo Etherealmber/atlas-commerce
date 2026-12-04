@@ -57,7 +57,19 @@ export default function AgentDataExport() {
       } else {
         if (typeof result.meta?.version !== 'string' || !result.meta.version) throw new Error('Version de conversation indisponible.');
         const selectedImages = collectPreviewImageReferences(result.data.messages, true);
-        const prepared = selectedImages.ids.length ? await preparePreviewImageExport(api, selected, result.meta.version, selectedImages.ids, sameAccount, storageMode.current as 'supabase' | 'supabase-preview') : { images: [] };
+        let prepared: { images: Array<{ id: string; data_url: string }> };
+        try {
+          prepared = selectedImages.ids.length ? await preparePreviewImageExport(api, selected, result.meta.version, selectedImages.ids, sameAccount, storageMode.current as 'supabase' | 'supabase-preview') : { images: [] };
+        } catch {
+          // Never export an old snapshot or data from a replaced session.
+          if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
+          const current = await api.getAgentThread(selected);
+          if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
+          if (current.meta?.storage !== storageMode.current || current.meta?.empty || current.meta?.version !== result.meta.version || !Array.isArray(current.data?.messages)) throw new Error('La conversation a changé ou est indisponible. Aucun fichier téléchargé.');
+          downloadAgentConversationZip(selectedImages.messages.map(({ role, text }) => ({ role, text })), []);
+          setNotice('Images indisponibles ou invalides : archive contenant uniquement le texte téléchargée. Gardez-la privée.');
+          return;
+        }
         if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
         downloadAgentConversationZip(selectedImages.messages, prepared.images);
       }

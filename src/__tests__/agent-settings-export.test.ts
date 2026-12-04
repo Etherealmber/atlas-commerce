@@ -60,6 +60,7 @@ it('does not download if the saved snapshot changes during image retrieval', asy
   const get = vi.spyOn(api, 'getAgentThread');
   get.mockResolvedValueOnce({ data: { messages }, meta: { storage: 'supabase', version: '1' } } as any)
     .mockResolvedValueOnce({ data: { messages }, meta: { storage: 'supabase', version: '1' } } as any)
+    .mockResolvedValueOnce({ data: { messages }, meta: { storage: 'supabase', version: '2' } } as any)
     .mockResolvedValueOnce({ data: { messages }, meta: { storage: 'supabase', version: '2' } } as any);
   vi.spyOn(api, 'getAgentPreviewImage').mockResolvedValue({ data: { data_url: 'data:image/png;base64,aGVsbG8=' } });
   const download = vi.spyOn(exporter, 'downloadAgentConversationZip').mockImplementation(() => {});
@@ -76,4 +77,38 @@ it('deduplicates repeated image references while preserving each appearance in H
   const files = unzipSync(exporter.buildAgentConversationZip(messages, [{ id, data_url: 'data:image/png;base64,aGVsbG8=' }]));
   expect(Object.keys(files)).toEqual(['images/image-1.png', 'conversation.html']);
   expect(strFromU8(files['conversation.html']).match(/src="images\/image-1.png"/g)).toHaveLength(25);
+});
+
+it.each(['supabase', 'supabase-preview'])('exports only text with a notice when image preparation fails (%s)', async storage => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const messages = [{ role: 'user', text: 'Photo', image_refs: ['c'.repeat(32)] }];
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 't', title: 'T' }], meta: { storage } } as any);
+  vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages }, meta: { storage, version: '1' } } as any);
+  vi.spyOn(api, 'getAgentPreviewImage').mockResolvedValue({ data: { data_url: 'invalid' } });
+  const download = vi.spyOn(exporter, 'downloadAgentConversationZip').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(createElement(AgentDataExport)));
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('(ZIP)'))!.click());
+    expect(download).toHaveBeenCalledWith([{ role: 'user', text: 'Photo' }], []);
+    expect(host.textContent).toContain('uniquement le texte');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
+
+it('does not fall back to text if the session changes during image preparation', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const user = vi.spyOn(auth, 'getUsername').mockReturnValue('alice');
+  const messages = [{ role: 'user', text: 'Photo', image_refs: ['d'.repeat(32)] }];
+  vi.spyOn(api, 'listAgentThreads').mockResolvedValue({ data: [{ id: 't', title: 'T' }], meta: { storage: 'supabase' } } as any);
+  vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: { messages }, meta: { storage: 'supabase', version: '1' } } as any);
+  vi.spyOn(api, 'getAgentPreviewImage').mockImplementation(async () => { user.mockReturnValue('bob'); throw new Error('unavailable'); });
+  const download = vi.spyOn(exporter, 'downloadAgentConversationZip').mockImplementation(() => {});
+  try {
+    await act(async () => root.render(createElement(AgentDataExport)));
+    await act(async () => host.querySelector('button')!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('(ZIP)'))!.click());
+    expect(download).not.toHaveBeenCalled(); expect(host.textContent).toContain('session a changé');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
 });
