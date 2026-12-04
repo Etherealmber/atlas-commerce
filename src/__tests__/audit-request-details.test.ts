@@ -21,6 +21,11 @@ describe('audit request details', () => {
     expect(html).toContain('Africa/Casablanca'); expect(html).toContain('fr-FR');
     expect(html).toContain('déclarées par le navigateur'); expect(html).toContain('Navigation privée');
   });
+  it('shows request-time context on new audit entries without claiming it came from an IP lookup', () => {
+    const html = renderToStaticMarkup(createElement(AuditRequestDetails, { kind: 'audit', row: { country: 'JP', city: 'Tokyo', ua: 'Browser A', device_context: { language: 'ja', timezone: 'Asia/Tokyo' } } }));
+    expect(html).toContain('Tokyo'); expect(html).toContain('Browser A'); expect(html).toContain('Asia/Tokyo');
+    expect(html).not.toContain('dernier appel API');
+  });
   it('discloses that the audit IP location is from a later API lookup', () => {
     const html = renderToStaticMarkup(createElement(AuditRequestDetails, { kind: 'audit', row: { geo: { country: 'MA' } } }));
     expect(html).toContain('dernier appel API');

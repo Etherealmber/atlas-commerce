@@ -705,7 +705,12 @@ app.use('*', async (c, next) => {
     }
   }
   if ((c.env.JOURNAL_ARCHIVE_MODE === 'buffered' || c.env.JOURNAL_ARCHIVE_MODE === 'supabase') && c.env.ATLAS_DEMO !== '1') {
-    await withBufferedJournal(c.env, () => next());
+    await withBufferedJournal(c.env, () => next(), {
+      ip: clientIpFromRequest(c), ua: (c.req.header('User-Agent') || '').slice(0, 200) || null,
+      surface: String(c.get('bffSurface') || '') || null,
+      device_context: parseJournalDeviceContext(c.req.header('X-Atlas-Journal-Context')),
+      ...geoFromCf((c.req.raw as any).cf),
+    });
   } else if (c.env.JOURNAL_AUDIT_SHADOW === '1' && c.env.ATLAS_DEMO !== '1') {
     // Some test/embedded callers have no ExecutionContext. Do not break the
     // request when shadow scheduling is unavailable; emit a fixed diagnostic.

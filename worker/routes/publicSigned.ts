@@ -639,6 +639,10 @@ export function registerPublicSignedRoutes(app: Hono<any>, deps: PublicSignedRou
     const row = await c.env.DB.prepare(`SELECT id FROM receipts WHERE id = ?`).bind(id).first();
     if (!row) return c.json({ success: false, error: 'Reçu introuvable' }, 404);
     await c.env.DB.prepare(`UPDATE receipts SET include_client_situation = ? WHERE id = ?`).bind(on, id).run();
+    try {
+      const user = c.get('user') as { username?: string; role?: string } | undefined;
+      await writeAudit(c.env.DB, { username: user?.username, role: user?.role, action: 'receipt_client_situation', entity: 'receipt', entity_id: id, detail: on ? 'enabled' : 'disabled' });
+    } catch { console.error('receipt_qr_audit_write_failed'); }
     return c.json({
       success: true,
       data: { include_client_situation: on },

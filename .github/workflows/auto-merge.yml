@@ -15,21 +15,22 @@ name: Auto-merge verified PRs
 # finishes before another one has registered its check runs.
 
 on:
-  pull_request_target:
-    types: [opened, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["PR auto-merge label signal"]
+    types: [completed]
   check_suite:
     types: [completed]
 
 permissions: {}
 
 concurrency:
-  group: automerge-${{ github.event.check_suite.head_sha || github.event.pull_request.number }}
+  group: automerge-${{ github.event.check_suite.head_sha || github.event.workflow_run.head_sha }}
   cancel-in-progress: false
 
 jobs:
   label:
     name: automerge-label
-    if: github.event_name == 'pull_request_target' && !github.event.pull_request.draft
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-label-signal.yml'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -43,13 +44,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           # REST only: `gh pr edit --add-label` goes through GraphQL
           # (projectCards), which GITHUB_TOKEN cannot query → spurious exit 1.
           gh api "repos/$REPO/labels" -f name=automerge -f color=0E8A16 -f description="Merge automatically once all checks pass" >/dev/null 2>&1 || true
-          gh api -X POST "repos/$REPO/issues/$PR/labels" -f 'labels[]=automerge' >/dev/null
-          echo "PR #$PR queued for auto-merge once all checks are green."
+          gh api "repos/$REPO/commits/$SHA/pulls" --paginate --jq '.[].number' | while read -r PR; do
+            META=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, (.draft|tostring), .head.sha] | join(" ")')
+            if [ "$META" != "open false $SHA" ]; then continue; fi
+            gh api -X POST "repos/$REPO/issues/$PR/labels" -f 'labels[]=automerge' >/dev/null
+            echo "PR #$PR queued for auto-merge once all checks are green."
+          done
 
   merge:
     name: automerge-merge

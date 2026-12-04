@@ -38,6 +38,7 @@ export default function Receipts() {
   const [invoiceStatus, setInvoiceStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [loadError, setLoadError] = useState('');
   const loadGeneration = useRef(0);
+  const receiptMutationGeneration = useRef(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -71,12 +72,13 @@ export default function Receipts() {
 
   const load = (soft = false) => {
     const generation = ++loadGeneration.current;
+    const receiptVersion = receiptMutationGeneration.current;
     if (soft) setRefreshing(true);
     else setLoading(true);
     setLoadError('');
     setInvoiceStatus('loading');
     void api.getReceipts(soft ? { fresh: true } : undefined).then(r => {
-      if (generation === loadGeneration.current) setList(r.data);
+      if (generation === loadGeneration.current && receiptVersion === receiptMutationGeneration.current) setList(r.data);
     }).catch(() => {
       if (generation === loadGeneration.current) setLoadError('Impossible de charger les reçus. Réessayez.');
     }).finally(() => {
@@ -139,7 +141,12 @@ export default function Receipts() {
     const next = !(Number(r.include_client_situation) === 1);
     setTogglingSituation(r.id);
     try {
-      const res: any = await api.setReceiptClientSituation(r.id, next);
+      const res = await api.setReceiptClientSituation(r.id, next);
+      const recorded = res.data?.include_client_situation;
+      if (recorded !== 0 && recorded !== 1) throw new Error('État du QR non confirmé. Actualisez la liste.');
+      // Ignore any stale list fetch dispatched while this mutation was in flight.
+      receiptMutationGeneration.current++;
+      setList(current => current.map(item => item.id === r.id ? { ...item, include_client_situation: recorded } : item));
       flash(res.message || (next ? 'Situation activée pour ce reçu — réimprimez.' : 'Situation désactivée pour ce reçu.'));
     } catch (e: any) {
       flash(e?.message || 'Erreur', 'error');
