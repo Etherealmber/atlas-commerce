@@ -67,6 +67,7 @@ export interface Env {
   ADMIN_PASSWORD: string;
   /** Google Cloud Translation API key (Secret) */
   GOOGLE_TRANSLATE_API_KEY?: string;
+  MYMEMORY_CONTACT_EMAIL?: string;
   ADMIN_USERNAME?: string;
   /** Optional session signing secret (Secret). Falls back to ADMIN_PASSWORD-derived key if unset. */
   JWT_SECRET?: string;

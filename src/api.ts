@@ -1293,6 +1293,7 @@ export const api = {
 
   updateMe: (body: any) => request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(body) }),
 
+  translateCatalogNames: (body: { language: string; target: string; name: string }) => request<{ data: { target: string; name: string } }>('/api/catalog/translate', { method: 'POST', body: JSON.stringify(body), silent: true }),
   getCategories: () => request<{ data: any[] }>('/api/categories'),
   createCategory: (body: any, options?: { silent?: boolean }) => request('/api/categories', { method: 'POST', body: JSON.stringify(body), silent: options?.silent }),
   updateCategory: (id: number, body: any) =>

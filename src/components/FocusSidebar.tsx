@@ -11,6 +11,7 @@ import {
   Clock,
   Coins,
   Cookie,
+  Database,
   Compass,
   FileCheck2,
   FileText,
@@ -328,6 +329,13 @@ export default function FocusSidebar({
     ];
     if (canAdmin) {
       sysItems.push(
+        {
+          id: 'database',
+          label: 'Base de données',
+          icon: Database,
+          active: settingsTab === 'database',
+          onClick: () => goSettingsTab('database'),
+        },
         {
           id: 'integrations',
           label: 'API & Clés',
