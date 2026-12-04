@@ -19,6 +19,9 @@ describe('Speechify French speech', () => {
     expect(frenchSpeechMode({})).toBeNull();
     expect(await synthesizeFrench({}, 'Bonjour', '')).toMatchObject({ ok: false });
     const env = { SPEECHIFY_API_KEY: 'secret' };
+    const malformed = new Uint8Array(44); malformed.set(new TextEncoder().encode('RIFF'), 0); malformed.set(new TextEncoder().encode('WAVE'), 8);
+    expect(await synthesizeFrench(env, 'Bonjour', '', vi.fn(async () => Response.json({ audio_data: btoa(String.fromCharCode(...malformed)), audio_format: 'wav' })) as typeof fetch)).toMatchObject({ ok: false, code: 'SPEECH_UNAVAILABLE' });
+    expect(await synthesizeFrench(env, 'Bonjour', '', vi.fn(async () => new Response('', { status: 401 })) as typeof fetch)).toMatchObject({ ok: false, code: 'SPEECH_PROVIDER_AUTH' });
     expect(await synthesizeFrench(env, 'Bonjour', '', vi.fn(async () => new Response('', { status: 429 })) as typeof fetch)).toMatchObject({ ok: false, status: 429 });
     expect(await synthesizeFrench(env, 'Bonjour', '', vi.fn(async () => Response.json({ audio_data: 'bad', audio_format: 'wav' })) as typeof fetch)).toMatchObject({ ok: false, status: 502 });
     expect(await synthesizeFrench(env, 'Bonjour', '', vi.fn(async () => { throw new Error('offline'); }) as typeof fetch)).toMatchObject({ ok: false, status: 502 });

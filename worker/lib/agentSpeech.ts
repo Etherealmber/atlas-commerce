@@ -1,3 +1,5 @@
+import { speechProviderFailure, type SpeechProviderFailure } from './speechProviderErrors';
+import { detectSpeechLanguage } from '../../shared/speechLanguage';
 import { joinSpeechWav } from './speechWav';
 /** Groq Orpheus text-to-speech: fixed catalogue, bounded chunks, no client URLs. */
 export const SPEECH_MAX_CHARS = 200;
@@ -6,7 +8,7 @@ const MIN_REQUEST_CHARS = 12;
 
 export const SPEECH_MODELS = [
   { id: 'canopylabs/orpheus-v1-english', language: 'en', label: 'English', voices: ['autumn', 'diana', 'hannah', 'austin', 'daniel', 'troy'] },
-  { id: 'canopylabs/orpheus-arabic-saudi', language: 'ar', label: 'العربية (السعودية)', voices: ['abdullah', 'fahad', 'sultan', 'lulwa', 'noura', 'reem'] },
+  { id: 'canopylabs/orpheus-arabic-saudi', language: 'ar', label: 'العربية (السعودية)', voices: ['abdullah', 'fahad', 'sultan', 'lulwa', 'noura', 'aisha'] },
 ] as const;
 
 export type SpeechLanguage = 'en' | 'ar';
@@ -84,22 +86,14 @@ export function speechChunks(text: string, limit = SPEECH_MAX_CHARS, maxRequests
   return speechChunkResult(text, limit, maxRequests).chunks;
 }
 
-/** Language of an Agent reply, from explicit code or conservative French detection. */
-export function detectReplyLanguage(raw: unknown): SpeechLanguage | null {
-  const text = speechText(raw);
-  const arabic = (text.match(/[\u0600-\u06FF]/g) || []).length;
-  const latin = (text.match(/[A-Za-zÀ-ÿ]/g) || []).length;
-  if (arabic > 0 && arabic >= latin * 0.2) return arabic > 2 ? 'ar' : null;
-  if (latin < 3) return null;
-  const french = (text.match(/(?:[éèêëàâîïôûùçœ]|\b(?:le|la|les|des|une|vous|nous|est|sont|pour|avec|dans|sur|pas|votre|votre)\b)/gi) || []).length;
-  const english = (text.match(/\b(?:the|and|you|your|with|this|that|is|are|for|from|have)\b/gi) || []).length;
-  if (french >= 3 && french > english) return null;
-  return english >= 2 && english > french ? 'en' : null;
+/** Use the same detector as the interface; unknown languages fail closed. */
+export function detectReplyLanguage(raw: unknown): 'fr' | 'en' | 'ar' | null {
+  return detectSpeechLanguage(speechText(raw));
 }
 
 export type SpeechResult =
   | { ok: true; audio: string; mime: 'audio/wav'; chunks: number; chars: number }
-  | { ok: false; status: 429 | 502; code: 'SPEECH_RATE_LIMITED' | 'SPEECH_UNAVAILABLE' };
+  | SpeechProviderFailure;
 
 /** One bounded provider call per chunk; never forwards caller text as a URL or header. */
 export async function synthesizeSpeech(opts: {
@@ -113,13 +107,13 @@ export async function synthesizeSpeech(opts: {
     let response: Response;
     try {
       response = await fetchImpl('https://api.groq.com/openai/v1/audio/speech', {
-        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(12000),
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(30000),
         headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: opts.model.id, input: chunk, voice: opts.voice, response_format: 'wav' }),
       });
     } catch { return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' }; }
-    if (response.status === 429) return { ok: false, status: 429, code: 'SPEECH_RATE_LIMITED' };
-    if (!response.ok || !response.body) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
+    if (!response.ok) return speechProviderFailure('groq', response.status);
+    if (!response.body) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
     const type = response.headers.get('content-type') || '';
     if (!/audio|octet-stream/i.test(type)) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
     let buffer: Uint8Array;
