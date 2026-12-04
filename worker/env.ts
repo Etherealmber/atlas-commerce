@@ -86,8 +86,8 @@ export interface Env {
   GITHUB_WEB_ISSUE_REPO?: string;
   /** Atlas Agent LLM key (Secret). Also used for issue triage unless GROQ_ISSUES_API_KEY is set. */
   GROQ_API_KEY?: string;
-  /** Private, singleton Piper container; no public route or shared secret. */
-  FRENCH_SPEECH?: DurableObjectNamespace;
+  /** Server-side Speechify key for French Agent speech. */
+  SPEECHIFY_API_KEY?: string;
   /** Optional, separate provider credential for the public demo only. */
   DEMO_GROQ_API_KEY?: string;
   GROQ_MODEL?: string;

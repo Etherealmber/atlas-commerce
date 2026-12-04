@@ -626,7 +626,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   };
   // Groq speech is paid per character: fixed documented models, 200-character
   // requests, per-account limits and a deployment-wide daily cap. French uses
-  // a private Piper container, with no public endpoint or shared secret.
+  // Speechify is used for French with a server-side API key.
   app.get('/api/agent/speech', async (c) => {
     const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
     if (reason !== 'ok') return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
@@ -639,9 +639,9 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       voices.fr = resolveFrenchVoice(c.env, stored?.fr);
       return c.json({ success: true, data: {
         voices, max_chars: SPEECH_MAX_CHARS, french_mode: frenchMode,
-        self_hosted_french: frenchMode === 'selfhosted', french_available: frenchMode !== null,
+        self_hosted_french: false, french_available: frenchMode !== null,
         models: [
-          { id: 'self-hosted-piper', language: 'fr', label: 'Français (Piper)', voices: frenchVoices(c.env) },
+          { id: 'simba-3.0', language: 'fr', label: 'Français (Speechify)', voices: frenchVoices(c.env) },
           ...SPEECH_MODELS.map(m => ({ id: m.id, language: m.language, label: m.label, voices: m.voices })),
         ] } });
     } catch { return c.json({ success: false, code: 'SPEECH_UNAVAILABLE' }, 503); }
@@ -686,7 +686,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const verdict = await agentAccessVerdict(c.env, c.env.DB, username, role);
     if (!verdict.ok) return c.json(verdict.payload, verdict.status as any);
     const hosted = language === 'fr' ? frenchSpeechMode(c.env) : null;
-    if (language === 'fr' && !hosted) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED', error: 'Lecture vocale française indisponible : le service privé Piper n’est pas disponible.' }, 422);
+    if (language === 'fr' && !hosted) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED', error: 'Lecture vocale française indisponible : la clé Speechify n’est pas configurée.' }, 422);
     if (language !== 'fr' && !groqKey) return c.json({ success: false, code: 'no_key', error: 'Lecture vocale indisponible : clé Groq absente.' }, 503);
     if (language !== 'fr' && !model) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED' }, 422);
     const chunksResult = language === 'fr' ? { chunks: [], truncated: false } : speechChunkResult(text, SPEECH_MAX_CHARS);
@@ -706,7 +706,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         const french = await synthesizeFrench(c.env, text, frVoice);
         if (!french.ok) return c.json({ success: false, code: french.code }, french.status as any, french.status === 429 ? { 'Retry-After': '30' } : {});
         success = true;
-        return c.json({ success: true, data: { audio: french.audio, mime: french.mime, chunks: french.chunks, truncated: french.truncated, language: 'fr', voice: french.voice, self_hosted: true } });
+        return c.json({ success: true, data: { audio: french.audio, mime: french.mime, chunks: french.chunks, truncated: french.truncated, language: 'fr', voice: french.voice, self_hosted: false } });
       }
       const stored = await storedSpeechVoices(c.env);
       const voice = normalizeSpeechSettings(model!.language, body?.voice || stored?.[model!.language])?.voice || model!.voices[0];
