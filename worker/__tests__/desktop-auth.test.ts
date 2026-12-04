@@ -496,6 +496,17 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
     expect(new URL(legacy.body.data.qr_url).origin).toBe(ORIGIN);
     const qr = legacy.body.data.token;
     expect((await call(`/api/auth/qr/session/${qr}/phone-bind`, { fingerprint: BROWSER_FP, confirm: true }, { web: true })).status).toBe(200);
+    const originalPrepare = db.prepare.bind(db);
+    const contested = vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      if (sql.includes("SET status = 'consumed'") && sql.includes('qr_login_sessions')) {
+        const statement = { bind: () => ({ run: async () => ({ success: true, meta: { changes: 0 } }) }) };
+        return statement;
+      }
+      return originalPrepare(sql);
+    });
+    const lostRace = await call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP });
+    expect(lostRace.status).toBe(409); expect(lostRace.body.data?.token).toBeUndefined();
+    contested.mockRestore();
     const complete = await call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP });
     expect(complete.status).toBe(200);
     expect(atob(complete.body.data.token).split('|')[4]).toBe(DESKTOP_FP);

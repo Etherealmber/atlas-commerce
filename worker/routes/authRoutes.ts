@@ -1151,12 +1151,10 @@ app.post('/api/auth/qr/session/:token/complete', async (c) => {
   const upd = await c.env.DB.prepare(
     `UPDATE qr_login_sessions SET status = 'consumed', consumed_at = datetime('now') WHERE token = ? AND status = 'approved'`
   ).bind(token).run();
-  if (!(upd as any)?.meta?.changes && !(upd as any)?.success) {
-    // D1 returns success differently — re-check
-    const again = await c.env.DB.prepare(`SELECT status FROM qr_login_sessions WHERE token = ?`).bind(token).first() as any;
-    if (again?.status === 'consumed') {
-      return c.json({ success: false, error: 'Déjà utilisé', code: 'USED' }, 409);
-    }
+  // A successful SQL statement may still update zero rows when another
+  // request has already redeemed the QR. Never issue a second token.
+  if (Number((upd as any)?.meta?.changes) !== 1) {
+    return c.json({ success: false, error: 'Déjà utilisé ou indisponible', code: 'USED' }, 409);
   }
   try { await qrDoPut(c.env, token, { status: 'consumed', username: row.username, role: row.role }); } catch { /* */ }
 
