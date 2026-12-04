@@ -5,38 +5,69 @@ import { expect, it, vi } from 'vitest';
 import CatalogNames, { type CatalogNamesValue } from '../components/settings/CatalogNames';
 import { api } from '../api';
 
-it('keeps existing names when optional AI suggestions arrive and allows editing all three', async () => {
+it.each(['category', 'unit'] as const)('translates %s one language at a time and displays progress', async kind => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
-  const spy = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: JSON.stringify({ fr: 'Carreau', en: 'Tile', ar: 'بلاط' }) } } as any);
+  let resolveFirst!: (v: any) => void; let resolveSecond!: (v: any) => void;
+  const spy = vi.spyOn(api, 'translateCatalogNames')
+    .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve; }));
+  function Harness() {
+    const [names, setNames] = useState<CatalogNamesValue>({ fr: 'Carrelage', en: '', ar: '' });
+    return createElement(CatalogNames, { kind, value: names, onChange: setNames, disabled: false });
+  }
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => host.querySelector('button')!.click());
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith({ language: 'fr', target: 'en', name: 'Carrelage' });
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('anglais');
+    await act(async () => resolveFirst({ data: { target: 'en', name: 'Tile' } }));
+    expect(host.querySelector<HTMLInputElement>(`#${kind}-name-en`)!.value).toBe('Tile');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('arabe');
+    expect(spy).toHaveBeenCalledTimes(2);
+    await act(async () => resolveSecond({ data: { target: 'ar', name: 'بلاط' } }));
+    expect(host.querySelector<HTMLInputElement>(`#${kind}-name-ar`)!.value).toBe('بلاط');
+    expect(host.querySelector<HTMLInputElement>(`#${kind}-name-fr`)!.value).toBe('Carrelage');
+  } finally { await act(async () => root.unmount()); host.remove(); spy.mockRestore(); }
+});
+
+it('retains completed translations on quota failure and retries only the missing language', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const spy = vi.spyOn(api, 'translateCatalogNames')
+    .mockResolvedValueOnce({ data: { target: 'en', name: 'Tile' } } as any)
+    .mockRejectedValueOnce(Object.assign(new Error('quota'), { code: 'TRANSLATION_QUOTA' }))
+    .mockResolvedValueOnce({ data: { target: 'ar', name: 'بلاط' } } as any);
   function Harness() {
     const [names, setNames] = useState<CatalogNamesValue>({ fr: 'Carrelage', en: '', ar: '' });
     return createElement(CatalogNames, { kind: 'category', value: names, onChange: setNames, disabled: false });
   }
   try {
     await act(async () => root.render(createElement(Harness)));
-    expect(host.querySelectorAll('input')).toHaveLength(3);
-    await act(async () => { host.querySelector('button')!.click(); });
-    expect(spy).toHaveBeenCalledWith(expect.any(String), { task: 'catalog_translation', silent: true });
-    expect(host.querySelector<HTMLInputElement>('#category-name-fr')!.value).toBe('Carrelage');
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Limite');
     expect(host.querySelector<HTMLInputElement>('#category-name-en')!.value).toBe('Tile');
+    expect(host.querySelector<HTMLInputElement>('#category-name-ar')!.disabled).toBe(false);
+    await act(async () => host.querySelector('button')!.click());
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenLastCalledWith({ language: 'fr', target: 'ar', name: 'Carrelage' });
     expect(host.querySelector<HTMLInputElement>('#category-name-ar')!.value).toBe('بلاط');
   } finally { await act(async () => root.unmount()); host.remove(); spy.mockRestore(); }
 });
 
-it('keeps manual entry available and reports an optional suggestion failure in the dialog', async () => {
+it('leaves both prefilled names untouched and only requests the missing language', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
-  const spy = vi.spyOn(api, 'assistChat').mockRejectedValue(new Error('upstream'));
+  const spy = vi.spyOn(api, 'translateCatalogNames').mockResolvedValue({ data: { target: 'fr', name: 'Art' } } as any);
   function Harness() {
-    const [names, setNames] = useState<CatalogNamesValue>({ fr: 'Informatique', en: '', ar: '' });
-    return createElement(CatalogNames, { kind: 'category', value: names, onChange: setNames, disabled: false });
+    const [names, setNames] = useState<CatalogNamesValue>({ fr: '', en: 'Existing', ar: 'فن' });
+    return createElement(CatalogNames, { kind: 'unit', value: names, onChange: setNames, disabled: false });
   }
   try {
     await act(async () => root.render(createElement(Harness)));
     await act(async () => host.querySelector('button')!.click());
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Suggestion indisponible');
-    expect(host.querySelector<HTMLInputElement>('#category-name-en')!.disabled).toBe(false);
-    expect(host.querySelector<HTMLInputElement>('#category-name-fr')!.value).toBe('Informatique');
+    expect(spy).toHaveBeenCalledWith({ language: 'en', target: 'fr', name: 'Existing' });
+    expect(host.querySelector<HTMLInputElement>('#unit-name-en')!.value).toBe('Existing');
   } finally { await act(async () => root.unmount()); host.remove(); spy.mockRestore(); }
 });

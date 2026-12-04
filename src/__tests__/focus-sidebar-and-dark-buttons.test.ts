@@ -55,6 +55,7 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(aside.textContent).toContain('Mon profil');
     expect(aside.textContent).toContain('Facturation');
     expect(aside.textContent).toContain('Atlas Agent');
+    expect(aside.textContent).toContain('Base de données');
 
     const active = aside.querySelector('button.atlas-focus-nav-item.is-active');
     expect(active?.textContent).toContain('Facturation');
@@ -63,6 +64,19 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     await act(async () => collapseBtn.click());
     expect(aside.classList.contains('is-collapsed')).toBe(true);
     expect(localStorage.getItem('atlas-focus-sidebar-collapsed')).toBe('1');
+  });
+
+  it('shows the database link only to administrators and navigates to it', async () => {
+    await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/settings?tab=profile'] }, createElement(FocusSidebar, { authenticated: true }))));
+    const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Base de données'))!;
+    expect(button).toBeTruthy();
+    await act(async () => button.click());
+    expect(button.classList.contains('is-active')).toBe(true);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    localStorage.setItem('stock_role', 'user');
+    await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/settings'] }, createElement(FocusSidebar, { authenticated: true }))));
+    expect(host.textContent).not.toContain('Base de données');
   });
 
   it('renders filter links on /whats-new and section links on /about', async () => {
