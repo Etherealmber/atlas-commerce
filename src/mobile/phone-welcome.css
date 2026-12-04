@@ -438,3 +438,7 @@ html[data-theme="dark"] body .pw-stage button.pw-theme.is-on:not(#pw-b) { backgr
 .pw-stage { position:fixed; inset:0; height:100dvh; min-height:0; overflow:hidden; }
 .pw-body { min-height:0; overflow:auto; overscroll-behavior:contain; justify-content:safe center; }
 html body .pw-stage button.pw-theme.is-on:not(#pw-b), html[data-theme="dark"] body .pw-stage button.pw-theme.is-on:not(#pw-b) { background:var(--pw-soft) !important; border-color:var(--pw-fg) !important; box-shadow:0 0 0 1px var(--pw-fg) !important; }
+.pw-body:has(.pw-panel--preview) { justify-content:stretch; overflow:hidden; }
+.pw-panel--preview { display:flex; flex-direction:column; min-height:0; flex:1; }
+.pw-panel--preview .wp-demo { flex:1; min-height:0; width:100%; }
+@media(max-height:500px) { .pw-body:has(.pw-panel--preview) { overflow:auto; } .pw-panel--preview { flex:none; min-height:350px; } .pw-panel--preview .wp-demo { min-height:240px; } }

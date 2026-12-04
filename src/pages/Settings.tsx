@@ -1,3 +1,4 @@
+import { DefaultAvatar } from '../components/ui/DefaultAvatar';
 import DatabaseHealth from '../components/settings/DatabaseHealth';
 import AgentDataExport from '../components/settings/AgentDataExport';
 import CatalogNames, { emptyCatalogNames } from '../components/settings/CatalogNames';
@@ -1171,12 +1172,7 @@ if (needsCompanySettings && loading && !settings) return (
                   </button>
                 ) : (
                   <div className="ac-settings-avatar-fallback">
-                    {(() => {
-                      const n = (profileForm.display_name || profileForm.username || '?').trim();
-                      const parts = n.split(/[\s._-]+/).filter(Boolean);
-                      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-                      return n.slice(0, 2).toUpperCase();
-                    })()}
+                    <DefaultAvatar />
                   </div>
                 )}
               </div>

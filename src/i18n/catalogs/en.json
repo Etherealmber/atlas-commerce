@@ -2917,5 +2917,9 @@
   "Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.": "Atlas Agent: resizable panel, wider composer and next quota reset time.",
   "Atlas Agent : conversations et mémoire chiffrées ; après 30 jours d’inactivité, les conversations sont supprimées avec nettoyage différé.": "Atlas Agent: encrypted conversations and memory; inactive conversations are deleted after 30 days with asynchronous cleanup.",
   "Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.": "Atlas Agent: approximate per-user quotas of 40,000 tokens daily and 200,000 weekly, with administrators exempt.",
-  "À venir": "Coming soon"
+  "À venir": "Coming soon",
+  "Bienvenue : parcours raccourci, aperçu interactif et interface adaptée au téléphone.": "Welcome: a shorter introduction, interactive preview and phone-friendly interface.",
+  "Profils et produits : avatars par défaut et aperçu des images améliorés.": "Profiles and products: improved default avatars and image previews.",
+  "Paramètres et sécurité : contrôles de santé, QR des reçus et journal améliorés.": "Settings and security: improved health checks, receipt QR codes and audit log.",
+  "Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.": "Atlas Agent and maintenance: improved replies and GitHub automations."
 }

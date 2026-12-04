@@ -2917,5 +2917,9 @@
   "Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.": "أطلس إيجنت: لوحة قابلة لتغيير الحجم وحقل إدخال أعرض وعرض موعد تجديد الحصة القادم.",
   "Atlas Agent : conversations et mémoire chiffrées ; après 30 jours d’inactivité, les conversations sont supprimées avec nettoyage différé.": "أطلس إيجنت: محادثات وذاكرة مشفّرة؛ تُحذف المحادثات بعد 30 يوماً من عدم النشاط مع تنظيف لاحق.",
   "Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.": "أطلس إيجنت: حصص تقريبية لكل مستخدم تبلغ 40,000 رمز يومياً و200,000 أسبوعياً، مع إعفاء المسؤولين.",
-  "À venir": "قريباً"
+  "À venir": "قريباً",
+  "Bienvenue : parcours raccourci, aperçu interactif et interface adaptée au téléphone.": "الترحيب: مقدمة أقصر ومعاينة تفاعلية وواجهة ملائمة للهاتف.",
+  "Profils et produits : avatars par défaut et aperçu des images améliorés.": "الملفات الشخصية والمنتجات: صور افتراضية ومعاينات محسّنة.",
+  "Paramètres et sécurité : contrôles de santé, QR des reçus et journal améliorés.": "الإعدادات والأمان: تحسين فحوصات الحالة ورموز الإيصالات وسجل التدقيق.",
+  "Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.": "Atlas Agent والصيانة: تحسين الردود وأتمتة GitHub."
 }

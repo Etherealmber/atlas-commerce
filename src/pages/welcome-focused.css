@@ -39,3 +39,8 @@ html body .welcome-focused button:focus-visible { outline-color:var(--wf-accent)
 .welcome-focused .welcome-theme-mock { --mock-bg:#f4f4f5; --mock-panel:#fff; --mock-ink:#303034; --mock-line:#dedee2; }
 .welcome-focused .welcome-theme-mock--dark { --mock-bg:#111113; --mock-panel:#27272a; --mock-ink:#f4f4f5; --mock-line:#52525b; }
 .welcome-focused .welcome-theme-mock__header i, .welcome-focused .welcome-theme-mock__chart i { background:#909097; }
+/* The sample expands into the remaining welcome viewport, not the page. */
+.wf-content:has(.wp-demo) { display:flex; flex-direction:column; overflow:hidden; }
+.wf-content > section:has(.wp-demo) { display:flex; flex-direction:column; flex:1; min-height:0; }
+.wf-content .wp-demo { flex:1; min-height:0; }
+@media(max-height:550px) { .wf-content:has(.wp-demo) { overflow:auto; } .wf-content > section:has(.wp-demo) { flex:none; min-height:390px; } .wf-content .wp-demo { min-height:240px; } }

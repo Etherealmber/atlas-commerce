@@ -62,6 +62,10 @@ describe('focused welcome', () => {
     await act(async () => button('Stock bas').click()); expect(node.textContent).toContain('Carrelage sable'); expect(node.textContent).not.toContain('Marbre blanc');
     await act(async () => button('Carrelage sable').click()); expect(node.querySelector('[aria-label="Historique du produit"]')?.textContent).toContain('Historique des mouvements');
     expect(node.textContent).toContain('Réapprovisionnement');
+    await act(async () => node.querySelector<HTMLButtonElement>('[aria-label="Agrandir l’image du produit"]')!.click());
+    expect(node.querySelector('[aria-label="Image de Carrelage sable"] svg')).not.toBeNull();
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(node.querySelector('[aria-label="Image de Carrelage sable"]')).toBeNull();
     await act(async () => node.querySelector<HTMLButtonElement>('.wp-back')!.click()); expect(node.textContent).toContain('Carrelage sable');
     await act(async () => button('Ventes').click()); expect(node.textContent).toContain('Dernières ventes');
     await act(async () => button('Solde').click()); expect(node.textContent).toContain('Transactions récentes');
