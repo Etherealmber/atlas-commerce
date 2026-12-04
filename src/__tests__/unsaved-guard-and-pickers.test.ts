@@ -146,6 +146,9 @@ describe('static wiring', () => {
     }
     const fc = stripComments(read('src/styles/form-controls.css'));
     expect(fc).toMatch(/\.ac-dp \.ac-dp-trigger:not\(#pk-g\):not\(#pk-h\):not\(#pk-i\):not\(#pk-j\) \{[^}]*height: 50px !important/);
+    // All shared date, range, month and time triggers use the dashboard pill shape.
+    expect(fc).toMatch(/\.ac-dp \.ac-dp-trigger:not\(#pk-g\):not\(#pk-h\):not\(#pk-i\):not\(#pk-j\) \{[^}]*border-radius: 999px !important/);
+    expect(fc).toMatch(/html\.phone-shell body \.ac-dp \.ac-dp-trigger[^{}]*\{[^}]*border-radius: 999px !important/);
     expect(fc).toMatch(/\.ac-dp-day\.is-selected[^{]*\{[^}]*background: var\(--pk-sel-bg\) !important/);
     expect(read('src/main.tsx').indexOf("form-controls.css")).toBeLessThan(read('src/main.tsx').indexOf('dark-force.css'));
   });
