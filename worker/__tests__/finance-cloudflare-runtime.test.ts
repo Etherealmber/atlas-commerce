@@ -24,9 +24,11 @@ describe('Cloudflare Workers (workerd) Production Integration', () => {
   beforeAll(() => {
     if (!HAS_BUILD) return;
     // Finance integration never invokes speech. Keep the built Worker, assets and
-    // all bindings, but omit container image provisioning in workerd tests.
+    // unrelated local bindings, but omit container provisioning and the remote
+    // Workers AI proxy (neither is used by finance).
     const config = JSON.parse(readFileSync(DIST_WRANGLER, 'utf8'));
     delete config.containers;
+    delete config.ai;
     writeFileSync(FINANCE_TEST_WRANGLER, JSON.stringify(config));
   });
 
