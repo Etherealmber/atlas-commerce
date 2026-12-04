@@ -48,4 +48,14 @@ describe('Agent speech', () => {
     const limited = await synthesizeSpeech({ apiKey: 'k', model: speechModelFor('en')!, voice: 'autumn', chunks: ['Hello'], fetchImpl: (async () => new Response('{}', { status: 429 })) as unknown as typeof fetch });
     expect(limited).toEqual({ ok: false, status: 429, code: 'SPEECH_RATE_LIMITED' });
   });
+  it('distinguishes network, malformed responses and malformed audio without leaking provider details', async () => {
+    const opts = { apiKey: 'secret', model: speechModelFor('en')!, voice: 'autumn', chunks: ['Hello'] };
+    const failed = await synthesizeSpeech({ ...opts, fetchImpl: (async () => { throw new Error('secret'); }) as typeof fetch });
+    expect(failed).toEqual({ ok: false, status: 502, code: 'SPEECH_PROVIDER_NETWORK' });
+    const response = await synthesizeSpeech({ ...opts, fetchImpl: (async () => new Response('bad', { headers: { 'content-type': 'application/json' } })) as typeof fetch });
+    expect(response).toEqual({ ok: false, status: 502, code: 'SPEECH_PROVIDER_RESPONSE' });
+    const audio = await synthesizeSpeech({ ...opts, fetchImpl: (async () => new Response('bad', { headers: { 'content-type': 'audio/wav' } })) as typeof fetch });
+    expect(audio).toEqual({ ok: false, status: 502, code: 'SPEECH_AUDIO_INVALID' });
+  });
+
 });

@@ -1,4 +1,4 @@
-import { speechProviderFailure, type SpeechProviderFailure } from './speechProviderErrors';
+import { speechProviderFailure, speechStageFailure, type SpeechProviderFailure } from './speechProviderErrors';
 import { speechChunkResult } from './agentSpeech';
 
 const VOICES = ['isabelle-agent'] as const;
@@ -47,11 +47,15 @@ export async function synthesizeFrench(env: any, text: string, voice: string, fe
       body: JSON.stringify({ input: chunks[0], voice_id: resolveFrenchVoice(env, voice), language: 'fr-FR', model: 'simba-3.0', audio_format: 'wav' }),
     });
     if (!response.ok) return speechProviderFailure('speechify', response.status);
-    const payload = await response.json() as { audio_data?: unknown; audio_format?: unknown };
-    if (payload.audio_format !== 'wav' || typeof payload.audio_data !== 'string' || payload.audio_data.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload.audio_data)) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
-    const decoded = atob(payload.audio_data);
-    if (decoded.length < 44 || decoded.length > 9_000_000 || decoded.slice(0, 4) !== 'RIFF' || decoded.slice(8, 12) !== 'WAVE') return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
-    if (!validWav(Uint8Array.from(decoded, char => char.charCodeAt(0)))) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
+    let body: string;
+    try { body = await response.text(); } catch { return speechStageFailure('speechify', 'network'); }
+    let payload: { audio_data?: unknown; audio_format?: unknown } | null;
+    try { payload = JSON.parse(body); } catch { return speechStageFailure('speechify', 'response'); }
+    if (!payload || typeof payload !== 'object' || payload.audio_format !== 'wav' || typeof payload.audio_data !== 'string' || payload.audio_data.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload.audio_data)) return speechStageFailure('speechify', 'response');
+    let decoded: string;
+    try { decoded = atob(payload.audio_data); } catch { return speechStageFailure('speechify', 'audio'); }
+    if (decoded.length < 44 || decoded.length > 9_000_000 || decoded.slice(0, 4) !== 'RIFF' || decoded.slice(8, 12) !== 'WAVE') return speechStageFailure('speechify', 'audio');
+    if (!validWav(Uint8Array.from(decoded, char => char.charCodeAt(0)))) return speechStageFailure('speechify', 'audio');
     return { ok: true, audio: payload.audio_data, mime: 'audio/wav', chunks: 1, truncated, voice: resolveFrenchVoice(env, voice) };
-  } catch { return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' }; }
+  } catch { return speechStageFailure('speechify', 'network'); }
 }

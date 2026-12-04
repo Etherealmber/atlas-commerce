@@ -169,14 +169,22 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
     if (!token || isMobileLogin()) return;
     let stopped = false;
     let timer: number | undefined;
+    let inFlight = false;
+    let pendingHint = false;
+    let socket: WebSocket | undefined;
     const poll = async () => {
       if (stopped) return;
+      if (inFlight) { pendingHint = true; return; }
+      window.clearTimeout(timer);
+      inFlight = true;
       if (document.visibilityState === 'hidden') {
+        inFlight = false;
         timer = window.setTimeout(poll, 4000);
         return;
       }
       try {
         const st = await api.qrLoginStatus(token);
+        if (stopped) return;
         const s = st.data?.status || '';
         if (st.data?.display_name || st.data?.username) {
           setWho(String(st.data.display_name || st.data.username));
@@ -190,7 +198,9 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
         }
         if (s === 'approved') {
           const fp = (await getCachedFingerprint()) || 'none';
+          if (stopped) return;
           const fin = await api.qrLoginComplete(token, { fingerprint: fp });
+          if (stopped) return;
           if (fin.data?.token) {
             setToken(fin.data.token, undefined, fin.data.username, fin.data.role);
             setProfileCache({
@@ -226,12 +236,31 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
           void refresh();
         }
       } catch { /* */ }
-      if (!stopped) timer = window.setTimeout(poll, 4000);
+      inFlight = false;
+      if (!stopped) {
+        const delay = pendingHint ? 0 : 4000;
+        pendingHint = false;
+        timer = window.setTimeout(poll, delay);
+      }
     };
+    // Notification messages contain no state or credentials. A normal status
+    // request (and the existing D1-backed one-time completion) remains authoritative.
+    try {
+      const base = new URL(getApiBase() || window.location.origin, window.location.href);
+      if (base.origin === window.location.origin) {
+        base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
+        base.pathname = `/api/auth/qr/session/${encodeURIComponent(token)}/watch`;
+        base.search = ''; base.hash = '';
+        socket = new WebSocket(base.toString());
+        socket.onopen = () => { void poll(); };
+        socket.onmessage = event => { if (event.data === 'changed') void poll(); };
+      }
+    } catch { /* polling remains available */ }
     void poll();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
+      if (socket) { socket.onopen = null; socket.onmessage = null; socket.close(); }
     };
   }, [token, navigate, phase, onSuccessFlash]);
 

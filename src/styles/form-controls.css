@@ -2,8 +2,8 @@
  *
  * One look for every date field on the web app (DatePicker, DateRangePicker,
  * MonthPicker, TimePicker — src/components/DatePicker.tsx):
- *   • the trigger is a field: same height, radius, border and colours as the
- *     inputs next to it (50px / r10 in forms, 40px pill in toolbars);
+ *   • the trigger uses a rounded pill shape at both form and toolbar sizes,
+ *     with the same border and colours as the surrounding controls;
  *   • the popover is a neutral card (r16) with round 36px day cells, a
  *     month / year grid instead of native selects, and pill buttons;
  *   • under 560px it becomes a bottom sheet with a scrim.
@@ -84,7 +84,7 @@ html body .ac-dp .ac-dp-trigger:not(#pk-g):not(#pk-h):not(#pk-i):not(#pk-j) {
   margin: 0 !important;
   padding: 0 14px !important;
   border: 1px solid var(--pk-field-bd) !important;
-  border-radius: 10px !important;
+  border-radius: 999px !important;
   background: var(--pk-field-bg) !important;
   background-image: none !important;
   color: var(--pk-field-fg) !important;
@@ -596,11 +596,11 @@ html[data-theme="dark"] body :is(.modal, .modal-card) .form-row select:not([mult
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.06) !important;
 }
 
-/* ── Mobile web (phone shell): pickers match the 44px / r10 phone fields ── */
+/* ── Mobile web (phone shell): keep the rounded trigger and touch-friendly size ── */
 html.phone-shell body .ac-dp .ac-dp-trigger:not(#pk-g):not(#pk-h):not(#pk-i):not(#pk-j) {
   height: 46px !important;
   min-height: 46px !important;
-  border-radius: 12px !important;
+  border-radius: 999px !important;
   font-size: 16px !important;
 }
 html.phone-shell body .ac-dp-pop.is-sheet:not(#pk-g):not(#pk-h):not(#pk-i):not(#pk-j) {

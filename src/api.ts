@@ -69,7 +69,9 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
       throw Object.assign(new Error('La session a changé ou le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
     }
   };
-  const fp = await getCachedFingerprint().catch(() => 'none');
+  // Public PC QR creation binds no identity; do not delay its first request
+  // behind canvas/WebGL fingerprinting. Redemption still computes a fingerprint.
+  const fp = path.split('?')[0] === '/api/auth/qr/pc-session' ? 'none' : await getCachedFingerprint().catch(() => 'none');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept-Language': getLang(),
@@ -1226,7 +1228,7 @@ export const api = {
   qrPcSession: () =>
     request<{
       data: { token: string; expires_at: string; expires_in: number; qr_url: string; qr_svg?: string };
-    }>('/api/auth/qr/pc-session', { method: 'POST', body: '{}' }),
+    }>('/api/auth/qr/pc-session?format=url', { method: 'POST', body: '{}' }),
   qrPhoneBind: (
     token: string,
     body: { fingerprint: string; user_agent?: string; confirm?: boolean },
@@ -1297,7 +1299,7 @@ export const api = {
 
   getAgentSpeech: () => request<{ data: { voices: Record<string, string>; max_chars: number; french_available: boolean; french_mode: 'speechify' | null; self_hosted_french: boolean; models: Array<{ id: string; language: string; label: string; voices: readonly string[] }> } }>('/api/agent/speech', { silent: true }),
   saveAgentSpeech: (body: Record<string, string>) => request<{ data: Record<string, string>; audit_recorded: boolean }>('/api/admin/agent/speech', { method: 'PUT', body: JSON.stringify(body), silent: true }),
-  agentSpeech: (body: { text: string; language?: string }) => request<{ data: { audio: string; mime: string; chunks: number; truncated: boolean; language: string; voice: string; self_hosted?: boolean } }>('/api/agent/speech', { method: 'POST', body: JSON.stringify(body), silent: true }),
+  agentSpeech: (body: { text: string; language?: string; voice?: string }) => request<{ data: { audio: string; mime: string; chunks: number; truncated: boolean; language: string; voice: string; self_hosted?: boolean } }>('/api/agent/speech', { method: 'POST', body: JSON.stringify(body), silent: true }),
   getAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models', { silent: true }),
   refreshAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models/refresh', { method: 'POST', silent: true }),
   saveAgentModels: (body: { agent: string; identity: string; invoice: string }) => request<{ data: typeof body; audit_recorded: boolean }>('/api/admin/agent/models', { method: 'PUT', body: JSON.stringify(body), silent: true }),

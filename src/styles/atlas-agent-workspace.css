@@ -284,3 +284,8 @@ html body aside.atlas-agent-panel .atlas-agent-reply-preview { max-width: 100%; 
 
 /* Keep the effort label visible despite application-wide button rules. */
 html body aside.atlas-agent-panel .prompt-bar button.prompt-bar__pick:not(#agent-fix-a) { display: inline-flex !important; width: auto !important; min-width: max-content !important; max-width: none !important; height: 28px !important; min-height: 28px !important; padding: 0 10px !important; align-items: center !important; justify-content: center !important; overflow: visible !important; white-space: nowrap !important; line-height: 1 !important; }
+
+.agent-voice-setting { margin: 12px 0; display: grid; gap: 6px; }
+.agent-voice-setting label { font-weight: 600; }
+.agent-voice-setting__controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.agent-voice-setting__controls select { max-width: 100%; }

@@ -920,11 +920,14 @@ function DesktopShell() {
       void import('./pages/About');
       void import('./pages/WhatsNew');
     };
+    let cancelled = false;
+    const prefetch = () => { if (!cancelled) run(); };
     if ('requestIdleCallback' in window) {
-      (window as any).requestIdleCallback(run, { timeout: 2500 });
-    } else {
-      setTimeout(run, 1200);
+      const id = window.requestIdleCallback(prefetch, { timeout: 2500 });
+      return () => { cancelled = true; window.cancelIdleCallback(id); };
     }
+    const id = setTimeout(prefetch, 1200);
+    return () => { cancelled = true; clearTimeout(id); };
   }, []);
 
   // Nav notification counts (unpaid, low stock, pending actions…)

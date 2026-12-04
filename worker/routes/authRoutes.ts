@@ -721,25 +721,21 @@ app.post('/api/auth/qr/pc-session', async (c) => {
   await ensureSecurityTables(c.env.DB);
   const token = randomQrToken();
   const expiresAt = new Date(Date.now() + 60 * 1000).toISOString();
-  await c.env.DB.prepare(
-    `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
-  ).bind(token, expiresAt).run();
   const origin = new URL(c.req.url).origin;
   const qrUrl = `${origin}/login/qr?t=${token}&mode=pc`;
+  // The login page renders its own QR. Other clients retain the legacy SVG.
   let qrSvg = '';
-  try {
-    qrSvg = qrToSvg(qrUrl, 200, 2);
-  } catch { /* */ }
-  try {
-    await qrDoPut(c.env, token, {
-      status: 'pending',
-      username: '',
-      role: '',
-      created_by: 'pc-login',
-      expires_at: expiresAt,
-      _schedule_alarm: true,
-    });
-  } catch { /* */ }
+  if (c.req.query('format') !== 'url') {
+    try { qrSvg = qrToSvg(qrUrl, 200, 2); } catch { /* */ }
+  }
+  // D1 remains authoritative for approval and one-time redemption. The DO is
+  // only a best-effort notification cache and may be initialized concurrently.
+  await Promise.all([
+    c.env.DB.prepare(
+      `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
+    ).bind(token, expiresAt).run(),
+    qrDoPut(c.env, token, { status: 'pending', username: '', role: '', created_by: 'pc-login', expires_at: expiresAt, _schedule_alarm: true }),
+  ]);
   return c.json({
     success: true,
     data: { token, expires_at: expiresAt, expires_in: 60, qr_url: qrUrl, qr_svg: qrSvg },
@@ -790,6 +786,18 @@ async function qrDoPut(env: Env, token: string, body: Record<string, unknown>): 
   }
 }
 
+
+/** Same-origin WebSocket gives an invalidation hint only; status and redemption remain server-checked. */
+app.get('/api/auth/qr/session/:token/watch', async (c) => {
+  const token = c.req.param('token');
+  if (!/^[a-f0-9]{48}$/.test(token) || c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return c.json({ success: false }, 400);
+  const origin = c.req.header('Origin');
+  if (!origin || origin !== new URL(c.req.url).origin) return c.json({ success: false }, 403);
+  const stub = qrSessionStub(c.env, token);
+  if (!stub) return c.json({ success: false }, 503);
+  try { return await stub.fetch('https://do/qr/watch', { headers: { Upgrade: 'websocket' } }); }
+  catch { return c.json({ success: false }, 503); }
+});
 
 /** Phone (already logged in): bind account to PC QR session and approve */
 app.post('/api/auth/qr/session/:token/phone-bind', async (c) => {
@@ -1143,12 +1151,10 @@ app.post('/api/auth/qr/session/:token/complete', async (c) => {
   const upd = await c.env.DB.prepare(
     `UPDATE qr_login_sessions SET status = 'consumed', consumed_at = datetime('now') WHERE token = ? AND status = 'approved'`
   ).bind(token).run();
-  if (!(upd as any)?.meta?.changes && !(upd as any)?.success) {
-    // D1 returns success differently — re-check
-    const again = await c.env.DB.prepare(`SELECT status FROM qr_login_sessions WHERE token = ?`).bind(token).first() as any;
-    if (again?.status === 'consumed') {
-      return c.json({ success: false, error: 'Déjà utilisé', code: 'USED' }, 409);
-    }
+  // A successful SQL statement may still update zero rows when another
+  // request has already redeemed the QR. Never issue a second token.
+  if (Number((upd as any)?.meta?.changes) !== 1) {
+    return c.json({ success: false, error: 'Déjà utilisé ou indisponible', code: 'USED' }, 409);
   }
   try { await qrDoPut(c.env, token, { status: 'consumed', username: row.username, role: row.role }); } catch { /* */ }
 

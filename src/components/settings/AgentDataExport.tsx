@@ -3,7 +3,7 @@ import Select from '../ui/Select';
 import { api, getBase } from '../../api';
 import { getToken, getUsername } from '../../auth';
 import { collectPreviewImageReferences, preparePreviewImageExport } from '../../lib/agentPreviewImageExport';
-import { downloadAgentConversation, downloadLegacyAgentImageExport, downloadPreviewAgentImageExport, downloadRecentAgentConversations, type ExportMessage } from '../../lib/agentConversationExport';
+import { downloadAgentConversationZip } from '../../lib/agentConversationZip';
 
 type Thread = { id: string; title: string };
 
@@ -46,73 +46,42 @@ export default function AgentDataExport() {
     finally { setBusy(false); }
   };
   const download = async () => {
-    if (!selected || !threads?.some(t => t.id === selected)) return;
-    if (!sameAccount()) { setThreads(null); setSelected(''); setNotice('La session a changé. Rechargez la liste.'); return; }
-    setBusy(true); setNotice('');
-    try {
-      const result = await api.getAgentThread(selected);
-      if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-      if ((result?.meta?.storage || 'r2') !== storageMode.current) throw new Error('Le mode de stockage a changé. Rechargez la liste.');
-      if (result?.meta?.empty || !Array.isArray(result?.data?.messages)) throw new Error('Conversation indisponible ou supprimée.');
-      const messages: ExportMessage[] = result.data.messages.filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string');
-      downloadAgentConversation(messages);
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
-    finally { setBusy(false); }
-  };
-  const downloadLegacyWithImages = async () => {
-    if (storageMode.current !== 'r2' || !selected || !threads?.some(t => t.id === selected) || !sameAccount()) { setNotice('Session ou stockage indisponible. Rechargez la liste.'); return; }
+    if (!selected || !threads?.some(t => t.id === selected) || !sameAccount()) { setNotice('Session indisponible. Rechargez la liste.'); return; }
     setBusy(true); setNotice('');
     try {
       const result = await api.getAgentThread(selected);
       if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-      if ((result?.meta?.storage || 'r2') !== 'r2' || result?.meta?.empty || !Array.isArray(result?.data?.messages)) throw new Error('Conversation indisponible ou mode changé. Aucun fichier téléchargé.');
-      downloadLegacyAgentImageExport(result.data.messages);
-      setNotice('Copie JSON non chiffrée téléchargée : gardez-la privée. Les autres données du compte ne sont pas incluses.');
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
-    finally { setBusy(false); }
-  };
-  const downloadPreviewWithImages = async () => {
-    if (!['supabase-preview', 'supabase'].includes(storageMode.current) || !selected || !threads?.some(t => t.id === selected) || !sameAccount()) { setNotice('Session ou stockage indisponible. Rechargez la liste.'); return; }
-    setBusy(true); setNotice('');
-    try {
-      const result = await api.getAgentThread(selected);
-      if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-      if (result.meta?.storage !== storageMode.current || result.meta?.empty || typeof result.meta.version !== 'string' || !result.meta.version) throw new Error('Conversation indisponible. Aucun fichier téléchargé.');
-      const selectedImages = collectPreviewImageReferences(result.data?.messages);
-      const prepared = await preparePreviewImageExport(api, selected, result.meta.version, selectedImages.ids, sameAccount, storageMode.current as 'supabase' | 'supabase-preview');
-      if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-      downloadPreviewAgentImageExport({ messages: selectedImages.messages, images: prepared.images });
-      setNotice('Copie JSON non chiffrée téléchargée : gardez-la privée. Les autres données du compte ne sont pas incluses.');
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
-    finally { setBusy(false); }
-  };
-  const downloadRecent = async () => {
-    if (!threads?.length || !sameAccount()) { setNotice('La session a changé. Rechargez la liste.'); return; }
-    setBusy(true); setNotice('');
-    try {
-      const result: Array<{ title: string; messages: ExportMessage[] }> = [];
-      for (const thread of threads) {
-        if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-        const detail = await api.getAgentThread(thread.id);
-        if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-        if ((detail?.meta?.storage || 'r2') !== storageMode.current) throw new Error('Le mode de stockage a changé. Aucun fichier n’a été téléchargé.');
-        if (detail?.meta?.empty || !Array.isArray(detail?.data?.messages)) throw new Error('Une conversation est indisponible ou supprimée. Aucun fichier n’a été téléchargé.');
-        const messages: ExportMessage[] = detail.data.messages.filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string');
-        if (!messages.some(m => m.role === 'user')) throw new Error('Une conversation ne contient aucun texte utilisateur. Aucun fichier n’a été téléchargé.');
-        result.push({ title: thread.title, messages });
+      if ((result?.meta?.storage || 'r2') !== storageMode.current || result?.meta?.empty || !Array.isArray(result?.data?.messages)) throw new Error('Conversation indisponible ou mode changé. Aucun fichier téléchargé.');
+      if (storageMode.current === 'r2') {
+        downloadAgentConversationZip(result.data.messages);
+      } else {
+        if (typeof result.meta?.version !== 'string' || !result.meta.version) throw new Error('Version de conversation indisponible.');
+        const selectedImages = collectPreviewImageReferences(result.data.messages, true);
+        let prepared: { images: Array<{ id: string; data_url: string }> };
+        try {
+          prepared = selectedImages.ids.length ? await preparePreviewImageExport(api, selected, result.meta.version, selectedImages.ids, sameAccount, storageMode.current as 'supabase' | 'supabase-preview') : { images: [] };
+        } catch {
+          // Never export an old snapshot or data from a replaced session.
+          if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
+          const current = await api.getAgentThread(selected);
+          if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
+          if (current.meta?.storage !== storageMode.current || current.meta?.empty || current.meta?.version !== result.meta.version || !Array.isArray(current.data?.messages)) throw new Error('La conversation a changé ou est indisponible. Aucun fichier téléchargé.');
+          downloadAgentConversationZip(selectedImages.messages.map(({ role, text }) => ({ role, text })), []);
+          setNotice('Images indisponibles ou invalides : archive contenant uniquement le texte téléchargée. Gardez-la privée.');
+          return;
+        }
+        if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
+        downloadAgentConversationZip(selectedImages.messages, prepared.images);
       }
-      if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-      downloadRecentAgentConversations(result);
-      setNotice(`${result.length} conversation(s) récente(s) téléchargée(s). Ce fichier n’est pas une sauvegarde complète.`);
+      setNotice('Archive non chiffrée téléchargée : gardez-la privée. Elle ne contient pas les autres données du compte.');
     } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
     finally { setBusy(false); }
   };
   return <div className="agent-data-export">
     <h2>Mes données Agent</h2>
-    <p>Choisissez une conversation récente enregistrée sur le serveur pour télécharger son texte. Les pièces jointes, le contexte interne, les modifications locales non synchronisées et les autres données du compte ne sont pas inclus.</p>
-    <p>La liste est limitée à 20 conversations récentes : ce n’est pas une exportation complète du compte. Le fichier texte exclut les images. Pour une conversation R2 historique, une copie JSON distincte peut inclure les images enregistrées dans ses messages ; elle est non chiffrée et doit rester privée. Une copie distincte peut inclure jusqu’à 10 images explicitement référencées ; elle n’est pas complète non plus.</p>
+    <p>Choisissez une conversation récente enregistrée. Le ZIP non chiffré contient une page HTML et les images enregistrées associées : gardez-le privé. Il ne comprend ni les modifications locales non synchronisées ni les autres données du compte. La liste est limitée à 20 conversations : ce n’est pas une exportation complète.</p>
     <button type="button" disabled={busy} onClick={() => void load()}>{busy ? 'Chargement…' : 'Charger les conversations récentes'}</button>
-    {threads && (threads.length ? <div><label htmlFor="agent-export-thread">Conversation</label> <Select id="agent-export-thread" value={selected} disabled={busy} onChange={e => setSelected(e.target.value)}>{threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</Select> <button type="button" disabled={busy || !selected} onClick={() => void download()}>Télécharger le texte</button> {storageMode.current === 'r2' && <button type="button" disabled={busy || !selected} onClick={() => void downloadLegacyWithImages()}>Télécharger texte et images enregistrées (JSON non chiffré)</button>} {['supabase-preview', 'supabase'].includes(storageMode.current) && <button type="button" disabled={busy || !selected} onClick={() => void downloadPreviewWithImages()}>Télécharger les images enregistrées (JSON non chiffré)</button>} <button type="button" disabled={busy} onClick={() => void downloadRecent()}>Télécharger les textes récents (20 max)</button></div> : <p>Aucune conversation récente enregistrée.</p>)}
+    {threads && (threads.length ? <div><label htmlFor="agent-export-thread">Conversation</label> <Select id="agent-export-thread" value={selected} disabled={busy} onChange={e => setSelected(e.target.value)}>{threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</Select> <button type="button" disabled={busy || !selected} onClick={() => void download()}>Télécharger la conversation (ZIP)</button></div> : <p>Aucune conversation récente enregistrée.</p>)}
     {notice && <p role="status">{notice}</p>}
   </div>;
 }
