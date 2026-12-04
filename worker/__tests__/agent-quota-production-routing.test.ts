@@ -6,7 +6,7 @@ import { registerAssistRoutes } from '../routes/assist';
 it('uses verified per-user Supabase status and fails closed without a certified provider bound; admins remain exempt',async()=>{
  const sqlite=new DatabaseSync(':memory:');
  try {
-  sqlite.exec("create table app_users(id integer primary key,username text,role text,active integer);insert into app_users values(7,'alice','user',1),(8,'admin','admin',1)");
+  sqlite.exec("create table app_config(key text primary key, value text, updated_at text);create table app_users(id integer primary key,username text,role text,active integer);insert into app_users values(7,'alice','user',1),(8,'admin','admin',1)");
   const db:any={prepare(sql:string){let args:any[]=[];return {bind(...v:any[]){args=v;return this;},async run(){const result=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(result.changes)}};},async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...args)};}};},async batch(stmts:any[]){return Promise.all(stmts.map(s=>s.run()));}};
   let providerCalls=0,statusCalls=0,dailyUsed=10,dailyReserved=20,offline=false;
   vi.stubGlobal('fetch',async(url:any,init:any)=>{

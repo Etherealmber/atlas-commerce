@@ -1293,6 +1293,9 @@ export const api = {
 
   updateMe: (body: any) => request('/api/auth/me', { method: 'PATCH', body: JSON.stringify(body) }),
 
+  getAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models', { silent: true }),
+  refreshAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models/refresh', { method: 'POST', silent: true }),
+  saveAgentModels: (body: { agent: string; identity: string; invoice: string }) => request<{ data: typeof body; audit_recorded: boolean }>('/api/admin/agent/models', { method: 'PUT', body: JSON.stringify(body), silent: true }),
   translateCatalogNames: (body: { language: string; target: string; name: string }) => request<{ data: { target: string; name: string } }>('/api/catalog/translate', { method: 'POST', body: JSON.stringify(body), silent: true }),
   getCategories: () => request<{ data: any[] }>('/api/categories'),
   createCategory: (body: any, options?: { silent?: boolean }) => request('/api/categories', { method: 'POST', body: JSON.stringify(body), silent: options?.silent }),

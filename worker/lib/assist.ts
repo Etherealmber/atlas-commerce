@@ -20,7 +20,10 @@ async function runProviderRound<T>(guard: AgentProviderRoundGuard | undefined, r
 
 /** Safe provider error classification: never retain upstream bodies or document content. */
 export class AgentProviderError extends Error {
-  constructor(public readonly status: number) { super('Agent provider outcome unknown'); }
+  constructor(public readonly status: number, public readonly modelUnavailable = false) { super('Agent provider outcome unknown'); }
+}
+function isMissingModel(raw: string): boolean {
+  try { const code = JSON.parse(raw)?.error?.code; return code === 'model_decommissioned' || code === 'model_not_found'; } catch { return false; }
 }
 export function agentFailureDetails(error: unknown, phase: 'history' | 'provider' | 'audit' | 'transcript') {
   if (phase === 'history' || phase === 'transcript') return { code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique Agent indisponible. Réessayez ; vérifiez la conversation avant de renvoyer.' };
@@ -221,6 +224,7 @@ export async function groqChat(opts: {
   if (images.length > 3) throw new Error('Atlas Agent accepte au maximum trois images par demande.');
   const maxTokens = Math.max(64, Math.min(opts.maxTokens ?? 1024, 4096));
   let lastStatus = 0;
+  let missingModel = false;
   const activeImages = images;
   const base = activeImages.length ? VISION_MODELS : MODELS;
   // The default Agent model must not silently fall back, especially not by
@@ -258,10 +262,12 @@ export async function groqChat(opts: {
         : await upstreamFetch('https://api.groq.com/openai/v1/chat/completions', request, { timeoutMs: 20000, retries: opts.roundGuard ? 0 : 2, label: 'groq' });
       const rawBody = await upstream.text().catch(() => '');
       let parsed: any; try { parsed = JSON.parse(rawBody); } catch { parsed = null; }
-      if (opts.roundGuard && !upstream.ok) throw new AgentProviderError(upstream.status);
+      if (opts.roundGuard && !upstream.ok) throw new AgentProviderError(upstream.status, isMissingModel(rawBody));
       return { value: { res: upstream, raw: rawBody }, rawUsage: parsed?.usage, actualModel: String(parsed?.model || model) };
     });
     lastStatus = res.status;
+    missingModel = isMissingModel(raw);
+    if (missingModel) throw new AgentProviderError(res.status, true);
 
     if (res.status === 401 || res.status === 403) {
       throw new AgentProviderError(401);
@@ -299,7 +305,7 @@ export async function groqChat(opts: {
   if (lastStatus === 404) {
     throw new AgentProviderError(404);
   }
-  throw new AgentProviderError(lastStatus);
+  throw new AgentProviderError(lastStatus, missingModel);
 }
 
 export type AgentToolResult = { ok: boolean; data?: unknown; error?: string; proposal?: Record<string, unknown> };
@@ -346,11 +352,12 @@ export async function groqChatWithTools(opts: {
         : await upstreamFetch('https://api.groq.com/openai/v1/chat/completions', request, { timeoutMs: 20000, retries: opts.roundGuard ? 0 : 2, label: 'groq-tools' });
       const raw = await upstream.text().catch(() => '');
       let parsed: any = {}; try { parsed = JSON.parse(raw); } catch { parsed = {}; }
-      if (opts.roundGuard && !upstream.ok) throw new AgentProviderError(upstream.status);
+      if (opts.roundGuard && !upstream.ok) throw new AgentProviderError(upstream.status, isMissingModel(raw));
       return { value: { res: upstream, data: parsed }, rawUsage: parsed?.usage, actualModel: String(parsed?.model || model) };
     });
     if (res.status === 401 || res.status === 403) throw new AgentProviderError(401);
     if (res.status === 429) throw new AgentProviderError(429);
+    if (!res.ok && (data?.error?.code === 'model_decommissioned' || data?.error?.code === 'model_not_found')) throw new AgentProviderError(res.status, true);
     if (!res.ok) {
       const fallback = await groqChat({
         apiKey: opts.apiKey,
@@ -447,7 +454,8 @@ export async function groqChatStreamWithTools(opts: {
         throw new AgentProviderError(401);
       }
       if (res.status === 429) throw new AgentProviderError(429);
-      if (!res.ok || !res.body) throw new AgentProviderError(res.status);
+      if (!res.ok) { const raw = await res.text().catch(() => ''); throw new AgentProviderError(res.status, isMissingModel(raw)); }
+      if (!res.body) throw new AgentProviderError(res.status);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = '';

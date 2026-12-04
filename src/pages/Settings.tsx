@@ -1,3 +1,4 @@
+import AgentModelSettings from '../components/settings/AgentModelSettings';
 import { DefaultAvatar } from '../components/ui/DefaultAvatar';
 import DatabaseHealth from '../components/settings/DatabaseHealth';
 import AgentDataExport from '../components/settings/AgentDataExport';
@@ -3277,6 +3278,7 @@ if (needsCompanySettings && loading && !settings) return (
             {/* v0.7.7 — carte résumé + popup façon « Appareils connectés » */}
             <AgentPermissionsPanel asTrigger />
           </div>
+          {adminSettings && <AgentModelSettings />}
           {(canAccessAdminSettings() || isOwner) && (
             <div className="ac-panel">
               <div className="ac-settings-panel-head">
@@ -3289,9 +3291,6 @@ if (needsCompanySettings && loading && !settings) return (
               </div>
               <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
                 Secret requis: <code>GROQ_API_KEY</code> {assistMeta.groqConfigured ? '✓ configuré' : '✗ manquant'}
-                <span className="muted" style={{ display: 'block', marginTop: 6, fontSize: '0.8rem' }}>
-                  Modèle Agent : Qwen. Le choix d’autres modèles sera proposé ultérieurement.
-                </span>
               </p>
             </div>
           )}

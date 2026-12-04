@@ -41,3 +41,22 @@ it('rejects an ambiguous response rather than claiming there is no data', async 
  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({choices:[{message:{content:'{"fields":{}}'}}]})));
  await expect(extractDocumentVision({GROQ_API_KEY:'test'},'identity',[await image()])).rejects.toMatchObject({code:'DOCUMENT_AI_INVALID'});
 });
+
+it('retries OCR once on an explicit retired model after selecting an available tested vision replacement', async () => {
+ const { DatabaseSync } = await import('node:sqlite');
+ const sqlite = new DatabaseSync(':memory:');
+ sqlite.exec('CREATE TABLE app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT)');
+ const db: any = { prepare(sql: string) { let args: any[] = []; return { bind(...v: any[]) { args = v; return this; }, async first() { return sqlite.prepare(sql).get(...args) || null; }, async run() { return sqlite.prepare(sql).run(...args); } }; } };
+ sqlite.prepare('INSERT INTO app_config (key,value) VALUES (?,?)').run('agent_model_discovery_v1', JSON.stringify([{ id: 'new/vision', agent: true, vision: true, tested_at: new Date().toISOString() }]));
+ const used: string[] = [];
+ vi.stubGlobal('fetch', vi.fn(async (url: any, init: any) => {
+   if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'new/vision', active: true }] });
+   const body = JSON.parse(init.body); used.push(body.model);
+   if (body.model === 'qwen/qwen3.8-27b') return Response.json({ error: { code: 'model_decommissioned' } }, { status: 400 });
+   return Response.json({ choices: [{ message: { content: '{"is_document":true,"fields":{"first_name":"Ali"}}' } }] });
+ }));
+ try {
+  const result = await extractDocumentVision({ GROQ_API_KEY: 'test', DB: db }, 'identity', [await image()]);
+  expect(result.fields.first_name).toBe('Ali'); expect(used).toEqual(['qwen/qwen3.8-27b', 'new/vision']);
+ } finally { sqlite.close(); }
+});
