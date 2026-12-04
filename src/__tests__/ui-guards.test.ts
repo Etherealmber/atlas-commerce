@@ -104,7 +104,7 @@ describe('UI guards: Rapports modal close button & floating pill stability', () 
     expect(phoneCss).toMatch(/\.ph-profile-avatar\s*\{[^}]*width:\s*64px;[^}]*aspect-ratio:\s*1\s*\/\s*1;/);
   });
 
-  it('TopbarUserMenu renders circular trigger with initials fallback', async () => {
+  it('TopbarUserMenu renders circular trigger with default avatar', async () => {
     await act(async () => {
       root.render(
         createElement(
@@ -124,7 +124,7 @@ describe('UI guards: Rapports modal close button & floating pill stability', () 
     expect(btn).toBeTruthy();
     const avatar = btn!.querySelector('.ac-topbar-avatar');
     expect(avatar).toBeTruthy();
-    expect(avatar!.textContent).toBe('OE');
+    expect(avatar!.tagName.toLowerCase()).toBe('svg');
   });
 
   it('TopbarUserMenu dropdown matches floating deck styling without .secondary bleed and highlights logout as danger', async () => {

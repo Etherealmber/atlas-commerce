@@ -24,7 +24,7 @@ import { t as translate } from '../i18n/core';
 import { AgentMarkdown } from '../components/agent/AgentMarkdown';
 import { AgentClarification, parseClarification } from '../components/agent/AgentClarification';
 import PhoneAgentActivity from './PhoneAgentActivity';
-import { getUsername, getDisplayInitials, hasAvatarUrl, getRole, getToken, isStockRole, canSell } from '../auth';
+import { getUsername, getRole, getToken, isStockRole, canSell } from '../auth';
 import type { UiScale } from '../lib/density';
 import './phone.css';
 import PageTransition from '../components/PageTransition';
@@ -369,11 +369,7 @@ export default function PhoneApp() {
             aria-label="Mon profil"
             onClick={() => navigate('/m/profile')}
           >
-            {hasAvatarUrl() ? (
-              <AvatarImage className="phone-avatar-img" />
-            ) : (
-              getDisplayInitials()
-            )}
+            <AvatarImage className="phone-avatar-img" />
           </button>
         </div>}
         {pathname === '/m/profile' && <button type="button" className="ph-top-settings" aria-label="Paramètres" onClick={() => navigate('/m/settings', { state: { phoneBack: '/m/profile' } })}><Settings size={20} aria-hidden="true" /></button>}

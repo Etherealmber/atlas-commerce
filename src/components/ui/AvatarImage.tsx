@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FC, type ReactNode } from 'react';
+import { DefaultAvatar } from './DefaultAvatar';
 import { getAvatarUrl, sanitizeAvatarUrl } from '../../auth';
 import { avatarObjectUrl, dropAvatar, peekAvatarObjectUrl } from '../../lib/avatarCache';
 
@@ -108,7 +109,8 @@ export const AvatarImage: FC<Props> = ({ className, width, height, loading = 'ea
     setFailed(true);
   };
 
-  if (!url || failed || !objectUrl) return <>{fallback ?? null}</>;
+  if (!url || failed) return <DefaultAvatar className={className} />;
+  if (!objectUrl) return <>{fallback ?? <DefaultAvatar className={className} />}</>;
 
   return (
     <img

@@ -54,3 +54,31 @@ html body .wp-demo button:focus-visible, html body .wp-demo input:focus-visible 
 html body .wp-demo .wp-phone-dock button:not(#wp-override) { min-width:0; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; padding:5px 0; border:0 !important; border-radius:8px; background:transparent !important; color:var(--d-muted) !important; -webkit-text-fill-color:var(--d-muted) !important; box-shadow:none !important; font-size:9px; }
 html body .wp-demo .wp-phone-dock button[aria-pressed="true"]:not(#wp-override) { background:var(--d-soft) !important; color:var(--d-text) !important; -webkit-text-fill-color:var(--d-text) !important; font-weight:800; }
 @media(max-width:600px) { .wp-demo:not(.wp-demo--phone) .wp-demo-brand b { display:none; } .wp-demo-badge { display:none; } }
+/* Atlas shell: a stationary sidebar and a centered floating pill over scrollable content. */
+.wp-demo { height:100%; min-height:280px; }
+.wp-demo-layout { width:100%; }
+.wp-demo-top { position:absolute; top:7px; left:calc(160px + (100% - 160px) / 2); transform:translateX(-50%); width:max-content; max-width:calc(100% - 180px); min-height:44px; margin:0; padding:5px 7px 5px 18px; border-radius:999px; box-shadow:0 5px 20px #0002; }
+.wp-demo-page-name { flex:none; max-width:160px; margin-right:12px; }
+.wp-demo-badge { display:none; }
+html body .wp-demo button.wp-icon-button:not(#wp-override) { border:1px solid var(--d-line) !important; border-radius:50%; }
+html body .wp-demo button.wp-avatar:not(#wp-override) { overflow:hidden; padding:0; }
+.wp-demo-nav { padding:16px 10px; }
+.wp-side-brand { display:grid; grid-template-columns:auto auto; gap:4px; justify-content:center; align-items:center; padding:2px 0 14px; margin-bottom:9px; border-bottom:1px solid var(--d-line); font-size:15px; }
+.wp-side-brand small { grid-column:1 / -1; color:var(--d-muted); font-size:9px; text-align:center; }
+.wp-side-label { padding:5px 8px; color:var(--d-muted); font-size:9px; font-weight:700; }
+.wp-demo-main { padding:76px 20px 20px; }
+.wp-popup { top:calc(100% + 8px); right:0; border-radius:16px; padding:14px; }
+.wp-demo-metrics > div, html body .wp-demo-metrics > button:not(#wp-override), .wp-demo-chart, .wp-demo-activity { border-radius:12px; }
+.wp-demo-row i, .wp-history-image { overflow:hidden; }
+html body .wp-demo button.wp-history-image:not(#wp-override) { padding:0; border:0 !important; border-radius:12px; overflow:hidden; background:transparent !important; }
+.wp-image-overlay { position:absolute; z-index:6; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; background:var(--d-bg); color:var(--d-text); }
+.wp-image-large { width:min(60%,260px); aspect-ratio:1; overflow:hidden; border-radius:16px; }
+html body .wp-demo button.wp-image-close:not(#wp-override) { position:absolute; top:12px; right:12px; }
+.wp-theme-reveal { position:absolute; z-index:5; inset:0; background:var(--d-bg); pointer-events:none; animation:wp-theme-reveal .5s ease-out forwards; }
+@keyframes wp-theme-reveal { 0% { clip-path:circle(0 at 65% 0); opacity:.9; } 75% { opacity:.45; } 100% { clip-path:circle(150% at 65% 0); opacity:0; } }
+@media (prefers-reduced-motion:reduce) { .wp-theme-reveal { animation:none; display:none; } }
+.wp-demo--phone { height:100%; }
+.wp-demo--phone .wp-demo-top { left:50%; max-width:calc(100% - 16px); }
+.wp-demo--phone .wp-demo-main { padding:65px 12px 12px; }
+@media(max-width:600px) { .wp-demo:not(.wp-demo--phone) .wp-demo-top { left:50%; max-width:calc(100% - 16px); } .wp-demo:not(.wp-demo--phone) .wp-demo-nav { padding-top:60px; } .wp-demo:not(.wp-demo--phone) .wp-side-brand,.wp-demo:not(.wp-demo--phone) .wp-side-label { display:none; } }
+@media(max-width:600px) { .wp-demo--phone .wp-demo-row i { display:block; width:25px; height:25px; flex:none; } }

@@ -332,7 +332,7 @@ function WelcomeGate() {
     );
   }
   return (
-    <Suspense fallback={<div className="welcome-stage"><PageSkeleton variant="welcome" /></div>}>
+    <Suspense fallback={<div className="welcome-stage" aria-busy="true" />}>
       <Welcome />
     </Suspense>
   );

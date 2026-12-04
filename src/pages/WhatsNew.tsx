@@ -50,6 +50,10 @@ export const UPCOMING_RELEASE_095: Release = {
       { id: '095i1', platforms: ['web'], text: 'Accueil et téléchargements : nouvelles présentations, captures agrandissables et thèmes clair et sombre améliorés.' },
       { id: '095i2', platforms: ['web'], text: 'Produits, factures et bons de livraison : navigation et commandes de gestion simplifiées.' },
       { id: '095i3', platforms: ['web'], text: 'Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.' },
+      { id: '095i4', platforms: ['web', 'android'], text: 'Bienvenue : parcours raccourci, aperçu interactif et interface adaptée au téléphone.' },
+      { id: '095i5', platforms: ['web', 'android'], text: 'Profils et produits : avatars par défaut et aperçu des images améliorés.' },
+      { id: '095i6', platforms: ['web', 'server'], text: 'Paramètres et sécurité : contrôles de santé, QR des reçus et journal améliorés.' },
+      { id: '095i7', platforms: ['web', 'server'], text: 'Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.' },
     ] },
   ],
 };
