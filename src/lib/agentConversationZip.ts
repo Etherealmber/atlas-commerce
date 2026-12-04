@@ -13,6 +13,7 @@ export function buildAgentConversationZip(raw: unknown[], images?: Image[]): Uin
   const files: Record<string, Uint8Array> = {};
   const imageMap = new Map((images || []).map(image => [image.id, image.data_url]));
   let count = 0;
+  const paths = new Map<string, string>();
   const entries = messages.map(message => {
     const sources = message.image_refs ? message.image_refs.map(id => {
       const image = imageMap.get(id);
@@ -20,12 +21,15 @@ export function buildAgentConversationZip(raw: unknown[], images?: Image[]): Uin
       return image;
     }) : message.images || [];
     const tags = sources.map(source => {
+      const existing = paths.get(source);
+      if (existing) return `<img src="${existing}" alt="Image enregistrée" loading="lazy">`;
       const match = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(source);
       if (!match) throw new Error('Image invalide. Aucun fichier téléchargé.');
       const decoded = atob(match[2]);
       if (decoded.length > 1_000_000 || btoa(decoded) !== match[2] || ++count > 20) throw new Error('Image invalide. Aucun fichier téléchargé.');
       const path = `images/image-${count}.${match[1] === 'jpeg' ? 'jpg' : match[1]}`;
       files[path] = Uint8Array.from(decoded, c => c.charCodeAt(0));
+      paths.set(source, path);
       return `<img src="${path}" alt="Image enregistrée" loading="lazy">`;
     }).join('');
     return `<article class="${message.role}"><strong>${message.role === 'user' ? 'Utilisateur' : 'Atlas Agent'}</strong><div class="text">${escapeHtml(message.text)}</div>${tags}</article>`;

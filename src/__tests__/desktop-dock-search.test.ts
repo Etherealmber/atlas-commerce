@@ -15,7 +15,7 @@ vi.mock('../components/PageTransition', () => ({ default: ({ children }: { child
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-afterEach(async () => { if (root) await act(async () => root.unmount()); host?.remove(); localStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(async () => { if (root) await act(async () => root.unmount()); await vi.dynamicImportSettled(); host?.remove(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 it('does not show the removed search in the desktop dock while keeping its other controls', async () => {
   localStorage.setItem('stock_auth_token', 'test-token');

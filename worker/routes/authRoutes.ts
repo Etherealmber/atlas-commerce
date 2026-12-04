@@ -721,25 +721,21 @@ app.post('/api/auth/qr/pc-session', async (c) => {
   await ensureSecurityTables(c.env.DB);
   const token = randomQrToken();
   const expiresAt = new Date(Date.now() + 60 * 1000).toISOString();
-  await c.env.DB.prepare(
-    `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
-  ).bind(token, expiresAt).run();
   const origin = new URL(c.req.url).origin;
   const qrUrl = `${origin}/login/qr?t=${token}&mode=pc`;
+  // The login page renders its own QR. Other clients retain the legacy SVG.
   let qrSvg = '';
-  try {
-    qrSvg = qrToSvg(qrUrl, 200, 2);
-  } catch { /* */ }
-  try {
-    await qrDoPut(c.env, token, {
-      status: 'pending',
-      username: '',
-      role: '',
-      created_by: 'pc-login',
-      expires_at: expiresAt,
-      _schedule_alarm: true,
-    });
-  } catch { /* */ }
+  if (c.req.query('format') !== 'url') {
+    try { qrSvg = qrToSvg(qrUrl, 200, 2); } catch { /* */ }
+  }
+  // D1 remains authoritative for approval and one-time redemption. The DO is
+  // only a best-effort notification cache and may be initialized concurrently.
+  await Promise.all([
+    c.env.DB.prepare(
+      `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
+    ).bind(token, expiresAt).run(),
+    qrDoPut(c.env, token, { status: 'pending', username: '', role: '', created_by: 'pc-login', expires_at: expiresAt, _schedule_alarm: true }),
+  ]);
   return c.json({
     success: true,
     data: { token, expires_at: expiresAt, expires_in: 60, qr_url: qrUrl, qr_svg: qrSvg },
@@ -790,6 +786,18 @@ async function qrDoPut(env: Env, token: string, body: Record<string, unknown>): 
   }
 }
 
+
+/** Same-origin WebSocket gives an invalidation hint only; status and redemption remain server-checked. */
+app.get('/api/auth/qr/session/:token/watch', async (c) => {
+  const token = c.req.param('token');
+  if (!/^[a-f0-9]{48}$/.test(token) || c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return c.json({ success: false }, 400);
+  const origin = c.req.header('Origin');
+  if (!origin || origin !== new URL(c.req.url).origin) return c.json({ success: false }, 403);
+  const stub = qrSessionStub(c.env, token);
+  if (!stub) return c.json({ success: false }, 503);
+  try { return await stub.fetch('https://do/qr/watch', { headers: { Upgrade: 'websocket' } }); }
+  catch { return c.json({ success: false }, 503); }
+});
 
 /** Phone (already logged in): bind account to PC QR session and approve */
 app.post('/api/auth/qr/session/:token/phone-bind', async (c) => {

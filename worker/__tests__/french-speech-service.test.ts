@@ -35,3 +35,14 @@ describe('Speechify French speech', () => {
     expect(frenchSpeechChars(text)).toBe(Array.from(body.input).length);
   });
 });
+
+it('classifies body-read errors separately from invalid provider JSON', async () => {
+  const env = { SPEECHIFY_API_KEY: 'secret' };
+  const nullPayload = await synthesizeFrench(env, 'Bonjour', '', (async () => new Response('null', { status: 200 })) as typeof fetch);
+  expect(nullPayload).toMatchObject({ ok: false, code: 'SPEECH_PROVIDER_RESPONSE' });
+  const badJson = await synthesizeFrench(env, 'Bonjour', '', (async () => new Response('not json', { status: 200 })) as typeof fetch);
+  expect(badJson).toMatchObject({ ok: false, code: 'SPEECH_PROVIDER_RESPONSE' });
+  const stream = new ReadableStream({ start(controller) { controller.error(new Error('disconnected')); } });
+  const failed = await synthesizeFrench(env, 'Bonjour', '', (async () => new Response(stream, { status: 200 })) as typeof fetch);
+  expect(failed).toMatchObject({ ok: false, code: 'SPEECH_PROVIDER_NETWORK' });
+});

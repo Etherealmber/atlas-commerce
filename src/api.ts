@@ -69,7 +69,9 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
       throw Object.assign(new Error('La session a changé ou le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
     }
   };
-  const fp = await getCachedFingerprint().catch(() => 'none');
+  // Public PC QR creation binds no identity; do not delay its first request
+  // behind canvas/WebGL fingerprinting. Redemption still computes a fingerprint.
+  const fp = path.split('?')[0] === '/api/auth/qr/pc-session' ? 'none' : await getCachedFingerprint().catch(() => 'none');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept-Language': getLang(),
@@ -1226,7 +1228,7 @@ export const api = {
   qrPcSession: () =>
     request<{
       data: { token: string; expires_at: string; expires_in: number; qr_url: string; qr_svg?: string };
-    }>('/api/auth/qr/pc-session', { method: 'POST', body: '{}' }),
+    }>('/api/auth/qr/pc-session?format=url', { method: 'POST', body: '{}' }),
   qrPhoneBind: (
     token: string,
     body: { fingerprint: string; user_agent?: string; confirm?: boolean },

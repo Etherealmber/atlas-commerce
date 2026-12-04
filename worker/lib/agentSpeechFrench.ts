@@ -47,9 +47,11 @@ export async function synthesizeFrench(env: any, text: string, voice: string, fe
       body: JSON.stringify({ input: chunks[0], voice_id: resolveFrenchVoice(env, voice), language: 'fr-FR', model: 'simba-3.0', audio_format: 'wav' }),
     });
     if (!response.ok) return speechProviderFailure('speechify', response.status);
-    let payload: { audio_data?: unknown; audio_format?: unknown };
-    try { payload = await response.json() as typeof payload; } catch { return speechStageFailure('speechify', 'response'); }
-    if (payload.audio_format !== 'wav' || typeof payload.audio_data !== 'string' || payload.audio_data.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload.audio_data)) return speechStageFailure('speechify', 'response');
+    let body: string;
+    try { body = await response.text(); } catch { return speechStageFailure('speechify', 'network'); }
+    let payload: { audio_data?: unknown; audio_format?: unknown } | null;
+    try { payload = JSON.parse(body); } catch { return speechStageFailure('speechify', 'response'); }
+    if (!payload || typeof payload !== 'object' || payload.audio_format !== 'wav' || typeof payload.audio_data !== 'string' || payload.audio_data.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload.audio_data)) return speechStageFailure('speechify', 'response');
     let decoded: string;
     try { decoded = atob(payload.audio_data); } catch { return speechStageFailure('speechify', 'audio'); }
     if (decoded.length < 44 || decoded.length > 9_000_000 || decoded.slice(0, 4) !== 'RIFF' || decoded.slice(8, 12) !== 'WAVE') return speechStageFailure('speechify', 'audio');

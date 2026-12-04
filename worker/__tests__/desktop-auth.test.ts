@@ -473,11 +473,26 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
     expect(JSON.stringify(logs)).not.toContain(VERIFIER);
   });
 
+  it('keeps the QR watch endpoint same-origin, read-only and optional', async () => {
+    const token = 'a'.repeat(48);
+    const invalid = await call('/api/auth/qr/session/bad/watch', undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: ORIGIN } });
+    expect(invalid.status).toBe(400);
+    const cross = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: 'https://attacker.example' } });
+    expect(cross.status).toBe(403);
+    const noSocket = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Origin: ORIGIN } });
+    expect(noSocket.status).toBe(400);
+    const noHub = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: ORIGIN } });
+    expect(noHub.status).toBe(503);
+  });
+
   it('legacy PC QR remains available, with its original 60-second expiry', async () => {
     sqlite.exec(`CREATE TABLE IF NOT EXISTS qr_login_sessions (token TEXT PRIMARY KEY, username TEXT, role TEXT, created_by TEXT, status TEXT DEFAULT 'pending', claim_fingerprint TEXT DEFAULT '', claim_ua TEXT DEFAULT '', claim_ip TEXT DEFAULT '', expires_at TEXT, consumed_at TEXT, created_at TEXT DEFAULT (datetime('now')))`);
     const legacy = await call('/api/auth/qr/pc-session', {});
     expect(legacy.status).toBe(200);
     expect(legacy.body.data.expires_in).toBe(60);
+    expect(legacy.body.data.qr_svg).toContain('<svg');
+    const fast = await call('/api/auth/qr/pc-session?format=url', {});
+    expect(fast.status).toBe(200); expect(fast.body.data.qr_svg).toBe(''); expect(fast.body.data.qr_url).toContain('/login/qr?');
     expect(new URL(legacy.body.data.qr_url).origin).toBe(ORIGIN);
     const qr = legacy.body.data.token;
     expect((await call(`/api/auth/qr/session/${qr}/phone-bind`, { fingerprint: BROWSER_FP, confirm: true }, { web: true })).status).toBe(200);
