@@ -1,3 +1,4 @@
+import { detectSpeechLanguage } from '../../shared/speechLanguage';
 import { findReplyTarget, replyExcerpt, type AgentReplyReference } from '../lib/agentReplies';
 import { agentSnapshotImages } from '../lib/agentSnapshotImages';
 import { preparePreviewImageExport } from '../lib/agentPreviewImageExport';
@@ -42,16 +43,6 @@ function IconCopy({ size = 14 }: { size?: number }) {
       <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
     </svg>
   );
-}
-function speechLanguageOf(text: string): 'fr' | 'en' | 'ar' | null {
-  const latin = (text.match(/[A-Za-zÀ-ÿ]/g) || []).length;
-  const arabic = (text.match(/[\u0600-\u06FF]/g) || []).length;
-  if (arabic > 2 && arabic >= latin * 0.2) return 'ar';
-  const french = (text.match(/(?:[éèêëàâîïôûùçœ]|\b(?:le|la|les|des|une|vous|nous|est|sont|pour|avec|dans|pas|votre)\b)/gi) || []).length;
-  const english = (text.match(/\b(?:the|and|you|your|with|this|that|is|are|for|from|have)\b/gi) || []).length;
-  if (latin < 3) return null;
-  if (french >= 3 && french > english) return 'fr';
-  return english >= 2 && english > french ? 'en' : null;
 }
 
 function IconSpeech({ active = false, size = 14 }: { active?: boolean; size?: number }) {
@@ -1598,7 +1589,7 @@ export default function AtlasAgent() {
     return () => { active = false; };
   }, []);
   const speechFor = useCallback((text: string) => {
-    const language = speechLanguageOf(String(text || ''));
+    const language = detectSpeechLanguage(String(text || ''));
     return language === 'fr' && !speechFrench ? null : language;
   }, [speechFrench]);
   const speak = useCallback(async (message: Msg, at: string) => {
@@ -1629,7 +1620,11 @@ export default function AtlasAgent() {
       const code = err?.code as string | undefined;
       const toastMessage = code === 'SPEECH_QUOTA' ? 'Budget de lecture vocale atteint. Réessayez demain.'
         : code === 'SPEECH_RATE_LIMITED' ? 'Trop de demandes de lecture. Réessayez dans quelques instants.'
-        : code === 'SPEECH_LANGUAGE_UNSUPPORTED' ? 'La lecture vocale française n’est pas configurée sur ce serveur.'
+        : code === 'SPEECH_LANGUAGE_UNSUPPORTED' ? 'Cette langue ne peut pas être détectée ou son service vocal n’est pas configuré.'
+        : code === 'SPEECH_PROVIDER_AUTH' ? 'Le fournisseur vocal refuse la clé ou l’accès au modèle. Vérifiez sa configuration côté serveur.'
+        : code === 'SPEECH_PROVIDER_QUOTA' ? 'Le quota du fournisseur vocal est épuisé ou le modèle n’est pas disponible sur ce forfait.'
+        : code === 'SPEECH_PROVIDER_REQUEST' ? 'Le fournisseur vocal refuse cette demande. Vérifiez le modèle et la voix configurés.'
+        : code === 'SPEECH_UNAVAILABLE' ? 'Le fournisseur vocal est indisponible ou a renvoyé un audio invalide. Réessayez plus tard.'
         : err?.message || 'Lecture vocale indisponible.';
       try { uiToast(toastMessage, 'error'); } catch { /* */ }
     }
@@ -2295,15 +2290,6 @@ export default function AtlasAgent() {
             initialDraft={readComposerDraft(threadId, 'text')}
             onDraftChange={saveDraftText}
             placeholder="Écrire un message…"
-            footerControl={<details className="atlas-agent-approval-mode">
-              <summary aria-label="Mode de validation de l’agent">Validation <ChevronDown size={13} aria-hidden="true" /></summary>
-              <div className="atlas-agent-approval-menu">
-                <strong>Demander avant modification ✓</strong>
-                <p>Les formulaires restent à vérifier et les propositions nécessitent une validation. Les permissions de votre rôle s’appliquent.</p>
-                <button type="button" disabled>Modification automatique · indisponible</button>
-                <p>Ce mode n’est pas activé : il nécessite des protections et une validation supplémentaires.</p>
-              </div>
-            </details>}
             sources={[
               {
                 key: 'files',

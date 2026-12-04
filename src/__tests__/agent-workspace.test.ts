@@ -239,10 +239,9 @@ it('shows a dismissible mascot hint and opens the agent when it is selected', as
 it('keeps automatic modification unavailable even with a legacy auto preference', async () => {
   localStorage.setItem('atlas_agent_exec_mode', 'auto');
   await render();
-  expect(host.textContent).toContain('Demander avant modification');
-  const disabled = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Modification automatique'));
-  expect(disabled?.disabled).toBe(true);
-  expect(host.textContent).toContain('propositions nécessitent une validation');
+  expect(host.querySelector('[aria-label="Mode de validation de l’agent"]')).toBeNull();
+  expect(host.textContent).not.toContain('Modification automatique');
+  expect(host.querySelector('[aria-label="Choisir l\'effort"]')).not.toBeNull();
 });
 
 it('shows real expandable activity without a redundant generic invoice shortcut, including in saved history', async () => {

@@ -8,7 +8,7 @@ describe('Agent speech', () => {
     expect(speechModelFor('en')?.id).toBe('canopylabs/orpheus-v1-english');
     expect(normalizeSpeechSettings('en', 'troy')?.voice).toBe('troy');
     expect(normalizeSpeechSettings('en', 'not-a-voice')?.voice).toBe('autumn');
-    expect(normalizeSpeechSettings('ar', 'reem')).toEqual({ language: 'ar', voice: 'reem' });
+    expect(normalizeSpeechSettings('ar', 'aisha')).toEqual({ language: 'ar', voice: 'aisha' });
     expect(normalizeSpeechSettings('fr', 'siwis')).toBeUndefined();
   });
   it('keeps every request within 200 characters and bounds long replies', () => {
@@ -29,8 +29,11 @@ describe('Agent speech', () => {
   it('removes markdown before speaking', () => {
     expect(speechChunks('## Titre\n**Gras** et `code` — [lien](https://example.com)')).toEqual(['Titre Gras et code — lien']);
   });
-  it('never labels French text as a supported speech language', () => {
-    expect(detectReplyLanguage('Le stock de votre entrepôt est prêt pour la vente.')).toBeNull();
+  it('detects supported reply languages conservatively', () => {
+    expect(detectReplyLanguage('Le stock de votre entrepôt est prêt pour la vente.')).toBe('fr');
+    expect(detectReplyLanguage('Bonjour !')).toBe('fr');
+    expect(detectReplyLanguage('Hello!')).toBe('en');
+    expect(detectReplyLanguage('123')).toBeNull();
     expect(detectReplyLanguage('The stock in your warehouse is ready for sale.')).toBe('en');
     expect(detectReplyLanguage('المخزون جاهز للبيع في المستودع.')).toBe('ar');
   });
