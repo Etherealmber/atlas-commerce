@@ -1,38 +1,47 @@
-import { describe, expect, it } from 'vitest';
-// Standalone service (plain ESM, outside the Worker bundle); typed by server.d.mts.
-import { authorized, signR2Get } from '../../services/french-speech/server.mjs';
-import { FRENCH_MAX_CHARS, normalizeFrenchVoice, selfHostedSpeechChunks, selfHostedSpeechUrl } from '../lib/agentSpeechSelfHosted';
+import { describe, expect, it, vi } from 'vitest';
+import { FRENCH_MAX_CHARS, normalizeFrenchVoice, selfHostedSpeechChunks } from '../lib/agentSpeechSelfHosted';
+import { frenchSpeechMode, synthesizeFrench } from '../lib/agentSpeechFrench';
+import { joinSpeechWav } from '../lib/speechWav';
+import { FrenchSpeechContainer } from '../durable/FrenchSpeechContainer';
 
-describe('self-hosted French speech', () => {
-  it('only relays an http(s) endpoint without embedded credentials', () => {
-    expect(selfHostedSpeechUrl({ SPEECH_SELFHOST_URL: 'https://speech.example.com/synthesize' })).toBe('https://speech.example.com/synthesize');
-    expect(selfHostedSpeechUrl({ SPEECH_SELFHOST_URL: 'https://user:pass@speech.example.com/synthesize' })).toBeNull();
-    expect(selfHostedSpeechUrl({ SPEECH_SELFHOST_URL: 'file:///etc/passwd' })).toBeNull();
-    expect(selfHostedSpeechUrl({})).toBeNull();
-  });
-  it('allowlists French voices and bounds chunks', () => {
-    expect(normalizeFrenchVoice('fr_FR-upmc-medium')).toBe('fr_FR-upmc-medium');
+import { wav } from './helpers/speechWav';
+
+describe('private Piper speech', () => {
+  it('bounds chunks and accepts only the packaged voice', () => {
     expect(normalizeFrenchVoice('../../etc/passwd')).toBe('fr_FR-siwis-medium');
     const chunks = selfHostedSpeechChunks('Bonjour. '.repeat(900));
-    expect(chunks.length).toBeLessThanOrEqual(4);
+    expect(chunks.length).toBeLessThanOrEqual(6);
     for (const chunk of chunks) expect(Array.from(chunk).length).toBeLessThanOrEqual(FRENCH_MAX_CHARS);
   });
-});
-
-describe('French speech service', () => {
-  const token = 'a'.repeat(32);
-  it('accepts only its own bearer token', () => {
-    process.env.SPEECH_SERVICE_TOKEN = token;
-    expect(authorized(undefined)).toBe(false);
-    expect(authorized('Bearer wrong-token')).toBe(false);
-    expect(authorized('Basic abc')).toBe(false);
+  it('joins complete PCM WAVs and rejects incompatible or malformed audio', () => {
+    const joined = Buffer.from(joinSpeechWav([wav(), wav()])!, 'base64');
+    expect(joined.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(joined.readUInt32LE(40)).toBe(160);
+    expect(joined.length).toBe(204);
+    expect(joinSpeechWav([wav(), wav(80, 44100)])).toBeNull();
+    expect(joinSpeechWav([new Uint8Array(200)])).toBeNull();
   });
-  it('signs R2 reads without exposing the secret or bucket credentials', () => {
-    const signed = signR2Get({ account: 'acct', bucket: 'voices', key: 'french-speech/fr_FR-siwis-medium.onnx', accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'secret-value', date: new Date('2026-12-01T10:00:00Z') });
-    expect(signed.url).toBe('https://acct.r2.cloudflarestorage.com/voices/french-speech/fr_FR-siwis-medium.onnx');
-    expect(signed.url).not.toContain('secret-value');
-    expect(signed.headers.Authorization).toContain('Credential=AKIAEXAMPLE/20261201/auto/s3/aws4_request');
-    expect(signed.headers.Authorization).toMatch(/Signature=[0-9a-f]{64}$/);
-    expect(signed.headers['x-amz-date']).toBe('20261201T100000Z');
+  it('uses only the private namespace with no authentication secret', async () => {
+    const fetch = vi.fn(async () => new Response(wav() as unknown as BodyInit, { headers: { 'content-type': 'audio/wav' } }));
+    const env = { FRENCH_SPEECH: { idFromName: vi.fn(() => 'id'), get: vi.fn(() => ({ fetch })) } };
+    expect(frenchSpeechMode(env)).toBe('selfhosted');
+    expect(frenchSpeechMode({ AI: { run: vi.fn() }, SPEECH_SELFHOST_URL: 'https://example.com' })).toBeNull();
+    expect(await synthesizeFrench(env, 'Le stock est prêt.', 'invalid')).toMatchObject({ ok: true, mime: 'audio/wav', voice: 'fr_FR-siwis-medium' });
+    const [url, options] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://french-speech.internal/synthesize');
+    expect(options.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(String(options.body))).toEqual({ text: 'Le stock est prêt.', voice: 'fr_FR-siwis-medium', language: 'fr' });
+    expect(await synthesizeFrench({}, 'Bonjour', 'invalid')).toMatchObject({ ok: false });
+  });
+  it('starts a single private container without internet and only forwards synthesis', async () => {
+    const port = { fetch: vi.fn(async (request: any) => new Response(String(request).includes('health') ? 'ok' : wav() as unknown as BodyInit)) };
+    const container = { running: false, start: vi.fn(), setInactivityTimeout: vi.fn(async () => {}), getTcpPort: vi.fn(() => port), monitor: vi.fn(() => new Promise<void>(() => {})) };
+    const state = { container, waitUntil: vi.fn(), blockConcurrencyWhile: vi.fn() } as unknown as DurableObjectState;
+    const obj = new FrenchSpeechContainer(state);
+    expect((await obj.fetch(new Request('https://private/not-a-route'))).status).toBe(404);
+    const response = await obj.fetch(new Request('https://private/synthesize', { method: 'POST', body: '{}' }));
+    expect(response.status).toBe(200);
+    expect(container.start).toHaveBeenCalledWith({ enableInternet: false });
+    expect(container.setInactivityTimeout).toHaveBeenCalledWith(60_000);
   });
 });

@@ -21694,3 +21694,8 @@ html body .ac-onboard-card button.ac-onboard-close:not(#ac-ob):hover { backgroun
 .atlas-agent-history-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-inline-end-color: transparent; border-radius: 50%; vertical-align: -1px; animation: atlas-history-spin .8s linear infinite; }
 @keyframes atlas-history-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .atlas-agent-history-spinner { animation: none; } }
+
+/* Balance movement labels and amounts need contrast on dark surfaces. */
+html[data-theme="dark"] body .balance-page .bal-tx-name,
+html[data-theme="dark"] body .balance-page .bal-tx-amount.is-out { color: #f4f4f5 !important; -webkit-text-fill-color: #f4f4f5 !important; }
+html[data-theme="dark"] body .balance-page .bal-tx-amount.is-in { color: #d4d4d8 !important; -webkit-text-fill-color: #d4d4d8 !important; }

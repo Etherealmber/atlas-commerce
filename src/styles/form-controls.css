@@ -679,3 +679,7 @@ html[data-theme="dark"] body input[type="file"]:not(.settings-file-input):not(.p
 html[data-theme="dark"] body input[type="file"]:not(.settings-file-input):not(.ph-scan-file-input):not(#up-g):not(#up-h):not(#up-i):hover::file-selector-button {
   background: #3f3f46 !important;
 }
+
+/* Date and time picker portals sit above modal and phone sheets. */
+html body .ac-dp-scrim:not(#pk-g):not(#pk-h):not(#pk-i):not(#pk-j) { z-index: 2147483645 !important; }
+html body .ac-dp-pop:not(#pk-g):not(#pk-h):not(#pk-i):not(#pk-j) { z-index: 2147483646 !important; }

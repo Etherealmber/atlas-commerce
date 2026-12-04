@@ -698,7 +698,7 @@ export default function AtlasAgent() {
   const [annotator, setAnnotator] = useState<{ index: number; src: string; name: string } | null>(null);
   const [execMode] = useState<ExecMode>('ask');
   const [reasoningEffort, setReasoningEffort] = useState<'low' | 'medium' | 'high'>('low');
-  const [speechFrench, setSpeechFrench] = useState<false | 'ai' | 'selfhosted'>(false);
+  const [speechFrench, setSpeechFrench] = useState<false | 'selfhosted'>(false);
   const [speaking, setSpeaking] = useState<{ at: string } | null>(null);
   const [speakingBusy, setSpeakingBusy] = useState<string | null>(null);
   const speechAudio = useRef<{ audio: HTMLAudioElement; url: string; at: string } | null>(null);
@@ -1581,9 +1581,9 @@ export default function AtlasAgent() {
   }, []);
   useEffect(() => {
     let active = true;
-    // French needs a configured backend (Workers AI binding or self-hosted);
+    // French needs the private Piper container binding;
     // until it is known, French replies simply hide the speaker button.
-    void api.getAgentSpeech().then(r => { if (active) setSpeechFrench(r.data.french_available ? (r.data.french_mode || 'ai') : false); }).catch(() => { if (active) setSpeechFrench(false); });
+    void api.getAgentSpeech().then(r => { if (active) setSpeechFrench(r.data.french_available ? 'selfhosted' : false); }).catch(() => { if (active) setSpeechFrench(false); });
     return () => { active = false; };
   }, []);
   const speechFor = useCallback((text: string) => {

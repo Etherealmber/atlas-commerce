@@ -69,14 +69,14 @@ export default function AgentModelSettings() {
     <p className="muted">Les modèles texte ne lisent pas les images dans Atlas Agent. Pour les pièces d’identité et factures, seul un modèle vision vérifié peut être choisi. Les tests ne garantissent pas la qualité de l’analyse. Le réglage d’effort de raisonnement est disponible avec Qwen 3.8 et GPT-OSS ; il est ignoré pour les autres modèles découverts. Un effort supérieur peut consommer plus de quota et prendre plus de temps.</p>
     <div style={{ marginTop: 20 }}>
       <h3 style={{ marginBottom: 4 }}>Lecture vocale des réponses Atlas Agent</h3>
-      <p className="muted">Groq Orpheus lit les réponses à la demande, après chaque réponse terminée. L’audio est facturé au caractère (environ 22 $ par million de caractères en anglais, 40 $ en arabe saoudien) et chaque requête est limitée à 200 caractères. Le français passe par Workers AI (binding `AI`, sans secret supplémentaire) ou, si ce binding est absent, par le service Piper auto-hébergé. Aucune traduction ni voix du navigateur n’est utilisée. Une limite quotidienne protège le compte.</p>
+      <p className="muted">Groq Orpheus lit les réponses à la demande, après chaque réponse terminée. L’audio est facturé au caractère (environ 22 $ par million de caractères en anglais, 40 $ en arabe saoudien) et chaque requête est limitée à 200 caractères. Le français utilise Piper dans un conteneur privé Cloudflare, sans secret supplémentaire. Un abonnement Workers payant et un conteneur déployé sont nécessaires. Aucune traduction ni voix du navigateur n’est utilisée. Une limite quotidienne protège le compte.</p>
       {speech?.models.map(model => <div key={model.language} style={{ margin: '12px 0' }}>
         <label htmlFor={`speech-${model.language}`}>{model.label}</label>
         <Select id={`speech-${model.language}`} value={speechValues[model.language] || speech.voices[model.language]} disabled={busy} onChange={e => setSpeechValues({ ...speechValues, [model.language]: e.target.value })}>
           {model.voices.map(voice => <option key={voice} value={voice}>{voice}</option>)}
         </Select>
       </div>)}
-      {speech && !speech.frenchOk && <p className="muted" role="status">Français : le binding Workers AI (`AI`) est absent de ce déploiement. Ajoutez-le dans wrangler.jsonc pour activer la lecture vocale, sans autre secret.</p>}
+      {speech && !speech.frenchOk && <p className="muted" role="status">Français : le conteneur privé Piper est indisponible dans ce déploiement.</p>}
       {!speech && <p className="muted" role="status">Réglages de voix indisponibles. La lecture vocale reste désactivée tant que la liste n’est pas chargée.</p>}
     </div>
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>

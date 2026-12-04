@@ -1,7 +1,7 @@
 /** Cloudflare Worker bindings — shared type for Hono and helpers. */
 export interface Env {
   DB: D1Database;
-  /** Workers AI binding (wrangler.jsonc): OCR fallback and French Agent speech. */
+  /** Workers AI binding (wrangler.jsonc): OCR fallback. */
   AI?: { run: (model: string, input: Record<string, unknown>) => Promise<any> };
   /** Optional second D1 (migration target, e.g. atlas-db). Absent in prod until the binding is added. */
   DB_TARGET?: D1Database;
@@ -86,9 +86,8 @@ export interface Env {
   GITHUB_WEB_ISSUE_REPO?: string;
   /** Atlas Agent LLM key (Secret). Also used for issue triage unless GROQ_ISSUES_API_KEY is set. */
   GROQ_API_KEY?: string;
-  /** Optional override for French speech: self-hosted Piper instead of Workers AI (Worker-only secrets). */
-  SPEECH_SELFHOST_URL?: string;
-  SPEECH_SELFHOST_TOKEN?: string;
+  /** Private, singleton Piper container; no public route or shared secret. */
+  FRENCH_SPEECH?: DurableObjectNamespace;
   /** Optional, separate provider credential for the public demo only. */
   DEMO_GROQ_API_KEY?: string;
   GROQ_MODEL?: string;

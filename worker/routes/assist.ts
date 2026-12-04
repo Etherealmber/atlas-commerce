@@ -1,3 +1,5 @@
+import { inDemoScope } from '../lib/dataScope';
+import { DEMO_USERNAME } from '../lib/demo/policy';
 import { discoverModels, readDiscoveredModels } from '../lib/agentModelDiscovery';
 import { fetchActiveGroqModels, isVisionModel, MODEL_POLICY, readModelSelections, reconcileModelSelections, recoverUnavailableModels, readModelSettingsBody, validModels, writeModelSelections } from '../lib/agentModels';
 import { rateLimit } from '../lib/security';
@@ -624,8 +626,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   };
   // Groq speech is paid per character: fixed documented models, 200-character
   // requests, per-account limits and a deployment-wide daily cap. French uses
-  // the Workers AI binding (no secret to configure) or an optional self-hosted
-  // service; the browser never receives either credential or address.
+  // a private Piper container, with no public endpoint or shared secret.
   app.get('/api/agent/speech', async (c) => {
     const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
     if (reason !== 'ok') return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
@@ -640,7 +641,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         voices, max_chars: SPEECH_MAX_CHARS, french_mode: frenchMode,
         self_hosted_french: frenchMode === 'selfhosted', french_available: frenchMode !== null,
         models: [
-          { id: frenchMode === 'selfhosted' ? 'self-hosted-piper' : 'workers-ai-melotts', language: 'fr', label: frenchMode === 'selfhosted' ? 'Français (auto-hébergé)' : 'Français (Workers AI)', voices: frenchVoices(c.env) },
+          { id: 'self-hosted-piper', language: 'fr', label: 'Français (Piper)', voices: frenchVoices(c.env) },
           ...SPEECH_MODELS.map(m => ({ id: m.id, language: m.language, label: m.label, voices: m.voices })),
         ] } });
     } catch { return c.json({ success: false, code: 'SPEECH_UNAVAILABLE' }, 503); }
@@ -672,6 +673,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const username = String(session.username || '').trim();
     const role = normalizeRole(session.role || 'user');
     if (!username) return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
+    if (inDemoScope() || username.toLowerCase() === DEMO_USERNAME.toLowerCase()) return c.json({ success: false, code: 'FORBIDDEN' }, 403);
     c.header('Cache-Control', 'no-store');
     const groqKey = String(c.env.GROQ_API_KEY || '').trim();
     let body: any; try { body = await c.req.json(); } catch { return c.json({ success: false, code: 'INVALID_SPEECH' }, 400); }
@@ -688,7 +690,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const daily = await rateLimit(c.env.CACHE, `agent-speech-day:${username}`, 40, 86400);
     if (!daily.ok) return c.json({ success: false, code: 'SPEECH_RATE_LIMITED' }, 429, { 'Retry-After': String(daily.retryAfter || 3600) });
     const hosted = language === 'fr' ? frenchSpeechMode(c.env) : null;
-    if (language === 'fr' && !hosted) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED', error: 'Lecture vocale française indisponible : ajoutez le binding Workers AI (AI) dans wrangler.jsonc.' }, 422);
+    if (language === 'fr' && !hosted) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED', error: 'Lecture vocale française indisponible : le service privé Piper n’est pas disponible.' }, 422);
     if (language !== 'fr' && !groqKey) return c.json({ success: false, code: 'no_key', error: 'Lecture vocale indisponible : clé Groq absente.' }, 503);
     if (language !== 'fr' && !model) return c.json({ success: false, code: 'SPEECH_LANGUAGE_UNSUPPORTED' }, 422);
     const chunks = language === 'fr' ? [] : speechChunks(text, SPEECH_MAX_CHARS);

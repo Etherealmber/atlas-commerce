@@ -1,3 +1,4 @@
+export { FrenchSpeechContainer } from './durable/FrenchSpeechContainer';
 import { classifyScheduledJob } from './lib/agentCronRouting';
 import { runScheduledAgentCleanup } from './lib/agentCleanupScheduled';
 import { parseJournalDeviceContext } from './lib/journalDeviceContext';

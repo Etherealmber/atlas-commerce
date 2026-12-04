@@ -2922,5 +2922,6 @@
   "Profils et produits : avatars par défaut et aperçu des images améliorés.": "Profiles and products: improved default avatars and image previews.",
   "Paramètres et sécurité : contrôles de santé, QR des reçus et journal améliorés.": "Settings and security: improved health checks, receipt QR codes and audit log.",
   "Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.": "Atlas Agent and maintenance: improved replies and GitHub automations.",
-  "Atlas Agent : niveaux d’effort de raisonnement nommés, lecture vocale Groq à la demande des réponses terminées en anglais, arabe saoudien et français via Workers AI, avec limites de caractères et de quota.": "Atlas Agent: named reasoning-effort levels and user-initiated Groq speech for completed replies in English and Saudi Arabic, plus French through Workers AI, with character and quota limits."
+  "Atlas Agent : niveaux d’effort de raisonnement nommés et lecture vocale à la demande, avec Groq en anglais et arabe saoudien et Piper en français, sous limites de quota.": "Atlas Agent: named reasoning effort and on-demand speech, using Groq for English and Saudi Arabic and Piper for French, with quota limits.",
+  "Affichage : calendrier au-dessus des fenêtres, meilleure lisibilité en mode sombre et tableau de valorisation entièrement accessible.": "Display: calendar above dialogs, improved dark-mode readability, and an accessible full valuation table."
 }

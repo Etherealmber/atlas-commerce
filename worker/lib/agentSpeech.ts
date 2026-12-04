@@ -1,3 +1,4 @@
+import { joinSpeechWav } from './speechWav';
 /** Groq Orpheus text-to-speech: fixed catalogue, bounded chunks, no client URLs. */
 export const SPEECH_MAX_CHARS = 200;
 export const SPEECH_MAX_REQUESTS = 6;
@@ -93,12 +94,6 @@ export function detectReplyLanguage(raw: unknown): SpeechLanguage | null {
   return english >= 2 && english > french ? 'en' : null;
 }
 
-const bytesToBase64 = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-};
-
 export type SpeechResult =
   | { ok: true; audio: string; mime: 'audio/wav'; chunks: number; chars: number }
   | { ok: false; status: 429 | 502; code: 'SPEECH_RATE_LIMITED' | 'SPEECH_UNAVAILABLE' };
@@ -108,7 +103,7 @@ export async function synthesizeSpeech(opts: {
   apiKey: string; model: SpeechModel; voice: string; chunks: string[]; fetchImpl?: typeof fetch;
 }): Promise<SpeechResult> {
   const fetchImpl = opts.fetchImpl || fetch;
-  const parts: string[] = [];
+  const parts: Uint8Array[] = [];
   let chars = 0;
   for (const chunk of opts.chunks) {
     chars += Array.from(chunk).length;
@@ -124,9 +119,13 @@ export async function synthesizeSpeech(opts: {
     if (!response.ok || !response.body) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
     const type = response.headers.get('content-type') || '';
     if (!/audio|octet-stream/i.test(type)) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
-    const buffer = new Uint8Array(await response.arrayBuffer());
+    let buffer: Uint8Array;
+    try { buffer = new Uint8Array(await response.arrayBuffer()); }
+    catch { return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' }; }
     if (buffer.length < 64 || buffer.length > 2_000_000) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
-    parts.push(bytesToBase64(buffer));
+    parts.push(buffer);
   }
-  return { ok: true, audio: parts.join(''), mime: 'audio/wav', chunks: parts.length, chars };
+  const audio = joinSpeechWav(parts);
+  if (!audio) return { ok: false, status: 502, code: 'SPEECH_UNAVAILABLE' };
+  return { ok: true, audio, mime: 'audio/wav', chunks: parts.length, chars };
 }
