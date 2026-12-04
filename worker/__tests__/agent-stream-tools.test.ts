@@ -277,6 +277,23 @@ async function streamChat(token: string, body: any) {
 const toolNames = (body: any) => (body.tools || []).map((t: any) => t?.function?.name);
 
 describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
+  it('uses the configured text model for streaming and buffered Agent calls', async () => {
+    const secret = await seedUser('modeluser', 'Test1234!', 'owner');
+    seedDevice('fpM', 'modeluser');
+    const selection = { agent: 'openai/gpt-oss-20b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' };
+    sqlite.prepare('INSERT INTO app_config (key, value) VALUES (?, ?)').run('agent_models_v1', JSON.stringify(selection));
+    vi.stubGlobal('fetch', (async (_url: any, init: any) => {
+      const body = JSON.parse(init.body); groqBodies.push(body);
+      return body.stream ? sseResponse([contentDelta('OK')]) : Response.json({ model: body.model, choices: [{ message: { content: 'OK' } }] });
+    }) as typeof fetch);
+    const token = await tokenFor('modeluser', 'owner', secret, 'fpM');
+    const stream = await streamChat(token, { message: 'hello' });
+    expect(stream.status).toBe(200);
+    const response = await app.fetch(new Request('http://test.local/api/assist/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP }, body: JSON.stringify({ message: 'hello' }) }), env);
+    expect(response.status).toBe(200);
+    expect(groqBodies.map(body => body.model)).toEqual(['openai/gpt-oss-20b', 'openai/gpt-oss-20b']);
+  });
+
   it('owner : outils métier complets envoyés en flux, event tool + tool_trace dans done', async () => {
     const secret = await seedUser('alice', 'Test1234!', 'owner');
     seedDevice('fpS', 'alice');

@@ -12,7 +12,7 @@ it('uses fresh encrypted Supabase memory in production routes without importing 
  try {
   await pg.exec('create role anon; create role authenticated; create role service_role');
   await pg.exec(readFileSync('supabase/agent-knowledge-install.sql','utf8'));
-  sqlite.exec("create table app_users(id integer primary key, username text, role text, active integer);insert into app_users values(1,'alice','admin',1),(2,'bob','user',1)");
+  sqlite.exec("create table app_config(key text primary key, value text, updated_at text);create table app_users(id integer primary key, username text, role text, active integer);insert into app_users values(1,'alice','admin',1),(2,'bob','user',1)");
   let denyLegacy=false;
   const d1:any={prepare(sql:string){if(denyLegacy && /agent_(memory|context|guardrails|tool_prefs|docs)/.test(sql)) throw Error('legacy knowledge access');let args:any[]=[];return {bind(...v:any[]){args=v;return this;},async run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}};},async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...args)};}};},async batch(stmts:any[]){return Promise.all(stmts.map(s=>s.run()));}};
   let offline=false;const providerBodies:any[]=[];

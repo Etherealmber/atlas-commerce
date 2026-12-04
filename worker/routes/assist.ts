@@ -1,3 +1,5 @@
+import { fetchActiveGroqModels, isVisionModel, MODEL_POLICY, readModelSelections, readModelSettingsBody, validModels, writeModelSelections } from '../lib/agentModels';
+import { rateLimit } from '../lib/security';
 import { getOwnerUsername } from '../lib/authHelpers';
 import { deleteActiveAgentConversations } from '../lib/agentConversationDeletion';
 import { classifyAgentSafety } from '../lib/agentSafetyModeration';
@@ -30,7 +32,6 @@ import {
   groqChat,
   groqChatStreamWithTools,
   groqChatWithTools,
-  DEFAULT_AGENT_MODEL,
   proposalsFromToolTrace,
   type AgentToolTrace,
   type AgentToolResult,
@@ -608,6 +609,39 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     notifyAssistApproval,
   } = deps;
 
+  // The provider's catalog is a point-in-time availability check, never an automatic model switch.
+  app.get('/api/admin/agent/models', async (c) => {
+    const gate = await requireOwnerOrAdmin(c); if (!gate.ok) return gate.response;
+    c.header('Cache-Control', 'no-store');
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
+    const limit = await rateLimit(c.env.CACHE, `agent-model-check:${session.username}`, 12, 60);
+    if (!limit.ok) return c.json({ success: false, code: 'RATE_LIMITED' }, 429);
+    try {
+      const selections = await readModelSelections(c.env.DB);
+      let active: string[] | null = null;
+      try { active = await fetchActiveGroqModels(String(c.env.GROQ_API_KEY || '').trim()); } catch { /* unknown is not inactive */ }
+      return c.json({ success: true, data: { selections, checked_at: active ? new Date().toISOString() : null, models: MODEL_POLICY.map(m => ({ ...m, available: active ? active.includes(m.id) : null })) } });
+    } catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
+  });
+  app.put('/api/admin/agent/models', async (c) => {
+    const gate = await requireOwnerOrAdmin(c); if (!gate.ok) return gate.response;
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
+    const limit = await rateLimit(c.env.CACHE, `agent-model-save:${session.username}`, 10, 60);
+    if (!limit.ok) return c.json({ success: false, code: 'RATE_LIMITED' }, 429);
+    let body: unknown; try { body = await readModelSettingsBody(c.req.raw); } catch { return c.json({ success: false, code: 'INVALID_MODELS' }, 400); }
+    if (!validModels(body)) return c.json({ success: false, code: 'INVALID_MODELS' }, 400);
+    let active: string[];
+    try { active = await fetchActiveGroqModels(String(c.env.GROQ_API_KEY || '').trim()); }
+    catch { return c.json({ success: false, code: 'MODEL_CHECK_UNAVAILABLE' }, 503); }
+    if (!Object.values(body).every(id => active.includes(id))) return c.json({ success: false, code: 'MODEL_NOT_AVAILABLE' }, 409);
+    try {
+      await writeModelSelections(c.env.DB, body);
+      let auditRecorded = true;
+      try { await writeAudit(c.env.DB, { username: session.username, role: session.role, action: 'agent.models_update', entity: 'atlas_agent', detail: JSON.stringify(body), ip: clientIp(c) }); } catch { auditRecorded = false; }
+      return c.json({ success: true, data: body, audit_recorded: auditRecorded });
+    } catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
+  });
+
   // Isolated preview only. No client-supplied account or username is accepted.
   // This is a read experiment; it does not enable provider quota enforcement.
   app.get('/api/agent/quota-preview', async (c) => {
@@ -1142,7 +1176,10 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const tz = String(body.timezone || body.tz || 'Africa/Casablanca').slice(0, 64);
     const source = String(body.source || body.client || c.req.header('x-atlas-client') || 'web').slice(0, 32);
     const sourceRefined = source;
-    const model = DEFAULT_AGENT_MODEL;
+    let model: string;
+    try { model = (await readModelSelections(c.env.DB)).agent; }
+    catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
+    if (images.length && !isVisionModel(model)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
 
     if (task === 'catalog_translation') {
       let input: any;
@@ -1263,7 +1300,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
       const outGq = images.length
         ? await groqChat({
             apiKey: groqKey,
-            model: DEFAULT_AGENT_MODEL,
+            model,
             system,
             message: finalMessage,
             maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200,
@@ -1372,7 +1409,6 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   
     const tz = String(body.timezone || body.tz || 'Africa/Casablanca').slice(0, 64);
     const source = String(body.source || body.client || c.req.header('x-atlas-client') || 'web').slice(0, 32);
-    const model = DEFAULT_AGENT_MODEL;
     const rawThreadId = body?.thread_id ?? body?.threadId;
     if (useAgentSupabaseStorage(c.env) && (typeof rawThreadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(rawThreadId) || rawThreadId === '.' || rawThreadId === '..')) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Conversation valide requise.' }, 400);
     const threadId = String(rawThreadId || 'live').slice(0, 80);
@@ -1383,6 +1419,10 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     }
     const safety = await moderateAgentRequest(c, session, username, role, message, groqKey, roundGuard);
     if (safety) return c.json(safety.payload, safety.status as 403);
+    let model: string;
+    try { model = (await readModelSelections(c.env.DB)).agent; }
+    catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
+    if (images.length && !isVisionModel(model)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
     // v0.7 — same allowlisted response_language as the buffered twin (stream +
     // vision fallback share this `system` prompt).
     const responseLanguage = normalizeResponseLanguage(body.response_language ?? body.responseLanguage);
@@ -1428,7 +1468,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           phase = 'provider';
           if (images.length) {
             // Buffered vision fallback — the whole reply arrives as one token event.
-            const out = await groqChat({ apiKey: groqKey, model: DEFAULT_AGENT_MODEL, system, message: finalMessage, maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200, images, roundGuard });
+            const out = await groqChat({ apiKey: groqKey, model, system, message: finalMessage, maxTokens: c.env.ATLAS_DEMO === '1' ? 200 : 1200, images, roundGuard });
             reply = scrubVendorNames(String(out.reply || '').trim());
             usedModel = out.model;
             usage = out.usage;
@@ -1627,7 +1667,8 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   app.get('/api/assist/status', async (c) => {
     const provider = 'groq';
     const groqKey = String((c.env as any).GROQ_API_KEY || '').trim();
-    const model = DEFAULT_AGENT_MODEL;
+    let model: string | null = null;
+    try { model = (await readModelSelections(c.env.DB)).agent; } catch { /* configuration unavailable */ }
     const configured = !!groqKey;
     let historyReady = false;
     if (useAgentSupabaseStorage(c.env) && (c.env.AGENT_HISTORY_CONTRACT_VERIFIED === '1' || c.env.AGENT_HISTORY_BETA_ACCEPTED === '1')) {
