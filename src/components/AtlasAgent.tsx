@@ -1816,7 +1816,7 @@ export default function AtlasAgent() {
           {historyPending && <p className="atlas-agent-history-error" role="status">Certains titres se chargent à l’ouverture.</p>}
           {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
           <div className="atlas-agent-workspace-threads">
-            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}>{thread.title}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}><span dir="auto" data-no-i18n>{thread.title}</span></button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
           </div>
         </nav>}
         <div className="atlas-agent-main">
@@ -1832,7 +1832,7 @@ export default function AtlasAgent() {
               <div className="atlas-agent-history-caption">Conversations récentes</div>
               {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
               <div className="atlas-agent-history-list">
-                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span dir="auto" data-no-i18n>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
               </div>
               <button type="button" className="atlas-agent-history-new" disabled={busy || loadingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => switchThread(newThreadId())}><Plus size={15} /> Nouvelle conversation</button>
             </div>}
@@ -1934,15 +1934,15 @@ export default function AtlasAgent() {
                 {m.reasoning && (m.variantIndex == null || m.variantIndex === (m.variants?.length ?? 1) - 1) && <section className="atlas-agent-provider-reasoning">
                   <strong>Raisonnement fourni par le modèle</strong>
                   <p>Peut être incomplet, inexact ou sensible ; enregistré avec cette conversation.</p>
-                  <div dir="auto">{m.reasoning}</div>
+                  <div dir="auto" data-no-i18n>{m.reasoning}</div>
                 </section>}
                 <p>Les étapes indiquent l’activité observée.</p>
               </details> : null}
 
               <div className="atlas-agent-bubble">
-                {m.replyTo && <button type="button" className="atlas-agent-reply-quote" aria-label="Afficher le message cité" title={findReplyTarget(msgs, m.replyTo, i) < 0 ? 'Message cité indisponible' : 'Afficher le message cité'} disabled={findReplyTarget(msgs, m.replyTo, i) < 0} onClick={() => m.replyTo && jumpToReply(m.replyTo, i)}><strong>{m.replyTo.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</strong><span>{replyExcerpt(m.replyTo.text)}</span></button>}
+                {m.replyTo && <button type="button" className="atlas-agent-reply-quote" aria-label="Afficher le message cité" title={findReplyTarget(msgs, m.replyTo, i) < 0 ? 'Message cité indisponible' : 'Afficher le message cité'} disabled={findReplyTarget(msgs, m.replyTo, i) < 0} onClick={() => m.replyTo && jumpToReply(m.replyTo, i)}><strong>{m.replyTo.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</strong><span dir="auto" data-no-i18n>{replyExcerpt(m.replyTo.text)}</span></button>}
                 <span className={m.role === 'assistant' ? 'atlas-agent-msg-label' : 'sr-only'}>{m.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</span>
-                {m.role === 'assistant' ? <AgentMarkdown text={m.streaming ? String(m.text || '') : parseClarification(String(m.text || '')).text} /> : m.text}
+                {m.role === 'assistant' ? <AgentMarkdown text={m.streaming ? String(m.text || '') : parseClarification(String(m.text || '')).text} /> : <span dir="auto" data-no-i18n>{m.text}</span>}
                 {m.role === 'user' && ((m as any).fileNames || []).length ? (
                   <div className="atlas-agent-msg-files">
                     {((m as any).fileNames || []).map((n: string, k: number) => (

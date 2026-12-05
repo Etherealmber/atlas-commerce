@@ -357,3 +357,11 @@ html body aside.atlas-agent-panel .atlas-agent-thinking-row {
 html body aside.atlas-agent-panel .atlas-agent-live-activity summary,
 html body aside.atlas-agent-panel .atlas-agent-saved-progress summary { cursor: pointer; color: var(--agent-muted); font-size: 12px; font-weight: 600; }
 html body aside.atlas-agent-panel .atlas-agent-live-activity > div { padding-inline-start: 18px; color: var(--agent-muted); }
+
+/* Keep mixed-language conversation text readable without forcing the UI direction. */
+html body aside.atlas-agent-panel :is(.agent-markdown, .atlas-agent-bubble [dir="auto"], .atlas-agent-provider-reasoning [dir="auto"]) {
+  unicode-bidi: plaintext;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+html[dir="rtl"] body aside.atlas-agent-panel .atlas-agent-card-arrow { transform: scaleX(-1); }

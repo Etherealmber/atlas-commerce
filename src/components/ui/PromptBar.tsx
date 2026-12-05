@@ -681,6 +681,7 @@ export default function PromptBar({
         <textarea
           ref={inputRef}
           className="prompt-bar__input"
+          dir="auto"
           rows={1}
           value={draft}
           placeholder={listening ? 'Écoute…' : placeholder}

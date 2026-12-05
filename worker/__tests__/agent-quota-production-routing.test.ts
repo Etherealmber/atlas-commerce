@@ -1,3 +1,5 @@
+import { agentHistoryFixture } from './helpers/agentHistoryFixture';
+import { putAgentDraft } from '../lib/agentSupabaseDraft';
 import { expect,it,vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
@@ -9,8 +11,11 @@ it('uses verified per-user Supabase status and fails closed without a certified 
   sqlite.exec("create table app_config(key text primary key, value text, updated_at text);create table app_users(id integer primary key,username text,role text,active integer);insert into app_users values(7,'alice','user',1),(8,'admin','admin',1)");
   const db:any={prepare(sql:string){let args:any[]=[];return {bind(...v:any[]){args=v;return this;},async run(){const result=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(result.changes)}};},async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...args)};}};},async batch(stmts:any[]){return Promise.all(stmts.map(s=>s.run()));}};
   let providerCalls=0,statusCalls=0,dailyUsed=10,dailyReserved=20,offline=false;
+  const historyRpc = agentHistoryFixture();
   vi.stubGlobal('fetch',async(url:any,init:any)=>{
    if(String(url).includes('/rest/v1/rpc/')) {
+    const history = historyRpc(String(url).split('/').pop()!, JSON.parse(init.body));
+    if (history) return history;
     expect(JSON.parse(init.body).p_account).toBe(`deployment:${'a'.repeat(32)}:user:7`);
     if(String(url).includes('atlas_agent_quota_ensure_existing')) return offline ? new Response('unavailable',{status:503}) : Response.json({ok:true,created:false});
     statusCalls++;expect(String(url)).toContain('atlas_agent_quota_status');
@@ -21,8 +26,10 @@ it('uses verified per-user Supabase status and fails closed without a certified 
   });
   let session={username:'alice',role:'user'};
   const app=new Hono<any>();registerAssistRoutes(app,{authFailReason:async()=> 'ok',sessionUserFromHeader:()=>session,clientIp:()=> 'test',writeAudit:async()=>{}} as any);
-  const env:any={ADMIN_USERNAME:'owner',ENVIRONMENT:'production',AGENT_QUOTA_STORAGE:'supabase',AGENT_QUOTA_EXISTING_USERS:'conservative',AGENT_QUOTA_NAMESPACE:'a'.repeat(32),SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',DB:db,GROQ_API_KEY:'test'};
-  const req=(path:string,method='GET',body?:unknown)=>app.request(path,{method,headers:{Authorization:'Bearer test','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})},env);
+  const env:any={ADMIN_USERNAME:'owner',ENVIRONMENT:'production',AGENT_HISTORY_STORAGE:'supabase',AGENT_HISTORY_ENCRYPTION_KEY:btoa(String.fromCharCode(...new Uint8Array(32).fill(42))),AGENT_QUOTA_STORAGE:'supabase',AGENT_QUOTA_EXISTING_USERS:'conservative',AGENT_QUOTA_NAMESPACE:'a'.repeat(32),SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',DB:db,GROQ_API_KEY:'test'};
+  await putAgentDraft(env, 'alice', 'test-thread', JSON.stringify({title:'Test',messages:[]}), null, {title:'Test',message_count:0});
+  await putAgentDraft(env, 'admin', 'test-thread', JSON.stringify({title:'Test',messages:[]}), null, {title:'Test',message_count:0});
+  const req=(path:string,method='GET',body?:any)=>app.request(path,{method,headers:{Authorization:'Bearer test','Content-Type':'application/json'},...(body?{body:JSON.stringify(path.startsWith('/api/assist/chat') ? {thread_id:'test-thread',...body} : body)}:{})},env);
   const policy=await req('/api/agent/policy');expect(policy.headers.get('Cache-Control')).toBe('no-store');
   expect(await policy.json()).toMatchObject({data:{userId:7,dailyUsed:10,dailyReserved:20,weeklyUsed:30,weeklyReserved:20,isAdmin:false}});
   const compat=await req('/api/agent/usage','POST',{tokens:999999});expect(await compat.json()).toMatchObject({data:{dailyUsed:10,dailyReserved:20,reportedUsageIgnored:true}});
