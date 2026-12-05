@@ -149,6 +149,12 @@ describe('groqChatStreamWithTools (lib)', () => {
 
 /* ─────────────────────────── niveau route SSE ─────────────────────────── */
 
+// Route tests exercise a configured, isolated Supabase history adapter.
+vi.mock('../lib/agentSupabaseDraft', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/agentSupabaseDraft')>();
+  return { ...actual, useAgentSupabaseStorage: () => true, getAgentDraft: async () => ({ payload: '{}', version: '1' }), getAgentTranscriptDraft: async () => null, putAgentTranscriptDraft: async () => '1' };
+});
+
 function makeD1() {
   const sqlite = new DatabaseSync(':memory:');
   const db: any = {
@@ -266,7 +272,7 @@ async function streamChat(token: string, body: any) {
         'CF-Connecting-IP': IP,
         'Accept-Language': 'en',
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ thread_id: 'test-thread', ...body }),
     }),
     env,
   );
@@ -293,7 +299,7 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
       for (const enabled of [true, false]) {
         const response = await app.fetch(new Request(`http://test.local${path}`, {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP },
-          body: JSON.stringify({ message: 'status please', use_memory: enabled }),
+          body: JSON.stringify({ thread_id: 'test-thread', message: 'status please', use_memory: enabled }),
         }), env);
         expect(response.status).toBe(200); await response.text();
         const sent = groqBodies.at(-1)!;
@@ -349,7 +355,7 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
     for (const path of ['/api/assist/chat', '/api/assist/chat/stream']) {
       const response = await app.fetch(new Request(`http://test.local${path}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP },
-        body: JSON.stringify({ message: 'search this public question', web_search: true }),
+        body: JSON.stringify({ thread_id: 'test-thread', message: 'search this public question', web_search: true }),
       }), env);
       expect(response.status).toBe(422);
       expect((await response.json() as any).code).toBe('WEB_SEARCH_UNSUPPORTED');
@@ -402,7 +408,7 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
     const token = await tokenFor('modeluser', 'owner', secret, 'fpM');
     const stream = await streamChat(token, { message: 'hello' });
     expect(stream.status).toBe(200);
-    const response = await app.fetch(new Request('http://test.local/api/assist/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP }, body: JSON.stringify({ message: 'hello' }) }), env);
+    const response = await app.fetch(new Request('http://test.local/api/assist/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP }, body: JSON.stringify({ thread_id: 'test-thread', message: 'hello' }) }), env);
     expect(response.status).toBe(200);
     expect(groqBodies.map(body => body.model)).toEqual(['openai/gpt-oss-20b', 'openai/gpt-oss-20b']);
   });
@@ -444,6 +450,26 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
     expect(names).not.toContain('list_unpaid_invoices'); // rôle stock = outils stock uniquement
     expect(names).toEqual(expect.arrayContaining(toolsForRole('stock').map((t: any) => t.function.name)));
     expect(r.text).toContain('event: tool');
+  });
+
+  it('emits provider reasoning only when requested, separately from the confirmed answer', async () => {
+    const secret = await seedUser('reasoningtester', 'Test1234!', 'owner');
+    seedDevice('fpReason', 'reasoningtester');
+    sqlite.prepare('INSERT INTO app_config (key, value) VALUES (?, ?)').run('agent_models_v1', JSON.stringify({ agent: 'openai/gpt-oss-20b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' }));
+    vi.stubGlobal('fetch', (async (_u: any, init: any) => {
+      groqBodies.push(JSON.parse(init.body));
+      return sseResponse([{ choices: [{ delta: { reasoning: 'SYNTHETIC_REASONING' } }] }, contentDelta('Answer')]);
+    }) as typeof fetch);
+    const token = await tokenFor('reasoningtester', 'owner', secret, 'fpReason');
+    const off = await streamChat(token, { message: 'question one', reasoning_effort: 'low' });
+    expect(off.text).not.toContain('SYNTHETIC_REASONING');
+    expect(groqBodies.at(-1).include_reasoning).toBe(false);
+    const on = await streamChat(token, { message: 'question two', reasoning_effort: 'low', include_reasoning: true });
+    expect(groqBodies.at(-1).include_reasoning).toBe(true);
+    expect(on.text).toContain('event: reasoning');
+    expect(on.text.indexOf('event: reasoning')).toBeLessThan(on.text.indexOf('event: done'));
+    const doneLine = on.text.split('\n').find((line: string) => line.startsWith('data:') && line.includes('tool_trace'))!;
+    expect(doneLine).not.toContain('SYNTHETIC_REASONING');
   });
 
   it('sans tool_calls : un seul round Groq, done avec tool_trace vide', async () => {
@@ -550,7 +576,7 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
     const token = await tokenFor('live', 'owner', secret, 'fpL');
     const response = await app.fetch(new Request('http://test.local/api/assist/chat/stream', {
       method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'CF-Connecting-IP': IP },
-      body: JSON.stringify({ message: 'live response please', response_language: 'en' }),
+      body: JSON.stringify({ thread_id: 'test-thread', message: 'live response please', response_language: 'en' }),
     }), env);
     expect(response.headers.get('Content-Type')).toContain('text/event-stream');
     const reader = response.body.getReader();
@@ -619,7 +645,7 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
     for (const path of ['/api/assist/chat', '/api/assist/chat/stream']) {
       const response = await app.fetch(new Request(`http://test.local${path}`, {
         method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'CF-Connecting-IP': IP },
-        body: JSON.stringify({ message: 'propose stock change', response_language: 'en' }),
+        body: JSON.stringify({ thread_id: 'test-thread', message: 'propose stock change', response_language: 'en' }),
       }), env);
       if (path.endsWith('/stream')) {
         const events = parseEvents(await response.text());

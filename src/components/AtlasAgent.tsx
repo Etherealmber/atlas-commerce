@@ -1,4 +1,4 @@
-import { exportProgress, type ProgressEntry, type SavedProgress } from '../lib/agentExportActivity';
+import { exportProgress, exportReasoning, type ProgressEntry, type SavedProgress } from '../lib/agentExportActivity';
 import AgentPageScrollbar from './agent/AgentPageScrollbar';
 import { useLang } from '../i18n/core';
 import { pickThinkingLabel } from '../lib/agentThinking';
@@ -90,6 +90,8 @@ type Msg = {
   ms?: number;
   tools?: ToolTrace[];
   progress?: SavedProgress;
+  /** Provider-reported reasoning, saved with confirmed replies when available. */
+  reasoning?: string;
   proposals?: Array<Record<string, any>>;
   sources?: { label: string; href: string }[];
   failed?: boolean;
@@ -257,9 +259,10 @@ function loadThreads(storage = 'r2'): ThreadMeta[] {
 
 function threadSnapshot(messages: Msg[], storage = 'r2'): Msg[] {
   return messages.filter(m => !m.streaming && !m.partial).map(m => {
-    const { imageUrls, ...rest } = m;
+    const { imageUrls, reasoning, ...rest } = m;
     const images = agentSnapshotImages(rest.images, storage, sanitizeImageDataUrl);
-    return { ...rest, ...(images?.length ? { images } : { images: undefined }) };
+    const savedReasoning = m.role === 'assistant' ? exportReasoning(reasoning) : undefined;
+    return { ...rest, ...(savedReasoning ? { reasoning: savedReasoning } : {}), ...(images?.length ? { images } : { images: undefined }) };
   });
 }
 function legacyPendingKey(id: string, storage: string) { return `atlas_agent_pending_v1:${scopeUser()}:${storage === 'supabase' ? 'supabase-prod:' : 'supabase-preview:'}${id}`; }
@@ -697,6 +700,7 @@ export default function AtlasAgent() {
   const [execMode] = useState<ExecMode>('ask');
   const [effortMode, setEffortMode] = useState<'Très rapide' | 'Rapide' | 'Normal' | 'Moyenne' | 'Hard' | 'Ultra Hard'>('Normal');
   const [reasoningEnabled, setReasoningEnabled] = useState(true);
+  const [showProviderReasoning, setShowProviderReasoning] = useState(true);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
   const [webSearchAvailable, setWebSearchAvailable] = useState(false);
@@ -798,7 +802,6 @@ export default function AtlasAgent() {
   const [imageCapability, setImageCapability] = useState<{ storage: string; image_api: string } | null>(null);
   const [previewImages, setPreviewImages] = useState<{ thread: string; images: Record<string, string>; failed: boolean }>({ thread: '', images: {}, failed: false });
   const previewRefsKey = JSON.stringify([...new Set(msgs.flatMap(m => Array.isArray(m.image_refs) ? m.image_refs : []))]);
-  const [expandedTools, setExpandedTools] = useState<Record<number, boolean>>({});
   const [liveTools, setLiveTools] = useState<ToolTrace[]>([]);
   const [activeTool, setActiveTool] = useState('');
   const [receivingReply, setReceivingReply] = useState(false);
@@ -1479,6 +1482,7 @@ export default function AtlasAgent() {
         progress.push({ kind, ms: Math.min(86_400_000, Math.max(0, Math.round(performance.now() - t0))), ...(name ? { name } : {}) });
       };
       let recordedAnswer = false;
+      let reportedReasoning = '';
       try {
         // Send the user text cleanly; page is context only (never inject "quoi faire"
         // into every prompt — that was matching local canned tips and making the agent dumb).
@@ -1541,12 +1545,15 @@ export default function AtlasAgent() {
           exec_mode: execMode,
           agent_perm_mode: agentPermMode,
           reasoning_effort: reasoningEffort,
+          include_reasoning: showProviderReasoning,
           use_memory: memoryEnabled,
           web_search: webSearchEnabled,
           signal: ac.signal,
           onAgentEvent: (event, data) => {
             if (ac.signal.aborted || !currentStorage.sameSession()) return;
-            if (event === 'tool_start' && typeof data?.name === 'string') {
+            if (event === 'reasoning' && showProviderReasoning && typeof data?.text === 'string') {
+              reportedReasoning = data.text.slice(0, 12000);
+            } else if (event === 'tool_start' && typeof data?.name === 'string') {
               record('tool_start', data.name);
               setActiveTool(data.name);
             } else if (event === 'tool' && typeof data?.name === 'string') {
@@ -1581,6 +1588,7 @@ export default function AtlasAgent() {
         finishReply({
           role: 'assistant', text: reply, ms,
           progress: { requested_effort: reasoningEffort, events: progress },
+          ...(showProviderReasoning && reportedReasoning ? { reasoning: reportedReasoning } : {}),
           tools,
           sources,
           proposals: res.data?.proposals || [],
@@ -1601,7 +1609,7 @@ export default function AtlasAgent() {
         abortRef.current = null;
       }
     },
-    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo, reasoningEffort, memoryEnabled, webSearchEnabled],
+    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo, reasoningEffort, memoryEnabled, webSearchEnabled, showProviderReasoning],
   );
 
   const stopSpeaking = useCallback(() => {
@@ -1708,7 +1716,6 @@ export default function AtlasAgent() {
     setReplyTo(undefined);
     lastFilesRef.current = [];
     setInput('');
-    setExpandedTools({});
     setHistoryOpen(false);
   };
   const deleteThread = async (thread: ThreadMeta) => {
@@ -1809,7 +1816,7 @@ export default function AtlasAgent() {
           {historyPending && <p className="atlas-agent-history-error" role="status">Certains titres se chargent à l’ouverture.</p>}
           {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
           <div className="atlas-agent-workspace-threads">
-            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}>{thread.title}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}><span dir="auto" data-no-i18n>{thread.title}</span></button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
           </div>
         </nav>}
         <div className="atlas-agent-main">
@@ -1825,7 +1832,7 @@ export default function AtlasAgent() {
               <div className="atlas-agent-history-caption">Conversations récentes</div>
               {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
               <div className="atlas-agent-history-list">
-                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span dir="auto" data-no-i18n>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
               </div>
               <button type="button" className="atlas-agent-history-new" disabled={busy || loadingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => switchThread(newThreadId())}><Plus size={15} /> Nouvelle conversation</button>
             </div>}
@@ -1915,40 +1922,27 @@ export default function AtlasAgent() {
           {loadingThread && !msgs.some((m) => m.role === 'user') && <AtlasAgentShimmerBody rows={2} />}
           {!(loadingThread && !msgs.some((m) => m.role === 'user')) && msgs.map((m, i) => ((m.streaming && !String(m.text || '').trim()) || (i === 0 && m.role === 'assistant' && m.text === WELCOME.text)) ? null : (
             <div key={i} data-agent-message-index={i} tabIndex={-1} className={`atlas-agent-msg ${m.role}`}>
-              {exportProgress(m.progress) && <details className="atlas-agent-tools atlas-agent-saved-progress">
-                <summary>Progression enregistrée</summary>
-                <p>Effort demandé : {exportProgress(m.progress)!.requested_effort} (selon le modèle)</p>
-                <ol>{exportProgress(m.progress)!.events.map((event, index) => <li key={index}>
-                  {({ preparing: 'Préparation de la réponse', tool_start: 'Outil démarré', tool_ok: 'Outil terminé', tool_error: 'Échec de l’outil', answer_start: 'Réponse commencée', completed: 'Réponse terminée' })[event.kind]}{event.name ? ` : ${toolLabel(event.name)}` : ''} · {(event.ms / 1000).toFixed(1)} s
-                </li>)}</ol>
-              </details>}
-              {m.tools && m.tools.length > 0 && (
-                <div className="atlas-agent-tools">
-                  <button
-                    type="button"
-                    className="atlas-agent-tools-toggle"
-                    aria-expanded={!!expandedTools[i]}
-                    onClick={() => setExpandedTools((s) => ({ ...s, [i]: !s[i] }))}
-                  >
-                    {m.tools.some((tool) => tool.ok === false) ? 'Activité avec erreur' : m.tools.some((tool) => tool.ok !== true) ? 'Activité' : 'Activité terminée'} · {m.tools.length} étape{m.tools.length > 1 ? 's' : ''} <ChevronDown size={14} className={expandedTools[i] ? 'is-open' : ''} aria-hidden="true" />
-                  </button>
-                  {expandedTools[i] && (
-                    <ul className="atlas-agent-tools-list">
-                      {m.tools.map((t, j) => (
-                        <li key={j} className={t.ok === true ? 'ok' : t.ok === false ? 'bad' : ''}>
-                          <span>{toolLabel(t.name)}</span>
-                          <span>{t.ok === true ? 'Terminé' : t.ok === false ? 'Échec' : 'Statut inconnu'}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
+              {(exportProgress(m.progress) || m.tools?.length || m.reasoning) ? <details className="atlas-agent-tools atlas-agent-saved-progress">
+                <summary>Progression</summary>
+                {exportProgress(m.progress) && <>
+                  <p>Effort demandé : {exportProgress(m.progress)!.requested_effort} (selon le modèle)</p>
+                  <ol>{exportProgress(m.progress)!.events.map((event, index) => <li key={index}>
+                    {({ preparing: 'Préparation de la réponse', tool_start: 'Outil démarré', tool_ok: 'Outil terminé', tool_error: 'Échec de l’outil', answer_start: 'Réponse commencée', completed: 'Réponse terminée' })[event.kind]}{event.name ? ` : ${toolLabel(event.name)}` : ''} · {(event.ms / 1000).toFixed(1)} s
+                  </li>)}</ol>
+                </>}
+                {m.tools?.length ? <ul className="atlas-agent-tools-list">{m.tools.map((tool, index) => <li key={index} className={tool.ok === true ? 'ok' : tool.ok === false ? 'bad' : ''}><span>{toolLabel(tool.name)}</span><span>{tool.ok === true ? 'Terminé' : tool.ok === false ? 'Échec' : 'Statut inconnu'}</span></li>)}</ul> : null}
+                {m.reasoning && (m.variantIndex == null || m.variantIndex === (m.variants?.length ?? 1) - 1) && <section className="atlas-agent-provider-reasoning">
+                  <strong>Raisonnement fourni par le modèle</strong>
+                  <p>Peut être incomplet, inexact ou sensible ; enregistré avec cette conversation.</p>
+                  <div dir="auto" data-no-i18n>{m.reasoning}</div>
+                </section>}
+                <p>Les étapes indiquent l’activité observée.</p>
+              </details> : null}
 
               <div className="atlas-agent-bubble">
-                {m.replyTo && <button type="button" className="atlas-agent-reply-quote" aria-label="Afficher le message cité" title={findReplyTarget(msgs, m.replyTo, i) < 0 ? 'Message cité indisponible' : 'Afficher le message cité'} disabled={findReplyTarget(msgs, m.replyTo, i) < 0} onClick={() => m.replyTo && jumpToReply(m.replyTo, i)}><strong>{m.replyTo.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</strong><span>{replyExcerpt(m.replyTo.text)}</span></button>}
+                {m.replyTo && <button type="button" className="atlas-agent-reply-quote" aria-label="Afficher le message cité" title={findReplyTarget(msgs, m.replyTo, i) < 0 ? 'Message cité indisponible' : 'Afficher le message cité'} disabled={findReplyTarget(msgs, m.replyTo, i) < 0} onClick={() => m.replyTo && jumpToReply(m.replyTo, i)}><strong>{m.replyTo.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</strong><span dir="auto" data-no-i18n>{replyExcerpt(m.replyTo.text)}</span></button>}
                 <span className={m.role === 'assistant' ? 'atlas-agent-msg-label' : 'sr-only'}>{m.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</span>
-                {m.role === 'assistant' ? <AgentMarkdown text={m.streaming ? String(m.text || '') : parseClarification(String(m.text || '')).text} /> : m.text}
+                {m.role === 'assistant' ? <AgentMarkdown text={m.streaming ? String(m.text || '') : parseClarification(String(m.text || '')).text} /> : <span dir="auto" data-no-i18n>{m.text}</span>}
                 {m.role === 'user' && ((m as any).fileNames || []).length ? (
                   <div className="atlas-agent-msg-files">
                     {((m as any).fileNames || []).map((n: string, k: number) => (
@@ -2018,17 +2012,6 @@ export default function AtlasAgent() {
                   >
                     <IconCopy />
                   </button>
-                  <button
-                    type="button"
-                    className="atlas-agent-msg-act"
-                    aria-label={speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
-                    title={speechFor(m.text) === null ? 'Lecture vocale française indisponible' : speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
-                    aria-pressed={speaking?.at === speechKey(m)}
-                    disabled={speechFor(m.text) === null || speakingBusy === speechKey(m)}
-                    onClick={() => void speak(m, speechKey(m))}
-                  >
-                    <IconSpeech active={speaking?.at === speechKey(m)} />
-                  </button>
                   {m.prompt && !m.partial ? (
                     <button
                       type="button"
@@ -2040,6 +2023,17 @@ export default function AtlasAgent() {
                       <IconRetry />
                     </button>
                   ) : null}
+                  <button
+                    type="button"
+                    className="atlas-agent-msg-act"
+                    aria-label={speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
+                    title={speechFor(m.text) === null ? 'Lecture vocale française indisponible' : speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
+                    aria-pressed={speaking?.at === speechKey(m)}
+                    disabled={speechFor(m.text) === null || speakingBusy === speechKey(m)}
+                    onClick={() => void speak(m, speechKey(m))}
+                  >
+                    <IconSpeech active={speaking?.at === speechKey(m)} />
+                  </button>
                   <button type="button" className="atlas-agent-msg-act" aria-label="Répondre à ce message" title="Répondre" disabled={busy} onClick={() => beginReply(m)}><Reply size={14} /></button>
                   <button
                     type="button"
@@ -2180,12 +2174,11 @@ export default function AtlasAgent() {
                   Arrêter
                 </button>
               </div>}
-              {(liveTools.length > 0 || activeTool || reasoningEffort !== 'none') && <div className="atlas-agent-live-activity" aria-label="Activité de l’agent">
-                {reasoningEffort !== 'none' && !hasStreamingText && <div><span>Raisonnement demandé</span><span>En cours…</span></div>}
-                <strong>Activité</strong>
+              {(liveTools.length > 0 || activeTool) && <details className="atlas-agent-live-activity" aria-label="Activité de l’agent">
+                <summary>Activité · {liveTools.length + (activeTool ? 1 : 0)} étape{liveTools.length + (activeTool ? 1 : 0) > 1 ? 's' : ''}</summary>
                 {liveTools.map((tool, index) => <div key={index}><span>{toolLabel(tool.name)}</span><span>{tool.ok ? 'Terminé' : 'Échec'}</span></div>)}
                 {activeTool && <div><span>{toolLabel(activeTool)}</span><span>En cours…</span></div>}
-              </div>}
+              </details>}
             </div>
           )}
         </div>
@@ -2337,6 +2330,15 @@ export default function AtlasAgent() {
             initialDraft={readComposerDraft(threadId, 'text')}
             onDraftChange={saveDraftText}
             placeholder="Écrire un message…"
+            footerControl={<details className="atlas-agent-approval-mode">
+              <summary aria-label="Mode de validation de l’agent">Validation <ChevronDown size={13} aria-hidden="true" /></summary>
+              <div className="atlas-agent-approval-menu">
+                <strong>Demander avant modification ✓</strong>
+                <p>Les formulaires restent à vérifier et les propositions nécessitent une validation. Les permissions de votre rôle s’appliquent.</p>
+                <button type="button" disabled>Modification automatique · indisponible</button>
+                <p>Ce mode n’est pas activé : il nécessite des protections et une validation supplémentaires.</p>
+              </div>
+            </details>}
             sources={[
               {
                 key: 'files',
@@ -2355,15 +2357,17 @@ export default function AtlasAgent() {
             efforts={['Très rapide', 'Rapide', 'Normal', 'Moyenne', 'Hard', 'Ultra Hard']}
             defaultEffort={effortMode}
             onEffortChange={value => { setEffortMode(value as typeof effortMode); setReasoningEnabled(value !== 'Très rapide'); }}
-            effortMenuExtra={<div className="atlas-agent-effort-options">
+            plusMenuExtra={<div className="atlas-agent-effort-options">
               <button type="button" className="atlas-agent-effort-option" aria-pressed={reasoningEffort !== 'none'} disabled={busy} onClick={() => {
                 if (reasoningEffort === 'none') { setReasoningEnabled(true); if (effortMode === 'Très rapide') setEffortMode('Rapide'); }
                 else setReasoningEnabled(false);
               }}><span>Raisonnement</span><span aria-hidden="true">{reasoningEffort !== 'none' ? '✓' : '—'}</span></button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={showProviderReasoning} disabled={busy} onClick={() => setShowProviderReasoning(on => !on)}><span>Afficher le raisonnement</span><span aria-hidden="true">{showProviderReasoning ? '✓' : '—'}</span></button>
+              {showProviderReasoning && <p>Peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré.</p>}
               <button type="button" className="atlas-agent-effort-option" aria-pressed={memoryEnabled} disabled={busy} onClick={() => setMemoryEnabled(on => !on)}><span>Mémoire enregistrée</span><span aria-hidden="true">{memoryEnabled ? '✓' : '—'}</span></button>
               <button type="button" className="atlas-agent-effort-option" aria-pressed={webSearchEnabled} disabled={busy || !webSearchAvailable} onClick={() => setWebSearchEnabled(on => !on)}><span>Recherche web{!webSearchAvailable ? ' · indisponible pour ce modèle' : ''}</span><span aria-hidden="true">{webSearchEnabled ? '✓' : '—'}</span></button>
-              {webSearchAvailable && <p>Activée, chaque question est envoyée à la recherche web via Groq et Exa : n’y incluez pas de données privées. Des frais peuvent s’appliquer. Les pièces jointes et outils métier ne sont pas disponibles pendant la recherche.</p>}
-              <p>Le raisonnement dépend du modèle : certains imposent un effort minimal. Les étapes affichées indiquent l’activité des outils, pas les pensées internes. Désactiver la mémoire exclut les souvenirs enregistrés, pas l’historique de cette conversation.</p>
+              {webSearchEnabled && <p>Les questions sont envoyées à Groq et Exa. Évitez les données privées ; des frais peuvent s’appliquer. Sans fichiers ni outils métier.</p>}
+              <details><summary>À savoir</summary><p>Le raisonnement dépend du modèle. Sans mémoire, l’historique reste utilisé.</p></details>
             </div>}
             busy={busy || loadingThread || !!agentPolicy?.blocked}
             sendDisabled={msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}

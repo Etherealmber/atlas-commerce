@@ -2062,9 +2062,9 @@ function otpEmailHTML(
   const tag = isLogin ? copy.loginTag : copy.deleteTag;
   const h1 = isLogin ? copy.loginHeading : copy.deleteHeading;
   const intro = isLogin ? copy.loginIntro : `${copy.deleteIntro} (${safeResource})`;
-  const ORANGE = '#c45c26'; /* terracotta Atlas */
-  const LIGHT_TAG = '#9a461c';
-  const DARK_SALMON = '#d4a017';
+  const BUTTON_INK = '#27272a';
+  const LIGHT_TAG = '#52525b';
+  const DARK_TAG = '#d4d4d8';
   const LIGHT_CANVAS = '#f4f4f5';
   const LIGHT_CARD = '#ffffff';
   const LIGHT_LINE = '#e4e4e7';
@@ -2095,10 +2095,8 @@ function otpEmailHTML(
         .join('')}</table></div>`
     : '';
   const button = meta?.verifyUrl
-    ? `<a href="${esc(meta.verifyUrl)}" style="display:block;width:100%;box-sizing:border-box;background:${ORANGE};border-radius:10px;padding:16px 12px;text-align:center;color:#ffffff;font-size:15px;font-weight:800;letter-spacing:1.2px;text-decoration:none;text-transform:uppercase">${copy.button}</a>`
+    ? `<a href="${esc(meta.verifyUrl)}" style="display:block;width:100%;box-sizing:border-box;background:${BUTTON_INK};border-radius:10px;padding:16px 12px;text-align:center;color:#ffffff;font-size:15px;font-weight:800;letter-spacing:1.2px;text-decoration:none;text-transform:uppercase">${copy.button}</a>`
     : '';
-  const social = (href: string, d: string) =>
-    `<a href="${href}" style="display:inline-block;margin-left:14px;text-decoration:none"><svg width="17" height="17" viewBox="0 0 24 24" fill="#71717a" xmlns="http://www.w3.org/2000/svg"><path d="${d}"/></svg></a>`;
   return `<!doctype html>
 <html lang="${copy.lang}" dir="${copy.dir}">
 <head>
@@ -2118,7 +2116,7 @@ function otpEmailHTML(
     .ac-mail-val { color: ${DARK_VAL} !important; }
     .ac-mail-muted { color: ${DARK_GREY} !important; }
     .ac-mail-faint { color: ${DARK_FAINT} !important; }
-    .ac-mail-tag, .ac-mail-em { color: ${DARK_SALMON} !important; }
+    .ac-mail-tag, .ac-mail-em { color: ${DARK_TAG} !important; }
     .ac-logo-pill { background-color: ${DARK_CARD} !important; background-image: none !important; border-color: ${DARK_LINE} !important; }
     .ac-logo-light { display: none !important; }
     .ac-logo-dark { display: block !important; }
@@ -2131,7 +2129,7 @@ function otpEmailHTML(
   [data-ogsc] .ac-mail-val { color: ${DARK_VAL} !important; }
   [data-ogsc] .ac-mail-muted { color: ${DARK_GREY} !important; }
   [data-ogsc] .ac-mail-faint { color: ${DARK_FAINT} !important; }
-  [data-ogsc] .ac-mail-tag, [data-ogsc] .ac-mail-em { color: ${DARK_SALMON} !important; }
+  [data-ogsc] .ac-mail-tag, [data-ogsc] .ac-mail-em { color: ${DARK_TAG} !important; }
   [data-ogsc] .ac-logo-pill, [data-ogsb] .ac-logo-pill { background-color: ${DARK_CARD} !important; background-image: none !important; border-color: ${DARK_LINE} !important; }
   [data-ogsc] .ac-logo-light { display: none !important; }
   [data-ogsc] .ac-logo-dark { display: block !important; }
@@ -2159,27 +2157,10 @@ function otpEmailHTML(
       <p class="ac-mail-faint" style="margin:8px auto 0;max-width:440px;font-size:12px;line-height:1.6;color:${LIGHT_FAINT}">${copy.expiry} · ${safeCompany}</p>
     </div>
   </div>
-  <div class="ac-mail-footer" style="background-color:${LIGHT_CARD};border-top:1px solid ${LIGHT_LINE};padding:26px 22px 24px;text-align:center">
-    <div style="max-width:580px;margin:0 auto">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-        <div class="ac-mail-footer-ink" style="display:flex;align-items:center;gap:9px;font-size:18px;font-weight:800;color:${LIGHT_GREY}">Atlas</div>
-        <div style="white-space:nowrap">${social('https://www.facebook.com/', 'M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.4h-1.2c-1.2 0-1.6.8-1.6 1.6V12h2.7l-.4 2.9h-2.3v7A10 10 0 0 0 22 12Z')}
-${social('https://x.com/', 'M18.9 2H22l-6.8 7.8L23.2 22h-6.3l-4.9-6.4L6.4 22H3.3l7.3-8.3L1 2h6.4l4.4 5.9L18.9 2Zm-1.1 18h1.7L7.7 3.9H5.9L17.8 20Z')}
-${social('https://www.linkedin.com/', 'M20.4 20.4h-3.6v-5.6c0-1.3 0-3-1.9-3s-2.1 1.4-2.1 2.9v5.7H9.4V9h3.4v1.6h.1c.5-.9 1.6-1.9 3.4-1.9 3.6 0 4.3 2.4 4.3 5.5v6.2ZM5.3 7.4a2.1 2.1 0 1 1 0-4.2 2.1 2.1 0 0 1 0 4.2Zm1.8 13H3.5V9h3.6v11.4Z')}
-${social('https://www.youtube.com/', 'M23 12s0-3.9-.5-5.7c-.3-1-1.1-1.8-2.1-2.1C18.6 3.7 12 3.7 12 3.7s-6.6 0-8.4.5c-1 .3-1.8 1.1-2.1 2.1C1 8.1 1 12 1 12s0 3.9.5 5.7c.3 1 1.1 1.8 2.1 2.1 1.8.5 8.4.5 8.4.5s6.6 0 8.4-.5c1-.3 1.8-1.1 2.1-2.1.5-1.8.5-5.7.5-5.7ZM9.8 15.5v-7l6 3.5-6 3.5Z')}
-${social('https://www.instagram.com/', 'M12 2.2c3.2 0 3.6 0 4.9.1 1.2.1 1.9.2 2.3.4.6.2 1 .5 1.4.9.4.4.7.8.9 1.4.2.4.4 1.1.4 2.3.1 1.3.1 1.7.1 4.9s0 3.6-.1 4.9c-.1 1.2-.2 1.9-.4 2.3-.2.6-.5 1-.9 1.4-.4.4-.8.7-1.4.9-.4.2-1.1.4-2.3.4-1.3.1-1.7.1-4.9.1s-3.6 0-4.9-.1c-1.2-.1-1.9-.2-2.3-.4-.6-.2-1-.5-1.4-.9-.4-.4-.7-.8-.9-1.4-.2-.4-.4-1.1-.4-2.3-.1-1.3-.1-1.7-.1-4.9s0-3.6.1-4.9c.1-1.2.2-1.9.4-2.3.2-.6.5-1 .9-1.4.4-.4.8-.7 1.4-.9.4-.2 1.1-.4 2.3-.4 1.3-.1 1.7-.1 4.9-.1Zm0 3.8a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0 9.9a3.9 3.9 0 1 1 0-7.8 3.9 3.9 0 0 1 0 7.8Zm6.2-10.1a1.4 1.4 0 1 1-2.8 0 1.4 1.4 0 0 1 2.8 0Z')}</div>
-      </div>
-      <div class="ac-mail-footer-ink" style="margin-top:20px;font-size:13px;color:${LIGHT_GREY}">
-        <a href="https://stock.afmarbre.com/" style="color:inherit;text-decoration:underline">${copy.home}</a>
-        <span style="margin:0 8px;opacity:0.45">|</span>
-        <a href="https://stock.afmarbre.com/about" style="color:inherit;text-decoration:underline">${copy.about}</a>
-        <span style="margin:0 8px;opacity:0.45">|</span>
-        <a href="https://stock.afmarbre.com/whats-new" style="color:inherit;text-decoration:underline">${copy.news}</a>
-        <span style="margin:0 8px;opacity:0.45">|</span>
-        <a href="https://stock.afmarbre.com/privacy" style="color:inherit;text-decoration:underline">${copy.privacy}</a>
-      </div>
-      <div class="ac-mail-faint" style="margin-top:12px;font-size:12px;line-height:1.6;color:${LIGHT_FAINT}">Atlas — stock.afmarbre.com<br/>© ${new Date().getUTCFullYear()} Etherealmber · MIT ou Apache-2.0</div>
-      <div style="margin-top:8px"><a href="https://stock.afmarbre.com/settings" class="ac-mail-footer-ink" style="font-size:12px;color:${LIGHT_GREY};text-decoration:underline">${copy.settings}</a></div>
+  <div class="ac-mail-footer" style="background-color:${LIGHT_CARD};border-top:1px solid ${LIGHT_LINE};padding:24px 16px;text-align:center">
+    <div class="ac-mail-footer-ink" style="max-width:580px;margin:0 auto;font-size:12px;line-height:1.6;color:${LIGHT_GREY}">
+      <strong>Atlas Commerce</strong><br/>${safeCompany}<br/>
+      <span class="ac-mail-faint" style="color:${LIGHT_FAINT}">© ${new Date().getUTCFullYear()} Etherealmber · MIT / Apache-2.0</span>
     </div>
   </div>
 </body>

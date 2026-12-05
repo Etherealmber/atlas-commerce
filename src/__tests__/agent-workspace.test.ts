@@ -84,12 +84,12 @@ it('shows the real completed tool steps above the answer and lets them expand', 
   await render();
   const suggestion = host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!;
   await act(async () => suggestion.click());
-  const activity = host.querySelector<HTMLButtonElement>('.atlas-agent-tools-toggle')!;
-  expect(activity.textContent).toContain('2 étapes');
-  expect(activity.getAttribute('aria-expanded')).toBe('false');
+  const activity = host.querySelector<HTMLDetailsElement>('.atlas-agent-saved-progress')!;
+  expect(activity.open).toBe(false);
+  expect(activity.querySelectorAll('.atlas-agent-tools-list li')).toHaveLength(2);
   const bubble = activity.closest('.atlas-agent-msg')!.querySelector('.atlas-agent-bubble')!;
   expect(activity.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  await act(async () => activity.click());
+  await act(async () => activity.querySelector('summary')!.click());
   expect(host.textContent).toContain('Consulter les stocks bas');
   expect(host.textContent).toContain('Échec');
 });
@@ -99,7 +99,7 @@ it('reads the remote conversation without overwriting it on mount', async () => 
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'R2', messages: [{ role: 'user', text: 'Question R2' }, { role: 'assistant', text: 'Réponse R2', tools: [{ name: 'search_products', ok: true }] }] }, meta: { version: 'r2-v1' } } as any);
   await render();
   expect(host.textContent).toContain('Réponse R2');
-  expect(host.textContent).toContain('1 étape');
+  expect(host.querySelector('.atlas-agent-saved-progress')).not.toBeNull();
   expect(api.putAgentThread).not.toHaveBeenCalled();
 });
 
@@ -154,7 +154,7 @@ it('saves to R2 then restores the answer on a fresh browser cache', async () => 
     root = createRoot(host);
     await render();
     expect(host.textContent).toContain('Réponse sauvegardée');
-    expect(host.textContent).toContain('1 étape');
+    expect(host.querySelector('.atlas-agent-saved-progress')).not.toBeNull();
   } finally { vi.useRealTimers(); }
 });
 
@@ -239,9 +239,10 @@ it('shows a dismissible mascot hint and opens the agent when it is selected', as
 it('keeps automatic modification unavailable even with a legacy auto preference', async () => {
   localStorage.setItem('atlas_agent_exec_mode', 'auto');
   await render();
-  expect(host.querySelector('[aria-label="Mode de validation de l’agent"]')).toBeNull();
-  expect(host.textContent).not.toContain('Modification automatique');
-  expect(host.querySelector('[aria-label="Choisir l\'effort"]')).not.toBeNull();
+  expect(host.textContent).toContain('Demander avant modification');
+  const disabled = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Modification automatique'));
+  expect(disabled?.disabled).toBe(true);
+  expect(host.textContent).toContain('propositions nécessitent une validation');
 });
 
 it('shows real expandable activity without a redundant generic invoice shortcut, including in saved history', async () => {
@@ -250,11 +251,10 @@ it('shows real expandable activity without a redundant generic invoice shortcut,
   vi.mocked(api.getAgentThread).mockResolvedValue({ data: { title: 'Factures impayées', messages: [{ role: 'assistant', text: 'Aucune facture impayée.', tools: [{ name: 'list_unpaid_invoices', ok: true, data: [] }], sources: [{ label: 'Factures', href: '/invoices' }] }] }, meta: { version: 'v1' } } as any);
   await render();
   expect(host.querySelector('.atlas-agent-source')).toBeNull();
-  const toggle = host.querySelector<HTMLButtonElement>('.atlas-agent-tools-toggle')!;
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  expect(toggle.textContent).toContain('1 étape');
-  await act(async () => toggle.click());
-  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  const toggle = host.querySelector<HTMLDetailsElement>('.atlas-agent-saved-progress')!;
+  expect(toggle.open).toBe(false);
+  await act(async () => toggle.querySelector('summary')!.click());
+  expect(toggle.open).toBe(true);
   expect(host.querySelector('.atlas-agent-tools-list')?.textContent).toContain('Consulter les factures impayées');
   expect(host.querySelector('.atlas-agent-result-card')?.textContent).toContain('0 résultat');
   expect(host.querySelector('.atlas-agent-result-link')?.getAttribute('href')).toBe('/invoices');
@@ -952,10 +952,10 @@ it('ignores stale speech responses and stops playback when its message is remove
   } finally { vi.unstubAllGlobals(); }
 });
 
-it('offers real memory and reasoning controls in the effort menu and sends the chosen settings', async () => {
+it('offers real memory and reasoning controls in the plus menu and sends the chosen settings', async () => {
   const chat = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'OK', tool_trace: [] } } as any);
   await render();
-  await click('[aria-label="Choisir l\'effort"]');
+  await click('[aria-label="Options et pièces jointes"]');
   const option = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.atlas-agent-effort-option')].find(b => b.textContent?.includes(name))!;
   expect(option('Raisonnement').getAttribute('aria-pressed')).toBe('true');
   expect(option('Mémoire enregistrée').getAttribute('aria-pressed')).toBe('true');
@@ -973,38 +973,75 @@ it('enables web search only when the server advertises a supported model', async
   vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, model: 'openai/gpt-oss-20b', web_search: true, agent_history: { storage: 'supabase-preview', image_api: 'experimental' } } } as any);
   const chat = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'OK', tool_trace: [] } } as any);
   await render();
-  await click('[aria-label="Choisir l\'effort"]');
+  await click('[aria-label="Options et pièces jointes"]');
   const toggle = [...host.querySelectorAll<HTMLButtonElement>('.atlas-agent-effort-option')].find(b => b.textContent?.includes('Recherche web'))!;
   expect(toggle.disabled).toBe(false);
   expect(toggle.getAttribute('aria-pressed')).toBe('false');
   await act(async () => toggle.click());
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
-  expect(host.textContent).toContain('n’y incluez pas de données privées');
+  expect(host.textContent).toContain('Évitez les données privées');
   await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
   expect(chat).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ web_search: true }));
 });
 
-it('saves observed progress and tool outcomes in the Supabase snapshot after a completed reply', async () => {
+it('enables provider reasoning by default and saves it only with a confirmed reply', async () => {
   vi.useFakeTimers();
   try {
-    vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { version: null, storage: 'supabase-preview', empty: true } } as any);
-    vi.mocked(api.listAgentThreads).mockResolvedValue({ data: [], meta: { storage: 'supabase-preview' } } as any);
-    vi.mocked(api.putAgentThread).mockImplementation(async (id, body) => ({ data: { id, storage: 'supabase-preview', version: body.expected_version === null ? '1' : '2' } }));
-    vi.spyOn(api, 'assistChat').mockImplementation(async (_message, options) => {
-      options!.onAgentEvent!('tool_start', { name: 'search_products' });
-      options!.onAgentEvent!('tool', { name: 'search_products', ok: true });
-      options!.onAgentEvent!('token', { t: 'Réponse' });
-      return { data: { reply: 'Réponse', tool_trace: [{ name: 'search_products', ok: true }] } } as any;
+    vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { storage: 'supabase-preview', version: 'v1' } } as any);
+    vi.mocked(api.putAgentThread).mockResolvedValue({ data: { storage: 'supabase-preview', version: 'v2' } } as any);
+    const chat = vi.spyOn(api, 'assistChat').mockImplementation(async (_prompt: any, options: any) => {
+      options.onAgentEvent('reasoning', { text: 'PRIVATE_REASONING_TEST' });
+      return { data: { reply: 'Confirmed answer', tool_trace: [] } } as any;
     });
     await render();
+    await click('[aria-label="Options et pièces jointes"]');
+    const toggle = [...host.querySelectorAll<HTMLButtonElement>('.atlas-agent-effort-option')].find(b => b.textContent?.includes('Afficher le raisonnement'))!;
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
     await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
-    await act(async () => { await vi.advanceTimersByTimeAsync(550); });
-    const writes = vi.mocked(api.putAgentThread).mock.calls;
-    const messages = writes.at(-1)![1].messages as any[];
-    const reply = messages.find(m => m.role === 'assistant' && m.text === 'Réponse');
-    expect(reply.tools).toEqual([expect.objectContaining({ name: 'search_products', ok: true })]);
-    expect(reply.progress.requested_effort).toBe('low');
-    expect(reply.progress.events.map((e: any) => e.kind)).toEqual(['preparing', 'tool_start', 'tool_ok', 'answer_start', 'completed']);
-    expect(host.textContent).toContain('Progression enregistrée');
+    expect(chat).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ include_reasoning: true }));
+    expect(host.textContent).toContain('PRIVATE_REASONING_TEST');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(JSON.stringify(vi.mocked(api.putAgentThread).mock.calls)).toContain('PRIVATE_REASONING_TEST');
+    expect(JSON.stringify(localStorage)).toContain('PRIVATE_REASONING_TEST');
   } finally { vi.useRealTimers(); }
+});
+
+it('does not display or save reported reasoning when the answer fails', async () => {
+  const chat = vi.spyOn(api, 'assistChat').mockImplementation(async (_prompt: any, options: any) => {
+    options.onAgentEvent('reasoning', { text: 'PRIVATE_FAILED_REASONING_TEST' });
+    options.onAgentEvent('token', { t: 'Unconfirmed fragment' });
+    throw new Error('stream interrupted');
+  });
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+  expect(chat).toHaveBeenCalledOnce();
+  expect(host.textContent).toContain('Unconfirmed fragment');
+  expect(host.textContent).not.toContain('PRIVATE_FAILED_REASONING_TEST');
+  expect(JSON.stringify(vi.mocked(api.putAgentThread).mock.calls)).not.toContain('PRIVATE_FAILED_REASONING_TEST');
+});
+
+
+it('restores saved provider reasoning in collapsed progress', async () => {
+  vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [{ role: 'user', text: 'question' }, { role: 'assistant', text: 'answer', reasoning: 'saved model reasoning' }] }, meta: { version: 'v1' } } as any);
+  await render();
+  const progress = host.querySelector<HTMLDetailsElement>('.atlas-agent-saved-progress')!;
+  expect(progress.open).toBe(false);
+  expect(progress.textContent).toContain('saved model reasoning');
+  await act(async () => progress.querySelector('summary')!.click());
+  expect(progress.open).toBe(true);
+});
+
+it('shows live tool activity collapsed by default', async () => {
+  let finish!: (value: any) => void;
+  vi.spyOn(api, 'assistChat').mockImplementation((_prompt: any, options: any) => {
+    options.onAgentEvent('tool_start', { name: 'web_search' });
+    return new Promise(resolve => { finish = resolve; });
+  });
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+  const activity = host.querySelector<HTMLDetailsElement>('.atlas-agent-live-activity')!;
+  expect(activity.open).toBe(false); expect(activity.querySelector('summary')?.textContent).toContain('1 étape');
+  await act(async () => activity.querySelector('summary')!.click());
+  expect(activity.open).toBe(true); expect(activity.textContent).toContain('Rechercher sur le web');
+  await act(async () => finish({ data: { reply: 'done', tool_trace: [] } }));
 });

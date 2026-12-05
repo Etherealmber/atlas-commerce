@@ -1,3 +1,5 @@
+import { agentHistoryFixture } from './helpers/agentHistoryFixture';
+import { putAgentDraft } from '../lib/agentSupabaseDraft';
 import { it, expect, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { PGlite } from '@electric-sql/pglite';
@@ -16,19 +18,23 @@ it('uses fresh encrypted Supabase memory in production routes without importing 
   let denyLegacy=false;
   const d1:any={prepare(sql:string){if(denyLegacy && /agent_(memory|context|guardrails|tool_prefs|docs)/.test(sql)) throw Error('legacy knowledge access');let args:any[]=[];return {bind(...v:any[]){args=v;return this;},async run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}};},async first(){return sqlite.prepare(sql).get(...args)||null;},async all(){return {success:true,results:sqlite.prepare(sql).all(...args)};}};},async batch(stmts:any[]){return Promise.all(stmts.map(s=>s.run()));}};
   let offline=false;const providerBodies:any[]=[];
+  const historyRpc = agentHistoryFixture();
   vi.stubGlobal('fetch',async(url:unknown,init:any)=>{
    if(offline) throw Error('offline');
    const b=JSON.parse(init.body);
    if(String(url).startsWith('https://api.groq.com/')) { providerBodies.push(b);const usage={prompt_tokens:10,completion_tokens:5};if(b.stream)return new Response('data: '+JSON.stringify({model:'test-model',choices:[{delta:{content:'ok'},finish_reason:'stop'}],usage})+'\n\ndata: [DONE]\n\n');return Response.json({model:'test-model',usage,choices:[{message:{content:'ok'}}]}); }
    const name=String(url).split('/').pop()!;
+   const history = historyRpc(name, b); if (history) return history;
    const args:Record<string,unknown[]>={atlas_agent_knowledge_put:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_ciphertext,b.p_version],atlas_agent_knowledge_get:[b.p_namespace,b.p_owner,b.p_kind,b.p_id],atlas_agent_knowledge_page:[b.p_namespace,b.p_owner,b.p_kind,b.p_after,b.p_limit],atlas_agent_knowledge_delete:[b.p_namespace,b.p_owner,b.p_id,b.p_kind,b.p_version]};
    if(!args[name]) throw Error('unexpected RPC');
    return Response.json((await pg.query<any>(`select public.${name}(${args[name].map((_,i)=>`$${i+1}`).join(',')}) v`,args[name])).rows[0].v);
   });
   let session={username:'alice',role:'admin'};
   const app=new Hono<any>();registerAssistRoutes(app,{authFailReason:async()=> 'ok',sessionUserFromHeader:()=>session,clientIp:()=> 'test',requireOwnerOrAdmin:async(c:any)=>session.role==='admin'?{ok:true}:{ok:false,response:c.json({success:false},403)},writeAudit:async()=>{}} as any);
-  const env:any={ENVIRONMENT:'production',AGENT_MEMORY_STORAGE:'supabase',AGENT_SHARED_CONFIG_STORAGE:'supabase',AGENT_DOCUMENTS_STORAGE:'supabase',GROQ_API_KEY:'test',AGENT_QUOTA_NAMESPACE:'a'.repeat(32),SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',AGENT_HISTORY_ENCRYPTION_KEY:btoa(String.fromCharCode(...new Uint8Array(32).fill(42))),DB:d1};
-  const req=(path:string,method='GET',body?:unknown)=>app.request(path,{method,headers:{Authorization:'Bearer test','Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})},env);
+  const env:any={ENVIRONMENT:'production',AGENT_HISTORY_STORAGE:'supabase',AGENT_MEMORY_STORAGE:'supabase',AGENT_SHARED_CONFIG_STORAGE:'supabase',AGENT_DOCUMENTS_STORAGE:'supabase',GROQ_API_KEY:'test',AGENT_QUOTA_NAMESPACE:'a'.repeat(32),SUPABASE_JOURNAL_URL:'https://test.supabase.co',SUPABASE_JOURNAL_SECRET_KEY:'sb_secret_test',AGENT_HISTORY_ENCRYPTION_KEY:btoa(String.fromCharCode(...new Uint8Array(32).fill(42))),DB:d1};
+  await putAgentDraft(env, 'alice', 'test-thread', JSON.stringify({title:'Test',messages:[]}), null, {title:'Test',message_count:0});
+  await putAgentDraft(env, 'admin', 'test-thread', JSON.stringify({title:'Test',messages:[]}), null, {title:'Test',message_count:0});
+  const req=(path:string,method='GET',body?:any)=>app.request(path,{method,headers:{Authorization:'Bearer test','Content-Type':'application/json'},...(body?{body:JSON.stringify(path.startsWith('/api/assist/chat') ? {thread_id:'test-thread',...body} : body)}:{})},env);
   // Seed legacy tables, then assert the selected production path never touches them.
   await loadAgentKnowledge(d1,'alice');denyLegacy=true;
   expect((await req('/api/agent/knowledge')).status).toBe(200);
