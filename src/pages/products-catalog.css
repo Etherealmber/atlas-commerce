@@ -485,7 +485,7 @@ html[data-ui-density="compact"] body .ac-products .pc-actions .ac-timed-delete-b
 /* Product selection is a checkbox, not an on/off switch. */
 html body .ac-products .ac-products-table input.pc-table-checkbox[type="checkbox"]:not(#pc-a):not(#pc-b):not(#pc-c):not(#pc-d):not(#pc-e):not(#pc-f) {
   appearance: none !important; -webkit-appearance: none !important;
-  width: 20px !important; min-width: 20px !important; max-width: 20px !important; height: 20px !important;
+  width: 20px !important; min-width: 20px !important; max-width: 20px !important; height: 20px !important; min-height: 20px !important; max-height: 20px !important; box-sizing: border-box !important; padding: 0 !important;
   border: 1.5px solid #a1a1aa !important; border-radius: 6px !important;
   background: #fff no-repeat center / 13px 13px !important; cursor: pointer;
 }
