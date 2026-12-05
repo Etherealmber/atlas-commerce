@@ -124,25 +124,25 @@ export default function AgentSecurityPanel({ isOwner, role }: { isOwner: boolean
           {policy && !policy.blocked && (
             <div className="ac-quota">
               {!policy.isAdmin && ((policy.dailyReserved ?? 0) > 0 || (policy.weeklyReserved ?? 0) > 0) && <p>Des jetons réservés peuvent rester indisponibles après le changement de cycle jusqu’à leur réconciliation.</p>}
-              {policy.isAdmin && <p>Les comptes administrateurs sont actuellement exemptés du comptage : ces valeurs ne représentent pas leur consommation réelle.</p>}
+              {policy.isAdmin && <p>Administrateur sans limite : jetons communiqués par le fournisseur et enregistrés au mieux. Les appels antérieurs, les usages non communiqués ou non enregistrés peuvent manquer.</p>}
               <div className="ac-quota-row">
                 <div className="ac-quota-head">
-                  <span>Quota quotidien{policy.isAdmin ? ' · admin illimité' : ''}</span>
-                  <strong>{policy.dailyUsed.toLocaleString('fr-FR')} utilisés + {(policy.dailyReserved ?? 0).toLocaleString('fr-FR')} réservés / {policy.dailyLimit.toLocaleString('fr-FR')} jetons</strong>
+                  <span>{policy.isAdmin ? 'Utilisation quotidienne · illimité' : 'Quota quotidien'}</span>
+                  <strong>{policy.isAdmin ? `${policy.dailyUsed.toLocaleString('fr-FR')} jetons enregistrés` : `${policy.dailyUsed.toLocaleString('fr-FR')} utilisés + ${(policy.dailyReserved ?? 0).toLocaleString('fr-FR')} réservés / ${policy.dailyLimit.toLocaleString('fr-FR')} jetons`}</strong>
                 </div>
-                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.dailyLimit} aria-valuenow={Math.min(policy.dailyLimit, quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0))}>
+                {!policy.isAdmin && <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.dailyLimit} aria-valuenow={Math.min(policy.dailyLimit, quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0))}>
                   <i className={!policy.isAdmin && quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) >= policy.dailyLimit ? 'full' : !policy.isAdmin && quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) > policy.dailyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.dailyLimit > 0 ? Math.min(100, Math.round((quotaCommitted(policy.dailyUsed, policy.dailyReserved ?? 0) / policy.dailyLimit) * 100)) : 0}%` }} />
-                </div>
+                </div>}
                 <span className="ac-quota-reset">Changement de cycle {fmtReset(policy.dailyResetsAt)} (minuit UTC)</span>
               </div>
               <div className="ac-quota-row">
                 <div className="ac-quota-head">
-                  <span>Quota hebdomadaire{policy.isAdmin ? ' · admin illimité' : ''}</span>
-                  <strong>{policy.weeklyUsed.toLocaleString('fr-FR')} utilisés + {(policy.weeklyReserved ?? 0).toLocaleString('fr-FR')} réservés / {policy.weeklyLimit.toLocaleString('fr-FR')} jetons</strong>
+                  <span>{policy.isAdmin ? 'Utilisation hebdomadaire · illimité' : 'Quota hebdomadaire'}</span>
+                  <strong>{policy.isAdmin ? `${policy.weeklyUsed.toLocaleString('fr-FR')} jetons enregistrés` : `${policy.weeklyUsed.toLocaleString('fr-FR')} utilisés + ${(policy.weeklyReserved ?? 0).toLocaleString('fr-FR')} réservés / ${policy.weeklyLimit.toLocaleString('fr-FR')} jetons`}</strong>
                 </div>
-                <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.weeklyLimit} aria-valuenow={Math.min(policy.weeklyLimit, quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0))}>
+                {!policy.isAdmin && <div className="ac-quota-bar" role="progressbar" aria-valuemin={0} aria-valuemax={policy.weeklyLimit} aria-valuenow={Math.min(policy.weeklyLimit, quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0))}>
                   <i className={!policy.isAdmin && quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) >= policy.weeklyLimit ? 'full' : !policy.isAdmin && quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) > policy.weeklyLimit * 0.8 ? 'warn' : undefined} style={{ width: `${policy.weeklyLimit > 0 ? Math.min(100, Math.round((quotaCommitted(policy.weeklyUsed, policy.weeklyReserved ?? 0) / policy.weeklyLimit) * 100)) : 0}%` }} />
-                </div>
+                </div>}
                 <span className="ac-quota-reset">Changement de cycle {fmtReset(policy.weeklyResetsAt)} (lundi 00:00 UTC)</span>
               </div>
             </div>

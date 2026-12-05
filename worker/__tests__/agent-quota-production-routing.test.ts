@@ -41,5 +41,9 @@ it('uses verified per-user Supabase status and fails closed without a certified 
   expect((await req('/api/assist/chat','POST',{message:'hello'})).status).toBe(503);expect(providerCalls).toBe(0);expect(statusCalls).toBe(priorStatusCalls);
   session={username:'admin',role:'admin'};
   expect((await req('/api/assist/chat','POST',{message:'hello'})).status).toBe(200);expect(providerCalls).toBe(1);expect(statusCalls).toBe(priorStatusCalls);
+  expect(await (await req('/api/agent/policy')).json()).toMatchObject({data:{isAdmin:true,dailyUsed:15,weeklyUsed:15}});
+  sqlite.exec("update agent_controls set daily_tokens=1000000, weekly_tokens=1000000 where username='admin'");
+  expect((await req('/api/assist/chat','POST',{message:'hello again'})).status).toBe(200);expect(providerCalls).toBe(2);
+  expect(await (await req('/api/agent/policy')).json()).toMatchObject({data:{isAdmin:true,dailyUsed:1000015,weeklyUsed:1000015}});
  } finally {vi.unstubAllGlobals();sqlite.close();}
 });

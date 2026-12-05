@@ -16,7 +16,7 @@ vi.mock('../lib/demoSession', () => ({
 it('moves the demo badge with the keyboard and keeps it within the viewport', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
-  const host = document.createElement('div'); document.body.append(host);
+  const host = document.createElement('div'); document.body.appendChild(host);
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/products'] }, createElement(DemoProvider, null, 'Page'))));
