@@ -345,7 +345,7 @@ app.post('/api/auth/login', async (c) => {
   const delivered = await sendOtpMail(c.env, {
     to: toAddr,
     from: fromAddr,
-    subject: `${otp} — ${mailCopy.loginTag} ${companyName}`,
+    subject: `${otp} — ${mailCopy.code} · ${companyName}`,
     html: emailHtml,
     text: emailText,
   });

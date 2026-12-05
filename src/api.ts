@@ -563,6 +563,7 @@ export const api = {
       page_path?: string;
       page_title?: string;
       exec_mode?: string;
+      include_reasoning?: boolean;
       agent_perm_mode?: string;
       reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
       use_memory?: boolean;
@@ -608,6 +609,7 @@ export const api = {
         page_path: opts?.page_path,
         page_title: opts?.page_title,
         exec_mode: opts?.exec_mode,
+        include_reasoning: opts?.include_reasoning === true,
         agent_perm_mode: opts?.agent_perm_mode,
         reasoning_effort: opts?.reasoning_effort,
         use_memory: opts?.use_memory,

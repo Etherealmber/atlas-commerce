@@ -1,3 +1,4 @@
+import { agentSearchLinks } from './agentSearchSources';
 import { upstreamFetch } from './upstream';
 import type { ProviderUsage } from './agentQuotaSupabase';
 
@@ -205,15 +206,17 @@ export function extractProductDescriptionInput(
   return { name, prompt: lines.join('\n') };
 }
 
-/** Apply only the parameters documented for each reasoning model family. */
-function reasoningParams(model: string, effort?: 'none' | 'low' | 'medium' | 'high', streaming = false): Record<string, unknown> {
-  if (model === DEFAULT_AGENT_MODEL && effort === 'none') return { reasoning_effort: 'none' };
-  if (model === DEFAULT_AGENT_MODEL) return effort ? { reasoning_effort: effort, reasoning_format: 'hidden' } : { reasoning_effort: 'none' };
-  if (/^openai\/gpt-oss-(20b|120b)$/.test(model)) {
-    if (effort || streaming) return { reasoning_effort: effort === 'none' ? 'low' : effort || 'low', include_reasoning: false };
-  }
+/** Provider-reported reasoning is opt-in, model-specific and never a guarantee of complete thought. */
+function providerReasoningOptions(model: string, enabled: boolean, effort?: string): Record<string, unknown> {
+  if (!enabled) return {};
+  if (/^openai\/gpt-oss-(20b|120b)$/.test(model)) return { include_reasoning: true };
+  if (model === DEFAULT_AGENT_MODEL && effort !== 'none') return { reasoning_format: 'parsed' };
   return {};
 }
+function providerReasoningEnabled(model: string, enabled: boolean, effort?: string): boolean {
+  return Object.keys(providerReasoningOptions(model, enabled, effort)).length > 0;
+}
+const REASONING_LIMIT = 12000;
 
 export async function groqChat(opts: {
   apiKey: string;
@@ -223,12 +226,13 @@ export async function groqChat(opts: {
   maxTokens?: number;
   temperature?: number;
   reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
+  includeReasoning?: boolean;
   images?: string[];
   messages?: any[];
   fetchImpl?: typeof fetch;
   roundGuard?: AgentProviderRoundGuard;
   preserveResponseText?: boolean;
-}): Promise<{ reply: string; model: string; usage?: { prompt: number; completion: number } }> {
+}): Promise<{ reply: string; model: string; reasoning?: string; usage?: { prompt: number; completion: number } }> {
   const preferred = (opts.model || '').trim();
   const images = (opts.images || []).filter((u) => typeof u === 'string' && u.startsWith('data:image/') && u.length <= 3_500_000);
   if (images.length > 3) throw new Error('Atlas Agent accepte au maximum trois images par demande.');
@@ -251,7 +255,8 @@ export async function groqChat(opts: {
         model,
         temperature: typeof opts.temperature === 'number' ? opts.temperature : 0.55,
         max_tokens: maxTokens,
-        ...reasoningParams(model, opts.reasoningEffort),
+        ...((model === DEFAULT_AGENT_MODEL || /^openai\/gpt-oss-(20b|120b)$/.test(model)) && opts.reasoningEffort ? model.startsWith('openai/gpt-oss') ? { reasoning_effort: opts.reasoningEffort === 'none' ? 'low' : opts.reasoningEffort, include_reasoning: false } : opts.reasoningEffort === 'none' ? { reasoning_effort: 'none' } : { reasoning_effort: opts.reasoningEffort, reasoning_format: 'hidden' } : model === DEFAULT_AGENT_MODEL ? { reasoning_effort: 'none' } : {}),
+        ...providerReasoningOptions(model, opts.includeReasoning === true, opts.reasoningEffort),
         messages: opts.messages || [
           { role: 'system', content: opts.system },
           activeImages.length
@@ -301,6 +306,7 @@ export async function groqChat(opts: {
     if (!opts.preserveResponseText) text = scrubVendorNames(text);
     return {
       reply: text,
+      ...(providerReasoningEnabled(model, opts.includeReasoning === true, opts.reasoningEffort) && typeof data?.choices?.[0]?.message?.reasoning === 'string' ? { reasoning: data.choices[0].message.reasoning.slice(0, REASONING_LIMIT) } : {}),
       model: String(data?.model || model),
       usage: {
         prompt: Number(data?.usage?.prompt_tokens || 0),
@@ -329,10 +335,10 @@ export function proposalsFromToolTrace(trace: AgentToolTrace[]): Record<string, 
 export async function groqChatWithTools(opts: {
   apiKey: string;
   model?: string;
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   system: string;
   message: string;
   maxTokens?: number;
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   tools: unknown[];
   executor: (name: string, args: Record<string, unknown>) => Promise<AgentToolResult>;
   maxRounds?: number;
@@ -356,7 +362,7 @@ export async function groqChatWithTools(opts: {
   let lastModel = '';
   for (let round = 0; round < maxRounds; round++) {
     const model = opts.model || MODELS[0];
-    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...reasoningParams(model, opts.reasoningEffort), tools: opts.tools, tool_choice: 'auto', messages });
+    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...((model === DEFAULT_AGENT_MODEL || /^openai\/gpt-oss-(20b|120b)$/.test(model)) && opts.reasoningEffort ? model.startsWith('openai/gpt-oss') ? { reasoning_effort: opts.reasoningEffort === 'none' ? 'low' : opts.reasoningEffort, include_reasoning: false } : opts.reasoningEffort === 'none' ? { reasoning_effort: 'none' } : { reasoning_effort: opts.reasoningEffort, reasoning_format: 'hidden' } : model === DEFAULT_AGENT_MODEL ? { reasoning_effort: 'none' } : {}), tools: opts.tools, tool_choice: 'auto', messages });
     const { res, data } = await runProviderRound(opts.roundGuard, { model, body }, async () => {
       const request = { method: 'POST', headers: { Authorization: `Bearer ${opts.apiKey}`, 'Content-Type': 'application/json' }, body };
       const upstream = opts.fetchImpl ? await opts.fetchImpl('https://api.groq.com/openai/v1/chat/completions', request)
@@ -423,10 +429,11 @@ export async function groqChatWithTools(opts: {
 export async function groqChatStreamWithTools(opts: {
   apiKey: string;
   model?: string;
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
+  includeReasoning?: boolean;
   system: string;
   message: string;
   maxTokens?: number;
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high';
   tools: unknown[];
   executor: (name: string, args: Record<string, unknown>) => Promise<AgentToolResult>;
   maxRounds?: number;
@@ -438,6 +445,7 @@ export async function groqChatStreamWithTools(opts: {
 }): Promise<{
   reply: string;
   model: string;
+  reasoning?: string;
   usage?: { prompt: number; completion: number };
   tool_trace: AgentToolTrace[];
 }> {
@@ -454,7 +462,7 @@ export async function groqChatStreamWithTools(opts: {
   let completionTokens = 0;
   let lastModel = model;
   for (let round = 0; round < maxRounds; round++) {
-    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...reasoningParams(model, opts.reasoningEffort, true), stream: true, stream_options: { include_usage: true }, tools: opts.tools, tool_choice: 'auto', messages });
+    const body = JSON.stringify({ model, temperature: 0.55, max_tokens: maxTokens, ...((model === DEFAULT_AGENT_MODEL || /^openai\/gpt-oss-(20b|120b)$/.test(model)) && opts.reasoningEffort ? model.startsWith('openai/gpt-oss') ? { reasoning_effort: opts.reasoningEffort === 'none' ? 'low' : opts.reasoningEffort, include_reasoning: false } : opts.reasoningEffort === 'none' ? { reasoning_effort: 'none' } : { reasoning_effort: opts.reasoningEffort, reasoning_format: 'hidden' } : model === DEFAULT_AGENT_MODEL ? { reasoning_effort: 'none' } : model.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {}), ...providerReasoningOptions(model, opts.includeReasoning === true, opts.reasoningEffort), stream: true, stream_options: { include_usage: true }, tools: opts.tools, tool_choice: 'auto', messages });
     const roundResult = await runProviderRound(opts.roundGuard, { model, body }, async () => {
       const res = await f('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
@@ -472,6 +480,7 @@ export async function groqChatStreamWithTools(opts: {
       const dec = new TextDecoder();
       let buf = '';
       let roundText = '';
+      let roundReasoning = '';
       let streamCompleted = false;
       let finishReason = '';
       let roundUsage: unknown;
@@ -495,6 +504,8 @@ export async function groqChatStreamWithTools(opts: {
           try { j = JSON.parse(payload); } catch { continue; }
           if (j?.model) lastModel = String(j.model);
           if (j?.choices?.[0]?.finish_reason) { finishReason = String(j.choices[0].finish_reason); streamCompleted = true; }
+          const reasoning = j?.choices?.[0]?.delta?.reasoning;
+          if (providerReasoningEnabled(model, opts.includeReasoning === true, opts.reasoningEffort) && typeof reasoning === 'string' && roundReasoning.length < REASONING_LIMIT) roundReasoning += reasoning.slice(0, REASONING_LIMIT - roundReasoning.length);
           const delta = String(j?.choices?.[0]?.delta?.content || '');
           if (delta) {
             roundText += delta;
@@ -521,9 +532,9 @@ export async function groqChatStreamWithTools(opts: {
       }
       if (!streamCompleted) throw new Error('Flux amont interrompu prématurément.');
       if (finishReason === 'length') throw new Error('Réponse amont incomplète : limite atteinte.');
-      return { value: { roundText, callsByIndex }, rawUsage: roundUsage, actualModel: lastModel };
+      return { value: { roundText, roundReasoning, callsByIndex }, rawUsage: roundUsage, actualModel: lastModel };
     });
-    const { roundText, callsByIndex } = roundResult;
+    const { roundText, roundReasoning, callsByIndex } = roundResult;
     const calls = [...callsByIndex.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([, v]) => v)
@@ -532,7 +543,7 @@ export async function groqChatStreamWithTools(opts: {
     if (!calls.length) {
       const text = scrubVendorNames(roundText.trim());
       if (text) {
-        return { reply: text, model: lastModel, usage: { prompt: promptTokens, completion: completionTokens }, tool_trace: trace };
+        return { reply: text, model: lastModel, ...(roundReasoning ? { reasoning: roundReasoning } : {}), usage: { prompt: promptTokens, completion: completionTokens }, tool_trace: trace };
       }
       break;
     }
@@ -557,7 +568,7 @@ export async function groqChatStreamWithTools(opts: {
       messages.push({ role: 'tool', tool_call_id: call.id || `call_${index}`, content: JSON.stringify(out).slice(0, 6000) });
     }
   }
-  const fallback = await groqChat({ apiKey: opts.apiKey, model: opts.model, system: opts.system, message: opts.message, messages: trace.length ? messages : undefined, maxTokens, reasoningEffort: opts.reasoningEffort, fetchImpl: opts.fetchImpl, roundGuard: opts.roundGuard });
+  const fallback = await groqChat({ apiKey: opts.apiKey, model: opts.model, system: opts.system, message: opts.message, messages: trace.length ? messages : undefined, maxTokens, reasoningEffort: opts.reasoningEffort, includeReasoning: opts.includeReasoning, fetchImpl: opts.fetchImpl, roundGuard: opts.roundGuard });
   if (fallback.reply) opts.onToken(fallback.reply);
   return { ...fallback, usage: { prompt: promptTokens + (fallback.usage?.prompt || 0), completion: completionTokens + (fallback.usage?.completion || 0) }, tool_trace: trace };
 }
@@ -649,7 +660,7 @@ export function supportsAgentWebSearch(model: string): boolean {
 
 export async function groqAgentWebSearch(opts: {
   apiKey: string; model: string; query: string; roundGuard?: AgentProviderRoundGuard; fetchImpl?: typeof fetch;
-}): Promise<{ text: string; usage: { prompt: number; completion: number } }> {
+}): Promise<{ text: string; links: string[]; usage: { prompt: number; completion: number } }> {
   if (!supportsAgentWebSearch(opts.model)) throw new AgentProviderError(422);
   const body = JSON.stringify({
     model: opts.model, temperature: 1, max_tokens: 2048, reasoning_effort: 'low', include_reasoning: false,
@@ -665,6 +676,6 @@ export async function groqAgentWebSearch(opts: {
     let data: any; try { data = JSON.parse(raw); } catch { throw new AgentProviderError(502); }
     const text = typeof data?.choices?.[0]?.message?.content === 'string' ? data.choices[0].message.content.trim().slice(0, 12000) : '';
     if (!text || data?.choices?.[0]?.finish_reason === 'length') throw new AgentProviderError(502);
-    return { value: { text, usage: { prompt: Number(data?.usage?.prompt_tokens || 0), completion: Number(data?.usage?.completion_tokens || 0) } }, rawUsage: data?.usage, actualModel: String(data?.model || opts.model) };
+    return { value: { text, links: agentSearchLinks(data?.choices?.[0]?.message), usage: { prompt: Number(data?.usage?.prompt_tokens || 0), completion: Number(data?.usage?.completion_tokens || 0) } }, rawUsage: data?.usage, actualModel: String(data?.model || opts.model) };
   });
 }

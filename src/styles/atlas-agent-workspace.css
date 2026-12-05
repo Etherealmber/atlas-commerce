@@ -172,6 +172,13 @@ html body aside.atlas-agent-panel .atlas-agent-result-card { margin-top: 9px; ma
 html body aside.atlas-agent-panel .atlas-agent-tools { margin: 0 0 8px; padding: 3px 0; }
 html body aside.atlas-agent-panel .atlas-agent-tools-toggle { color: var(--agent-muted); }
 html body aside.atlas-agent-panel .atlas-agent-tools-list { border-inline-start: 2px solid var(--agent-line); padding-inline-start: 10px; }
+.atlas-agent-approval-mode { position: relative; }
+.atlas-agent-approval-mode > summary { display: flex; align-items: center; gap: 4px; padding: 4px 9px; border: 1px solid var(--agent-line); border-radius: 999px; color: var(--agent-ink); font-size: 12px; cursor: pointer; list-style: none; }
+.atlas-agent-approval-mode > summary::-webkit-details-marker { display: none; }
+.atlas-agent-approval-menu { position: absolute; bottom: calc(100% + 12px); inset-inline-start: 0; z-index: 5; width: min(290px, calc(100vw - 70px)); padding: 12px; border: 1px solid var(--agent-line); border-radius: 14px; background: var(--agent-surface); box-shadow: 0 12px 32px #11182730; color: var(--agent-ink); }
+.atlas-agent-approval-menu strong { font-size: 13px; }
+.atlas-agent-approval-menu p { margin: 4px 0 9px; font-size: 11px; line-height: 1.4; color: var(--agent-muted); }
+html body aside.atlas-agent-panel .atlas-agent-approval-menu button:disabled { padding: 0; border: 0; background: transparent; color: var(--agent-muted); font-size: 12px; opacity: .8; }
 
 /* A single title in the compact header; the rail owns history in wide mode. */
 html body aside.atlas-agent-panel .atlas-agent-head span.atlas-agent-workspace-title { display: none; }
@@ -208,6 +215,7 @@ html body aside.atlas-agent-panel .atlas-agent-result-card > details > summary {
 html body aside.atlas-agent-panel .atlas-agent-result-link { display: inline-flex; align-items: center; gap: 5px; margin: 0 12px 10px; color: #285cab; font-size: 12px; font-weight: 700; text-decoration: none; }
 html body aside.atlas-agent-panel .atlas-agent-result-link:hover { text-decoration: underline; }
 html body aside.atlas-agent-panel .atlas-agent-result-card details > p { margin: 0; padding: 8px 12px; color: var(--agent-muted); font-size: 12px; }
+html body aside.atlas-agent-panel .atlas-agent-approval-menu button:disabled:not(#agent-approval-a):not(#agent-approval-b) { display: block !important; width: 100% !important; min-width: 0 !important; height: auto !important; min-height: 0 !important; padding: 7px 8px !important; border: 1px solid var(--agent-line) !important; border-radius: 8px !important; background: transparent !important; color: var(--agent-muted) !important; -webkit-text-fill-color: var(--agent-muted) !important; text-align: start !important; white-space: normal !important; overflow-wrap: anywhere; line-height: 1.4; opacity: 1; }
 
 /* Prevent global input/button skins from obscuring the compact Agent controls. */
 html[data-theme="dark"] body aside.atlas-agent-panel button.atlas-agent-iconbtn:not(#agent-fix-a),
@@ -282,14 +290,6 @@ html body aside.atlas-agent-panel button.atlas-agent-reply-quote:focus-visible,
 html body aside.atlas-agent-panel .atlas-agent-msg:focus { outline: 2px solid #6687dd; outline-offset: 3px; border-radius: 10px; }
 html body aside.atlas-agent-panel .atlas-agent-reply-preview { max-width: 100%; overflow: hidden; }
 
-/* Keep the effort label visible despite application-wide button rules. */
-html body aside.atlas-agent-panel .prompt-bar button.prompt-bar__pick:not(#agent-fix-a) { display: inline-flex !important; width: auto !important; min-width: max-content !important; max-width: none !important; height: 28px !important; min-height: 28px !important; padding: 0 10px !important; align-items: center !important; justify-content: center !important; overflow: visible !important; white-space: nowrap !important; line-height: 1 !important; }
-
-.agent-voice-setting { margin: 12px 0; display: grid; gap: 6px; }
-.agent-voice-setting label { font-weight: 600; }
-.agent-voice-setting__controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.agent-voice-setting__controls select { max-width: 100%; }
-
 /* Ultra Hard: quiet graphite and silver depth instead of gold outlines. */
 html body :is(.atlas-agent-panel.atlas-agent-ultra, .atlas-agent-fab.atlas-agent-ultra) .ph-mascot {
   --mascot-mouth: #fff;
@@ -338,3 +338,22 @@ html body aside.atlas-agent-panel .atlas-agent-effort-options button.atlas-agent
 html body aside.atlas-agent-panel .atlas-agent-effort-options button.atlas-agent-effort-option:hover:not(:disabled) { background: var(--agent-canvas) !important; }
 html body aside.atlas-agent-panel .atlas-agent-effort-options button.atlas-agent-effort-option:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
 .atlas-agent-effort-unavailable, .atlas-agent-effort-options p { padding: 4px 9px; color: var(--agent-muted); font-size: 11px; line-height: 1.45; margin: 0; }
+
+/* Keep the composer options compact; longer explanations are optional. */
+html body aside.atlas-agent-panel .prompt-bar__menu[data-kind='at'] { max-height: min(60vh, 360px); overflow-y: auto; }
+html body aside.atlas-agent-panel .atlas-agent-effort-options { margin-top: 4px; }
+html body aside.atlas-agent-panel .atlas-agent-effort-options details { padding: 4px 9px; color: var(--agent-muted); font-size: 11px; }
+html body aside.atlas-agent-panel .atlas-agent-effort-options details summary { cursor: pointer; }
+.atlas-agent-provider-reasoning { margin: 10px 0; padding-top: 8px; border-top: 1px solid var(--agent-line); }
+.atlas-agent-provider-reasoning > div { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow-y: auto; }
+
+/* Lightweight collapsed activity, in both light and dark themes. */
+html body aside.atlas-agent-panel .atlas-agent-live-activity,
+html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-live-activity,
+html body aside.atlas-agent-panel .atlas-agent-thinking-row {
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+  padding: 2px 0 !important; margin: 4px 0 !important; border-radius: 0 !important;
+}
+html body aside.atlas-agent-panel .atlas-agent-live-activity summary,
+html body aside.atlas-agent-panel .atlas-agent-saved-progress summary { cursor: pointer; color: var(--agent-muted); font-size: 12px; font-weight: 600; }
+html body aside.atlas-agent-panel .atlas-agent-live-activity > div { padding-inline-start: 18px; color: var(--agent-muted); }

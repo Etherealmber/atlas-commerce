@@ -548,6 +548,10 @@ describe('controlled two-account shared-egress regression (local, not staging)',
     expect(sent.html).toContain('atlas-logo-light.png');
     expect(sent.html).toContain('atlas-logo-dark.png');
     expect(sent.html).toContain(`>${otp}</code>`);
+    expect(sent.subject).toContain('code de vérification');
+    expect(sent.html).not.toMatch(/#c45c26|#9a461c|#d4a017/i);
+    expect(sent.html).not.toContain('facebook.com');
+    expect(sent.html).toContain('Atlas Commerce');
   });
 });
 

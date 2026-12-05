@@ -21,3 +21,8 @@ export function exportProgress(value: unknown): SavedProgress | undefined {
   });
   return { requested_effort: p.requested_effort, events };
 }
+
+/** Provider-reported text is bounded and may contain sensitive or inaccurate information. */
+export function exportReasoning(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.slice(0, 12000) : undefined;
+}

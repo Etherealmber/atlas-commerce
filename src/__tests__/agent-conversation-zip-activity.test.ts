@@ -5,7 +5,7 @@ import { buildAgentConversationZip } from '../lib/agentConversationZip';
 import { collectPreviewImageReferences } from '../lib/agentPreviewImageExport';
 
 it('exports saved tool outcomes, safe Markdown, RTL text, and offline search', () => {
-  const input = [{ role: 'user', text: 'مرحبا بالعالم' }, { role: 'assistant', progress: { requested_effort: 'low', events: [{ kind: 'preparing', ms: 0 }, { kind: 'tool_ok', name: 'search_products', ms: 120 }, { kind: 'completed', ms: 200 }] }, text: '**bold**\n\n[link](https://example.com)\n\n<script>alert(1)</script>', tools: [{ name: 'search_products', ok: true, data: { secret: 'MUST_NOT_EXPORT' } }, { name: 'web_search', ok: false }, { name: '<script>' }] }];
+  const input = [{ role: 'user', text: 'مرحبا بالعالم' }, { role: 'assistant', reasoning: 'saved reasoning <script>no</script>', progress: { requested_effort: 'low', events: [{ kind: 'preparing', ms: 0 }, { kind: 'tool_ok', name: 'search_products', ms: 120 }, { kind: 'completed', ms: 200 }] }, text: '**bold**\n\n[link](https://example.com)\n\n<script>alert(1)</script>', tools: [{ name: 'search_products', ok: true, data: { secret: 'MUST_NOT_EXPORT' } }, { name: 'web_search', ok: false }, { name: '<script>' }] }];
   const selected = collectPreviewImageReferences(input, true);
   const archive = unzipSync(buildAgentConversationZip(selected.messages, []));
   const html = strFromU8(archive['conversation.html']);
@@ -14,7 +14,7 @@ it('exports saved tool outcomes, safe Markdown, RTL text, and offline search', (
   expect(html).toContain('search products — Terminé'); expect(html).toContain('web search — Échec');
   expect(html).not.toContain('MUST_NOT_EXPORT'); expect(html).not.toContain('<script>alert(1)</script>');
   expect(html).toContain('Progression enregistrée'); expect(html).toContain('Outil terminé : search products'); expect(html).toContain('0.2 s');
-  expect(html).toContain('pensées internes'); expect(html).toContain('role="search"');
+  expect(html).toContain('saved reasoning &lt;script&gt;no&lt;/script&gt;'); expect(html).not.toContain('<script>no</script>'); expect(html).toContain('role="search"');
   expect(strFromU8(archive['viewer.js'])).toContain('row.hidden=!match');
 });
 

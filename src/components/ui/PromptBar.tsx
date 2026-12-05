@@ -118,7 +118,7 @@ type PromptBarProps = {
   initialDraft?: string;
   onDraftChange?: (value: string) => void;
   footerControl?: ReactNode;
-  effortMenuExtra?: ReactNode;
+  plusMenuExtra?: ReactNode;
   sources?: PromptBarSource[];
   commands?: PromptBarCommand[];
   models?: PromptBarModel[];
@@ -156,7 +156,7 @@ export default function PromptBar({
   initialDraft = '',
   onDraftChange,
   footerControl,
-  effortMenuExtra,
+  plusMenuExtra,
   sources = DEFAULT_SOURCES,
   commands = DEFAULT_COMMANDS,
   models = DEFAULT_MODELS,
@@ -536,9 +536,9 @@ export default function PromptBar({
       {open ? (
         <div
           className="prompt-bar__menu"
-          role={open === 'effort' ? 'dialog' : 'listbox'}
+          role={open === 'effort' || plusOpen ? 'dialog' : 'listbox'}
           aria-label={
-            open === 'at' ? 'Sources' : open === 'slash' ? 'Commands' : open === 'model' ? 'Models' : 'Effort'
+            open === 'at' ? (plusOpen ? 'Options et pièces jointes' : 'Sources') : open === 'slash' ? 'Commands' : open === 'model' ? 'Models' : 'Effort'
           }
           data-kind={open}
         >
@@ -584,7 +584,6 @@ export default function PromptBar({
                 ))}
                 <span className="prompt-bar__effort-thumb" />
               </div>
-              {effortMenuExtra}
             </>
           ) : (
             <>
@@ -596,8 +595,8 @@ export default function PromptBar({
                     rowRefs.current[i] = el;
                   }}
                   type="button"
-                  role="option"
-                  aria-selected={i === cursor}
+                  role={plusOpen ? undefined : "option"}
+                  aria-selected={plusOpen ? undefined : i === cursor}
                   className="prompt-bar__row"
                   onMouseDown={(e) => e.preventDefault()}
                   onPointerEnter={() => setActive(i)}
@@ -616,7 +615,8 @@ export default function PromptBar({
                   ) : null}
                 </button>
               ))}
-              {list.length === 0 ? <div className="prompt-bar__empty">Aucun résultat pour « {query} »</div> : null}
+              {plusOpen && plusMenuExtra}
+              {list.length === 0 && !plusOpen ? <div className="prompt-bar__empty">Aucun résultat pour « {query} »</div> : null}
             </>
           )}
         </div>
@@ -701,18 +701,17 @@ export default function PromptBar({
           <button
             type="button"
             className="prompt-bar__tool"
-            aria-label="Joindre des fichiers"
-            title="Joindre des fichiers"
+            aria-label="Options et pièces jointes"
+            title="Options et pièces jointes"
+            aria-expanded={plusOpen}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
+              setDismissed(true);
               setModelOpen(false);
               setEffortOpen(false);
-              setPlusOpen(false);
-              Promise.resolve(latest.current.onAttach?.()).then((files: any) => {
-                if (!files || controlled) return;
-                setInnerAttachments((a) => [...a, ...(Array.isArray(files) ? files : [files])]);
-              });
-              focusInput();
+              setActive(0);
+              setPlusOpen(v => !v);
             }}
           >
             <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />

@@ -609,7 +609,7 @@ it('rejects stale generation writes even after a new sandbox starts', async () =
   expect(response.status).toBe(410);
 });
 
-it('streams Groq demo replies into encrypted expiring sandbox storage', async () => {
+it('streams Groq demo replies without storing conversations in R2', async () => {
   const { Hono } = await import('hono');
   const { registerAssistRoutes } = await import('../routes/assist');
   const fake = fakeState();
@@ -625,10 +625,7 @@ it('streams Groq demo replies into encrypted expiring sandbox storage', async ()
   const events = await response.text();
   expect(events).toContain('event: done');
   expect(events).toContain('Réponse démo');
-  const stored = await demo.IMAGES.get('agent-chats/v2/test/demo.conv');
-  const bytes = new Uint8Array(await stored.arrayBuffer());
-  expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('ACH2');
-  expect(new TextDecoder().decode(bytes)).not.toContain('Réponse démo');
+  expect(await demo.IMAGES.get('agent-chats/v2/test/demo.conv')).toBeNull();
   vi.unstubAllGlobals();
 });
 
