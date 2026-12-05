@@ -25,6 +25,8 @@ export const AGENT_MESSAGES: ReadonlyArray<readonly [string, string, string]> = 
   ['Suivre les factures', 'Track invoices', 'متابعة الفواتير'],
   ['Consulter les factures impayées', 'View unpaid invoices', 'عرض الفواتير غير المدفوعة'],
   ['Page actuelle :', 'Current page:', 'الصفحة الحالية:'],
+  ['Activité', 'Activity', 'النشاط'],
+  ['Préparation de la réponse…', 'Preparing the response…', 'جارٍ إعداد الرد…'],
   ['Progression', 'Progress', 'التقدم'],
   ['Préparation de la réponse', 'Preparing the response', 'جارٍ إعداد الرد'],
   ['Outil démarré', 'Tool started', 'بدأت الأداة'],

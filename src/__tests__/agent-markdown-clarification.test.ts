@@ -3,7 +3,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { AgentMarkdown } from '../components/agent/AgentMarkdown';
-import { AgentClarification, parseClarification } from '../components/agent/AgentClarification';
+import { AgentClarification, clarificationText, isStreamingClarification, parseClarification } from '../components/agent/AgentClarification';
 
 it('renders GFM tables, safe links and literal line-break markers without executing HTML', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -45,4 +45,17 @@ it('renders response paragraphs and native lists for the Agent bubble', async ()
   expect(el.querySelectorAll('.agent-markdown > p')).toHaveLength(2);
   expect(el.querySelectorAll('.agent-markdown > ul > li')).toHaveLength(2);
   await act(async () => root.unmount());
+});
+
+it('renders only recognized whole-response clarification JSON, without hiding other or malformed content', () => {
+  expect(parseClarification('{"question":"Quelle information souhaitez-vous ?"}')).toEqual({ text: 'Quelle information souhaitez-vous ?', question: null });
+  expect(isStreamingClarification('{"question":"Quelle')).toBe(true);
+  expect(isStreamingClarification('Voici une réponse')).toBe(false);
+  const json = '{"question":"Quelle page ?","options":["Factures","Devis"]}';
+  expect(clarificationText(json)).toBe('Quelle page ?\n- Factures\n- Devis');
+  expect(parseClarification(json)).toEqual({ text: '', question: { question: 'Quelle page ?', options: ['Factures', 'Devis'] } });
+  expect(parseClarification('```json\n' + json + '\n```').question?.options).toEqual(['Factures', 'Devis']);
+  for (const text of ['{"question":"Quelle page ?","secret":42}', '{"question":', 'Voici du JSON : ' + json, '{"question":"Q","options":["A"]}']) {
+    expect(parseClarification(text)).toEqual({ text, question: null });
+  }
 });

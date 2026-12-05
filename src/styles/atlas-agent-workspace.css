@@ -365,3 +365,34 @@ html body aside.atlas-agent-panel :is(.agent-markdown, .atlas-agent-bubble [dir=
   overflow-wrap: anywhere;
 }
 html[dir="rtl"] body aside.atlas-agent-panel .atlas-agent-card-arrow { transform: scaleX(-1); }
+
+/* Calm, compact Agent controls and an unobtrusive activity timeline. */
+html body aside.atlas-agent-panel .prompt-bar__menu[data-kind='at'] { padding: 8px !important; border: 1px solid var(--agent-line) !important; border-radius: 16px !important; background: var(--agent-surface) !important; box-shadow: 0 12px 32px #0002 !important; }
+html body aside.atlas-agent-panel .prompt-bar__menu[data-kind='at'] .prompt-bar__row { height: auto !important; min-height: 46px; padding: 8px 10px !important; text-align: start; }
+html body aside.atlas-agent-panel .prompt-bar__menu[data-kind='at'] .prompt-bar__row-desc { white-space: normal; line-height: 1.35; }
+html body aside.atlas-agent-panel .atlas-agent-effort-options { gap: 2px; padding-top: 8px; }
+html body aside.atlas-agent-panel .atlas-agent-effort-options button.atlas-agent-effort-option:not(#agent-opt-a):not(#agent-opt-b) { min-height: 40px !important; font-weight: 500; box-shadow: none !important; }
+html body aside.atlas-agent-panel .atlas-agent-effort-options button.atlas-agent-effort-option > span:last-child { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--agent-muted); }
+html body aside.atlas-agent-panel .atlas-agent-effort-options button[aria-pressed='true'] > span:last-child { background: var(--agent-canvas); color: var(--agent-ink); }
+html body aside.atlas-agent-panel .atlas-agent-effort-options p { padding: 3px 10px 8px; max-width: 38ch; }
+html body aside.atlas-agent-panel .atlas-agent-saved-progress { color: var(--agent-muted); font-size: 12px; line-height: 1.5; }
+html body aside.atlas-agent-panel .atlas-agent-saved-progress > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; padding: 5px 0; }
+html body aside.atlas-agent-panel .atlas-agent-saved-progress > summary::-webkit-details-marker { display: none; }
+html body aside.atlas-agent-panel .atlas-agent-saved-progress[open] > summary svg { transform: rotate(180deg); }
+html body aside.atlas-agent-panel .atlas-agent-progress-meta { margin: 4px 0 8px; font-size: 11px; }
+html body aside.atlas-agent-panel .atlas-agent-progress-timeline { list-style: none; margin: 6px 0 12px 4px; padding: 0 0 0 14px; padding-inline: 14px 0; border-inline-start: 1px solid var(--agent-line); }
+html body aside.atlas-agent-panel .atlas-agent-progress-timeline li { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 3px 0; }
+html body aside.atlas-agent-panel .atlas-agent-progress-timeline li::before { content: ''; position: absolute; inset-inline-start: -18px; top: 10px; width: 7px; height: 7px; background: var(--agent-muted); border: 2px solid var(--agent-surface); border-radius: 50%; }
+html body aside.atlas-agent-panel .atlas-agent-progress-timeline time { flex: none; font-variant-numeric: tabular-nums; opacity: .75; }
+html body aside.atlas-agent-panel .atlas-agent-provider-reasoning { margin: 10px 0; padding: 10px 0 0; border-top: 1px solid var(--agent-line); }
+html body aside.atlas-agent-panel .atlas-agent-provider-reasoning p { margin: 3px 0 8px; font-size: 11px; }
+html body aside.atlas-agent-panel .atlas-agent-msg-actions { gap: 4px; }
+html body aside.atlas-agent-panel .atlas-agent-msg-act:not(#agent-action-a):not(#agent-action-b) { border-radius: 8px !important; box-shadow: none !important; }
+html body aside.atlas-agent-panel .atlas-agent-bubble .atlas-agent-msg-label { color: var(--agent-muted) !important; -webkit-text-fill-color: var(--agent-muted) !important; }
+html body aside.atlas-agent-panel .atlas-agent-foot .prompt-bar__field:focus-within { border-color: #a1a1aa !important; box-shadow: 0 0 0 3px #a1a1aa26 !important; }
+@media (hover: none) {
+  html body .ac-desktop-dock button.ac-topbar-theme:hover:not(:focus-visible) { background: #fff !important; border-color: #d4d4d8 !important; box-shadow: none !important; }
+  html[data-theme='dark'] body .ac-desktop-dock button.ac-topbar-theme:hover:not(:focus-visible) { background: #202024 !important; border-color: rgba(255,255,255,.1) !important; box-shadow: none !important; }
+}
+
+html body aside.atlas-agent-panel .atlas-agent-bubble .agent-clarification { margin: 8px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--agent-line); border-radius: 0; background: transparent; }

@@ -27,7 +27,7 @@ import { sanitizeImageDataUrl , getUsername, getToken } from '../auth';
 import { Attachment01Icon } from '@hugeicons/core-free-icons';
 import { createPortal } from 'react-dom';
 import { AgentMarkdown } from './agent/AgentMarkdown';
-import { AgentClarification, parseClarification } from './agent/AgentClarification';
+import { AgentClarification, clarificationText, isStreamingClarification, parseClarification } from './agent/AgentClarification';
 import ImageAnnotator from './ui/ImageAnnotator';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
@@ -1637,13 +1637,14 @@ export default function AtlasAgent() {
   const speak = useCallback(async (message: Msg, at: string) => {
     if (speaking?.at === at) { stopSpeaking(); return; }
     stopSpeaking();
-    const language = speechFor(String(message.text || ''));
+    const spokenText = message.partial ? String(message.text || '') : clarificationText(String(message.text || ''));
+    const language = speechFor(spokenText);
     if (!language) return;
     speechTarget.current = message;
     const token = speechRequest.current;
     setSpeakingBusy(at);
     try {
-      const res = await api.agentSpeech({ text: String(message.text || ''), language });
+      const res = await api.agentSpeech({ text: spokenText, language });
       if (speechRequest.current !== token) return;
       const bytes = Uint8Array.from(atob(res.data.audio), ch => ch.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: res.data.mime || 'audio/wav' }));
@@ -1923,11 +1924,11 @@ export default function AtlasAgent() {
           {!(loadingThread && !msgs.some((m) => m.role === 'user')) && msgs.map((m, i) => ((m.streaming && !String(m.text || '').trim()) || (i === 0 && m.role === 'assistant' && m.text === WELCOME.text)) ? null : (
             <div key={i} data-agent-message-index={i} tabIndex={-1} className={`atlas-agent-msg ${m.role}`}>
               {(exportProgress(m.progress) || m.tools?.length || m.reasoning) ? <details className="atlas-agent-tools atlas-agent-saved-progress">
-                <summary>Progression</summary>
+                <summary><span>Activité</span><ChevronDown size={14} aria-hidden="true" /></summary>
                 {exportProgress(m.progress) && <>
-                  <p>Effort demandé : {exportProgress(m.progress)!.requested_effort} (selon le modèle)</p>
-                  <ol>{exportProgress(m.progress)!.events.map((event, index) => <li key={index}>
-                    {({ preparing: 'Préparation de la réponse', tool_start: 'Outil démarré', tool_ok: 'Outil terminé', tool_error: 'Échec de l’outil', answer_start: 'Réponse commencée', completed: 'Réponse terminée' })[event.kind]}{event.name ? ` : ${toolLabel(event.name)}` : ''} · {(event.ms / 1000).toFixed(1)} s
+                  <p className="atlas-agent-progress-meta">Effort demandé : {exportProgress(m.progress)!.requested_effort} · selon le modèle</p>
+                  <ol className="atlas-agent-progress-timeline">{exportProgress(m.progress)!.events.map((event, index) => <li key={index}>
+                    {({ preparing: 'Préparation de la réponse', tool_start: 'Outil démarré', tool_ok: 'Outil terminé', tool_error: 'Échec de l’outil', answer_start: 'Réponse commencée', completed: 'Réponse terminée' })[event.kind]}{event.name ? ` : ${toolLabel(event.name)}` : ''}<time>{(event.ms / 1000).toFixed(1)} s</time>
                   </li>)}</ol>
                 </>}
                 {m.tools?.length ? <ul className="atlas-agent-tools-list">{m.tools.map((tool, index) => <li key={index} className={tool.ok === true ? 'ok' : tool.ok === false ? 'bad' : ''}><span>{toolLabel(tool.name)}</span><span>{tool.ok === true ? 'Terminé' : tool.ok === false ? 'Échec' : 'Statut inconnu'}</span></li>)}</ul> : null}
@@ -1942,7 +1943,7 @@ export default function AtlasAgent() {
               <div className="atlas-agent-bubble">
                 {m.replyTo && <button type="button" className="atlas-agent-reply-quote" aria-label="Afficher le message cité" title={findReplyTarget(msgs, m.replyTo, i) < 0 ? 'Message cité indisponible' : 'Afficher le message cité'} disabled={findReplyTarget(msgs, m.replyTo, i) < 0} onClick={() => m.replyTo && jumpToReply(m.replyTo, i)}><strong>{m.replyTo.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</strong><span dir="auto" data-no-i18n>{replyExcerpt(m.replyTo.text)}</span></button>}
                 <span className={m.role === 'assistant' ? 'atlas-agent-msg-label' : 'sr-only'}>{m.role === 'assistant' ? 'Atlas Agent' : 'Vous'}</span>
-                {m.role === 'assistant' ? <AgentMarkdown text={m.streaming ? String(m.text || '') : parseClarification(String(m.text || '')).text} /> : <span dir="auto" data-no-i18n>{m.text}</span>}
+                {m.role === 'assistant' ? (m.streaming && isStreamingClarification(String(m.text || '')) ? <span className="atlas-agent-progress-meta">Préparation de la réponse…</span> : <AgentMarkdown text={m.streaming || m.partial ? String(m.text || '') : parseClarification(String(m.text || '')).text} />) : <span dir="auto" data-no-i18n>{m.text}</span>}
                 {m.role === 'user' && ((m as any).fileNames || []).length ? (
                   <div className="atlas-agent-msg-files">
                     {((m as any).fileNames || []).map((n: string, k: number) => (
@@ -1971,9 +1972,9 @@ export default function AtlasAgent() {
                     {previewImages.failed ? <span role="status">Images enregistrées indisponibles.</span> : null}
                   </div>
                 ) : null}
+                {m.role === 'assistant' && !m.streaming && !m.partial && parseClarification(String(m.text || '')).question && <AgentClarification key={`${threadId}-${i}`} question={parseClarification(String(m.text || '')).question!} disabled={busy || loadingThread || !!deletingThread || i !== msgs.length - 1} onSubmit={answer => void send(answer)} />}
                 {m.streaming ? <span className="atlas-agent-caret">▍</span> : null}
               </div>
-              {m.role === 'assistant' && !m.streaming && !m.partial && parseClarification(String(m.text || '')).question && <AgentClarification key={`${threadId}-${i}`} question={parseClarification(String(m.text || '')).question!} disabled={busy || loadingThread || !!deletingThread || i !== msgs.length - 1} onSubmit={answer => void send(answer)} />}
               {m.role === 'assistant' && !m.streaming && m.tools?.length ? <AgentToolResults tools={m.tools} /> : null}
               {m.role === 'user' && !m.streaming && m.text.trim() ? (
                 <div className="atlas-agent-msg-actions atlas-agent-msg-actions--user">
@@ -2006,7 +2007,7 @@ export default function AtlasAgent() {
                     className="atlas-agent-msg-act"
                     title="Copier"
                     onClick={() => {
-                      void navigator.clipboard?.writeText(m.text);
+                      void navigator.clipboard?.writeText(m.partial ? m.text : clarificationText(m.text));
                       try { uiToast('Copié', 'success'); } catch { /* */ }
                     }}
                   >
@@ -2027,9 +2028,9 @@ export default function AtlasAgent() {
                     type="button"
                     className="atlas-agent-msg-act"
                     aria-label={speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
-                    title={speechFor(m.text) === null ? 'Lecture vocale française indisponible' : speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
+                    title={speechFor(m.partial ? m.text : clarificationText(m.text)) === null ? 'Lecture vocale française indisponible' : speaking?.at === speechKey(m) ? 'Arrêter la lecture' : 'Écouter la réponse'}
                     aria-pressed={speaking?.at === speechKey(m)}
-                    disabled={speechFor(m.text) === null || speakingBusy === speechKey(m)}
+                    disabled={speechFor(m.partial ? m.text : clarificationText(m.text)) === null || speakingBusy === speechKey(m)}
                     onClick={() => void speak(m, speechKey(m))}
                   >
                     <IconSpeech active={speaking?.at === speechKey(m)} />
@@ -2330,15 +2331,6 @@ export default function AtlasAgent() {
             initialDraft={readComposerDraft(threadId, 'text')}
             onDraftChange={saveDraftText}
             placeholder="Écrire un message…"
-            footerControl={<details className="atlas-agent-approval-mode">
-              <summary aria-label="Mode de validation de l’agent">Validation <ChevronDown size={13} aria-hidden="true" /></summary>
-              <div className="atlas-agent-approval-menu">
-                <strong>Demander avant modification ✓</strong>
-                <p>Les formulaires restent à vérifier et les propositions nécessitent une validation. Les permissions de votre rôle s’appliquent.</p>
-                <button type="button" disabled>Modification automatique · indisponible</button>
-                <p>Ce mode n’est pas activé : il nécessite des protections et une validation supplémentaires.</p>
-              </div>
-            </details>}
             sources={[
               {
                 key: 'files',
