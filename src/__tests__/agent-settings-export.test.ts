@@ -75,7 +75,7 @@ it('does not download if the saved snapshot changes during image retrieval', asy
 it('deduplicates repeated image references while preserving each appearance in HTML', () => {
   const id = 'a'.repeat(32); const messages = Array.from({ length: 25 }, () => ({ role: 'user' as const, text: 'Image', image_refs: [id] }));
   const files = unzipSync(exporter.buildAgentConversationZip(messages, [{ id, data_url: 'data:image/png;base64,aGVsbG8=' }]));
-  expect(Object.keys(files)).toEqual(['images/image-1.png', 'conversation.html']);
+  expect(Object.keys(files)).toEqual(['images/image-1.png', 'viewer.js', 'conversation.html']);
   expect(strFromU8(files['conversation.html']).match(/src="images\/image-1.png"/g)).toHaveLength(25);
 });
 

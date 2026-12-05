@@ -71,8 +71,32 @@ it('discovers and tests new models with synthetic data, replaces retired selecti
   expect(calls).toHaveLength(2);
   expect(JSON.stringify(calls)).not.toContain('national_id');
   expect(payload.data.models.find((m: any) => m.id === 'vendor/vision')).toMatchObject({ agent: true, vision: true, available: true });
-  expect(payload.data.selections).toEqual({ agent: 'openai/gpt-oss-20b', identity: 'vendor/vision', invoice: 'vendor/vision' });
+  expect(payload.data.selections).toEqual({ agent: 'openai/gpt-oss-20b', agent_vision: 'vendor/vision', identity: 'vendor/vision', invoice: 'vendor/vision' });
   expect(await readModelSelections(f.db)).toEqual(payload.data.selections);
   expect((await f.request('PUT', { agent: 'vendor/vision', identity: 'vendor/vision', invoice: 'vendor/vision' })).status).toBe(200);
+ } finally { f.sqlite.close(); }
+});
+
+it('upgrades old settings without changing existing choices or clobbering the image selection on old-client saves', async () => {
+ const f = fixture();
+ try {
+  vi.stubGlobal('fetch', vi.fn(async () => catalog('qwen/qwen3.8-27b', 'openai/gpt-oss-20b')));
+  const legacy = { agent: 'qwen/qwen3.8-27b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' };
+  f.sqlite.prepare('INSERT INTO app_config (key,value) VALUES (?,?)').run('agent_models_v1', JSON.stringify(legacy));
+  expect(await readModelSelections(f.db)).toEqual({ ...legacy, agent_vision: 'qwen/qwen3.8-27b' });
+  expect((await f.request('PUT', { ...legacy, agent: 'openai/gpt-oss-20b' })).status).toBe(200);
+  expect(await readModelSelections(f.db)).toEqual({ ...legacy, agent: 'openai/gpt-oss-20b', agent_vision: 'qwen/qwen3.8-27b' });
+  expect((await f.request('PUT', { ...legacy, agent_vision: 'openai/gpt-oss-20b' })).status).toBe(400);
+ } finally { f.sqlite.close(); }
+});
+
+it('reconciles old stored settings without overwriting unchanged legacy values', async () => {
+ const f = fixture();
+ try {
+  const legacy = { agent: 'qwen/qwen3.8-27b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' };
+  f.sqlite.prepare('INSERT INTO app_config (key,value) VALUES (?,?)').run('agent_models_v1', JSON.stringify(legacy));
+  const { reconcileModelSelections } = await import('../lib/agentModels');
+  const next = await reconcileModelSelections(f.db, ['openai/gpt-oss-20b'], []);
+  expect(next).toMatchObject({ agent: 'openai/gpt-oss-20b', agent_vision: 'qwen/qwen3.8-27b', identity: legacy.identity, invoice: legacy.invoice });
  } finally { f.sqlite.close(); }
 });

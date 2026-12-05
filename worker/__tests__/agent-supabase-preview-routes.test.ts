@@ -22,11 +22,12 @@ it.each([{ ENVIRONMENT: 'agent-storage-test', AGENT_STORAGE_PREVIEW: '1', label:
   const env: any = { ...mode, SUPABASE_JOURNAL_URL: 'https://project.supabase.co', SUPABASE_JOURNAL_SECRET_KEY: 'sb_secret_test', AGENT_HISTORY_ENCRYPTION_KEY: btoa(String.fromCharCode(...new Uint8Array(32).fill(42))) };
   const path = 'https://example.test/api/admin/agent/threads/t1';
   const request = (method: string, body?: any, url = path) => app.fetch(new Request(url, { method, headers: { Authorization: 'Bearer session', 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
-  const payload = { title: 'Private title', messages: [{ role: 'user', text: 'private message' }], expected_version: null };
+  const payload = { title: 'Private title', messages: [{ role: 'user', text: 'private message' }, { role: 'assistant', text: 'reply', tools: [{ name: 'search_products', ok: true }], progress: { requested_effort: 'low', events: [{ kind: 'preparing', ms: 0 }, { kind: 'completed', ms: 20 }] } }], expected_version: null };
   const put = await request('PUT', payload); expect(put.status).toBe(200); expect((await put.json() as any).data).toMatchObject({ storage: mode.label, version: '1' });
   expect(JSON.stringify(writes.mock.calls)).not.toContain('private message');
+  expect(JSON.stringify(writes.mock.calls)).not.toContain('search_products');
   const list = await request('GET', undefined, 'https://example.test/api/admin/agent/threads'); expect((await list.json() as any).data).toMatchObject([{ id: 't1', title: 'Private title' }]);
-  const get = await request('GET'); expect((await get.json() as any).data.messages[0].text).toBe('private message');
+  const get = await request('GET'); const saved = (await get.json() as any).data.messages; expect(saved[0].text).toBe('private message'); expect(saved[1].progress.events[1]).toEqual({ kind: 'completed', ms: 20 }); expect(saved[1].tools[0]).toEqual({ name: 'search_products', ok: true });
   expect((await request('PUT', payload)).status).toBe(409);
   expect((await request('PUT', { ...payload, expected_version: 'stale-opaque' })).status).toBe(409);
   expect((await request('PUT', { ...payload, expected_version: '1' })).status).toBe(200);

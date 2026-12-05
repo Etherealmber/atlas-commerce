@@ -506,7 +506,7 @@ export const api = {
     request<{ success: boolean; in_app: WorkStatusSource; trackers: { github: WorkStatusSource } }>(`/api/mobile/work-status${cursor ? `?${cursor.source === 'in_app' ? 'in_app_cursor' : 'github_cursor'}=${encodeURIComponent(cursor.value)}` : ''}`),
   probeExistingAgentKey: () => request<{ data: { result: 'verified' | 'no_sample' | 'inconclusive'; write_test_performed: false } }>('/api/admin/agent-storage-key-check', { method: 'POST', silent: true } as any),
   probeAgentStorage: () => request<{ data: { key_self_test: 'pass' | 'fail'; key_error?: 'missing' | 'invalid_format' | 'crypto_unavailable'; read_rpc: 'pass' | 'fail' | 'not_checked'; selected_storage?: 'r2' | 'supabase' | 'supabase-preview'; contract_verified?: boolean; supabase_advertised?: boolean; list_rpc?: 'pass' | 'fail'; list_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; read_error?: 'configuration' | 'access_denied' | 'endpoint_unavailable' | 'upstream' | 'network' | 'invalid_response'; storage_mode_changed: false; write_test_performed: false } }>('/api/admin/agent-storage-probe', { method: 'POST', silent: true } as any),
-  assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; hint?: string; agent_history?: { storage: 'r2' | 'supabase' | 'supabase-preview'; version_type: 'string'; require_expected_version: boolean; retention_days: number | null; image_api: 'experimental' | 'unavailable'; physical_cleanup: 'asynchronous' | 'disabled' | 'legacy'; operation_receipts?: 'preview-v1' } | null } }>('/api/assist/status'),
+  assistStatus: () => request<{ data: { configured: boolean; provider?: string; model?: string; web_search?: boolean; hint?: string; agent_history?: { storage: 'r2' | 'supabase' | 'supabase-preview'; version_type: 'string'; require_expected_version: boolean; retention_days: number | null; image_api: 'experimental' | 'unavailable'; physical_cleanup: 'asynchronous' | 'disabled' | 'legacy'; operation_receipts?: 'preview-v1' } | null } }>('/api/assist/status'),
   getAssistProvider: () =>
     request<{ data: { provider: string; groqConfigured?: boolean; groqModel?: string } }>(
       '/api/settings/assist-provider',
@@ -565,6 +565,8 @@ export const api = {
       exec_mode?: string;
       agent_perm_mode?: string;
       reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
+      use_memory?: boolean;
+      web_search?: boolean;
       signal?: AbortSignal;
       onAgentEvent?: (event: string, data: any) => void;
       images?: string[];
@@ -608,6 +610,8 @@ export const api = {
         exec_mode: opts?.exec_mode,
         agent_perm_mode: opts?.agent_perm_mode,
         reasoning_effort: opts?.reasoning_effort,
+        use_memory: opts?.use_memory,
+        web_search: opts?.web_search,
       }),
     }),
   assistNextActions: () =>
@@ -1300,9 +1304,9 @@ export const api = {
   getAgentSpeech: () => request<{ data: { voices: Record<string, string>; max_chars: number; french_available: boolean; french_mode: 'speechify' | null; self_hosted_french: boolean; models: Array<{ id: string; language: string; label: string; voices: readonly string[] }> } }>('/api/agent/speech', { silent: true }),
   saveAgentSpeech: (body: Record<string, string>) => request<{ data: Record<string, string>; audit_recorded: boolean }>('/api/admin/agent/speech', { method: 'PUT', body: JSON.stringify(body), silent: true }),
   agentSpeech: (body: { text: string; language?: string; voice?: string }) => request<{ data: { audio: string; mime: string; chunks: number; truncated: boolean; language: string; voice: string; self_hosted?: boolean } }>('/api/agent/speech', { method: 'POST', body: JSON.stringify(body), silent: true }),
-  getAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models', { silent: true }),
-  refreshAgentModels: () => request<{ data: { selections: { agent: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models/refresh', { method: 'POST', silent: true }),
-  saveAgentModels: (body: { agent: string; identity: string; invoice: string }) => request<{ data: typeof body; audit_recorded: boolean }>('/api/admin/agent/models', { method: 'PUT', body: JSON.stringify(body), silent: true }),
+  getAgentModels: () => request<{ data: { selections: { agent: string; agent_vision: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models', { silent: true }),
+  refreshAgentModels: () => request<{ data: { selections: { agent: string; agent_vision: string; identity: string; invoice: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models/refresh', { method: 'POST', silent: true }),
+  saveAgentModels: (body: { agent: string; agent_vision: string; identity: string; invoice: string }) => request<{ data: typeof body; audit_recorded: boolean }>('/api/admin/agent/models', { method: 'PUT', body: JSON.stringify(body), silent: true }),
   translateCatalogNames: (body: { language: string; target: string; name: string }) => request<{ data: { target: string; name: string } }>('/api/catalog/translate', { method: 'POST', body: JSON.stringify(body), silent: true }),
   getCategories: () => request<{ data: any[] }>('/api/categories'),
   createCategory: (body: any, options?: { silent?: boolean }) => request('/api/categories', { method: 'POST', body: JSON.stringify(body), silent: options?.silent }),

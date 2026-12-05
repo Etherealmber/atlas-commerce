@@ -951,3 +951,60 @@ it('ignores stale speech responses and stops playback when its message is remove
     expect(pause).toHaveBeenCalledTimes(1);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it('offers real memory and reasoning controls in the effort menu and sends the chosen settings', async () => {
+  const chat = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'OK', tool_trace: [] } } as any);
+  await render();
+  await click('[aria-label="Choisir l\'effort"]');
+  const option = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.atlas-agent-effort-option')].find(b => b.textContent?.includes(name))!;
+  expect(option('Raisonnement').getAttribute('aria-pressed')).toBe('true');
+  expect(option('Mémoire enregistrée').getAttribute('aria-pressed')).toBe('true');
+  expect(host.textContent).toContain('Recherche web · indisponible pour ce modèle');
+  await act(async () => option('Raisonnement').click());
+  await act(async () => option('Mémoire enregistrée').click());
+  expect(option('Raisonnement').getAttribute('aria-pressed')).toBe('false');
+  expect(option('Mémoire enregistrée').getAttribute('aria-pressed')).toBe('false');
+  const suggestion = host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!;
+  await act(async () => suggestion.click());
+  expect(chat).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ reasoning_effort: 'none', use_memory: false }));
+});
+
+it('enables web search only when the server advertises a supported model', async () => {
+  vi.mocked(api.assistStatus).mockResolvedValue({ data: { configured: true, model: 'openai/gpt-oss-20b', web_search: true, agent_history: { storage: 'supabase-preview', image_api: 'experimental' } } } as any);
+  const chat = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'OK', tool_trace: [] } } as any);
+  await render();
+  await click('[aria-label="Choisir l\'effort"]');
+  const toggle = [...host.querySelectorAll<HTMLButtonElement>('.atlas-agent-effort-option')].find(b => b.textContent?.includes('Recherche web'))!;
+  expect(toggle.disabled).toBe(false);
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  expect(host.textContent).toContain('n’y incluez pas de données privées');
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+  expect(chat).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ web_search: true }));
+});
+
+it('saves observed progress and tool outcomes in the Supabase snapshot after a completed reply', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.mocked(api.getAgentThread).mockResolvedValue({ data: { messages: [] }, meta: { version: null, storage: 'supabase-preview', empty: true } } as any);
+    vi.mocked(api.listAgentThreads).mockResolvedValue({ data: [], meta: { storage: 'supabase-preview' } } as any);
+    vi.mocked(api.putAgentThread).mockImplementation(async (id, body) => ({ data: { id, storage: 'supabase-preview', version: body.expected_version === null ? '1' : '2' } }));
+    vi.spyOn(api, 'assistChat').mockImplementation(async (_message, options) => {
+      options!.onAgentEvent!('tool_start', { name: 'search_products' });
+      options!.onAgentEvent!('tool', { name: 'search_products', ok: true });
+      options!.onAgentEvent!('token', { t: 'Réponse' });
+      return { data: { reply: 'Réponse', tool_trace: [{ name: 'search_products', ok: true }] } } as any;
+    });
+    await render();
+    await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(550); });
+    const writes = vi.mocked(api.putAgentThread).mock.calls;
+    const messages = writes.at(-1)![1].messages as any[];
+    const reply = messages.find(m => m.role === 'assistant' && m.text === 'Réponse');
+    expect(reply.tools).toEqual([expect.objectContaining({ name: 'search_products', ok: true })]);
+    expect(reply.progress.requested_effort).toBe('low');
+    expect(reply.progress.events.map((e: any) => e.kind)).toEqual(['preparing', 'tool_start', 'tool_ok', 'answer_start', 'completed']);
+    expect(host.textContent).toContain('Progression enregistrée');
+  } finally { vi.useRealTimers(); }
+});

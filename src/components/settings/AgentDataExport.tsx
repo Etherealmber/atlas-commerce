@@ -66,7 +66,7 @@ export default function AgentDataExport() {
           const current = await api.getAgentThread(selected);
           if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
           if (current.meta?.storage !== storageMode.current || current.meta?.empty || current.meta?.version !== result.meta.version || !Array.isArray(current.data?.messages)) throw new Error('La conversation a changé ou est indisponible. Aucun fichier téléchargé.');
-          downloadAgentConversationZip(selectedImages.messages.map(({ role, text }) => ({ role, text })), []);
+          downloadAgentConversationZip(selectedImages.messages.map(({ role, text, tools, progress }) => ({ role, text, ...(tools?.length ? { tools } : {}), ...(progress ? { progress } : {}) })), []);
           setNotice('Images indisponibles ou invalides : archive contenant uniquement le texte téléchargée. Gardez-la privée.');
           return;
         }

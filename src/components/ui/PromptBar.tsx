@@ -118,6 +118,7 @@ type PromptBarProps = {
   initialDraft?: string;
   onDraftChange?: (value: string) => void;
   footerControl?: ReactNode;
+  effortMenuExtra?: ReactNode;
   sources?: PromptBarSource[];
   commands?: PromptBarCommand[];
   models?: PromptBarModel[];
@@ -155,6 +156,7 @@ export default function PromptBar({
   initialDraft = '',
   onDraftChange,
   footerControl,
+  effortMenuExtra,
   sources = DEFAULT_SOURCES,
   commands = DEFAULT_COMMANDS,
   models = DEFAULT_MODELS,
@@ -219,6 +221,7 @@ export default function PromptBar({
     const i = efforts.indexOf(defaultEffort);
     return i >= 0 ? i : Math.max(0, Math.floor((efforts.length - 1) / 2));
   });
+  useEffect(() => { const index = efforts.indexOf(defaultEffort); if (index >= 0) setEffortIndex(index); }, [defaultEffort, efforts]);
   const [dismissed, setDismissed] = useState(false);
   const [active, setActive] = useState(0);
   const [listening, setListening] = useState(false);
@@ -581,6 +584,7 @@ export default function PromptBar({
                 ))}
                 <span className="prompt-bar__effort-thumb" />
               </div>
+              {effortMenuExtra}
             </>
           ) : (
             <>
@@ -743,7 +747,9 @@ export default function PromptBar({
               data-on={effortOpen ? '' : undefined}
               data-max={maxed ? '' : undefined}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
+              onClick={(event) => {
+                event.stopPropagation();
+                setDismissed(true);
                 setPlusOpen(false);
                 setModelOpen(false);
                 setEffortOpen((v) => !v);

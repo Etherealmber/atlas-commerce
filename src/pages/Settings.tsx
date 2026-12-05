@@ -85,8 +85,6 @@ export default function Settings() {
   const { confirm, prompt, toast } = useUi();
   const [initialSettings] = useState(() => peekCachedSettings()?.data || null);
   const [settings, setSettings] = useState<any>(initialSettings);
-  const [, setAssistProvider] = useState<'groq'>('groq');
-  const [assistMeta, setAssistMeta] = useState<{ groqConfigured?: boolean }>({});
   const [passkeys, setPasskeys] = useState<any[]>([]);
   const [passkeysLoading, setPasskeysLoading] = useState(false);
   const [passkeyAdding, setPasskeyAdding] = useState(false);
@@ -374,21 +372,6 @@ export default function Settings() {
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refreshIfStale); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, auditRange, auditAction, auditQ, auditCursorStack, isOwner, journalMode]);
-
-  const assistLoaded = useRef(false);
-  useEffect(() => {
-    if (activeTab !== 'integrations' || assistLoaded.current) return;
-    if (!(canAccessAdminSettings() || isOwner)) return;
-    assistLoaded.current = true;
-    api.getAssistProvider()
-      .then((r: any) => {
-        setAssistProvider('groq');
-        setAssistMeta({
-          groqConfigured: !!r?.data?.groqConfigured,
-        });
-      })
-      .catch(() => { assistLoaded.current = false; });
-  }, [activeTab]);
 
   // Force profile tab when role cannot access company settings (stock / user)
   useEffect(() => {
@@ -3294,21 +3277,6 @@ if (needsCompanySettings && loading && !settings) return (
             <AgentPermissionsPanel asTrigger />
           </div>
           {adminSettings && <AgentModelSettings />}
-          {(canAccessAdminSettings() || isOwner) && (
-            <div className="ac-panel">
-              <div className="ac-settings-panel-head">
-                <div>
-                  <h2>Atlas Agent · Groq</h2>
-                  <span className="ac-settings-panel-sub">
-                    Atlas Agent utilise Groq (rapide, avec conversations chiffrées sur R2).
-                  </span>
-                </div>
-              </div>
-              <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
-                Secret requis: <code>GROQ_API_KEY</code> {assistMeta.groqConfigured ? '✓ configuré' : '✗ manquant'}
-              </p>
-            </div>
-          )}
         </div>
       )}
 

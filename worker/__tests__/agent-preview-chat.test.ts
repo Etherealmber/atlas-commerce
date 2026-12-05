@@ -31,7 +31,7 @@ it('uses Supabase transcripts for buffered and streaming turns in isolated previ
         }
         throw new Error(`unexpected RPC ${action}`);
       }
-      const body = JSON.parse(options.body); expect(body.model).toBe('qwen/qwen3.8-27b'); prompts.push(JSON.stringify(body.messages));
+      const body = JSON.parse(options.body); const hasImage = JSON.stringify(body.messages).includes('data:image/'); expect(body.model).toBe(hasImage ? 'qwen/qwen3.8-27b' : 'openai/gpt-oss-20b'); prompts.push(JSON.stringify(body.messages));
       if (body.stream) return new Response('data: {"choices":[{"delta":{"content":"Stream reply"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
       return Response.json({ model: 'openai/gpt-oss-20b', choices: [{ message: { content: 'Buffered reply' } }], usage: { prompt_tokens: 20, completion_tokens: 10 } });
     }));

@@ -53,7 +53,6 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchHit[] = [
   { id: 'valuation', tab: 'warehouse', label: 'Méthode de valorisation stock', keywords: 'valorisation stock cmp fifo' },
   { id: 'categories_list', tab: 'categories', label: 'Catégories produits', keywords: 'categorie produit catalogue' },
   { id: 'integrations_api', tab: 'integrations', label: 'API / intégrations', keywords: 'api integration webhook' },
-  { id: 'atlas_agent', tab: 'agent', label: 'Atlas Agent · Groq', keywords: 'atlas agent groq ia cle key modele' },
   { id: 'agent_knowledge', tab: 'agent', label: 'Mémoire & savoir de l’Agent (mémoire, contexte, garde-fous, outils, RAG)', keywords: 'memoire memory rag connaissances outils garde-fous contexte agent knowledge docs documents' },
   { id: 'agent_permissions', tab: 'agent', label: 'Permissions Atlas Agent', keywords: 'permissions outils agent modes acces complet lecture seule' },
   { id: 'agent_security', tab: 'agent', label: 'Atlas Agent & Sécurité (quotas, 2FA, accès utilisateurs, appareils)', keywords: 'securite quota jetons 2fa otp appareils acces suspendre retablir comptes agent' },
