@@ -1307,7 +1307,6 @@ function DesktopShell() {
               className="ac-topbar-icon secondary ac-topbar-theme"
               aria-label={resolveTheme(themeMode) === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
               title={resolveTheme(themeMode) === 'dark' ? 'Thème clair' : 'Thème sombre'}
-              aria-pressed={resolveTheme(themeMode) === 'dark'}
               onClick={() => setThemeMode(resolveTheme(themeMode) === 'dark' ? 'light' : 'dark')}
             >
               {resolveTheme(themeMode) === 'dark' ? (

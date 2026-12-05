@@ -79,6 +79,22 @@ it('shows streamed tokens while waiting, then replaces them with the authoritati
   expect(host.textContent).not.toContain('Réponse partielle');
 });
 
+it('shows clarification questions naturally instead of leaking JSON while streaming', async () => {
+  let finish!: (result: any) => void;
+  let emit!: (event: string, data: any) => void;
+  vi.spyOn(api, 'assistChat').mockImplementation((_prompt: any, options: any) => {
+    emit = options.onAgentEvent;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  await render();
+  await act(async () => host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!.click());
+  await act(async () => emit('token', { t: '{"question":"Quelle page ?' }));
+  expect(host.textContent).not.toContain('{"question"');
+  await act(async () => finish({ data: { reply: '{"question":"Quelle page ?","options":["Factures","Devis"]}', tool_trace: [] } }));
+  expect(host.querySelector('.agent-clarification legend')?.textContent).toBe('Quelle page ?');
+  expect(host.textContent).not.toContain('{"question"');
+});
+
 it('shows the real completed tool steps above the answer and lets them expand', async () => {
   vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Voici le stock.', tool_trace: [{ name: 'list_low_stock', ok: true }, { name: 'search_products', ok: false }] } } as any);
   await render();
@@ -236,13 +252,15 @@ it('shows a dismissible mascot hint and opens the agent when it is selected', as
   } finally { vi.useRealTimers(); }
 });
 
-it('keeps automatic modification unavailable even with a legacy auto preference', async () => {
+it('hides the validation menu and ignores a legacy automatic preference', async () => {
   localStorage.setItem('atlas_agent_exec_mode', 'auto');
+  vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Voici le stock.', tool_trace: [] } } as any);
   await render();
-  expect(host.textContent).toContain('Demander avant modification');
-  const disabled = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Modification automatique'));
-  expect(disabled?.disabled).toBe(true);
-  expect(host.textContent).toContain('propositions nécessitent une validation');
+  expect(host.querySelector('.atlas-agent-approval-mode')).toBeNull();
+  expect(host.textContent).not.toContain('Modification automatique');
+  const suggestion = host.querySelector<HTMLButtonElement>('.atlas-agent-welcome-cards button')!;
+  await act(async () => suggestion.click());
+  expect(vi.mocked(api.assistChat).mock.calls[0][1]).toMatchObject({ exec_mode: 'ask' });
 });
 
 it('shows real expandable activity without a redundant generic invoice shortcut, including in saved history', async () => {
