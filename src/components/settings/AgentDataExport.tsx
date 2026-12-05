@@ -131,6 +131,7 @@ export default function AgentDataExport() {
   };
   return <div className="agent-data-export">
     <h2>Mes données Agent</h2>
+    <p>Le raisonnement peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré. Sans mémoire, l’historique reste utilisé.</p>
     <p>Choisissez une conversation récente enregistrée sur le serveur pour télécharger son texte. Les pièces jointes, le contexte interne, les modifications locales non synchronisées et les autres données du compte ne sont pas inclus.</p>
     <p>La liste est limitée à 20 conversations récentes : ce n’est pas une exportation complète du compte. Le fichier texte exclut les images. Une copie distincte peut inclure jusqu’à 10 images explicitement référencées ; elle n’est pas complète non plus.</p>
     <button type="button" disabled={busy} onClick={() => void load()}>{busy ? 'Chargement…' : 'Charger les conversations récentes'}</button>

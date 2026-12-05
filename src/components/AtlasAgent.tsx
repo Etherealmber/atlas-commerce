@@ -10,7 +10,7 @@ import { uploadPreviewImageReferences } from '../lib/agentPreviewImageUpload';
 import { agentScopedActiveThreadKey, agentScopedCacheKey } from '../lib/agentCacheScope';
 import { demoAgentPrefix } from '../lib/demoAgentCache';
 import { failAgentReply, finishAgentReply } from '../lib/agentMessages';
-import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2, Reply, Volume2, Square } from 'lucide-react';
+import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, Search, Maximize2, Minimize2, Trash2, Reply, Volume2, Square, Brain, Eye, Bookmark, Globe2, Check } from 'lucide-react';
 /**
  * Atlas Agent — dock + P0/P1/P2: citations, tools, drafts, stream UX, history, voice, role chips.
  */
@@ -703,6 +703,8 @@ export default function AtlasAgent() {
   const [showProviderReasoning, setShowProviderReasoning] = useState(true);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [confirmWebSearch, setConfirmWebSearch] = useState(false);
+  const webSearchConsentSession = useRef<(() => boolean) | null>(null);
   const [webSearchAvailable, setWebSearchAvailable] = useState(false);
   const reasoningEffort = !reasoningEnabled || effortMode === 'Très rapide' ? 'none' : effortMode === 'Moyenne' ? 'medium' : effortMode === 'Hard' || effortMode === 'Ultra Hard' ? 'high' : 'low';
   const ultraMode = effortMode === 'Ultra Hard';
@@ -937,7 +939,7 @@ export default function AtlasAgent() {
   }, [threadId, open, reloadThread]);
 
   useEffect(() => {
-    if (!open) { setImageCapability(null); setWebSearchAvailable(false); setWebSearchEnabled(false); return; }
+    if (!open) { setImageCapability(null); setWebSearchAvailable(false); setWebSearchEnabled(false); setConfirmWebSearch(false); return; }
     let cancelled = false;
     const sameSession = captureBoundSession();
     void api.assistStatus().then(result => {
@@ -2320,7 +2322,6 @@ export default function AtlasAgent() {
                 : ''}
             </div>
           )}
-          {!agentPolicy?.blocked && syncRef.current?.storage !== 'r2' && <div className="atlas-agent-quota atlas-agent-attachment-note" role="note">{imageCapability?.image_api === 'experimental' ? 'Brouillon et pièces jointes conservés sans chiffrement dans le stockage de session de ce navigateur, supprimés à l’envoi ou à la déconnexion. Les images envoyées sont chiffrées si leur enregistrement réussit.' : 'Brouillon et pièces jointes conservés sans chiffrement dans le stockage de session de ce navigateur, supprimés à l’envoi ou à la déconnexion. Les fichiers envoyés restent temporaires.'}</div>}
           {agentPolicy && !agentPolicy.isAdmin && !agentPolicy.blocked && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit)) && <div className="atlas-agent-lock" role="status">Quota atteint ou réservé. Revenez après le changement de cycle indiqué ci-dessus ; une réservation non résolue peut prolonger le blocage.</div>}
           {!agentPolicy?.blocked && !(agentPolicy && !agentPolicy.isAdmin && (quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) || quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) && (
           <>
@@ -2335,7 +2336,7 @@ export default function AtlasAgent() {
               {
                 key: 'files',
                 name: 'Photos & fichiers',
-                description: 'Images et documents (max 4 Mo)',
+                description: '',
                 icon: Attachment01Icon,
                 attach: true,
               },
@@ -2353,13 +2354,10 @@ export default function AtlasAgent() {
               <button type="button" className="atlas-agent-effort-option" aria-pressed={reasoningEffort !== 'none'} disabled={busy} onClick={() => {
                 if (reasoningEffort === 'none') { setReasoningEnabled(true); if (effortMode === 'Très rapide') setEffortMode('Rapide'); }
                 else setReasoningEnabled(false);
-              }}><span>Raisonnement</span><span aria-hidden="true">{reasoningEffort !== 'none' ? '✓' : '—'}</span></button>
-              <button type="button" className="atlas-agent-effort-option" aria-pressed={showProviderReasoning} disabled={busy} onClick={() => setShowProviderReasoning(on => !on)}><span>Afficher le raisonnement</span><span aria-hidden="true">{showProviderReasoning ? '✓' : '—'}</span></button>
-              {showProviderReasoning && <p>Peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré.</p>}
-              <button type="button" className="atlas-agent-effort-option" aria-pressed={memoryEnabled} disabled={busy} onClick={() => setMemoryEnabled(on => !on)}><span>Mémoire enregistrée</span><span aria-hidden="true">{memoryEnabled ? '✓' : '—'}</span></button>
-              <button type="button" className="atlas-agent-effort-option" aria-pressed={webSearchEnabled} disabled={busy || !webSearchAvailable} onClick={() => setWebSearchEnabled(on => !on)}><span>Recherche web{!webSearchAvailable ? ' · indisponible pour ce modèle' : ''}</span><span aria-hidden="true">{webSearchEnabled ? '✓' : '—'}</span></button>
-              {webSearchEnabled && <p>Les questions sont envoyées à Groq et Exa. Évitez les données privées ; des frais peuvent s’appliquer. Sans fichiers ni outils métier.</p>}
-              <details><summary>À savoir</summary><p>Le raisonnement dépend du modèle. Sans mémoire, l’historique reste utilisé.</p></details>
+              }}><span className="atlas-agent-option-label"><Brain size={16} aria-hidden="true" />Raisonnement</span>{reasoningEffort !== 'none' && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={showProviderReasoning} disabled={busy} title="Peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré." aria-description="Peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré." onClick={() => setShowProviderReasoning(on => !on)}><span className="atlas-agent-option-label"><Eye size={16} aria-hidden="true" />Afficher le raisonnement</span>{showProviderReasoning && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={memoryEnabled} disabled={busy} title="Sans mémoire, l’historique reste utilisé." onClick={() => setMemoryEnabled(on => !on)}><span className="atlas-agent-option-label"><Bookmark size={16} aria-hidden="true" />Mémoire enregistrée</span>{memoryEnabled && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={webSearchEnabled} disabled={busy || !webSearchAvailable} title={!webSearchAvailable ? 'Recherche web indisponible pour ce modèle' : 'Recherche web'} onClick={() => { if (webSearchEnabled) setWebSearchEnabled(false); else { webSearchConsentSession.current = captureBoundSession(); setConfirmWebSearch(true); } }}><span className="atlas-agent-option-label"><Globe2 size={16} aria-hidden="true" />Recherche web</span>{webSearchEnabled && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
             </div>}
             busy={busy || loadingThread || !!agentPolicy?.blocked}
             sendDisabled={msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}
@@ -2430,6 +2428,7 @@ export default function AtlasAgent() {
           />
         )}
       </aside>
+      <ConfirmDialog open={confirmWebSearch} title="Activer la recherche web ?" message="Les questions sont envoyées à Groq et Exa. Évitez les données privées ; des frais peuvent s’appliquer. Sans fichiers ni outils métier." confirmLabel="Activer" tone="default" onCancel={() => { setConfirmWebSearch(false); webSearchConsentSession.current = null; }} onConfirm={() => { const sameSession = webSearchConsentSession.current; webSearchConsentSession.current = null; setConfirmWebSearch(false); if (open && webSearchAvailable && !busy && sameSession?.()) setWebSearchEnabled(true); }} />
       <ConfirmDialog open={!!deleteCandidate} title="Supprimer la conversation ?" message={`Supprimer « ${deleteCandidate?.title || ''} » et son contexte ? Cette action est sans annulation ; le nettoyage des pièces jointes peut être différé.`} confirmLabel="Supprimer" onCancel={() => setDeleteCandidate(null)} onConfirm={() => { const candidate = deleteCandidate; setDeleteCandidate(null); if (candidate && candidate.sameSession()) void deleteThread(candidate); }} />
     </>
   );

@@ -19,7 +19,7 @@ it('keeps choice radios accessible and supports a custom answer', async () => {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     await act(async () => { setter.call(input, 'Stock'); input.dispatchEvent(new Event('input', { bubbles: true })); });
     await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-    expect(submit).toHaveBeenCalledWith('Quelle page ?\nMa réponse : Stock');
+    expect(submit).toHaveBeenCalledWith('Stock');
     expect(submit).toHaveBeenCalledOnce();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
