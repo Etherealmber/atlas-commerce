@@ -54,3 +54,11 @@ it('does not move a focused action until focus leaves and respects the disabled 
   await act(async () => { vi.stubGlobal('innerWidth',1800); root.render(createElement(Example,{enabled:false})); });
   expect(slot.textContent).toBe('');
 });
+
+it('keeps labelled actions on the page when only icons fit next to the dock', async () => {
+  columnWidth = 1100; buttonWidth = 160;
+  await act(async () => root.render(createElement(Example)));
+  expect(slot.textContent).toBe('');
+  expect(host.textContent).toContain('Action 0');
+  expect(slot.hasAttribute('data-tpa-fit')).toBe(false);
+});

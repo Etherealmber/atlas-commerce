@@ -8214,3 +8214,14 @@ html body aside.atlas-agent-panel .agent-markdown > :first-child,
 html.phone-shell body .ph-agent-bubble.assistant .agent-markdown > :first-child { margin-block-start: 0; }
 html body aside.atlas-agent-panel .agent-markdown > :last-child,
 html.phone-shell body .ph-agent-bubble.assistant .agent-markdown > :last-child { margin-block-end: 0; }
+
+/* Keep balance movement glyphs legible on dark surfaces. */
+html[data-theme="dark"] body .balance-page .bal-tx-icon:is(.is-in, .is-out):not(#bal-a):not(#bal-b) {
+  background: #303036 !important;
+  color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .balance-page .bal-tx-icon svg:not(#bal-a):not(#bal-b) {
+  color: inherit !important;
+  stroke: currentColor !important;
+  fill: none !important;
+}

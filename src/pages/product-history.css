@@ -154,3 +154,10 @@ html body .product-history .top-page-actions button.product-history-refresh {
   height: 36px !important; min-height: 36px !important; padding: 0 12px !important;
   gap: 6px; border-radius: 999px !important;
 }
+
+.product-history-pagination--top { border-top: 0; border-bottom: 1px solid var(--border, #e2e8f0); padding: 10px 0; }
+/* Keep page actions legible when they are not docked in dark mode. */
+html[data-theme="dark"] body .top-page-actions > button:is(.product-history-action-stock, .product-history-action-edit, .product-history-action-label, .product-history-refresh):not(#ph-a):not(#ph-b):not(#ph-c) {
+  background: #303036 !important; color: #f4f4f5 !important; -webkit-text-fill-color: #f4f4f5 !important; border: 1px solid #52525b !important;
+}
+html[data-theme="dark"] body .top-page-actions > button:is(.product-history-action-stock, .product-history-action-edit, .product-history-action-label, .product-history-refresh):not(#ph-a):not(#ph-b):not(#ph-c):hover:not(:disabled) { background: #45454c !important; }

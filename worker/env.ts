@@ -10,6 +10,7 @@ export interface Env {
   CACHE?: KVNamespace;
   /** Free-tier Durable Object for mobile pending counts */
   MOBILE_HUB?: DurableObjectNamespace;
+  AGENT_EXPORT_PUBLIC_ORIGIN?: string;
   AGENT_QUOTA_HUB?: DurableObjectNamespace;
   /** Stable 32-hex deployment namespace for Agent quota preview and Supabase memory. */
   AGENT_QUOTA_NAMESPACE?: string;

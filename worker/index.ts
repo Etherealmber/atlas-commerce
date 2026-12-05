@@ -1,3 +1,4 @@
+import { registerAgentDataRequestRoutes } from './routes/agentDataRequest';
 import { classifyScheduledJob } from './lib/agentCronRouting';
 import { runScheduledAgentCleanup } from './lib/agentCleanupScheduled';
 import { parseJournalDeviceContext } from './lib/journalDeviceContext';
@@ -2653,6 +2654,8 @@ registerReportRoutes(app, {
   ensureValuationTables,
   getValuationMethod,
 });
+
+registerAgentDataRequestRoutes(app, { authFailReason, sessionUserFromHeader, clientIp, userMail, sendOtpMail });
 
 registerAssistRoutes(app, {
   authFailReason,

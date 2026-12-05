@@ -74,7 +74,7 @@ html[dir="rtl"] body :is(.public-about, .public-whats-new, .public-legal) .atlas
 html[dir="rtl"] :is(.ac-back-pill, .ac-dash-link, .ac-dash-next-go, .ac-user-dropdown-chev, .ac-pager-prev, .ac-pager-next) svg { transform: scaleX(-1); }
 
 /* ── Floating chips & FABs ───────────────────────────────────────────────── */
-html[dir="rtl"] body .demo-chip:not(#rtl-g):not(#rtl-h) {
+html[dir="rtl"] body .demo-chip:not(.is-moved):not(#rtl-g):not(#rtl-h) {
   left: auto !important;
   right: max(16px, env(safe-area-inset-right, 0px)) !important;
 }

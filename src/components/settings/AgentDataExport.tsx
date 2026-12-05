@@ -1,141 +1,66 @@
-import ConfirmDialog from '../ConfirmDialog';
-import { downloadAgentConversationZip } from '../../lib/agentConversationZip';
 import { useEffect, useRef, useState } from 'react';
-import Select from '../ui/Select';
+import ConfirmDialog from '../ConfirmDialog';
 import { api, getBase } from '../../api';
 import { getToken, getUsername } from '../../auth';
-import { collectPreviewImageReferences, preparePreviewImageExport } from '../../lib/agentPreviewImageExport';
-import { downloadAgentConversation, downloadPreviewAgentImageExport, downloadRecentAgentConversations, type ExportMessage } from '../../lib/agentConversationExport';
+import { buildAgentDataArchive, downloadAgentDataArchive } from '../../lib/agentDataArchive';
 
-type Thread = { id: string; title: string };
-
-/** Export saved server text only; never claim a complete account backup. */
+/** Address verification and a session-bound, single-use emailed download link. */
 export default function AgentDataExport() {
-  const [threads, setThreads] = useState<Thread[] | null>(null);
-  const [selected, setSelected] = useState('');
-  const [notice, setNotice] = useState('');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [step, setStep] = useState<'request' | 'verify'>('request');
   const [busy, setBusy] = useState(false);
-  const [confirmZip, setConfirmZip] = useState(false);
-  const storageMode = useRef('');
-  const account = useRef<{ username: string; token: string | null; base: string } | null>(null);
-  const invalid = useRef(false);
-  const identity = () => ({ username: getUsername(), token: getToken(), base: getBase() });
-  const sameAccount = () => {
-    const current = identity(); const initial = account.current;
-    return !invalid.current && !!initial && !!initial.token?.trim() && !!current.token?.trim() && !!current.username?.trim() && current.username === initial.username && current.token === initial.token && current.base === initial.base;
-  };
+  const [notice, setNotice] = useState('');
+  const [confirm, setConfirm] = useState(false);
+  const [link, setLink] = useState(() => typeof window === 'undefined' ? '' : /^#agent-export=([a-f0-9]{64})$/.exec(window.location.hash)?.[1] || '');
+  const identity = useRef({ username:getUsername(), token:getToken(), base:getBase() });
+  const sameAccount = () => !!identity.current.token && !!identity.current.username && identity.current.token === getToken() && identity.current.username === getUsername() && identity.current.base === getBase();
   useEffect(() => {
-    const verify = () => {
-      if (account.current && !sameAccount()) {
-        invalid.current = true; setConfirmZip(false); setThreads(null); setSelected(''); setNotice('La session a changé. Rechargez la liste.');
-      }
-    };
-    window.addEventListener('storage', verify); window.addEventListener('atlas-profile-changed', verify); window.addEventListener('focus', verify); document.addEventListener('visibilitychange', verify);
-    return () => { window.removeEventListener('storage', verify); window.removeEventListener('atlas-profile-changed', verify); window.removeEventListener('focus', verify); document.removeEventListener('visibilitychange', verify); };
+    // Keep the secret out of history and referrers while the page is open.
+    if (link && window.location.hash.startsWith('#agent-export=')) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+    const check=()=>{ if (!sameAccount()) { setLink(''); setConfirm(false); setStep('request'); setCode(''); setNotice('La session a changé. Recommencez la demande.'); } };
+    window.addEventListener('storage',check); window.addEventListener('focus',check); window.addEventListener('atlas-profile-changed',check);
+    return ()=>{window.removeEventListener('storage',check);window.removeEventListener('focus',check);window.removeEventListener('atlas-profile-changed',check);};
   }, []);
-  const load = async () => {
-    setBusy(true); setNotice(''); setThreads(null); setSelected(''); storageMode.current = ''; account.current = identity(); invalid.current = false;
-    try {
-      if (!sameAccount()) throw new Error('Connectez-vous pour accéder à vos conversations.');
-      const result = await api.listAgentThreads();
-      if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-      if (!Array.isArray(result?.data)) throw new Error('Réponse de l’historique invalide.');
-      const mode = result.meta?.storage || '';
-      if (!['supabase', 'supabase-preview'].includes(mode)) throw new Error('Mode de stockage inconnu.');
-      storageMode.current = mode;
-      const rows = result.data.filter(t => t && typeof t.id === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(t.id)).slice(0, 20).map(t => ({ id: t.id, title: typeof t.title === 'string' && t.title.trim() ? t.title.slice(0, 100) : 'Conversation' }));
-      setThreads(rows); setSelected(rows[0]?.id || '');
-      if (result.meta?.unreadable_count || result.meta?.pending_count) setNotice('Certains titres sont indisponibles ou encore en cours de chargement.');
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Historique indisponible.'); }
-    finally { setBusy(false); }
-  };
-  const downloadZip = async () => {
-    if (!selected || !threads?.some(t => t.id === selected) || !sameAccount()) { setNotice('Session indisponible. Rechargez la liste.'); return; }
+  const request = async () => {
+    if (!sameAccount()) { setNotice('Connectez-vous pour demander vos données.'); return; }
     setBusy(true); setNotice('');
+    try { const result=await api.requestAgentDataEmail(email); if (!sameAccount()) throw new Error('La session a changé.'); if (!result.data?.verificationSent) throw new Error('Envoi indisponible.'); setStep('verify'); setNotice('Le code a été accepté par le service d’envoi. Consultez votre messagerie et vos courriers indésirables.'); }
+    catch (e) { setNotice(e instanceof Error ? e.message : 'Envoi impossible.'); } finally { setBusy(false); }
+  };
+  const verify = async () => {
+    if (!sameAccount()) { setNotice('La session a changé.'); return; }
+    setBusy(true);setNotice('');
+    try { const result=await api.confirmAgentDataEmail(code.trim()); if (!sameAccount()) throw new Error('La session a changé.'); if (!result.data?.linkSent) throw new Error('Envoi indisponible.'); setCode('');setStep('request');setNotice('Le lien a été accepté par le service d’envoi. Il peut prendre jusqu’à une minute : vérifiez aussi les courriers indésirables. Connectez-vous au même compte avant de l’ouvrir.'); }
+    catch (e) { setNotice(e instanceof Error ? e.message : 'Vérification impossible.'); } finally {setBusy(false);}
+  };
+  const download=async()=>{
+    if (!sameAccount() || !link) {setNotice('Connectez-vous au compte ayant demandé ce lien.');return;}
+    setBusy(true);setNotice('');const token=link;
     try {
-      const result = await api.getAgentThread(selected);
+      const result=await api.redeemAgentDataLink(token); if (!sameAccount() || !result.data?.authorized) throw new Error('Lien indisponible ou session modifiée.');
+      setLink(''); // One use, even if a later archive operation fails.
+      const archive=await buildAgentDataArchive(api,sameAccount);
       if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-      if (result?.meta?.storage !== storageMode.current || result?.meta?.empty || !Array.isArray(result?.data?.messages)) throw new Error('Conversation indisponible ou mode changé. Aucun fichier téléchargé.');
-      {
-        if (typeof result.meta?.version !== 'string' || !result.meta.version) throw new Error('Version de conversation indisponible.');
-        const selectedImages = collectPreviewImageReferences(result.data.messages, true);
-        let prepared: { images: Array<{ id: string; data_url: string }> };
-        try {
-          prepared = selectedImages.ids.length ? await preparePreviewImageExport(api, selected, result.meta.version, selectedImages.ids, sameAccount, storageMode.current as 'supabase' | 'supabase-preview') : { images: [] };
-        } catch {
-          // Never export an old snapshot or data from a replaced session.
-          if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-          const current = await api.getAgentThread(selected);
-          if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-          if (current.meta?.storage !== storageMode.current || current.meta?.empty || current.meta?.version !== result.meta.version || !Array.isArray(current.data?.messages)) throw new Error('La conversation a changé ou est indisponible. Aucun fichier téléchargé.');
-          downloadAgentConversationZip(selectedImages.messages.map(({ role, text, tools, progress, reasoning }) => ({ role, text, ...(tools?.length ? { tools } : {}), ...(progress ? { progress } : {}), ...(reasoning ? { reasoning } : {}) })), []);
-          setNotice('Images indisponibles ou invalides : archive contenant uniquement le texte téléchargée. Gardez-la privée.');
-          return;
-        }
-        if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-        downloadAgentConversationZip(selectedImages.messages, prepared.images);
-      }
-      setNotice('Archive non chiffrée téléchargée : gardez-la privée. Elle ne contient pas les autres données du compte.');
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
-    finally { setBusy(false); }
-  };
-  const download = async () => {
-    if (!selected || !threads?.some(t => t.id === selected)) return;
-    if (!sameAccount()) { setThreads(null); setSelected(''); setNotice('La session a changé. Rechargez la liste.'); return; }
-    setBusy(true); setNotice('');
-    try {
-      const result = await api.getAgentThread(selected);
-      if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-      if (result?.meta?.storage !== storageMode.current) throw new Error('Le mode de stockage a changé. Rechargez la liste.');
-      if (result?.meta?.empty || !Array.isArray(result?.data?.messages)) throw new Error('Conversation indisponible ou supprimée.');
-      const messages: ExportMessage[] = result.data.messages.filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string');
-      downloadAgentConversation(messages);
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
-    finally { setBusy(false); }
-  };
-  const downloadPreviewWithImages = async () => {
-    if (!['supabase-preview', 'supabase'].includes(storageMode.current) || !selected || !threads?.some(t => t.id === selected) || !sameAccount()) { setNotice('Session ou stockage indisponible. Rechargez la liste.'); return; }
-    setBusy(true); setNotice('');
-    try {
-      const result = await api.getAgentThread(selected);
-      if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-      if (result.meta?.storage !== storageMode.current || result.meta?.empty || typeof result.meta.version !== 'string' || !result.meta.version) throw new Error('Conversation indisponible. Aucun fichier téléchargé.');
-      const selectedImages = collectPreviewImageReferences(result.data?.messages);
-      const prepared = await preparePreviewImageExport(api, selected, result.meta.version, selectedImages.ids, sameAccount, storageMode.current as 'supabase' | 'supabase-preview');
-      if (!sameAccount()) throw new Error('La session a changé. Aucun fichier téléchargé.');
-      downloadPreviewAgentImageExport({ messages: selectedImages.messages, images: prepared.images });
-      setNotice('Copie JSON non chiffrée téléchargée : gardez-la privée. Les autres données du compte ne sont pas incluses.');
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
-    finally { setBusy(false); }
-  };
-  const downloadRecent = async () => {
-    if (!threads?.length || !sameAccount()) { setNotice('La session a changé. Rechargez la liste.'); return; }
-    setBusy(true); setNotice('');
-    try {
-      const result: Array<{ title: string; messages: ExportMessage[] }> = [];
-      for (const thread of threads) {
-        if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-        const detail = await api.getAgentThread(thread.id);
-        if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-        if (detail?.meta?.storage !== storageMode.current) throw new Error('Le mode de stockage a changé. Aucun fichier n’a été téléchargé.');
-        if (detail?.meta?.empty || !Array.isArray(detail?.data?.messages)) throw new Error('Une conversation est indisponible ou supprimée. Aucun fichier n’a été téléchargé.');
-        const messages: ExportMessage[] = detail.data.messages.filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string');
-        if (!messages.some(m => m.role === 'user')) throw new Error('Une conversation ne contient aucun texte utilisateur. Aucun fichier n’a été téléchargé.');
-        result.push({ title: thread.title, messages });
-      }
-      if (!sameAccount()) throw new Error('La session a changé. Rechargez la liste.');
-      downloadRecentAgentConversations(result);
-      setNotice(`${result.length} conversation(s) récente(s) téléchargée(s). Ce fichier n’est pas une sauvegarde complète.`);
-    } catch (e) { setNotice(e instanceof Error ? e.message : 'Téléchargement impossible.'); }
-    finally { setBusy(false); }
+      downloadAgentDataArchive(archive.bytes);
+      setNotice(`Archive téléchargée : ${archive.conversations} conversation(s). ${archive.omitted ? `Images indisponibles pour ${archive.omitted} conversation(s). ` : ''}Gardez ce fichier non chiffré privé.`);
+    } catch (e) {setNotice(`${e instanceof Error ? e.message : 'Téléchargement impossible.'} Si le lien a été utilisé, demandez-en un nouveau.`);} finally {setBusy(false);}
   };
   return <div className="agent-data-export">
     <h2>Mes données Agent</h2>
-    <p>Choisissez une conversation récente enregistrée sur le serveur pour télécharger son texte. Les pièces jointes, le contexte interne, les modifications locales non synchronisées et les autres données du compte ne sont pas inclus.</p>
-    <p>La liste est limitée à 20 conversations récentes : ce n’est pas une exportation complète du compte. Le fichier texte exclut les images. Une copie distincte peut inclure jusqu’à 10 images explicitement référencées ; elle n’est pas complète non plus.</p>
-    <button type="button" disabled={busy} onClick={() => void load()}>{busy ? 'Chargement…' : 'Charger les conversations récentes'}</button>
-    {threads && (threads.length ? <div><label htmlFor="agent-export-thread">Conversation</label> <Select id="agent-export-thread" value={selected} disabled={busy} onChange={e => setSelected(e.target.value)}>{threads.map(t => <option key={t.id} value={t.id} data-no-i18n dir="auto">{t.title}</option>)}</Select> <button type="button" disabled={busy || !selected} onClick={() => void download()}>Télécharger le texte</button> <button type="button" disabled={busy || !selected} onClick={() => { if (sameAccount()) setConfirmZip(true); else setNotice('Session indisponible. Rechargez la liste.'); }}>Télécharger la conversation (ZIP)</button> {['supabase-preview', 'supabase'].includes(storageMode.current) && <button type="button" disabled={busy || !selected} onClick={() => void downloadPreviewWithImages()}>Télécharger les images enregistrées (JSON non chiffré)</button>} <button type="button" disabled={busy} onClick={() => void downloadRecent()}>Télécharger les textes récents (20 max)</button></div> : <p>Aucune conversation récente enregistrée.</p>)}
+    <p>Demandez un lien valable une heure. La connexion au même compte est nécessaire ; le lien ne peut servir qu’une fois.</p>
+    <p>Le ZIP contient les conversations serveur récentes disponibles (20 maximum), leurs raisonnements enregistrés et les images accessibles. Les brouillons locaux, autres pièces jointes et autres données du compte ne sont pas inclus. Les images indisponibles sont signalées.</p>
+    {link ? <button type="button" disabled={busy} onClick={()=>setConfirm(true)}>Télécharger mes données (ZIP)</button> : step === 'request' ? <div>
+      <label htmlFor="agent-data-email">Adresse email si aucune adresse n’est enregistrée</label>
+      <input id="agent-data-email" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} disabled={busy} />
+      <button type="button" disabled={busy} onClick={()=>void request()}>Demander mes données</button>
+    </div> : <div>
+      <label htmlFor="agent-data-code">Code de vérification reçu par email</label>
+      <input id="agent-data-code" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={e=>setCode(e.target.value)} disabled={busy} />
+      <button type="button" disabled={busy || !/^\d{8}$/.test(code)} onClick={()=>void verify()}>Vérifier et envoyer le lien</button>
+      <button type="button" disabled={busy} onClick={()=>{setStep('request');setCode('');}}>Retour</button>
+    </div>}
     {notice && <p role="status">{notice}</p>}
-    <ConfirmDialog open={confirmZip} title="Attention : archive privée" message="Le ZIP est non chiffré et peut contenir vos messages, images et raisonnements enregistrés. Après téléchargement, toute personne ayant le fichier peut l’ouvrir sans connexion. Téléchargez-le uniquement sur un appareil de confiance et gardez-le privé." confirmLabel="Télécharger le ZIP" tone="default" onCancel={() => setConfirmZip(false)} onConfirm={() => { setConfirmZip(false); void downloadZip(); }} />
+    <ConfirmDialog open={confirm} title="Attention : archive privée" message="Le ZIP n’est pas chiffré et peut contenir vos messages, images et raisonnements. Toute personne possédant ce fichier pourra l’ouvrir sans connexion. Utilisez un appareil de confiance et gardez-le privé." confirmLabel="Télécharger le ZIP" tone="default" onCancel={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);void download();}} />
   </div>;
 }

@@ -24,9 +24,9 @@ it('does not claim access is active if quota status fails', async () => {
   vi.spyOn(api, 'getAgentPolicy').mockRejectedValue(new Error('offline'));
   const host = await render(); expect(host.textContent).toContain('Statut indisponible'); expect(host.textContent).not.toContain('Actif');
 });
-it('does not represent exempt administrator counters as measured usage', async () => {
+it('shows recorded administrator usage without claiming completeness or imposing a limit', async () => {
   vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { blocked: false, isAdmin: true, dailyUsed: 0, dailyLimit: 1000, weeklyUsed: 0, weeklyLimit: 4000 } });
-  const host = await render(); expect(host.textContent).toContain('ne représentent pas leur consommation réelle');
+  const host = await render(); expect(host.textContent).toContain('non enregistrés peuvent manquer'); expect(host.textContent).toContain('illimité'); expect(host.querySelector('[role=progressbar]')).toBeNull();
 });
 
 it('discards delayed policy from an account that was switched', async () => {

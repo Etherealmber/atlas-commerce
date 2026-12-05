@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { clearToken, getToken } from '../auth';
 import { getApiBase } from '../config';
@@ -47,6 +47,19 @@ function DemoSessionChrome({ session }: { session: DemoSessionInfo }) {
   const duration = translate(durationLabel(session.minutes), lang);
   const [now, setNow] = useState(() => Date.now());
   const [introOpen, setIntroOpen] = useState(!session.intro_seen);
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const chipRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const moveTo = (x: number, y: number) => {
+    const rect = chipRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setPosition({ x: Math.max(0, Math.min(x, window.innerWidth - rect.width)), y: Math.max(0, Math.min(y, window.innerHeight - rect.height)) });
+  };
+  useEffect(() => {
+    const clamp = () => { if (position) moveTo(position.x, position.y); };
+    window.addEventListener('resize', clamp);
+    return () => window.removeEventListener('resize', clamp);
+  }, [position]);
 
   // The Durable Object is authoritative; browser storage is only a display
   // cache. Re-sync on opening and focus without polling once per second.
@@ -91,7 +104,8 @@ function DemoSessionChrome({ session }: { session: DemoSessionInfo }) {
 
   return (
     <>
-      <div className={`demo-chip${urgent ? ' is-urgent' : ''}`} role="status" aria-live="off">
+      <div ref={chipRef} className={`demo-chip${urgent ? ' is-urgent' : ''}${position ? ' is-moved' : ''}`} style={position ? { left: position.x, top: position.y, right: 'auto', bottom: 'auto' } : undefined} role="status" aria-live="off">
+        <button type="button" className="demo-chip-drag" aria-label={tr('Déplacer le badge démo')} title={tr('Déplacer le badge démo : glisser ou utiliser les flèches')} onPointerDown={e => { const rect = chipRef.current?.getBoundingClientRect(); if (!rect) return; drag.current = { x: e.clientX, y: e.clientY, left: rect.left, top: rect.top }; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={e => { if (drag.current) moveTo(drag.current.left + e.clientX - drag.current.x, drag.current.top + e.clientY - drag.current.y); }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onKeyDown={e => { const delta: Record<string, [number, number]> = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }; const d = delta[e.key]; const rect = chipRef.current?.getBoundingClientRect(); if (d && rect) { e.preventDefault(); moveTo(rect.left + d[0], rect.top + d[1]); } }}>⋮⋮</button>
         <span className="demo-chip-dot" aria-hidden />
         <span className="demo-chip-label">{tr('Démo')}</span>
         <span className="demo-chip-time" title={tr('Temps restant avant la réinitialisation de la base fictive')}>

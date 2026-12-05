@@ -32,7 +32,7 @@ export default function PhoneAgentIdentity() {
   }, []);
   return <section className="ph-settings-card" aria-label="Identifiant du compte">
     <h2>Identifiant du compte</h2>
-    <div className="ph-settings-row"><span>Identifiant du compte Atlas (D1)</span><strong role="status">{identity.state === 'loading' ? 'Chargement…' : identity.state === 'ready' ? <bdi>{identity.id}</bdi> : 'Indisponible pour ce compte'}</strong></div>
+    <div className="ph-settings-row"><span>Identifiant du compte Atlas (D1)</span><strong role="status">{identity.state === 'loading' ? 'Chargement…' : identity.state === 'ready' ? <bdi dir="ltr" translate="no" style={{ overflowWrap: 'anywhere', fontFamily: 'monospace' }}>{identity.id}</bdi> : 'Indisponible pour ce compte'}</strong></div>
     <p className="ph-settings-hint">Identifiant Atlas enregistré dans D1 : UUID pour le propriétaire, numéro pour les autres comptes ; ce n’est pas un identifiant Supabase Auth.</p>
     {identity.quotaPreview === true && <AgentUsagePreview isAdmin={identity.isAdmin === true} />}
   </section>;

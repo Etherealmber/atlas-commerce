@@ -128,6 +128,7 @@
     "WEBAUTHN_ENABLED": "true",
     "WEBAUTHN_RP_ID": "stock.afmarbre.com",
     "WEBAUTHN_RP_NAME": "Atlas Commerce",
+    "AGENT_EXPORT_PUBLIC_ORIGIN": "https://stock.afmarbre.com",
     "WEBAUTHN_ALLOWED_ORIGINS": "https://stock.afmarbre.com",
     "WEBAUTHN_REQUIRE_UV": "required",
     // Android Credential Manager: package is the Play applicationId. The cert

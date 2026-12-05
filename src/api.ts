@@ -516,6 +516,9 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ provider }),
     }),
+  requestAgentDataEmail: (email: string) => request<{ data: { verificationSent: boolean } }>('/api/agent/data-request/email', { method: 'POST', body: JSON.stringify({ email }), silent: true }),
+  confirmAgentDataEmail: (code: string) => request<{ data: { linkSent: boolean } }>('/api/agent/data-request/confirm-email', { method: 'POST', body: JSON.stringify({ code }), silent: true }),
+  redeemAgentDataLink: (token: string) => request<{ data: { authorized: boolean } }>('/api/agent/data-request/redeem', { method: 'POST', body: JSON.stringify({ token }), silent: true }),
   listAgentThreads: () =>
     request<{ data: { id: string; title: string; updated_at?: string; message_count?: number; summary_pending?: boolean }[]; meta?: { unreadable_count?: number; pending_count?: number; storage?: string } }>('/api/admin/agent/threads', { silent: true }),
   getAgentThread: (id: string) =>

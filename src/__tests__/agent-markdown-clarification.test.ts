@@ -33,7 +33,7 @@ it('only shows valid opt-in questions and submits a selected answer explicitly',
   expect(submit).not.toHaveBeenCalled();
   await act(async () => (el.querySelector('input[type=radio]') as HTMLInputElement).click());
   await act(async () => el.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-  expect(submit).toHaveBeenCalledWith('Quelle page ?\nMa réponse : Factures');
+  expect(submit).toHaveBeenCalledWith('Factures');
   expect(submit).toHaveBeenCalledOnce();
   await act(async () => root.unmount());
 });
@@ -58,4 +58,12 @@ it('renders only recognized whole-response clarification JSON, without hiding ot
   for (const text of ['{"question":"Quelle page ?","secret":42}', '{"question":', 'Voici du JSON : ' + json, '{"question":"Q","options":["A"]}']) {
     expect(parseClarification(text)).toEqual({ text, question: null });
   }
+});
+
+it('handles a clarification followed by the server web-source footer', () => {
+  const raw = '{"question":"Quel taux ?","options":["USD","EUR"]}';
+  const footer = 'Sources web : aucun lien fourni par la recherche.';
+  expect(parseClarification(raw + '\n\n' + footer)).toEqual({ text: footer, question: { question: 'Quel taux ?', options: ['USD', 'EUR'] } });
+  const linked = 'Sources web (liens fournis par la recherche) :\n- [Source 1](https://example.com/)';
+  expect(parseClarification('```atlas-clarification\n' + raw + '\n```\n\n' + linked)).toEqual({ text: linked, question: { question: 'Quel taux ?', options: ['USD', 'EUR'] } });
 });

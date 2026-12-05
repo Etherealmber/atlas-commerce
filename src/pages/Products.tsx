@@ -785,6 +785,7 @@ export default function Products() {
                 <th style={{ width: 40 }}>
                   <input
                     type="checkbox"
+                    className="pc-table-checkbox"
                     checked={paged.length > 0 && paged.every((p) => selected.has(p.id))}
                     onChange={() => {
                       const all = paged.length > 0 && paged.every((p) => selected.has(p.id));
@@ -826,6 +827,7 @@ export default function Products() {
                     <td>
                       <input
                         type="checkbox"
+                        className="pc-table-checkbox"
                         checked={selected.has(p.id)}
                         onChange={() => toggleOne(p.id)}
                         aria-label={`Sélectionner ${p.name}`}
