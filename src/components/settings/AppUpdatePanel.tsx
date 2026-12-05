@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getToken } from '../../auth';
 import { getApiBase } from '../../config';
+import DesktopUpdateSection, { type DesktopOsTab, type DesktopRemoteState } from './DesktopUpdateSection';
 
 /**
  * Mise à jour application Android — gestion du manifeste `latest.json` et du
@@ -45,9 +46,13 @@ const fmtDate = (iso: string | null | undefined): string => {
 };
 
 export default function AppUpdatePanel() {
+  const [platformTab, setPlatformTab] = useState<'android' | DesktopOsTab>('android');
   const [state, setState] = useState<RemoteState | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [desktopState, setDesktopState] = useState<DesktopRemoteState | null>(null);
+  const [desktopLoading, setDesktopLoading] = useState(false);
+  const [desktopError, setDesktopError] = useState('');
   const [form, setForm] = useState<Manifest>({ versionCode: 0, versionName: '', apkUrl: '', mandatory: false, notes: '' });
   const [minEnabled, setMinEnabled] = useState(false);
   const [minCode, setMinCode] = useState(0);
@@ -76,6 +81,7 @@ export default function AppUpdatePanel() {
       const data: any = await res.json().catch(() => ({}));
       if (!res.ok || !data?.success) throw new Error(data?.error || `Erreur ${res.status}`);
       const d = data.data as RemoteState;
+      if (!d?.json || !d?.apk) throw new Error('Réponse inattendue du serveur (état R2 incomplet)');
       setState(d);
       setMinEnabled(!!d.minimumVersionEnabled);
       setMinCode(Number(d.minimumSupportedVersionCode || 0));
@@ -94,6 +100,28 @@ export default function AppUpdatePanel() {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  const loadDesktop = useCallback(async () => {
+    setDesktopLoading(true);
+    setDesktopError('');
+    try {
+      const token = getToken();
+      const res = await fetch(`${getApiBase()}/api/admin/desktop-update`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const data: any = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) throw new Error(data?.error || `Erreur ${res.status}`);
+      setDesktopState(data.data as DesktopRemoteState);
+    } catch (e: any) {
+      setDesktopError(e?.message || 'Impossible de charger l’état Bureau R2');
+    } finally {
+      setDesktopLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDesktop();
+  }, [loadDesktop]);
 
   const dirty = useMemo(() => {
     if (!state) return false;
@@ -214,20 +242,46 @@ export default function AppUpdatePanel() {
     }
   };
 
-  if (loading && !state) {
-    return <div className="card" style={{ padding: 16, color: 'var(--muted)' }}>Chargement de l’état R2…</div>;
+  const platformTabs = (
+    <div className="ac-dash-period-pills" role="group" aria-label="Plateforme de mise à jour" style={{ marginBottom: 14 }}>
+      <button type="button" className="ac-seg-btn" aria-pressed={platformTab === 'android'} onClick={() => setPlatformTab('android')}>Android (APK)</button>
+      <button type="button" className="ac-seg-btn" aria-pressed={platformTab === 'windows'} onClick={() => setPlatformTab('windows')}>Windows</button>
+      <button type="button" className="ac-seg-btn" aria-pressed={platformTab === 'macos'} onClick={() => setPlatformTab('macos')}>macOS</button>
+      <button type="button" className="ac-seg-btn" aria-pressed={platformTab === 'linux'} onClick={() => setPlatformTab('linux')}>Linux</button>
+    </div>
+  );
+
+  if (platformTab !== 'android') {
+    return (
+      <div>
+        {platformTabs}
+        <DesktopUpdateSection
+          os={platformTab}
+          sharedState={desktopState}
+          loading={desktopLoading}
+          loadError={desktopError}
+          onReload={loadDesktop}
+        />
+      </div>
+    );
   }
+
   if (loadError && !state) {
     return (
-      <div className="card" style={{ padding: 16 }}>
-        <p style={{ color: 'var(--ac-danger)', marginTop: 0 }}>{loadError}</p>
-        <button type="button" className="secondary" onClick={() => void load()}>Réessayer</button>
+      <div>
+        {platformTabs}
+        <div className="card" style={{ padding: 16 }}>
+          <p style={{ color: 'var(--ac-danger)', marginTop: 0 }}>{loadError}</p>
+          <button type="button" className="secondary" onClick={() => void load()}>Réessayer</button>
+        </div>
       </div>
     );
   }
 
   return (
     <div>
+      {platformTabs}
+      <>
       <div className="card" style={{ marginBottom: 16, padding: 16 }}>
         <h2 style={{ fontSize: 16, marginTop: 0 }}>Mise à jour application Android</h2>
         <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.5, marginTop: 4 }}>
@@ -235,6 +289,9 @@ export default function AppUpdatePanel() {
           (<code>app-updates/android/</code>) et sont servis par le CDN. L&apos;APK installée vérifie{' '}
           <code>GET /api/app/android-update?versionCode=…</code> au démarrage.
         </p>
+        {loading && !state && (
+          <p style={{ fontSize: 13, color: 'var(--muted)', margin: '8px 0 0' }}>Chargement de l’état R2…</p>
+        )}
         {state && (
           <div
             style={{
@@ -463,6 +520,7 @@ export default function AppUpdatePanel() {
           {msg}
         </p>
       )}
+      </>
     </div>
   );
 }

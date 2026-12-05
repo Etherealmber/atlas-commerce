@@ -1,7 +1,7 @@
 import type { AtlasApp } from './types';
-import type { Env } from '../env';
+import { APP_BUILD_DATE, APP_CHANNEL, APP_VERSION } from '../../src/version';
 import { getWorkerFinanceHealthStats } from '../lib/financeCore';
-import { addColumnIfMissing } from '../lib/schema';
+import { addColumnIfMissing, schemaOnceForDb } from '../lib/schema';
 import { normalizeRole } from '../lib/rbac';
 import { normalizeInventoryRole, roleCanSeeFinancial } from '../lib/inventory-policy';
 import { nextDocumentNumber } from '../lib/numbering';
@@ -9,14 +9,9 @@ import { normalizeProductImageReference } from '../lib/product-images';
 import { proactiveFtsHealth } from '../lib/reliability';
 import { afterBusinessMutation, listR2Prefix } from '../lib/delete-coord';
 import { purgeDeletedAccountFromBackups } from './backups';
-import {
-  cascadeDeleteInvoice,
-  ensurePaymentHistoryTable,
-  ensureReceiptsTable,
-  hmacSha256Hex,
-} from '../lib/ledgerHelpers';
+import { cascadeDeleteInvoice, ensurePaymentHistoryTable, ensureReceiptsTable } from '../lib/ledgerHelpers';
 
-export interface LedgerMiscDeps {
+interface LedgerMiscDeps {
   WAF_STATS?: any;
   authFailReason?: any;
   clientIp?: any;
@@ -194,7 +189,7 @@ app.post('/api/settings/account/request-delete-otp', async (c) => {
   if (reason !== 'ok') return c.json({ success: false, error: 'Session invalide', code: 'UNAUTHORIZED' }, 401);
   const session = sessionUserFromHeader(c.req.header('Authorization'));
   const username = String(session.username || '').toLowerCase();
-  const res = await issueDeleteOtp(c.env, 'account-delete', username, 'votre compte Atlas Commerce', 'Code de confirmation — suppression de compte', { toEmail: await userMail(c.env.DB, username) });
+  const res = await issueDeleteOtp(c.env, 'account-delete', username, 'votre compte Atlas Commerce', 'Code de confirmation — suppression de compte', { toEmail: await userMail(c.env.DB, username), language: c.req.header('Accept-Language') });
   return c.json({ success: true, emailed: res.emailed, message: res.message, otp: res.emailed ? undefined : res.otp });
 });
 
@@ -257,6 +252,9 @@ app.get('/api/health', async (c) => {
     success: true,
     data: {
       ok: true,
+      app_version: APP_VERSION,
+      build_date: APP_BUILD_DATE,
+      channel: APP_CHANNEL,
       d1,
       kv: !!c.env.CACHE,
       r2: !!c.env.IMAGES,
@@ -359,7 +357,7 @@ app.delete('/api/expenses/:id', async (c) => {
       const m = notes.match(/invoice_id:(\d+)/);
       if (m) {
         try {
-          await cascadeDeleteInvoice(c.env.DB, m[1]);
+          await cascadeDeleteInvoice(c.env.DB, m[1], { createdBy: gate.username || undefined });
         } catch (cascadeErr) {
           console.error('cascadeDeleteInvoice failed', cascadeErr);
           // Still remove the expense entry even if cascade partially fails
@@ -503,7 +501,6 @@ export function registerProductRequestRoutes(app: AtlasApp, deps: LedgerMiscDeps
     productImageFailure,
     readProductImageJson,
     sessionUserFromHeader,
-    writeAudit,
   } = deps;
 
 /* ────────────────────────────────────────────────────────────────────────────
@@ -511,7 +508,13 @@ export function registerProductRequestRoutes(app: AtlasApp, deps: LedgerMiscDeps
  * request (code + optional photo/name, NO price); a PC user (admin/owner) or
  * stock role creates the product later with the price.
  * ────────────────────────────────────────────────────────────────────────── */
+/** Once per D1 binding per isolate — the DDL below is idempotent, so
+ *  re-running it on every request only cost D1 round-trips. */
 async function ensureProductRequestsTable(db: D1Database): Promise<void> {
+  await schemaOnceForDb(db, 'ensureProductRequestsTable', () => ensureProductRequestsTableBody(db));
+}
+
+async function ensureProductRequestsTableBody(db: D1Database): Promise<void> {
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS product_requests (

@@ -6,7 +6,7 @@
 import type { Context } from 'hono';
 import { looksLikeDbError, type ErrorCode } from './errors';
 
-export type ApiFailCode = ErrorCode;
+type ApiFailCode = ErrorCode;
 
 const STATUS: Record<ApiFailCode, number> = {
   BAD_REQUEST: 400,
@@ -18,6 +18,7 @@ const STATUS: Record<ApiFailCode, number> = {
   VALIDATION: 422,
   INTERNAL: 500,
   SERVICE_UNAVAILABLE: 503,
+  DB_QUOTA_EXCEEDED: 503,
   DB_CORRUPT: 503,
   TIMEOUT: 504,
 };

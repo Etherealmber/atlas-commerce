@@ -165,7 +165,7 @@ describe('Detail page TopPageActions, Danger Zone, and ProductHistory layout', (
         ),
       );
     });
-    const topActions = await waitForNode('.product-history-actions');
+    const topActions = await waitForNode('.top-page-actions');
     expect(topActions).toBeTruthy();
     expect(topActions?.querySelector('[data-atlas-delete="1"]')).toBeNull();
     const dz = host.querySelector('.ac-danger-zone');

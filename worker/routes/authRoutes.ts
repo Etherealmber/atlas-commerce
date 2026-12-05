@@ -1,12 +1,17 @@
-import type { Hono } from 'hono';
 import type { AtlasApp } from './types';
+import { otpCopy } from '../lib/otpCopy';
 import type { Env } from '../env';
 import { addColumnIfMissing } from '../lib/schema';
 import { normalizeRole } from '../lib/rbac';
+import { inDemoScope } from '../lib/dataScope';
+import { isDemoD1 } from '../lib/demo/demoD1';
+import { DEMO_PASSWORD, DEMO_USERNAME } from '../lib/demo/policy';
 import { registerDesktopAuthRoutes } from './desktopAuth';
 import { registerDesktopNativeDiscovery } from './desktopNativeDiscovery';
 import { registerDesktopPilotWebView } from '../lib/desktop-pilot-webview';
 import { registerDesktopNativeV2 } from './desktopNativeV2';
+import { registerDesktopV3WebView } from '../lib/desktop-v3-webview';
+import { registerDesktopNativeV3 } from './desktopNativeV3';
 import { registerReportsAndUpdatesRoutes } from './index';
 import {
   consumeChallenge as waConsumeChallenge,
@@ -26,7 +31,7 @@ import {
 import { qrToSvg } from '../qrSvg';
 import { purgeEphemeralSecurityData, sha256Hex } from '../lib/ledgerHelpers';
 
-export interface AuthRoutesDeps {
+interface AuthRoutesDeps {
   authFailReason: any;
   clientIp: any;
   credentialAttemptGate: any;
@@ -131,8 +136,15 @@ app.post('/api/auth/login', async (c) => {
   await ensureSecurityTables(c.env.DB);
   try { await purgeEphemeralSecurityData(c.env.DB); } catch { /* */ }
 
-  const limitResponse = await credentialAttemptGate(c, username, 'password');
-  if (limitResponse) return limitResponse;
+  // Only the gateway-verified public demo identity inside disposable SQLite
+  // bypasses the account attempt budget. The gateway's Turnstile and bounded
+  // session/network quotas still apply; normal accounts keep all protections.
+  const verifiedDemo = c.env.ATLAS_DEMO === '1' && inDemoScope() && isDemoD1(c.env.DB)
+    && username === DEMO_USERNAME && password === DEMO_PASSWORD;
+  if (!verifiedDemo) {
+    const limitResponse = await credentialAttemptGate(c, username, 'password');
+    if (limitResponse) return limitResponse;
+  }
 
   const ownerUser = getOwnerUsername(c.env);
   let role = 'user';
@@ -201,6 +213,16 @@ app.post('/api/auth/login', async (c) => {
     displayName = row.display_name || username;
     accountEmail = String(row?.email || '').trim();
     await c.env.DB.prepare(`UPDATE app_users SET last_login = datetime('now') WHERE id = ?`).bind(row.id).run();
+  }
+
+  // The gateway has already verified Turnstile and routed these credentials to
+  // disposable demo SQLite. Never use this exception for a production request.
+  if (verifiedDemo) {
+    await trustDevice(c.env.DB, fingerprint, ip, username, c.req.header('User-Agent') || '');
+    await recordLogin(c.env.DB, ip, fingerprint, true, ua, true);
+    await writeAudit(c.env.DB, { username, role, action: 'auth.login', entity: 'session', detail: 'demo_sandbox', ip });
+    const token = await makeTokenV2(username, role, secretMaterial, ip, fingerprint);
+    return c.json({ success: true, needs_otp: false, trusted_device: true, token, ip, username, role, displayName });
   }
 
   // v0.7.5 — reprise après auto-déconnexion : même compte + même appareil +
@@ -290,18 +312,15 @@ app.post('/api/auth/login', async (c) => {
     fingerprint: fingerprint !== 'none' ? fingerprint : undefined,
     username,
     verifyUrl,
+    language: c.req.header('Accept-Language'),
   });
-  const emailText =
-    `Code de connexion Atlas : ${otp}\n` +
-    `Compte : ${username}\n` +
-    `IP : ${ip}\n` +
-    `Empreinte : ${fingerprint}\n` +
-    `Appareil : ${ua.slice(0, 160)}\n` +
-    `Lien : ${verifyUrl}\n` +
-    `Valable 10 minutes.`;
+  const mailCopy = otpCopy(c.req.header('Accept-Language'));
+  const emailText = mailCopy.lang === 'fr'
+    ? `Code de vérification : ${otp}\n\nUtilisez ce code pour confirmer votre connexion sur ${companyName} (valable 10 minutes).\nLien de vérification : ${verifyUrl}\n\n${mailCopy.warning}`
+    : `${mailCopy.code}: ${otp}\n\n${mailCopy.loginIntro} ${mailCopy.expiry}\n${verifyUrl}\n\n${mailCopy.warning}`;
 
   // Free tier: no Queues (paid). Background email via waitUntil only — do not block the response.
-  if (!c.env.EMAIL?.send) {
+  if (!c.env.EMAIL?.send && !(c.env as any).RESEND_API_KEY && String((c.env as any).ENVIRONMENT || '').toLowerCase() !== 'production' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(c.req.url).hostname)) {
     // Local development without an e-mail binding: the OTP could never
     // arrive, so trust this device and continue. Production ALWAYS binds
     // EMAIL, therefore the e-mail OTP remains enforced everywhere else.
@@ -321,22 +340,18 @@ app.post('/api/auth/login', async (c) => {
       message: 'Environnement local sans service e-mail — appareil approuvé automatiquement.',
     });
   }
-  // OTPs are never written to logs, including on development/preview hosts.
-  const sendTask = sendOtpMail(c.env, {
+  // Do not report delivery success before a provider accepted the message.
+  // A missing or failed transport must never bypass OTP in production.
+  const delivered = await sendOtpMail(c.env, {
     to: toAddr,
     from: fromAddr,
-    subject: `Code de connexion — ${companyName} (${username})`,
+    subject: `${otp} — ${mailCopy.loginTag} ${companyName}`,
     html: emailHtml,
     text: emailText,
-  }).then((ok: any) => {
-    if (!ok) console.error('otp_email_failed_all_transports', username);
   });
-  try {
-    const ec = (c as any).executionCtx;
-    if (ec?.waitUntil) ec.waitUntil(sendTask);
-    else void sendTask;
-  } catch {
-    void sendTask;
+  if (!delivered) {
+    console.error('otp_email_failed_all_transports');
+    return c.json({ success: false, code: 'OTP_DELIVERY_FAILED', error: 'Impossible d’envoyer le code de connexion. Réessayez ou contactez l’administrateur.' }, 503);
   }
 
   const masked = toAddr.replace(/^(.{2})[^@]*(@.*)$/, '$1•••$2');
@@ -579,9 +594,71 @@ function randomQrToken(): string {
 /** Versioned desktop flow: reuse existing proof validation, trust and v2 format. */
 registerDesktopNativeDiscovery(app);
 registerDesktopPilotWebView(app);
+registerDesktopV3WebView(app);
 
 // Verify the actual token fingerprint and database role; neither the declared
 // fingerprint nor the parsed role alone constitutes an identity.
+
+registerDesktopNativeV3(app, {
+  currentIdentity: nativeCurrentIdentity,
+  verifyAppUserPassword: async (env, username, password) => {
+    const cleanUser = String(username || '').trim().toLowerCase();
+    const row: any = cleanUser && cleanUser !== getOwnerUsername(env)
+      ? await env.DB.prepare('SELECT id, username, role, password_salt, password_hash FROM app_users WHERE username=? AND active=1').bind(cleanUser).first()
+      : null;
+    const validRow = row && ['admin', 'secretaire', 'stock', 'user'].includes(row.role) && /^pbkdf2\$100000\$[a-f0-9]{64}$/i.test(String(row.password_hash || ''));
+    const salt = validRow ? String(row.password_salt) : 'atlas-native-v3-dummy-salt';
+    const actual = await derivePbkdf2Bits(password, salt, 100000);
+    const expected = validRow ? String(row.password_hash).split('$')[2].toLowerCase() : '0'.repeat(64);
+    let diff = 0;
+    for (let i = 0; i < 64; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+    return validRow && diff === 0
+      ? { username: cleanUser, role: String(row.role), material: String(row.password_hash), userId: Number(row.id) }
+      : null;
+  },
+  verifySessionPassword: async (c, password) => {
+    const header = c.req.header('Authorization');
+    const fp = c.req.header('X-Device-Fingerprint') || '';
+    if (
+      await authFailReason(header, c.env, c.env.DB, clientIp(c), fp, {
+        dpopHeader: c.req.header('DPoP'),
+        method: c.req.method.toUpperCase(),
+        requestUrl: c.req.url,
+      }) !== 'ok'
+    ) return null;
+    const sess = sessionUserFromHeader(header);
+    const uname = String(sess.username || '').trim().toLowerCase();
+    if (!uname) return null;
+    if (uname === getOwnerUsername(c.env) && sess.role === 'owner') {
+      const expected = getPassword(c.env);
+      const ok = !!(expected && passwordsMatch(password, expected));
+      return ok ? { username: uname, role: 'owner', userId: null } : null;
+    }
+    const row: any = await c.env.DB.prepare('SELECT id, role, password_salt, password_hash FROM app_users WHERE username=? AND active=1').bind(uname).first();
+    if (!row || row.role !== sess.role || !/^pbkdf2\$100000\$[a-f0-9]{64}$/i.test(String(row.password_hash || ''))) return null;
+    const actual = await derivePbkdf2Bits(password, String(row.password_salt), 100000);
+    const expected = String(row.password_hash).split('$')[2].toLowerCase();
+    let diff = 0;
+    for (let i = 0; i < 64; i++) diff |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
+    return diff === 0 ? { username: uname, role: String(row.role), userId: Number(row.id) } : null;
+  },
+  authenticatedSession: async (c) => {
+    const header = c.req.header('Authorization');
+    const fp = c.req.header('X-Device-Fingerprint') || '';
+    if (
+      await authFailReason(header, c.env, c.env.DB, clientIp(c), fp, {
+        dpopHeader: c.req.header('DPoP'),
+        method: c.req.method.toUpperCase(),
+        requestUrl: c.req.url,
+      }) !== 'ok'
+    ) return null;
+    const sess = sessionUserFromHeader(header);
+    return sess.username ? sess : null;
+  },
+  audit: async (c, entry) => {
+    await writeAudit(c.env.DB, entry);
+  },
+});
 
 registerDesktopNativeV2(app, {
   currentIdentity: nativeCurrentIdentity,
@@ -644,25 +721,21 @@ app.post('/api/auth/qr/pc-session', async (c) => {
   await ensureSecurityTables(c.env.DB);
   const token = randomQrToken();
   const expiresAt = new Date(Date.now() + 60 * 1000).toISOString();
-  await c.env.DB.prepare(
-    `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
-  ).bind(token, expiresAt).run();
   const origin = new URL(c.req.url).origin;
   const qrUrl = `${origin}/login/qr?t=${token}&mode=pc`;
+  // The login page renders its own QR. Other clients retain the legacy SVG.
   let qrSvg = '';
-  try {
-    qrSvg = qrToSvg(qrUrl, 200, 2);
-  } catch { /* */ }
-  try {
-    await qrDoPut(c.env, token, {
-      status: 'pending',
-      username: '',
-      role: '',
-      created_by: 'pc-login',
-      expires_at: expiresAt,
-      _schedule_alarm: true,
-    });
-  } catch { /* */ }
+  if (c.req.query('format') !== 'url') {
+    try { qrSvg = qrToSvg(qrUrl, 200, 2); } catch { /* */ }
+  }
+  // D1 remains authoritative for approval and one-time redemption. The DO is
+  // only a best-effort notification cache and may be initialized concurrently.
+  await Promise.all([
+    c.env.DB.prepare(
+      `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
+    ).bind(token, expiresAt).run(),
+    qrDoPut(c.env, token, { status: 'pending', username: '', role: '', created_by: 'pc-login', expires_at: expiresAt, _schedule_alarm: true }),
+  ]);
   return c.json({
     success: true,
     data: { token, expires_at: expiresAt, expires_in: 60, qr_url: qrUrl, qr_svg: qrSvg },
@@ -713,6 +786,18 @@ async function qrDoPut(env: Env, token: string, body: Record<string, unknown>): 
   }
 }
 
+
+/** Same-origin WebSocket gives an invalidation hint only; status and redemption remain server-checked. */
+app.get('/api/auth/qr/session/:token/watch', async (c) => {
+  const token = c.req.param('token');
+  if (!/^[a-f0-9]{48}$/.test(token) || c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return c.json({ success: false }, 400);
+  const origin = c.req.header('Origin');
+  if (!origin || origin !== new URL(c.req.url).origin) return c.json({ success: false }, 403);
+  const stub = qrSessionStub(c.env, token);
+  if (!stub) return c.json({ success: false }, 503);
+  try { return await stub.fetch('https://do/qr/watch', { headers: { Upgrade: 'websocket' } }); }
+  catch { return c.json({ success: false }, 503); }
+});
 
 /** Phone (already logged in): bind account to PC QR session and approve */
 app.post('/api/auth/qr/session/:token/phone-bind', async (c) => {
@@ -1044,6 +1129,10 @@ app.post('/api/auth/qr/session/:token/complete', async (c) => {
   if (row.status !== 'approved') {
     return c.json({ success: false, error: 'Pas encore approuvé', code: 'WAIT', status: row.status }, 202);
   }
+  // Desktop v3 QR approvals are redeemable ONLY by the requesting device key (DPoP + PKCE) via /api/auth/desktop/v3/qr/exchange.
+  if (row.created_by === 'desktop-v3') {
+    return c.json({ success: false, error: 'Utilisez l’application de bureau', code: 'DESKTOP_EXCHANGE_REQUIRED' }, 409);
+  }
   // Settings flow (phone logs in): fingerprint must match claim.
   // PC-login flow (phone authorizes PC): PC fingerprint differs from phone — allow when created_by = pc-login.
   if (row.created_by !== 'pc-login' && row.claim_fingerprint && row.claim_fingerprint !== fingerprint) {
@@ -1062,12 +1151,10 @@ app.post('/api/auth/qr/session/:token/complete', async (c) => {
   const upd = await c.env.DB.prepare(
     `UPDATE qr_login_sessions SET status = 'consumed', consumed_at = datetime('now') WHERE token = ? AND status = 'approved'`
   ).bind(token).run();
-  if (!(upd as any)?.meta?.changes && !(upd as any)?.success) {
-    // D1 returns success differently — re-check
-    const again = await c.env.DB.prepare(`SELECT status FROM qr_login_sessions WHERE token = ?`).bind(token).first() as any;
-    if (again?.status === 'consumed') {
-      return c.json({ success: false, error: 'Déjà utilisé', code: 'USED' }, 409);
-    }
+  // A successful SQL statement may still update zero rows when another
+  // request has already redeemed the QR. Never issue a second token.
+  if (Number((upd as any)?.meta?.changes) !== 1) {
+    return c.json({ success: false, error: 'Déjà utilisé ou indisponible', code: 'USED' }, 409);
   }
   try { await qrDoPut(c.env, token, { status: 'consumed', username: row.username, role: row.role }); } catch { /* */ }
 
@@ -1503,6 +1590,21 @@ app.get('/api/auth/webauthn/status', async (c) => {
 });
 
 /** Digital Asset Links for Android Credential Manager (configured builds only). */
+/**
+ * Apple webcredentials association (macOS/iOS passkeys for the native apps).
+ * Served ONLY when APPLE_WEBCREDENTIALS_APP_IDS lists real "TEAMID.bundle.id"
+ * entries — never guessed; 404 otherwise.
+ */
+app.get('/.well-known/apple-app-site-association', (c) => {
+  const apps = String((c.env as any).APPLE_WEBCREDENTIALS_APP_IDS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => /^[A-Z0-9]{10}\.[A-Za-z0-9][A-Za-z0-9.-]{0,200}$/.test(s));
+  if (!apps.length) return c.json({ success: false, code: 'NOT_CONFIGURED' }, 404);
+  c.header('Cache-Control', 'public, max-age=3600');
+  return c.json({ webcredentials: { apps } });
+});
+
 app.get('/.well-known/assetlinks.json', async (c) => {
   const policy = waPolicy(c.env);
   if (!policy.androidPackage || !policy.androidCertHashes.length) {

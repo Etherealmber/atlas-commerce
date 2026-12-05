@@ -1,5 +1,9 @@
+import ExcelComparison from '../components/ExcelComparison';
+import WorkflowTimer from '../components/WorkflowTimer';
+import DownloadReceipt from '../components/DownloadReceipt';
 import ReleaseTimeline from '../components/ReleaseTimeline';
 import DownloadPreview from '../components/DownloadPreview';
+import { AtlasLockup } from '../components/brand/AtlasLockup';
 import DownloadHeroVisual from '../components/DownloadHeroVisual';
 /**
  * Desktop — page de téléchargement de l'application bureau (v0.7.3).
@@ -16,9 +20,39 @@ import { publicationDate } from '../lib/releaseDate';
 import { Link } from 'react-router-dom';
 import { PublicNav, PublicSessionCta, GitHubStarButton } from '../components/PublicChrome';
 import { APP_BUILD_DATE, APP_NAME } from '../version';
+import { getApiBase } from '../config';
 
 const GH_RELEASES = 'https://api.github.com/repos/Etherealmber/atlas-commerce-desktop/releases?per_page=50';
+const DESKTOP_CDN1_JSON = 'https://cdn1.afmarbre.com/app-updates/desktop/latest.json';
 const DESKTOP_REPO = 'https://github.com/Etherealmber/atlas-commerce-desktop';
+
+type CdnAsset = {
+  platform: 'windows' | 'macos' | 'linux';
+  arch?: string;
+  kind?: string;
+  filename?: string;
+  downloadUrl: string;
+  latestUrl?: string | null;
+  sha256?: string | null;
+  sizeBytes?: number | null;
+};
+
+const fmtSize = (bytes: number | null | undefined): string => {
+  if (!bytes || !Number.isFinite(bytes)) return '—';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+};
+
+type CdnDesktopInfo = {
+  version: string;
+  downloadUrl: string;
+  latestUrl: string;
+  sha256?: string | null;
+  sizeBytes?: number | null;
+  publishedAt?: string | null;
+  notes?: string | null;
+  assets?: CdnAsset[];
+};
 
 type GhAsset = { name?: string; browser_download_url?: string };
 type GhRelease = {
@@ -64,10 +98,10 @@ const OS_LABEL: Record<OsKey, string> = {
 const FEATURES: { title: string; text: string }[] = [
   { title: 'Sensation native', text: 'Fenêtre dédiée, raccourcis clavier, impression système et notifications du poste — comme une app métier classique.' },
   { title: 'Même compte, mêmes données', text: 'Connexion OTP / QR identique au web : le bureau retrouve dépôts, caisse, factures et rapports à l’ouverture.' },
-  { title: 'Trois systèmes', text: 'Installateurs Windows (.msi / .exe), image macOS universelle (.dmg) et AppImage Linux (x86_64 & aarch64).' },
-  { title: 'Mises à jour via Releases', text: 'Les binaires sont publiés par GitHub Actions sur GitHub Releases — aucun store, aucune télémétrie.' },
+  { title: 'Trois systèmes', text: 'Installateurs Windows (.exe / .msi), image macOS universelle (.dmg) et AppImage Linux (x86_64 & arm64 + zsync).' },
+  { title: 'Mises à jour via CDN1 & Releases', text: 'Les binaires sont vérifiés par SHA-256 et distribués sur CDN1 et GitHub Releases — aucun store, aucune télémétrie.' },
   { title: 'Pensé pour le comptoir', text: 'Caisse rapide au clavier, douchette code-barres USB et ticket thermique branché au poste.' },
-  { title: 'Open source MIT', text: 'Code public (Rust / Tauri) : forkez, auditez, empaquetez pour votre distribution.' },
+  { title: 'Open source · Rust natif', text: 'Code public en Rust natif : forkez, auditez ou compilez pour Windows, macOS et Linux.' },
 ];
 
 /* ── Mini-rendu Markdown sûr : escape HTML d'abord, puis titres, listes,
@@ -126,6 +160,7 @@ export default function Desktop() {
   const pageRef = useRef<HTMLDivElement>(null);
   useLandingMotion(pageRef, '.dl-ed-facts, .dl-ed-section, .dl-preview', '.dl-ed-visual-inner');
   const [rels, setRels] = useState<GhRelease[]>([]);
+  const [cdnDesktop, setCdnDesktop] = useState<CdnDesktopInfo | null>(null);
   const [state, setState] = useState<'load' | 'ok' | 'error'>('load');
   const [os, setOs] = useState<OsKey>('windows');
   const [assetFilter, setAssetFilter] = useState<OsKey | 'all'>('all');
@@ -144,6 +179,29 @@ export default function Desktop() {
         setState('ok');
       })
       .catch(() => setState('error'));
+
+    const apiBase = getApiBase();
+    fetch(`${apiBase}/api/app/desktop-update?platform=all`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((j: any) => {
+        if (j?.hasRelease && (j?.downloadUrl || (Array.isArray(j?.assets) && j.assets.length > 0))) return j as CdnDesktopInfo;
+        return fetch(DESKTOP_CDN1_JSON, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null));
+      })
+      .then((m: any) => {
+        if (m && m.version && (m.downloadUrl || m.latestUrl || Array.isArray(m.assets))) {
+          setCdnDesktop({
+            version: String(m.version),
+            downloadUrl: String(m.downloadUrl || m.latestUrl || ''),
+            latestUrl: String(m.latestUrl || m.downloadUrl || ''),
+            sha256: m.sha256 ? String(m.sha256) : null,
+            sizeBytes: typeof m.sizeBytes === 'number' ? m.sizeBytes : null,
+            publishedAt: m.publishedAt ? String(m.publishedAt) : null,
+            notes: m.notes ? String(m.notes) : null,
+            assets: Array.isArray(m.assets) ? (m.assets as CdnAsset[]) : undefined,
+          });
+        }
+      })
+      .catch(() => { /* fallback silencieux sur GitHub Releases */ });
   }, []);
 
   useEffect(() => {
@@ -182,6 +240,23 @@ export default function Desktop() {
   const relTitle = latest?.name || latest?.tag_name || 'Atlas Commerce Desktop';
   const relDate = publicationDate(latest?.published_at);
   const mainAsset = osAsset(latest, os);
+  const cdnOsAsset = (() => {
+    if (!cdnDesktop) return null;
+    const list = Array.isArray(cdnDesktop.assets) ? cdnDesktop.assets.filter((a) => a.platform === os && a.kind !== 'zsync') : [];
+    if (list.length > 0) {
+      return (
+        list.find((a) => a.kind === 'installer' && a.arch === 'universal') ||
+        list.find((a) => a.kind === 'appimage' && a.arch === 'x86_64') ||
+        list.find((a) => a.kind === 'installer') ||
+        list[0]
+      );
+    }
+    if (os === 'windows' && cdnDesktop.downloadUrl) {
+      return { platform: 'windows' as const, downloadUrl: cdnDesktop.downloadUrl, sha256: cdnDesktop.sha256 };
+    }
+    return null;
+  })();
+  const primaryHref = cdnOsAsset?.downloadUrl || (mainAsset ? String(mainAsset.browser_download_url) : null);
   const visibleAssets = (latest?.assets || []).filter((asset) => {
     const name = String(asset.name || '');
     if (/\.zsync$|source\.tar\.gz$/i.test(name)) return false;
@@ -200,6 +275,7 @@ export default function Desktop() {
           { href: '#apercu', label: 'Aperçu' },
           { href: '#assets', label: 'Téléchargements' },
           { href: '/whats-new', label: 'Nouveautés' },
+          { href: '/support', label: 'Support' },
         ]}
         cta={<PublicSessionCta />}
         classic
@@ -208,20 +284,44 @@ export default function Desktop() {
       <main className="dl-ed-main">
         <section className="dl-hero dl-ed-hero">
           <div className="dl-container">
-            <a className="dl-ed-release-badge" href="#versions"><span aria-hidden="true" />{latest?.tag_name ? `Version bureau · ${latest.tag_name}` : 'Versions bureau'} <b aria-hidden="true">↗</b></a>
+            <a className="dl-ed-release-badge" href="#versions"><span aria-hidden="true" />{cdnDesktop?.version ? `Version bureau · v${cdnDesktop.version}` : latest?.tag_name ? `Version bureau · ${latest.tag_name}` : 'Versions bureau'} <b aria-hidden="true">↗</b></a>
             <div className="dl-ed-hero-grid">
+              <DownloadReceipt edition="Bureau" facts={[{ label: 'Système', value: OS_LABEL[os] }, { label: 'Distribution', value: cdnOsAsset ? 'CDN1' : primaryHref ? 'GitHub Releases' : 'Indisponible' }, { label: 'Version', value: (cdnOsAsset ? cdnDesktop?.version : latest?.tag_name) || (state === 'load' ? 'Chargement…' : 'Indisponible') }, { label: 'Taille', value: cdnOsAsset?.sizeBytes ? fmtSize(cdnOsAsset.sizeBytes) : 'Non indiquée' }]}>
               <div className="dl-hero-content">
                 <h1 className="dl-h1 dl-ed-title"><span className="dl-ed-title-first">Atlas Commerce</span>{' '}<span className="dl-ed-title-second">pour bureau.</span></h1>
-                <p className="dl-desc">Votre espace de gestion dans une fenêtre dédiée, pour Windows, macOS et Linux.</p>
+                <p className="dl-desc">Votre espace de gestion natif pour Windows, macOS et Linux — caisse, stock et facturation au comptoir.</p>
+                <div className="dl-ed-platforms" role="group" aria-label="Système cible" style={{ marginBottom: 14 }}>
+                  {(['windows', 'macos', 'linux'] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className="secondary"
+                      aria-pressed={os === k}
+                      onClick={() => {
+                        setOs(k);
+                        setAssetFilter(k);
+                      }}
+                    >
+                      {OS_LABEL[k]}
+                    </button>
+                  ))}
+                </div>
                 <div className="dl-ctas">
-                  {state === 'ok' && mainAsset ? <a className="dl-cta-main" href={String(mainAsset.browser_download_url)} target="_blank" rel="noopener noreferrer"><span className="dl-cta-arrow" aria-hidden="true">↓</span> &nbsp; Télécharger pour {OS_LABEL[os]}</a> : state === 'error' ? <span className="dl-cta-main dl-cta-wait" aria-disabled="true">Releases injoignables</span> : state === 'ok' ? <span className="dl-cta-main dl-cta-wait" aria-disabled="true">Aucun binaire pour {OS_LABEL[os]}</span> : <span className="dl-cta-main dl-cta-wait" aria-disabled="true">Chargement…</span>}
+                  {primaryHref ? <a className="dl-cta-main" href={primaryHref} target="_blank" rel="noopener noreferrer"><span className="dl-cta-arrow" aria-hidden="true">↓</span> &nbsp; Télécharger pour {OS_LABEL[os]}</a> : state === 'error' ? <span className="dl-cta-main dl-cta-wait" aria-disabled="true">Releases injoignables</span> : state === 'ok' ? <span className="dl-cta-main dl-cta-wait" aria-disabled="true">Aucun binaire pour {OS_LABEL[os]}</span> : <span className="dl-cta-main dl-cta-wait" aria-disabled="true">Chargement…</span>}
                   <a className="dl-cta-ghost" href="#assets">Autres fichiers <span className="dl-cta-arrow" aria-hidden="true">↓</span></a>
                 </div>
+                {cdnOsAsset && cdnDesktop && (
+                  <p style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 8 }}>
+                    Miroir CDN1 {OS_LABEL[os]} · v{cdnDesktop.version}
+                    {cdnOsAsset.sizeBytes ? ` · ${fmtSize(cdnOsAsset.sizeBytes)}` : ''}
+                    {cdnOsAsset.sha256 ? ` · SHA-256 ${cdnOsAsset.sha256.slice(0, 12)}…` : ''}
+                  </p>
+                )}
                 <p className="dl-note">Choisissez un fichier adapté à votre système depuis les releases officielles.</p>
               </div>
-              <div className="dl-ed-mark" aria-hidden="true"><div><img src="/atlas-icon-light.png" alt="" width="100" height="100" /></div><span>ATLAS · AU COMPTOIR</span></div>
+              </DownloadReceipt>
+              <DownloadHeroVisual platform="desktop" />
             </div>
-            <DownloadHeroVisual platform="desktop" />
             <ul className="dl-ed-facts">
               <li><b>Fenêtre dédiée</b><span>Votre espace Atlas sur ordinateur.</span></li>
               <li><b>Ventes &amp; stock</b><span>Les outils du comptoir réunis.</span></li>
@@ -239,8 +339,8 @@ export default function Desktop() {
                 {([['all', 'Tous'], ['windows', 'Windows'], ['macos', 'macOS'], ['linux', 'Linux']] as const).map(([value, label]) => <button key={value} type="button" className="secondary" aria-pressed={assetFilter === value} onClick={() => setAssetFilter(value)}>{label}</button>)}
               </div>
               <div className="dl-ed-files" aria-live="polite">{visibleAssets.map((asset, i) => <div className="dl-ed-download-row" key={String(asset.name || i)}><div><strong>{String(asset.name || 'Fichier')}</strong><span>{/\.msi$|\.exe$/i.test(String(asset.name || '')) ? 'Windows' : /\.dmg$/i.test(String(asset.name || '')) ? 'macOS' : /appimage|linux|\.deb$|\.rpm$/i.test(String(asset.name || '')) ? 'Linux' : 'Autre fichier'}</span></div>{asset.browser_download_url && <a href={asset.browser_download_url} target="_blank" rel="noopener noreferrer">Télécharger ↗</a>}</div>)}{visibleAssets.length === 0 && <p className="dl-ed-hint">{state === 'load' ? 'Chargement des fichiers…' : 'Aucun fichier disponible pour cette sélection.'}</p>}</div>
-              <div className="dl-stats" aria-label="Informations de version"><div className="dl-stat"><strong>{latest?.tag_name || '—'}</strong><span>Version</span></div><div className="dl-stat"><strong>{relDate || '—'}</strong><span>Publiée le</span></div><div className="dl-stat"><strong>{latest ? (latest.assets?.length ?? 0) : '—'}</strong><span>Fichiers</span></div></div>
-              <p className="dl-ed-hint">Windows : .msi / .exe · macOS : .dmg · Linux : AppImage. Consultez la release pour les autres fichiers.</p>
+              <div className="dl-stats" aria-label="Informations de version"><div className="dl-stat"><strong>{cdnDesktop?.version ? `v${cdnDesktop.version}` : (latest?.tag_name || '—')}</strong><span>Version</span></div><div className="dl-stat"><strong>{relDate || publicationDate(cdnDesktop?.publishedAt ?? undefined) || '—'}</strong><span>Publiée le</span></div><div className="dl-stat"><strong>{cdnOsAsset?.sizeBytes ? fmtSize(cdnOsAsset.sizeBytes) : (latest ? (latest.assets?.length ?? 0) : '—')}</strong><span>{cdnOsAsset?.sizeBytes ? `Taille (${OS_LABEL[os]})` : 'Fichiers'}</span></div></div>
+              <p className="dl-ed-hint">Windows : .exe / .msi · macOS : .dmg · Linux : AppImage (.zsync / .tar.gz). Vérification SHA-256 automatique via CDN1.</p>
             </div>
           </div>
         </section>
@@ -254,14 +354,15 @@ export default function Desktop() {
           </div>
         </section>
         <DownloadPreview platform="desktop" />
+        <div className="dl-container"><ExcelComparison /></div>
+        <div className="dl-container"><WorkflowTimer /></div>
         <section className="dl-ed-section dl-container"><div className="dl-ed-rail"><div className="dl-ed-heading"><p className="dl-ed-kicker">04 / FONCTIONNALITÉS</p><h2>Pensée pour le comptoir.</h2><p>Retrouvez vos outils Atlas sur votre poste de travail.</p><GitHubStarButton repo="Etherealmber/atlas-commerce-desktop" /></div><div className="dl-feats">{FEATURES.map(f => <div key={f.title} className="dl-feat"><strong>{f.title}</strong><p>{f.text}</p></div>)}</div></div></section>
       </main>
 
       <footer className="dl-foot">
         <div className="dl-foot-inner">
           <div className="dl-foot-brand">
-            <img src="/atlas-logo-dark.png" alt={APP_NAME} className="theme-logo-dark" width={117} height={38} style={{ height: 38, width: 117 }} />
-            <img src="/atlas-logo-light.png" alt={APP_NAME} className="theme-logo-light" width={117} height={38} style={{ height: 38, width: 117 }} />
+            <AtlasLockup play="view" label={APP_NAME} className="dl-foot-lockup" />
             <p>Application bureau de gestion commerciale : caisse, stock et facturation, dans une fenêtre native.</p>
           </div>
           <nav aria-label="Liens produit">

@@ -1,3 +1,4 @@
+import { schemaOnceForDb } from './schema';
 /**
  * v0.7.7 — Atlas Agent : MÉMOIRE, CONTEXTE, GARDE-FOUS, OUTILS et RAG persistants.
  * Tout est stocké en D1, éditable depuis les Paramètres (ancres agent-knowledge)
@@ -10,20 +11,21 @@
  *  - agent_docs       : base de connaissances RAG (extraits indexés).
  */
 
-export type AgentMemoryRow = {
+type AgentMemoryRow = {
   id: number;
   username: string;
   scope: 'user' | 'org';
   content: string;
   created_at: string;
 };
-export type AgentGuardrailRow = { id: number; rule: string; active: number; created_at: string };
-export type AgentDocRow = { id: number; name: string; content: string; chars: number; created_at: string };
+type AgentGuardrailRow = { id: number; rule: string; active: number; created_at: string };
+type AgentDocRow = { id: number; name: string; content: string; chars: number; created_at: string };
 
-export type AgentKnowledge = {
+type AgentKnowledge = {
   memory: AgentMemoryRow[];
   context: string;
   guardrails: AgentGuardrailRow[];
+  guardrailsTruncated?: boolean;
   toolPrefs: Record<string, 0 | 1>;
   docs: AgentDocRow[];
 };
@@ -34,7 +36,13 @@ const DOC_CHARS_MAX = 20000;
 const GUARDRAIL_MAX = 40;
 const CONTEXT_CHARS_MAX = 4000;
 
-export async function ensureAgentKnowledgeTables(db: D1Database): Promise<void> {
+/** Once per D1 binding per isolate — the DDL below is idempotent, so
+ *  re-running it on every request only cost D1 round-trips. */
+async function ensureAgentKnowledgeTables(db: D1Database): Promise<void> {
+  await schemaOnceForDb(db, 'ensureAgentKnowledgeTables', () => ensureAgentKnowledgeTablesBody(db));
+}
+
+async function ensureAgentKnowledgeTablesBody(db: D1Database): Promise<void> {
   await db.batch([
     db.prepare(
       `CREATE TABLE IF NOT EXISTS agent_memory (
@@ -80,26 +88,44 @@ export async function ensureAgentKnowledgeTables(db: D1Database): Promise<void> 
   ]);
 }
 
-export async function loadAgentKnowledge(db: D1Database, username: string): Promise<AgentKnowledge> {
-  await ensureAgentKnowledgeTables(db);
+export async function loadAgentKnowledge(db: D1Database, username: string, options: { forAdminSettings?: boolean; excludeMemory?: boolean; excludeSharedConfig?: boolean; excludeDocuments?: boolean } = {}): Promise<AgentKnowledge> {
+  // With every knowledge domain selected in Supabase, do not create or read
+  // the legacy D1 tables. Authentication still uses the active D1 user row.
+  if (!(options.excludeMemory && options.excludeSharedConfig && options.excludeDocuments)) await ensureAgentKnowledgeTables(db);
   const [mem, ctx, gr, tp, docs] = await Promise.all([
-    db
+    options.excludeMemory ? Promise.resolve({success:true, results:[]}) : db
       .prepare(
         `SELECT * FROM agent_memory WHERE scope = 'org' OR username = ? ORDER BY id DESC LIMIT ${MEMORY_MAX}`,
       )
       .bind(username)
       .all(),
-    db.prepare(`SELECT text FROM agent_context WHERE scope = 'org'`).first(),
-    db.prepare(`SELECT * FROM agent_guardrails ORDER BY id ASC LIMIT ${GUARDRAIL_MAX}`).all(),
-    db.prepare(`SELECT tool, enabled FROM agent_tool_prefs`).all(),
-    db.prepare(`SELECT id, name, content, chars, created_at FROM agent_docs ORDER BY id DESC LIMIT ${DOC_MAX}`).all(),
+    options.excludeSharedConfig ? Promise.resolve(null) : db.prepare(`SELECT text FROM agent_context WHERE scope = 'org'`).first(),
+    options.excludeDocuments ? Promise.resolve({success:true, results:[]}) : db.prepare(options.forAdminSettings
+      ? 'SELECT * FROM agent_guardrails ORDER BY active DESC, id ASC LIMIT 201'
+      : `SELECT * FROM agent_guardrails WHERE active = 1 ORDER BY id ASC LIMIT ${GUARDRAIL_MAX + 1}`).all(),
+    options.excludeSharedConfig ? Promise.resolve({success:true, results:[]}) : db.prepare(`SELECT tool, enabled FROM agent_tool_prefs`).all(),
+    options.excludeDocuments ? Promise.resolve({success:true, results:[]}) : db.prepare(`SELECT id, name, content, chars, created_at FROM agent_docs ORDER BY id DESC LIMIT ${DOC_MAX}`).all(),
   ]);
-  const toolPrefs: Record<string, 0 | 1> = {};
-  for (const r of (tp.results || []) as any[]) toolPrefs[String(r.tool)] = Number(r.enabled) ? 1 : 0;
+  // Never silently omit active safety rules or disabled tools when a read
+  // fails or when the supported guardrail bound is exceeded.
+  for (const result of [mem, gr, tp, docs]) {
+    if ((result as { success?: boolean })?.success === false || !Array.isArray(result?.results)) throw new Error('Agent knowledge unavailable');
+  }
+  if (!options.forAdminSettings && gr.results.length > GUARDRAIL_MAX) throw new Error('Too many active Agent guardrails');
+  // Treat malformed policy rows as unavailable, never as permission to run a
+  // tool. A null prototype also keeps special names from changing the map.
+  const toolPrefs: Record<string, 0 | 1> = Object.create(null);
+  for (const r of tp.results as any[]) {
+    if (!r || typeof r.tool !== 'string' || !r.tool || (r.enabled !== 0 && r.enabled !== 1) || Object.hasOwn(toolPrefs, r.tool)) {
+      throw new Error('Agent tool preferences unavailable');
+    }
+    toolPrefs[r.tool] = r.enabled;
+  }
   return {
     memory: (mem.results || []) as unknown as AgentMemoryRow[],
     context: String((ctx as any)?.text || ''),
-    guardrails: ((gr.results || []) as unknown as AgentGuardrailRow[]).filter((g) => Number(g.active) === 1),
+    guardrails: options.forAdminSettings ? (gr.results as unknown as AgentGuardrailRow[]).slice(0, 200) : (gr.results as unknown as AgentGuardrailRow[]),
+    ...(options.forAdminSettings ? { guardrailsTruncated: gr.results.length > 200 } : {}),
     toolPrefs,
     docs: (docs.results || []) as unknown as AgentDocRow[],
   };
@@ -119,11 +145,13 @@ export async function addMemory(db: D1Database, username: string, content: strin
 }
 
 export async function deleteMemory(db: D1Database, id: number, username: string, isAdmin: boolean): Promise<boolean> {
-  const row = await db.prepare(`SELECT username, scope FROM agent_memory WHERE id = ?`).bind(id).first() as any;
-  if (!row) return false;
-  if (!isAdmin && !(row.scope === 'user' && row.username === username)) return false;
-  await db.prepare(`DELETE FROM agent_memory WHERE id = ?`).bind(id).run();
-  return true;
+  // Authorization and deletion must be one statement: the row could change
+  // between a separate ownership check and DELETE.
+  const result = isAdmin
+    ? await db.prepare(`DELETE FROM agent_memory WHERE id = ?`).bind(id).run()
+    : await db.prepare(`DELETE FROM agent_memory WHERE id = ? AND scope = 'user' AND username = ?`).bind(id, username).run();
+  if ((result as { success?: boolean }).success === false) throw new Error('Agent memory deletion unavailable');
+  return (result.meta?.changes || 0) > 0;
 }
 
 export async function setContext(db: D1Database, text: string): Promise<void> {
@@ -202,7 +230,7 @@ function tokens(s: string): string[] {
     .filter((t) => t.length > 2 && !STOP.has(t));
 }
 
-export type RagHit = { id: number; name: string; excerpt: string; score: number };
+type RagHit = { id: number; name: string; excerpt: string; score: number };
 
 /** RAG : retrouve les 3 meilleurs extraits de la base de connaissances. */
 export function retrieveKnowledge(docs: AgentDocRow[], query: string, top = 3): RagHit[] {

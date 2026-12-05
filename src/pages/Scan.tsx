@@ -7,16 +7,19 @@
  * Desktop (PC) also lists open requests with a "Créer produit" shortcut.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import DatePicker from '../components/DatePicker';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { canManageStock } from '../auth';
 import ImageLightbox from '../components/ui/ImageLightbox';
+import { FloatingPortal } from '../components/FloatingPortal';
 import {
   startBarcodeScan,
   decodeImageFile,
   preloadBarcodeScanner,
   type ScanStop,
 } from '../lib/barcodeScan';
+import Select from '../components/ui/Select';
 
 type Hit = {
   id: number;
@@ -68,6 +71,7 @@ const SCAN_UNITS = ['unité', 'pièce', 'kg', 'g', 'L', 'mL', 'm', 'carton', 'bo
 
 export default function Scan() {
   const nav = useNavigate();
+  const location = useLocation();
   const narrow = useIsNarrow();
   const [q, setQ] = useState('');
   const [opMode, setOpMode] = useState<'vente' | 'receive' | 'transfer' | 'count'>('vente');
@@ -191,7 +195,7 @@ export default function Scan() {
     setScanning(false);
   };
 
-  const resolveCode = async (raw: string) => {
+  const resolveCode = useCallback(async (raw: string) => {
     const c = raw.trim();
     if (!c) return;
     setBusy(true);
@@ -233,7 +237,15 @@ export default function Scan() {
     } finally {
       setBusy(false);
     }
-  };
+  }, []);
+
+  const lastUrlCodeRef = useRef<string>('');
+  useEffect(() => {
+    const code = new URLSearchParams(location.search).get('code')?.trim() || '';
+    if (!code || code === lastUrlCodeRef.current) return;
+    lastUrlCodeRef.current = code;
+    void resolveCode(code);
+  }, [location.search, resolveCode]);
 
   const startCamera = async () => {
     if (busy) return;
@@ -415,24 +427,24 @@ export default function Scan() {
             {opMode === 'receive' && (
               <>
                 <input className="scan-input" value={opLot} onChange={(e) => setOpLot(e.target.value)} placeholder="Lot (optionnel)" aria-label="Lot" />
-                <input className="scan-input" type="date" value={opExpiry} onChange={(e) => setOpExpiry(e.target.value)} aria-label="Expiration" />
+                <DatePicker className="scan-input" value={opExpiry} onChange={setOpExpiry} placeholder="Expiration" />
               </>
             )}
           </div>
           {(opMode === 'receive' || opMode === 'count') && warehouses.length > 0 && (
-            <select className="scan-input" value={opWh} onChange={(e) => setOpWh(e.target.value)} aria-label="Dépôt">
+            <Select className="scan-input" value={opWh} onChange={(e) => setOpWh(e.target.value)} aria-label="Dépôt">
               <option value="">Dépôt principal</option>
               {warehouses.map((w: any) => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </select>
+            </Select>
           )}
           {opMode === 'transfer' && (
             <div className="scan-row">
-              <select className="scan-input" value={opWh} onChange={(e) => setOpWh(e.target.value)} aria-label="Dépôt source">
+              <Select className="scan-input" value={opWh} onChange={(e) => setOpWh(e.target.value)} aria-label="Dépôt source">
                 {warehouses.map((w: any) => <option key={w.id} value={w.id}>{w.name} (source)</option>)}
-              </select>
-              <select className="scan-input" value={opWh2} onChange={(e) => setOpWh2(e.target.value)} aria-label="Dépôt destination">
+              </Select>
+              <Select className="scan-input" value={opWh2} onChange={(e) => setOpWh2(e.target.value)} aria-label="Dépôt destination">
                 {warehouses.map((w: any) => <option key={w.id} value={w.id}>{w.name} (dest.)</option>)}
-              </select>
+              </Select>
             </div>
           )}
           <button type="submit" className="scan-submit" disabled={busy}>{opMode === 'receive' ? 'Réceptionner' : opMode === 'transfer' ? 'Transférer' : 'Compter'}</button>
@@ -579,7 +591,7 @@ export default function Scan() {
 
       {/* ── Unknown code → creation request popup ── */}
       {reqOpen && (
-        <div className="scan-req-bg" role="presentation" onClick={closeReqModal}>
+        <FloatingPortal><div className="scan-req-bg" role="presentation" onClick={closeReqModal}>
           <div
             className="scan-req-modal"
             role="dialog"
@@ -621,7 +633,7 @@ export default function Scan() {
             <div className="scan-req-grid">
               <div>
                 <label className="scan-req-label" htmlFor="scan-req-unit">Unité *</label>
-                <select
+                <Select
                   id="scan-req-unit"
                   className={`scan-req-input${reqErrors.unit ? ' scan-req-input--err' : ''}`}
                   value={reqUnit}
@@ -630,7 +642,7 @@ export default function Scan() {
                   {reqUnits.map((u) => (
                     <option key={u} value={u}>{u}</option>
                   ))}
-                </select>
+                </Select>
                 {reqErrors.unit ? <span className="scan-req-err">{reqErrors.unit}</span> : null}
               </div>
               <div>
@@ -647,7 +659,7 @@ export default function Scan() {
               </div>
             </div>
             <label className="scan-req-label" htmlFor="scan-req-cat">Catégorie</label>
-            <select
+            <Select
               id="scan-req-cat"
               className="scan-req-input"
               value={reqCat}
@@ -657,7 +669,7 @@ export default function Scan() {
               {reqCats.map((cc) => (
                 <option key={cc} value={cc}>{cc}</option>
               ))}
-            </select>
+            </Select>
             <label className="scan-req-label" htmlFor="scan-req-photo">
               Photo (optionnel)
             </label>
@@ -723,7 +735,7 @@ export default function Scan() {
               </button>
             </div>
           </div>
-        </div>
+        </div></FloatingPortal>
       )}
       {lightbox && (
         <ImageLightbox

@@ -1,18 +1,123 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Env } from '../env';
+import { enqueueAuditShadow } from './auditShadow';
+import { enqueueBufferedAudit } from './journalBuffered';
 import { schemaOnce, addColumnIfMissing } from './schema';
 import { normalizeIp } from './security';
-import { normalizeRole } from './rbac';
 import { reserveCredentialAttempt, type CredentialAttemptPurpose } from './credential-attempt-limits';
 import { parseNativePilotToken, validateNativePilotToken } from './desktop-native-session';
+import { parseDesktopV3Token, validateDesktopV3AccessToken } from './desktop-v3-session';
 import { sha256Hex } from './ledgerHelpers';
+
+type RequestAuthContext = {
+  dpopHeader?: string;
+  method?: string;
+  requestUrl?: string;
+  verifiedNv3?: {
+    token: string;
+    dpopHeader: string;
+    method: string;
+    target: string;
+    sessionId: string;
+    username: string;
+    role: string;
+    thumbprint: string;
+  };
+};
+
+const requestAuthStorage = new AsyncLocalStorage<RequestAuthContext>();
+
+export function runWithRequestAuthContext<T>(ctx: RequestAuthContext, fn: () => T): T {
+  return requestAuthStorage.run(ctx, fn);
+}
+
+export function getRequestAuthContext(): RequestAuthContext | undefined {
+  return requestAuthStorage.getStore();
+}
+
+export function parseAuthorizationHeader(
+  authHeader: string | undefined,
+): { scheme: 'Bearer' | 'DPoP'; token: string } | null {
+  if (!authHeader || typeof authHeader !== 'string') return null;
+  const space = authHeader.indexOf(' ');
+  if (space <= 0) return null;
+  const rawScheme = authHeader.slice(0, space);
+  const token = authHeader.slice(space + 1).replace(/^ +/, '');
+  if (!token) return null;
+  const lower = rawScheme.toLowerCase();
+  if (lower === 'bearer') return { scheme: 'Bearer', token };
+  if (lower === 'dpop') return { scheme: 'DPoP', token };
+  return null;
+}
+
+export function isNativeV3AuthHeader(authHeader: string | undefined): boolean {
+  const parsed = parseAuthorizationHeader(authHeader);
+  return parsed?.scheme === 'DPoP' && parsed.token.startsWith('nv3.');
+}
+
+export function isAnyNativeV3TokenHeader(authHeader: string | undefined): boolean {
+  const parsed = parseAuthorizationHeader(authHeader);
+  return !!parsed?.token.startsWith('nv3.');
+}
+
+const revokedWebTokensReady = new WeakSet<object>();
+
+export async function ensureRevokedWebTokensTable(db: D1Database): Promise<void> {
+  if (revokedWebTokensReady.has(db as unknown as object)) return;
+  await db.prepare(
+    `CREATE TABLE IF NOT EXISTS revoked_web_tokens (
+      token_hash TEXT PRIMARY KEY,
+      username TEXT NOT NULL DEFAULT '',
+      revoked_at INTEGER NOT NULL
+    )`,
+  ).run();
+  await db.prepare(
+    `CREATE INDEX IF NOT EXISTS idx_revoked_web_tokens_user ON revoked_web_tokens(username, revoked_at)`,
+  ).run();
+  revokedWebTokensReady.add(db as unknown as object);
+}
+
+export async function webTokenHash(rawToken: string): Promise<string> {
+  const parsed = parseToken(rawToken);
+  if (parsed?.version === 2) {
+    return sha256Hex(
+      `v2|${parsed.username || ''}|${parsed.role || ''}|${parsed.ip}|${parsed.fingerprint}|${parsed.proof || ''}|${parsed.sid || ''}`,
+    );
+  }
+  if (parsed?.version === 1) {
+    return sha256Hex(`v1|${parsed.password || ''}|${parsed.ip}|${parsed.fingerprint}`);
+  }
+  return sha256Hex(rawToken);
+}
+
+export async function revokeWebToken(db: D1Database, rawToken: string, username: string): Promise<void> {
+  await ensureRevokedWebTokensTable(db);
+  const hash = await webTokenHash(rawToken);
+  await db
+    .prepare(
+      `INSERT OR IGNORE INTO revoked_web_tokens (token_hash, username, revoked_at) VALUES (?, ?, ?)`,
+    )
+    .bind(hash, String(username || '').toLowerCase(), Date.now())
+    .run();
+}
+
+async function isWebTokenRevoked(db: D1Database, rawToken: string): Promise<boolean> {
+  await ensureRevokedWebTokensTable(db);
+  const hash = await webTokenHash(rawToken);
+  const row = await db
+    .prepare(`SELECT 1 AS revoked FROM revoked_web_tokens WHERE token_hash = ? LIMIT 1`)
+    .bind(hash)
+    .first();
+  return Boolean(row);
+}
 
 export function cfGeo(c: any): { city: string; country: string } {
   const cf = (c?.req?.raw as any)?.cf || {};
   return { city: String(cf.city || ''), country: String(cf.country || '') };
 }
 
-export const _touchDeviceCache = new WeakMap<object, Map<string, { sig: string; at: number }>>();
-export const TOUCH_DEVICE_THROTTLE_MS = 180_000;
+const _touchDeviceCache = new WeakMap<object, Map<string, { sig: string; at: number }>>();
+const TOUCH_DEVICE_THROTTLE_MS = 180_000;
 
 export async function touchTrustedDevice(
   db: D1Database,
@@ -151,8 +256,8 @@ export function getOwnerUsername(env: Env): string {
  * Cloudflare Web Crypto rejects iteration counts above 100_000.
  * Format: pbkdf2$<iterations>$<hex> — verify uses the stored iteration count.
  */
-export const PBKDF2_ITERATIONS = 100_000;
-export const PBKDF2_ITERATIONS_MAX = 100_000;
+const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_ITERATIONS_MAX = 100_000;
 
 export async function derivePbkdf2Bits(password: string, salt: string, iterations: number): Promise<string> {
   const iters = Math.min(Math.max(1, iterations | 0), PBKDF2_ITERATIONS_MAX);
@@ -188,7 +293,7 @@ export async function hashUserPassword(password: string, salt: string): Promise<
 }
 
 /** Legacy one-shot SHA-256 used before PBKDF2 migration. */
-export async function hashUserPasswordLegacy(password: string, salt: string): Promise<string> {
+async function hashUserPasswordLegacy(password: string, salt: string): Promise<string> {
   return sha256Hex(`pc:${salt}:${normalizePassword(password)}`);
 }
 
@@ -196,7 +301,7 @@ export function isModernPasswordHash(stored: string): boolean {
   return String(stored || '').startsWith('pbkdf2$');
 }
 
-export function isLegacyPasswordHash(stored: string): boolean {
+function isLegacyPasswordHash(stored: string): boolean {
   return /^[a-f0-9]{64}$/i.test(String(stored || ''));
 }
 
@@ -246,19 +351,15 @@ export async function upgradeUserPasswordHash(db: D1Database, userId: number, pa
 }
 
 
-/** secretaire = bureau: devis, clients, factures, rapports — pas admin serveur ni suppression masse */
-export function roleAtLeast(role: string, min: 'user' | 'secretaire' | 'admin' | 'owner'): boolean {
-  const order = { user: 1, secretaire: 2, admin: 3, owner: 4 };
-  return (order[normalizeRole(role) as keyof typeof order] || 0) >= order[min];
-}
 
 export async function writeAudit(
   db: D1Database,
   opts: { username?: string; role?: string; action: string; entity?: string; entity_id?: string | number; detail?: string; ip?: string }
 ) {
+  if (await enqueueBufferedAudit(db, { username: opts.username || null, role: opts.role || null, action: opts.action, entity: opts.entity || null, entity_id: opts.entity_id != null ? String(opts.entity_id) : null, detail: opts.detail || null, ip: opts.ip || null })) return;
   try {
     await ensureSecurityTables(db);
-    await db.prepare(
+    const result = await db.prepare(
       `INSERT INTO audit_log (username, role, action, entity, entity_id, detail, ip) VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       opts.username || null,
@@ -269,10 +370,25 @@ export async function writeAudit(
       opts.detail || null,
       opts.ip || null
     ).run();
-  } catch { /* never break business flow */ }
+    enqueueAuditShadow(db, result?.meta?.last_row_id);
+  } catch {
+    // Preserve the existing business-flow contract, but make missing audit writes
+    // observable without logging user data, IP addresses, or raw database errors.
+    console.error('audit_journal_write_failed');
+  }
 }
 
-export async function makeSessionProof(username: string, role: string, secretMaterial: string, ip: string, fp: string): Promise<string> {
+export async function makeSessionProof(
+  username: string,
+  role: string,
+  secretMaterial: string,
+  ip: string,
+  fp: string,
+  sid?: string,
+): Promise<string> {
+  if (sid) {
+    return sha256Hex(`proof|${username}|${role}|${secretMaterial}|${ip}|${fp}|${sid}`);
+  }
   return sha256Hex(`proof|${username}|${role}|${secretMaterial}|${ip}|${fp}`);
 }
 
@@ -294,25 +410,27 @@ export function clientIp(c: any): string {
   return normalizeIp(raw);
 }
 
-/** Session token v2: username + role + proof (no raw password). Legacy v1 still parsed. */
+/** Session token v2: username + role + proof + per-session sid (no raw password). Legacy v1 still parsed. */
 export async function makeTokenV2(
   username: string,
   role: string,
   secretMaterial: string,
   ip: string,
   fingerprint: string,
+  preserveSid?: string,
 ): Promise<string> {
   const fp = (fingerprint || 'none').slice(0, 128);
   const user = username.toLowerCase();
-  const proof = await makeSessionProof(user, role, secretMaterial, ip, fp);
-  return btoa(unescape(encodeURIComponent(`stock-auth-v2|${user}|${role}|${ip}|${fp}|${proof}`)));
+  let sid = preserveSid && /^[a-f0-9]{16,64}$/.test(preserveSid) ? preserveSid : '';
+  if (!sid) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    sid = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  const proof = await makeSessionProof(user, role, secretMaterial, ip, fp, sid);
+  return btoa(unescape(encodeURIComponent(`stock-auth-v2|${user}|${role}|${ip}|${fp}|${proof}|${sid}`)));
 }
 
-/** @deprecated legacy single-admin token — still accepted for old sessions briefly */
-export function makeToken(password: string, ip: string, fingerprint: string): string {
-  const fp = (fingerprint || 'none').slice(0, 128);
-  return btoa(unescape(encodeURIComponent(`stock-auth|${password}|${ip}|${fp}`)));
-}
 
 export function parseToken(token: string): {
   version: 1 | 2;
@@ -322,6 +440,7 @@ export function parseToken(token: string): {
   ip: string;
   fingerprint: string;
   proof?: string;
+  sid?: string;
 } | null {
   const candidates = [
     token,
@@ -332,7 +451,9 @@ export function parseToken(token: string): {
     try {
       const raw = decodeURIComponent(escape(atob(tok)));
       const parts = raw.split('|');
-      if (parts[0] === 'stock-auth-v2' && parts.length >= 6) {
+      if (parts[0] === 'stock-auth-v2' && (parts.length === 6 || parts.length === 7)) {
+        const sid = parts.length === 7 ? parts[6] : undefined;
+        if (sid !== undefined && !/^[a-f0-9]{16,64}$/.test(sid)) continue;
         return {
           version: 2,
           username: parts[1],
@@ -340,6 +461,7 @@ export function parseToken(token: string): {
           ip: parts[3],
           fingerprint: parts[4] || 'none',
           proof: parts[5],
+          sid,
         };
       }
       if (parts[0] === 'stock-auth' && parts.length >= 3) {
@@ -503,11 +625,6 @@ export async function ensureSecurityTables(db: D1Database) {
 }
 
 
-export async function isTrustedDevice(db: D1Database, fingerprint: string): Promise<boolean> {
-  if (!fingerprint || fingerprint === 'none') return false;
-  const row = await db.prepare(`SELECT fingerprint FROM trusted_devices WHERE fingerprint = ?`).bind(fingerprint).first();
-  return !!row;
-}
 
 export async function trustDevice(db: D1Database, fingerprint: string, ip: string, username?: string, userAgent?: string) {
   if (!fingerprint || fingerprint === 'none') return;
@@ -615,9 +732,16 @@ export async function credentialAttemptGate(c: any, username: string, purpose: C
   try {
     const ip = clientIp(c);
     const rep = await getReputation(c.env.DB, ip) as any;
+    const now = Date.now();
     const until = Date.parse(String(rep.blocked_until || ''));
-    if (until > Date.now() || Number(rep.score ?? 50) <= 10) {
-      const retryAfter = until > Date.now() ? Math.max(1, Math.ceil((until - Date.now()) / 1000)) : 900;
+    // Legacy scores could permanently lock a network: a blocked user cannot
+    // log in to improve their score. Cool down stale low scores while retaining
+    // explicit bans and all durable account/IP admission budgets.
+    const updated = String(rep.updated_at || '');
+    const updatedAt = Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(updated) ? `${updated.replace(' ', 'T')}Z` : updated);
+    const scoreUntil = Number(rep.score ?? 50) <= 10 && Number.isFinite(updatedAt) ? updatedAt + 15 * 60_000 : 0;
+    if (until > now || scoreUntil > now || (Number(rep.score ?? 50) <= 10 && !Number.isFinite(updatedAt))) {
+      const retryAfter = Math.max(1, Math.ceil((Math.max(until || 0, scoreUntil || 0, now + (Number.isFinite(updatedAt) ? 1000 : 900_000)) - now) / 1000));
       c.header('Retry-After', String(retryAfter));
       return c.json({ success: false, code: 'RATE_LIMITED', error: 'Trop de tentatives. Réessayez plus tard.', retry_after: retryAfter }, 429);
     }
@@ -668,9 +792,10 @@ export async function recordLogin(db: D1Database, ip: string, fingerprint: strin
   await db.prepare(`INSERT INTO login_attempts (ip, fingerprint, success, reputation_delta, user_agent) VALUES (?, ?, ?, ?, ?)`).bind(ip, fingerprint || '', success ? 1 : 0, delta, userAgent || '').run();
   await getReputation(db, ip);
   if (accountBudgeted) {
-    await db.prepare(`UPDATE ip_reputation SET score = MIN(100, score + ?),
-      success_count = success_count + ?, failed_count = failed_count + ?, updated_at = datetime('now') WHERE ip = ?`)
-      .bind(success ? 5 : 0, success ? 1 : 0, success ? 0 : 1, ip).run();
+    await db.prepare(`UPDATE ip_reputation SET score = CASE WHEN ? = 1 THEN MAX(11, MIN(100, score + 5)) ELSE score END,
+      success_count = success_count + ?, failed_count = failed_count + ?,
+      updated_at = CASE WHEN ? = 0 AND score <= 10 THEN updated_at ELSE datetime('now') END WHERE ip = ?`)
+      .bind(success ? 1 : 0, success ? 1 : 0, success ? 0 : 1, success ? 1 : 0, ip).run();
   } else if (success) {
     await db.prepare(`UPDATE ip_reputation SET score = MIN(100, score + 5), success_count = success_count + 1, failed_count = failed_count, blocked_until = NULL, updated_at = datetime('now') WHERE ip = ?`).bind(ip).run();
   } else {
@@ -684,19 +809,73 @@ export async function authFailReason(
   db: D1Database,
   ip: string,
   fingerprint: string | undefined,
-  opts?: { relaxSession?: boolean; allowRoleRefresh?: boolean },
+  opts?: { relaxSession?: boolean; allowRoleRefresh?: boolean; dpopHeader?: string; method?: string; requestUrl?: string },
 ): Promise<string> {
-  if (!authHeader?.startsWith('Bearer ')) return 'missing';
-  if (authHeader.slice(7).startsWith('np1.')) return await validateNativePilotToken(env, authHeader.slice(7), nativeCurrentIdentity) ? 'ok' : 'bad_token';
-  const parsed = parseToken(authHeader.slice(7));
+  const parsedAuth = parseAuthorizationHeader(authHeader);
+  if (!parsedAuth) return 'missing';
+  const rawToken = parsedAuth.token;
+  if (parsedAuth.scheme === 'DPoP') {
+    if (!rawToken.startsWith('nv3.')) return 'bad_token';
+    if (opts?.relaxSession || opts?.allowRoleRefresh) return 'bad_token';
+    const ctx = requestAuthStorage.getStore();
+    const dpopHeader = opts?.dpopHeader ?? ctx?.dpopHeader;
+    const method = opts?.method ?? ctx?.method;
+    const requestUrl = opts?.requestUrl ?? ctx?.requestUrl;
+    if (!dpopHeader || !method || !requestUrl) return 'bad_token';
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(requestUrl);
+    } catch {
+      return 'bad_token';
+    }
+    if (parsedUrl.protocol !== 'https:') return 'bad_token';
+    const normalizedMethod = method.toUpperCase();
+    const target = `${parsedUrl.origin}${parsedUrl.pathname}`;
+    const alreadyVerifiedProof = !!(
+      ctx?.verifiedNv3 &&
+      ctx.verifiedNv3.token === rawToken &&
+      ctx.verifiedNv3.dpopHeader === dpopHeader &&
+      ctx.verifiedNv3.method === normalizedMethod &&
+      ctx.verifiedNv3.target === target
+    );
+    const verified = await validateDesktopV3AccessToken(env, rawToken, {
+      origin: parsedUrl.origin,
+      method: normalizedMethod,
+      target,
+      dpopHeader,
+      skipDpopReplayInsert: alreadyVerifiedProof,
+      currentIdentity: nativeCurrentIdentity,
+    });
+    if (!verified.ok) {
+      if (ctx?.verifiedNv3?.token === rawToken) delete ctx.verifiedNv3;
+      return verified.reason;
+    }
+    if (ctx) {
+      ctx.verifiedNv3 = {
+        token: rawToken,
+        dpopHeader,
+        method: normalizedMethod,
+        target,
+        sessionId: verified.sessionId,
+        username: verified.username,
+        role: verified.role,
+        thumbprint: verified.thumbprint,
+      };
+    }
+    return 'ok';
+  }
+  // Bearer scheme: nv3. tokens MUST use RFC 9449 `Authorization: DPoP nv3.<...>`
+  if (rawToken.startsWith('nv3.')) return 'bad_token';
+  if (rawToken.startsWith('np1.')) return await validateNativePilotToken(env, rawToken, nativeCurrentIdentity) ? 'ok' : 'bad_token';
+  const parsed = parseToken(rawToken);
   if (!parsed) return 'bad_token';
 
   let roleChanged = false;
   if (parsed.version === 1) {
-    const exp = getPassword(env);
     // Legacy v1 tokens embedded the raw password — reject them (force re-login → v2)
     return 'bad_password';
   } else {
+    if (await isWebTokenRevoked(db, rawToken)) return 'bad_token';
     const user = (parsed.username || '').toLowerCase();
     const role = parsed.role || 'user';
     const proof = parsed.proof || '';
@@ -705,7 +884,7 @@ export async function authFailReason(
       const exp = getPassword(env);
       if (!exp) return 'bad_password';
       const ownerMaterial = await sha256Hex(`owner-key|${user}|${normalizePassword(exp)}`);
-      const expectedProof = await makeSessionProof(user, 'owner', ownerMaterial, parsed.ip, parsed.fingerprint);
+      const expectedProof = await makeSessionProof(user, 'owner', ownerMaterial, parsed.ip, parsed.fingerprint, parsed.sid);
       if (proof !== expectedProof) return 'bad_password';
     } else {
       await ensureSecurityTables(db);
@@ -715,7 +894,7 @@ export async function authFailReason(
       if (!row) return 'bad_password';
       // A stale role is proof of the same credential, not authority to use it.
       // It may only exchange for a current-role token at the dedicated endpoint.
-      const expectedProof = await makeSessionProof(user, role, row.password_hash, parsed.ip, parsed.fingerprint);
+      const expectedProof = await makeSessionProof(user, role, row.password_hash, parsed.ip, parsed.fingerprint, parsed.sid);
       if (proof !== expectedProof) return 'bad_password';
       roleChanged = role !== row.role;
     }
@@ -781,10 +960,17 @@ export async function requireOwnerOrAdmin(c: any): Promise<{ ok: true } | { ok: 
 
 export function sessionUserFromHeader(authHeader: string | undefined): { username: string; role: string } {
   const ANONYMOUS = { username: '', role: '' };
-  if (!authHeader?.startsWith('Bearer ')) return ANONYMOUS;
-  const native = parseNativePilotToken(authHeader.slice(7));
+  const parsedAuth = parseAuthorizationHeader(authHeader);
+  if (!parsedAuth) return ANONYMOUS;
+  const rawToken = parsedAuth.token;
+  if (parsedAuth.scheme === 'DPoP') {
+    const nativeV3 = parseDesktopV3Token(rawToken);
+    return nativeV3 || ANONYMOUS; // only after authFailReason verifies token + DPoP proof
+  }
+  if (rawToken.startsWith('nv3.')) return ANONYMOUS; // nv3. MUST use Authorization: DPoP
+  const native = parseNativePilotToken(rawToken);
   if (native) return native; // only after the global authentication gate verifies its full hash
-  const parsed = parseToken(authHeader.slice(7));
+  const parsed = parseToken(rawToken);
   if (!parsed) return ANONYMOUS;
   if (parsed.version === 2) {
     return { username: parsed.username || '', role: parsed.role || '' };

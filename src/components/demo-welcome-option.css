@@ -1,0 +1,6 @@
+.demo-welcome-option { margin: 18px 0; padding: 14px; border: 1px solid var(--border, #dce2ed); border-radius: 12px; background: var(--card, #fff); text-align: start; }
+.demo-welcome-option label { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.demo-welcome-option input { flex: none; width: 19px; height: 19px; margin-top: 2px; accent-color: #4a72d0; }
+.demo-welcome-option strong, .demo-welcome-option small { display: block; }
+.demo-welcome-option small { margin-top: 5px; color: var(--muted, #64748b); font-size: 12px; line-height: 1.5; }
+.demo-welcome-option p { margin: 8px 0 0; color: #bd3333; font-size: 12px; }

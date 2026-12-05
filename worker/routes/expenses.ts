@@ -20,8 +20,9 @@ import { validateExpenseWrite } from '../lib/validate';
 import { normalizeRole } from '../lib/rbac';
 import { apiFail } from '../lib/api-response';
 import { round2, sanitizePositiveAmount } from '../lib/financeCore';
+import { ensureExpenseCreatorColumn } from '../lib/documentCreators';
 
-export type ExpenseWriteDeps = {
+type ExpenseWriteDeps = {
   sessionUserFromHeader(authHeader: string | undefined): { username: string; role: string };
   authFailReason(
     authHeader: string | undefined,
@@ -41,7 +42,7 @@ export type ExpenseWriteDeps = {
 
 /** Ledger writes are owner/admin only — secretaire keeps invoice/client access
  *  on the other routes but never touches the treasury journal directly. */
-const LEDGER_WRITE_ROLES = ['owner', 'admin'];
+const LEDGER_WRITE_ROLES = new Set(['owner', 'admin']);
 
 export function registerExpenseWriteRoutes(app: AtlasApp, deps: ExpenseWriteDeps): void {
   /** Shared gate: verified session (401) + owner/admin role (403 OWNER_ONLY). */
@@ -61,7 +62,7 @@ export function registerExpenseWriteRoutes(app: AtlasApp, deps: ExpenseWriteDeps
     }
     const session = deps.sessionUserFromHeader(authHeader);
     const role = normalizeRole(session.role);
-    if (!LEDGER_WRITE_ROLES.includes(role)) {
+    if (!LEDGER_WRITE_ROLES.has(role)) {
       return c.json(
         { success: false, error: 'Réservé à l\'administrateur principal', code: 'OWNER_ONLY', role },
         403,
@@ -108,12 +109,16 @@ export function registerExpenseWriteRoutes(app: AtlasApp, deps: ExpenseWriteDeps
       notes,
       type,
     ).run();
+    try {
+      await ensureExpenseCreatorColumn(c.env.DB);
+      await c.env.DB.prepare(`UPDATE expenses SET created_by = ? WHERE id = ?`).bind(gate.username, result.meta.last_row_id).run();
+    } catch { /* attribution is best-effort; the entry itself is saved */ }
     const expense = await c.env.DB.prepare(`SELECT * FROM expenses WHERE id = ?`).bind(result.meta.last_row_id).first();
     await deps.invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
-    void deps.writeAudit(c.env.DB, {
+    await deps.writeAudit(c.env.DB, {
       username: gate.username, role: gate.role, action: 'expense.create', entity: 'expenses',
       entity_id: String((expense as any)?.id ?? ''), detail: `${type}:${safeAmount}`, ip: deps.clientIp(c),
-    });
+    }).catch(() => { console.error('audit_enqueue_failed_after_mutation'); c.header('X-Atlas-Audit-Warning', 'enqueue-failed'); });
     const msg = type === 'income' ? 'Recette enregistrée dans la base de données.' : 'Dépense enregistrée dans la base de données.';
     return c.json({ success: true, data: expense, message: msg }, 201);
   });
@@ -144,10 +149,10 @@ export function registerExpenseWriteRoutes(app: AtlasApp, deps: ExpenseWriteDeps
       inserted++;
     }
     if (inserted > 0) await deps.invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
-    void deps.writeAudit(c.env.DB, {
+    await deps.writeAudit(c.env.DB, {
       username: gate.username, role: gate.role, action: 'expense.import', entity: 'expenses',
       detail: `inserted=${inserted}`, ip: deps.clientIp(c),
-    });
+    }).catch(() => { console.error('audit_enqueue_failed_after_mutation'); c.header('X-Atlas-Audit-Warning', 'enqueue-failed'); });
     return c.json({ success: true, message: `${inserted} écriture(s) importée(s).`, count: inserted });
   });
 }

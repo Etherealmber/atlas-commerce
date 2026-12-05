@@ -13,7 +13,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 const SQLITE_MODULE = ['node:', 'sqlite'].join('');
 const { DatabaseSync } = (await import(SQLITE_MODULE)) as { DatabaseSync: new (path: string) => any };
-import { groqChatStreamWithTools, proposalsFromToolTrace } from '../lib/assist';
+import { groqChatWithTools, groqChatStreamWithTools, proposalsFromToolTrace } from '../lib/assist';
 import { toolsForRole } from '../lib/agent';
 
 async function sha256(s: string): Promise<string> {
@@ -55,17 +55,20 @@ describe('groqChatStreamWithTools (lib)', () => {
 
     const tokens: string[] = [];
     const tools: any[] = [];
+    const activity: string[] = [];
     const out = await groqChatStreamWithTools({
       apiKey: 'k',
       system: 'sys',
       message: 'stock ?',
       tools: [{ type: 'function', function: { name: 'warehouse_stock' } }],
-      executor: async (name, args) => ({ ok: true, data: { name, args, qty: 42 } }),
+      executor: async (name, args) => { activity.push('execute'); return { ok: true, data: { name, args, qty: 42 } }; },
       onToken: (t) => tokens.push(t),
-      onTool: (t) => tools.push(t),
+      onToolStart: () => activity.push('start'),
+      onTool: (t) => { activity.push('done'); tools.push(t); },
       fetchImpl,
     });
 
+    expect(activity).toEqual(['start', 'execute', 'done']);
     expect(tokens.join('')).toBe('Stock: 42 unités'); // flux vivant conservé
     expect(tools).toEqual([{ name: 'warehouse_stock', ok: true, error: undefined, data: { name: 'warehouse_stock', args: { warehouse: 'A' }, qty: 42 } }]);
     expect(out.tool_trace).toHaveLength(1);
@@ -77,6 +80,36 @@ describe('groqChatStreamWithTools (lib)', () => {
     expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toContain('42');
   });
 
+  it('uses tool results for the bounded final completion in both modes', async () => {
+    for (const streaming of [false, true]) {
+      const bodies: any[] = [];
+      const mock = vi.fn(async (_url: any, init: any) => {
+        const body = JSON.parse(init.body);
+        bodies.push(body);
+        if (bodies.length === 1) {
+          return streaming
+            ? sseResponse([toolCallDelta(0, 'c1', 'stock', '{}'), usageChunk(10, 2)])
+            : new Response(JSON.stringify({ choices: [{ message: { tool_calls: [{ id: 'c1', type: 'function', function: { name: 'stock', arguments: '{}' } }] } }], usage: { prompt_tokens: 10, completion_tokens: 2 } }));
+        }
+        return new Response(JSON.stringify({ model: 'test', choices: [{ message: { content: '42 units' } }], usage: { prompt_tokens: 20, completion_tokens: 3 } }));
+      });
+      const tokens: string[] = [];
+      const opts = { apiKey: 'k', system: 's', message: 'stock?', maxRounds: 1, maxTokens: 200, tools: [], executor: async () => ({ ok: true, data: { qty: 42 } }) };
+      vi.stubGlobal('fetch', mock);
+      try {
+        const out = streaming
+          ? await groqChatStreamWithTools({ ...opts, onToken: t => tokens.push(t), fetchImpl: mock as typeof fetch })
+          : await groqChatWithTools(opts);
+        expect(bodies).toHaveLength(2);
+        expect(bodies[1].messages.find((m: any) => m.role === 'tool').content).toContain('42');
+        expect(bodies[1].tools).toBeUndefined();
+        expect(out.usage).toEqual({ prompt: 30, completion: 5 });
+        expect(out.reply).toBe('42 units');
+        if (streaming) expect(tokens.join('')).toBe('42 units');
+      } finally { vi.unstubAllGlobals(); }
+    }
+  });
+
   it('sans tool_calls : un seul round, trace vide', async () => {
     const fetchImpl = (async () => sseResponse([contentDelta('Bonjour !')])) as unknown as typeof fetch;
     const out = await groqChatStreamWithTools({
@@ -84,6 +117,16 @@ describe('groqChatStreamWithTools (lib)', () => {
     });
     expect(out.reply).toBe('Bonjour !');
     expect(out.tool_trace).toEqual([]);
+  });
+
+  it('rejects an interrupted or length-limited stream instead of saving an incomplete reply', async () => {
+    for (const content of [
+      `data: ${JSON.stringify(contentDelta('Partielle'))}\n\n`,
+      `data: ${JSON.stringify({ choices: [{ delta: { content: 'Partielle' }, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`,
+    ]) {
+      const fetchImpl = (async () => new Response(content, { headers: { 'Content-Type': 'text/event-stream' } })) as typeof fetch;
+      await expect(groqChatStreamWithTools({ apiKey: 'k', system: 's', message: 'm', tools: [], executor: async () => ({ ok: true }), onToken: () => {}, fetchImpl })).rejects.toThrow();
+    }
   });
 
   it('exécuteur en erreur → trace ok:false + erreur, le flux continue', async () => {
@@ -234,6 +277,40 @@ async function streamChat(token: string, body: any) {
 const toolNames = (body: any) => (body.tools || []).map((t: any) => t?.function?.name);
 
 describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
+  it('switches a retired model but does not replay an Agent tool request', async () => {
+    const secret = await seedUser('retire', 'Test1234!', 'owner');
+    seedDevice('fpR', 'retire');
+    let attempts = 0;
+    vi.stubGlobal('fetch', (async (url: any) => {
+      if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'openai/gpt-oss-20b', active: true }] });
+      attempts++;
+      return Response.json({ error: { code: 'model_decommissioned' } }, { status: 400 });
+    }) as typeof fetch);
+    const token = await tokenFor('retire', 'owner', secret, 'fpR');
+    const result = await streamChat(token, { message: 'hello' });
+    expect(result.text).toContain('MODEL_REPLACED_RETRY');
+    expect(attempts).toBe(1);
+    const row: any = sqlite.prepare("SELECT value FROM app_config WHERE key = 'agent_models_v1'").get();
+    expect(JSON.parse(row.value).agent).toBe('openai/gpt-oss-20b');
+  });
+
+  it('uses the configured text model for streaming and buffered Agent calls', async () => {
+    const secret = await seedUser('modeluser', 'Test1234!', 'owner');
+    seedDevice('fpM', 'modeluser');
+    const selection = { agent: 'openai/gpt-oss-20b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' };
+    sqlite.prepare('INSERT INTO app_config (key, value) VALUES (?, ?)').run('agent_models_v1', JSON.stringify(selection));
+    vi.stubGlobal('fetch', (async (_url: any, init: any) => {
+      const body = JSON.parse(init.body); groqBodies.push(body);
+      return body.stream ? sseResponse([contentDelta('OK')]) : Response.json({ model: body.model, choices: [{ message: { content: 'OK' } }] });
+    }) as typeof fetch);
+    const token = await tokenFor('modeluser', 'owner', secret, 'fpM');
+    const stream = await streamChat(token, { message: 'hello' });
+    expect(stream.status).toBe(200);
+    const response = await app.fetch(new Request('http://test.local/api/assist/chat', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP }, body: JSON.stringify({ message: 'hello' }) }), env);
+    expect(response.status).toBe(200);
+    expect(groqBodies.map(body => body.model)).toEqual(['openai/gpt-oss-20b', 'openai/gpt-oss-20b']);
+  });
+
   it('owner : outils métier complets envoyés en flux, event tool + tool_trace dans done', async () => {
     const secret = await seedUser('alice', 'Test1234!', 'owner');
     seedDevice('fpS', 'alice');
@@ -247,6 +324,8 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
     expect(names).toContain('get_dashboard_snapshot');
     expect(names).toContain('list_unpaid_invoices'); // money tools allowed for owner
     expect(groqBodies[0]).toMatchObject({ stream: true, tool_choice: 'auto' });
+    expect(r.text).toContain('event: tool_start');
+    expect(r.text.indexOf('event: tool_start')).toBeLessThan(r.text.indexOf('event: tool\n'));
     expect(r.text).toContain('event: tool');
     expect(r.text).toContain('get_dashboard_snapshot');
     expect(r.text).toContain('event: token');
@@ -341,6 +420,23 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
     expect(done.tool_trace[0]).toMatchObject({ name: 'propose_inventory_adjustment', ok: false });
   });
 
+  it('does not expose or execute unconfirmed direct business mutations even for an owner', async () => {
+    const secret = await seedUser('safeowner', 'Test1234!', 'owner');
+    seedDevice('fpSafe', 'safeowner');
+    let round = 0;
+    vi.stubGlobal('fetch', (async (_u: any, init: any) => {
+      groqBodies.push(JSON.parse(init.body));
+      return ++round === 1
+        ? sseResponse([toolCallDelta(0, 'unsafe', 'create_product', '{"name":"Unexpected"}')])
+        : sseResponse([contentDelta('Not permitted.')]);
+    }) as unknown as typeof fetch);
+    const result = await streamChat(await tokenFor('safeowner', 'owner', secret, 'fpSafe'), { message: 'create a product', response_language: 'en' });
+    for (const name of ['create_client', 'create_product', 'update_client', 'update_product', 'create_invoice_draft', 'create_quote_draft']) expect(toolNames(groqBodies[0])).not.toContain(name);
+    const done = parseEvents(result.text).find((e) => e.event === 'done')!.data;
+    expect(done.tool_trace[0]).toMatchObject({ name: 'create_product', ok: false });
+    expect(done.proposals).toEqual([]);
+  });
+
   it('streams tokens before the upstream has finished, not only in the final event', async () => {
     const secret = await seedUser('live', 'Test1234!', 'owner');
     seedDevice('fpL', 'live');
@@ -429,13 +525,16 @@ describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
         method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'CF-Connecting-IP': IP },
         body: JSON.stringify({ message: 'propose stock change', response_language: 'en' }),
       }), env);
-      const result = path.endsWith('/stream')
-        ? parseEvents(await response.text()).find((e) => e.event === 'done')!.data
-        : (await response.json()).data;
-      expect(result.proposals).toEqual([]);
-      expect(result.tool_trace[0]).toMatchObject({ name: 'propose_inventory_adjustment', ok: false });
+      if (path.endsWith('/stream')) {
+        const events = parseEvents(await response.text());
+        expect(events.find(e => e.event === 'error')?.data.code).toBe('AGENT_KNOWLEDGE_UNAVAILABLE');
+        expect(events.some(e => e.event === 'done' || e.event === 'token')).toBe(false);
+      } else {
+        expect(response.status).toBe(503);
+        expect((await response.json() as any).code).toBe('AGENT_KNOWLEDGE_UNAVAILABLE');
+      }
     }
-    for (const body of groqBodies) expect(toolNames(body)).not.toContain('propose_inventory_adjustment');
+    expect(groqBodies).toHaveLength(0);
   });
 
   it('failed tools cannot contribute proposals', () => {

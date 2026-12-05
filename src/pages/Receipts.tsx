@@ -1,10 +1,10 @@
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
-import { FileDown, FileText, Plus, Printer, QrCode } from 'lucide-react';
+import { FileText, Plus, Printer, QrCode } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { onAgentDraft } from '../lib/agentDraft';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import DatePicker from '../components/DatePicker';
 import { api, BASE } from '../api';
@@ -14,13 +14,16 @@ import { paymentMethodFr } from '../lib/labels';
 import { remainingBalance } from '../lib/money';
 import PasswordConfirm from '../components/PasswordConfirm';
 import { useUi } from '../components/AppDialogs';
-import { numStr, numFromInput } from '../lib/numInput';
+import { numFromInput } from '../lib/numInput';
 import NumberField from '../components/NumberField';
 import EmptyState from '../components/EmptyState';
 import RefreshIconButton from '../components/RefreshIconButton';
+import PageSkeleton from '../components/PageSkeleton';
 import { FloatingPortal } from '../components/FloatingPortal';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
-import { ModalFormError, FieldHint } from '../components/ModalFormFeedback';
+import { ModalFormError } from '../components/ModalFormFeedback';
+import Select from '../components/ui/Select';
+import '../styles/receipt-situation.css';
 
 const RECEIPT_STEPS: readonly WizardStepDef[] = [
   { id: 'client', label: 'Client & montant', hint: 'Associez une facture ou saisissez le client et le montant.' },
@@ -29,10 +32,13 @@ const RECEIPT_STEPS: readonly WizardStepDef[] = [
 
 export default function Receipts() {
   const [modalError, setModalError] = useState('');
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const { confirm } = useUi();
   const [list, setList] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
+  const [invoiceStatus, setInvoiceStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadError, setLoadError] = useState('');
+  const loadGeneration = useRef(0);
+  const receiptMutationGeneration = useRef(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -42,6 +48,7 @@ export default function Receipts() {
   const PAGE_SIZE = 20;
   useEffect(() => { setPage(0); }, [search]);
   const [saving, setSaving] = useState(false);
+  const [togglingSituation, setTogglingSituation] = useState<number | null>(null);
   const [saveMsg, setSaveMsg] = useState('');
   const [saveMsgType, setSaveMsgType] = useState<'success' | 'error'>('success');
 
@@ -64,15 +71,26 @@ export default function Receipts() {
   };
 
   const load = (soft = false) => {
+    const generation = ++loadGeneration.current;
+    const receiptVersion = receiptMutationGeneration.current;
     if (soft) setRefreshing(true);
     else setLoading(true);
-    Promise.all([api.getReceipts(), api.getInvoices()])
-      .then(([r, inv]) => { setList(r.data); setInvoices(inv.data); })
-      .finally(() => {
-        setLoading(false);
-        setRefreshing(false);
-      });
+    setLoadError('');
+    setInvoiceStatus('loading');
+    void api.getReceipts(soft ? { fresh: true } : undefined).then(r => {
+      if (generation === loadGeneration.current && receiptVersion === receiptMutationGeneration.current) setList(r.data);
+    }).catch(() => {
+      if (generation === loadGeneration.current) setLoadError('Impossible de charger les reçus. Réessayez.');
+    }).finally(() => {
+      if (generation === loadGeneration.current) { setLoading(false); setRefreshing(false); }
+    });
+    void api.getInvoices().then(inv => {
+      if (generation === loadGeneration.current) { setInvoices(inv.data); setInvoiceStatus('ready'); }
+    }).catch(() => {
+      if (generation === loadGeneration.current) setInvoiceStatus('error');
+    });
   };
+
   
   useEffect(() => {
     const onLists = () => {
@@ -116,20 +134,23 @@ export default function Receipts() {
       setShowModal(false);
       setClientName(''); setAmount(0); setNotes(''); setInvoiceId('');
       flash('Reçu enregistré dans la base de données avec succès.');
-      load(true);
     } catch (e: any) { setModalError(e?.message || 'Enregistrement impossible'); } finally { setSaving(false); }
   };
 
   const toggleSituation = async (r: any) => {
     const next = !(Number(r.include_client_situation) === 1);
+    setTogglingSituation(r.id);
     try {
-      const res: any = await api.setReceiptClientSituation(r.id, next);
+      const res = await api.setReceiptClientSituation(r.id, next);
+      const recorded = res.data?.include_client_situation;
+      if (recorded !== 0 && recorded !== 1) throw new Error('État du QR non confirmé. Actualisez la liste.');
+      // Ignore any stale list fetch dispatched while this mutation was in flight.
+      receiptMutationGeneration.current++;
+      setList(current => current.map(item => item.id === r.id ? { ...item, include_client_situation: recorded } : item));
       flash(res.message || (next ? 'Situation activée pour ce reçu — réimprimez.' : 'Situation désactivée pour ce reçu.'));
-      const resList: any = await api.getReceipts();
-      setList(resList.data || resList || []);
     } catch (e: any) {
       flash(e?.message || 'Erreur', 'error');
-    }
+    } finally { setTogglingSituation(null); }
   };
 
   const requestDelete = async (id: number) => {
@@ -163,7 +184,6 @@ export default function Receipts() {
       const res = await api.deleteReceipt(id, password, cascade_invoice);
       flash((res as any).message || 'Reçu supprimé.');
       setPwOpen(false); setPendingAction(null);
-      load(true);
     });
     setPwOpen(true);
   };
@@ -175,7 +195,7 @@ export default function Receipts() {
   const paged = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
   const token = encodeURIComponent(getToken() || '');
 
-  if (loading) return <div className="empty">Chargement des reçus...</div>;
+  if (loading) return <div className="receipts-page"><PageSkeleton variant="table-only" /></div>;
 
   return (
     <div className="receipts-page">
@@ -188,6 +208,7 @@ export default function Receipts() {
       </div>
 
       <SaveFeedback message={saveMsg} type={saveMsgType} />
+      {loadError && <p role="alert">{loadError} <button type="button" onClick={() => load(true)}>Réessayer</button></p>}
 
       <div className="ac-panel ac-products-filters">
         <div className="search-bar"><input className="search-input" placeholder="Rechercher par numéro ou nom de client..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
@@ -195,7 +216,7 @@ export default function Receipts() {
 
       <div className="ac-panel ac-products-table-panel">
         <div className="ac-table-pager-bar">
-          <span className="ac-table-pager-meta">{filtered.length} reçu{filtered.length === 1 ? '' : 's'} · 20 par page</span>
+          <span className="ac-table-pager-meta">{loadError ? 'Liste indisponible' : `${filtered.length} reçu${filtered.length === 1 ? '' : 's'} · 20 par page`}</span>
           <ListPager page={safePage} pageSize={PAGE_SIZE} total={filtered.length} onPageChange={setPage} />
         </div>
         <div className="table-wrap">
@@ -232,26 +253,16 @@ export default function Receipts() {
                       </button>
                       <button
                         type="button"
-                        className="secondary"
-                        onClick={() => window.open(`${BASE}/api/receipts/${r.id}/pdf?token=${token}`, '_blank', 'noopener,noreferrer')}
-                      >
-                        <FileDown size={14} aria-hidden="true" />
-                        <span>PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        style={{
-                          borderColor: Number(r.include_client_situation) === 1 ? 'var(--ok, #3f3f46)' : undefined,
-                          background: Number(r.include_client_situation) === 1 ? 'rgba(15, 23, 42, 0.08)' : undefined,
-                        }}
-                        title="Affiche le QR situation client uniquement sur ce reçu (paramètre global reste inchangé)"
+                        disabled={togglingSituation !== null}
+                        aria-pressed={Number(r.include_client_situation) === 1}
+                        className={`secondary receipt-situation-toggle ${Number(r.include_client_situation) === 1 ? 'is-on' : 'is-off'}`}
+                        title="Active ou désactive le QR situation client pour ce reçu uniquement"
                         onClick={() => toggleSituation(r)}
                       >
                         <QrCode size={14} aria-hidden="true" />
-                        <span>{Number(r.include_client_situation) === 1 ? 'Situation QR : ON' : 'Situation QR'}</span>
+                        <span>{Number(r.include_client_situation) === 1 ? 'Situation QR : activée' : 'Situation QR : désactivée'}</span>
                       </button>
-                      <TimedUndoDelete
+                      <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
                         initialSeconds={10}
@@ -261,7 +272,7 @@ export default function Receipts() {
                   </td>
                 </tr>
               ))}
-              {!filtered.length && (
+              {!filtered.length && !loadError && (
                 <tr><td colSpan={7}>
                     <EmptyState
                       title="Aucun reçu"
@@ -286,12 +297,14 @@ export default function Receipts() {
             <StepBody active={wz.step === 1}>
             <div className="form-row">
               <label>Lier à une facture (optionnel)</label>
-              <select value={invoiceId} onChange={(e) => selectInvoice(e.target.value ? numFromInput(e.target.value) : '')}>
+              <Select value={invoiceId} disabled={invoiceStatus !== 'ready'} onChange={(e) => selectInvoice(e.target.value ? numFromInput(e.target.value) : '')}>
                 <option value="">— Reçu indépendant —</option>
                 {invoices.filter((i) => i.status !== 'paid' && i.status !== 'cancelled').map((inv) => (
                   <option key={inv.id} value={inv.id}>{inv.number} — {inv.client_name} (Reste : {fmt(remainingBalance(inv.total, inv.amount_paid))})</option>
                 ))}
-              </select>
+              </Select>
+              {invoiceStatus === 'loading' && <small role="status">Chargement des factures…</small>}
+              {invoiceStatus === 'error' && <small role="alert">Factures indisponibles. Actualisez la page pour réessayer ; un reçu indépendant reste possible.</small>}
             </div>
             <div className="grid grid-2">
               <div className="form-row"><label>Nom du client *</label><input value={clientName} onChange={(e) => { setClientName(e.target.value); if (modalError) setModalError(''); }} /></div>
@@ -301,13 +314,13 @@ export default function Receipts() {
             <StepBody active={wz.step === 2}>
             <div className="grid grid-2">
               <div className="form-row"><label>Mode de paiement</label>
-                <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+                <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
                   <option value="cash">Espèces</option>
                   <option value="bank">Virement bancaire</option>
                   <option value="check">Chèque</option>
                   <option value="card">Carte bancaire</option>
                   <option value="other">Autre</option>
-                </select>
+                </Select>
               </div>
               <div className="form-row"><label>Date</label><DatePicker value={issueDate} onChange={setIssueDate} /></div>
             </div>

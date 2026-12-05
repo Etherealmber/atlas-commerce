@@ -1,0 +1,50 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Hono } from 'hono';
+import { registerCategoriesUnitsRoutes } from '../routes/categoriesUnits';
+
+let role = 'admin';
+vi.mock('../lib/authHelpers', () => ({ sessionUserFromHeader: () => ({ username: 'translator-test', role }) }));
+const app = new Hono<any>();
+registerCategoriesUnitsRoutes(app, { ensureCategoriesTable: async () => {}, ensureUnitsTable: async () => {}, checkConfirmPassword: async () => ({ ok: true }) });
+const call = (body: unknown, env: Record<string, string> = {}) => app.request('/api/catalog/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, env);
+const good = (translatedText: string) => Response.json({ responseStatus: 200, responseData: { translatedText } });
+afterEach(() => { vi.unstubAllGlobals(); role = 'admin'; });
+describe('MyMemory catalog translation', () => {
+  it.each([['fr', 'en'], ['en', 'ar'], ['ar', 'fr']])('translates one target from %s to %s without credentials', async (language, target) => {
+    const fetchMock = vi.fn(async (_url: string) => good('translated'));
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await call({ language, target, name: 'l’art' });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, data: { target, name: 'translated' } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.origin + url.pathname).toBe('https://api.mymemory.translated.net/get');
+    expect(url.searchParams.get('q')).toBe('l’art');
+    expect(url.searchParams.get('langpair')).toBe(`${language}|${target}`);
+    expect(url.searchParams.has('de')).toBe(false);
+  });
+  it('optionally supplies the configured contact email for the larger free quota', async () => {
+    const fetchMock = vi.fn(async (_url: string) => good('art')); vi.stubGlobal('fetch', fetchMock);
+    await call({ language: 'fr', target: 'en', name: 'art' }, { MYMEMORY_CONTACT_EMAIL: 'contact@example.test' });
+    expect(new URL(String(fetchMock.mock.calls[0][0])).searchParams.get('de')).toBe('contact@example.test');
+  });
+  it('rejects forbidden roles and invalid input without contacting the provider', async () => {
+    const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock);
+    role = 'user'; expect((await call({ language: 'fr', target: 'en', name: 'art' })).status).toBe(403);
+    role = 'admin'; expect((await call({ language: 'de', target: 'en', name: 'art' })).status).toBe(400);
+    expect((await call({ language: 'fr', target: 'fr', name: 'art' })).status).toBe(400);
+    expect((await call({ language: 'fr', target: 'en', name: 'x'.repeat(81) })).status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('handles quota, provider errors and malformed results without treating them as translations', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ quotaFinished: true, responseStatus: 200, responseData: { translatedText: 'QUOTA' } })));
+    let response = await call({ language: 'fr', target: 'en', name: 'art' });
+    expect(response.status).toBe(429); expect((await response.json() as any).code).toBe('TRANSLATION_QUOTA');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ responseStatus: '429', responseData: { translatedText: 'quota' } })));
+    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(429);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('failure', { status: 500 })));
+    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(502);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ responseStatus: 403, responseData: { translatedText: 'error' } })));
+    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(502);
+  });
+});

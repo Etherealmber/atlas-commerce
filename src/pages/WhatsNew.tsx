@@ -1,10 +1,11 @@
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Wrench, AlertCircle, ArrowUpCircle, Heart, Users } from 'lucide-react';
 import { RELEASE_VISIBLE_CAP, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
-import { isLoggedIn, getToken } from '../auth';
+import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
+import { useLang } from '../i18n/core';
 import {
   REPO_CONTRIBUTORS,
   fetchRepoContributors,
@@ -35,7 +36,161 @@ type Release = {
 };
 
 
+// Release notes shown as published when this branch is merged.
+export const UPCOMING_RELEASE_095: Release = {
+  version: '0.9.5', date: '1 décembre 2026', sections: [
+    { kind: 'features', items: [
+      { id: '095n1', platforms: ['web', 'server'], text: 'Atlas Agent : conversations et mémoire chiffrées ; après 30 jours d’inactivité, les conversations sont supprimées avec nettoyage différé.' },
+      { id: '095n2', platforms: ['web', 'server'], text: 'Atlas Agent : Qwen pour les conversations, les outils et les images, avec réponses en streaming.' },
+      { id: '095n3', platforms: ['web', 'server'], text: 'Atlas Agent : quotas approximatifs par utilisateur de 40 000 jetons par jour et 200 000 par semaine, avec accès administrateur exempté.' },
+      { id: '095n4', platforms: ['web'], text: 'Atlas Agent : activité détaillée, réponses Markdown, options de clarification et validation des modifications.' },
+      { id: '095n5', platforms: ['web'], text: 'Paramètres : export des conversations enregistrées et contrôle de sécurité Atlas Agent.' },
+      { id: '095n7', platforms: ['web'], text: "Affichage : calendrier au-dessus des fenêtres, meilleure lisibilité en mode sombre et tableau de valorisation entièrement accessible." },
+      { id: '095n6', platforms: ['web', 'server'], text: "Atlas Agent : niveaux d’effort de raisonnement nommés et lecture vocale à la demande, avec Groq en anglais et arabe saoudien et Speechify en français, sous limites de quota." },
+    ] },
+    { kind: 'improvements', items: [
+      { id: '095i1', platforms: ['web'], text: 'Accueil et téléchargements : nouvelles présentations, captures agrandissables et thèmes clair et sombre améliorés.' },
+      { id: '095i2', platforms: ['web'], text: 'Produits, factures et bons de livraison : navigation et commandes de gestion simplifiées.' },
+      { id: '095i3', platforms: ['web'], text: 'Atlas Agent : panneau redimensionnable, barre de saisie élargie et affichage du prochain renouvellement du quota.' },
+      { id: '095i4', platforms: ['web', 'android'], text: 'Bienvenue : parcours raccourci, aperçu interactif et interface adaptée au téléphone.' },
+      { id: '095i5', platforms: ['web', 'android'], text: 'Profils et produits : avatars par défaut et aperçu des images améliorés.' },
+      { id: '095i6', platforms: ['web', 'server'], text: 'Paramètres et sécurité : contrôles de santé, QR des reçus et journal améliorés.' },
+      { id: '095i7', platforms: ['web', 'server'], text: 'Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.' },
+    ] },
+  ],
+};
+
+// 0.9.4 release notes; publication happens when this branch is deployed.
+export const UPCOMING_RELEASE_094: Release = {
+  version: '0.9.4',
+  date: '27 novembre 2026',
+  sections: [
+    { kind: 'improvements', items: [
+      { id: '094i1', platforms: ['web', 'android'], text: 'Langues : traduction élargie en arabe et en anglais, avec des améliorations de la mise en page de droite à gauche.' },
+      { id: '094i10', platforms: ['web', 'android'], text: 'Les langues arabe et anglaise sont en cours de développement et nécessitent encore des améliorations.' },
+      { id: '094i2', platforms: ['web'], text: 'Navigation : calendrier et pagination améliorés, et davantage de place pour les pages lorsque Atlas Agent est ouvert.' },
+      { id: '094i3', platforms: ['web'], text: 'Pour tous : Atlas Commerce se rapproche de sa sortie de bêta. Merci de nous accompagner !' },
+      { id: '094i4', platforms: ['desktop'], text: 'À suivre : une application bureau inspirée du site, avec des fonctionnalités, un cache et un démarrage avec votre ordinateur. Nous visons une expérience plus légère que Chrome ; les performances restent à mesurer.' },
+      { id: '094i5', platforms: ['web', 'android'], text: "Traductions : des fichiers séparés facilitent les corrections communautaires en français, en anglais et en arabe ; merci aux personnes qui contribuent aux traductions." },
+      { id: '094i6', platforms: ['web', 'server'], text: "Mode démo : le compte à rebours est synchronisé avec la session et Atlas Agent affiche un message lorsque la limite de démo est atteinte." },
+      { id: '094i7', platforms: ['web'], text: "Paramètres : les onglets déjà ouverts restent disponibles pendant le rafraîchissement et les formulaires de gestion utilisent des fenêtres dédiées." },
+      { id: '094i8', platforms: ['server'], text: "Sécurité : les e-mails de connexion et de confirmation de suppression des conversations Atlas Agent sont disponibles en français, anglais et arabe." },
+      { id: '094i9', platforms: ['server'], text: "Historique Agent : les anciennes conversations au format pris en charge sont chiffrées lors de la prochaine réponse ; les formats non reconnus restent protégés." },
+    ] },
+  ],
+};
+
 export const RELEASES: Release[] = [
+  UPCOMING_RELEASE_095,
+  UPCOMING_RELEASE_094,
+  {
+    version: '0.9.3',
+    date: '25 novembre 2026',
+    sections: [{ kind: 'features', items: [
+      { id: '093n4', platforms: ['web'], text: 'Tableau de bord : quatrième graphique « Répartition des charges » (principales catégories de dépenses hors achats), toujours affiché, avec des lignes à 0 MAD tant qu’il n’y a pas de données ; graphiques reliés aux données réelles et rafraîchis après chaque modification.' },
+      { id: '093n3', platforms: ['web', 'server'], text: 'Paie : jours déclarés CNSS par employé (26 jours par mois au maximum) dans l’assistant Employé, modifiables sur chaque ligne de paie ; 0 jour signifie sans CNSS/AMO ; colonne « Jours déclarés CNSS » dans les exports CSV et Excel ; préréglages 26, 22 et 13 jours.' },
+      { id: '093n1', platforms: ['desktop', 'server'], text: 'Connexion desktop native sans navigateur : mot de passe + code reçu par e-mail, QR approuvé depuis le téléphone et passkey Windows Hello, avec jetons DPoP liés à l’appareil et aucune fenêtre de navigateur.' },
+      { id: '093n2', platforms: ['desktop', 'server'], text: 'Option « Rester connecté » sur desktop, à activer à chaque connexion : session limitée côté serveur à 30 jours maximum (12 h par défaut, jamais prolongée par le rafraîchissement), rotation des jetons avec détection de réutilisation et révocation à la déconnexion, au changement de mot de passe ou par un administrateur.' },
+      { id: '093n5', platforms: ['web'], text: 'Paramètres : une fenêtre flottante apparaît dès qu’un réglage change, avec « Annuler » et « Enregistrer », puis confirme « Paramètres enregistrés ».' },
+      { id: '093n6', platforms: ['web'], text: 'Langue : nouvelle entrée « Langue » dans les Paramètres et dans le menu utilisateur ; choix entre français, arabe (de droite à gauche) et anglais, mémorisé sur l’appareil et partagé avec l’app Android.' },
+      { id: '093n7', platforms: ['web'], text: 'Visite guidée après le guide de bienvenue : Atlas Commerce ouvre chaque page et montre quoi faire — Produits puis « Ajouter un produit », un client, une facture, une vente rapide, la caisse, Atlas Agent et le menu du compte — avec Suivant, Précédent et Passer ; à revoir depuis Paramètres → Mon profil. C’est une simple démonstration : la page derrière ne réagit pas aux clics pendant la visite, rien n’est ajouté à la base de données et elle se passe à tout moment.' },
+      { id: '093n8', platforms: ['web'], text: 'Densité « Compacte » de nouveau active sur ordinateur : boutons, champs, cartes, tableaux, pagination, barre latérale et barre flottante du haut se resserrent ; réglage aussi disponible dans Paramètres → Mon profil. Le mobile reste en densité confortable.' },
+      { id: '093n9', platforms: ['web'], text: 'Déconnexion : une confirmation « Se déconnecter ? » apparaît avant de fermer la session, depuis le menu utilisateur de l’application comme depuis les pages publiques.' },
+      { id: '093n10', platforms: ['web'], text: 'Pages publiques : bouton « Langue » pour les visiteurs non connectés, à côté du choix du thème (français, arabe, anglais).' },
+      { id: '093n11', platforms: ['web'], text: 'Vraies captures d’écran, en thème clair et sombre, sur l’accueil, la page Desktop, le guide de bienvenue et le README, à la place des maquettes dessinées.' },
+      { id: '093n12', platforms: ['web', 'server'], text: 'Cartes de chiffres façon tableau de bord pro sur toutes les pages (accueil, solde, factures, devis, ventes rapides, produits, clients, fournisseurs, employés, actions, caisse, stock, rapports, journal) : grande valeur, variation en % par rapport à la période précédente avec flèche verte ↗ ou rouge ↘ (couleurs inversées quand une hausse est mauvaise : stock bas, dépenses, créances, dettes…), et courbe des 14 derniers jours avec valeur au survol. Sans données, une ligne discrète et la pastille « Aucune donnée ».' },
+      { id: '093n13', platforms: ['web'], text: 'Logo animé : le soleil Atlas se dessine au démarrage (rayons tracés un à un, trait qui s’allonge vers « Atlas », puis le nom apparaît) et, dans la barre latérale, « Atlas » se replie dans le symbole quand on la réduit. Vectoriel, net sur tous les écrans, sans son ; mouvement réduit respecté.' },
+      { id: '093n14', platforms: ['web'], text: 'Atlas Agent (mobile web) : pendant que l’agent prépare sa réponse, une bulle squelette scintillante remplace les trois points, avec le soleil Atlas qui tourne.' },
+      { id: '093n15', platforms: ['web'], text: 'Auteur des documents et des mouvements : les factures, devis et ventes rapides affichent « Créé par » dans leurs listes, et chaque transaction de la balance comme chaque mouvement de stock reprend le nom de la personne qui a créé la facture ou la vente rapide d’origine.' },
+      { id: '093n16', platforms: ['web'], text: 'Mobile web : cartes d’indicateurs avec mini-graphiques et tendance sur l’Accueil, les Employés, les Clients et le Scan (ventes, encaissements, mouvements de stock, présences, créances…) ; elles se balayent du doigt et partagent les mêmes chiffres que l’ordinateur.' },
+      { id: '093n17', platforms: ['web'], text: 'Scan (mobile web) : bouton « Ajouter un produit » en haut de la page ; « Hors ligne » n’apparaît que sans connexion ; la saisie manuelle du code-barres ou du SKU s’affiche seulement si la lecture a échoué ; les boutons Image et Contrôle rayon et la liste « Envoyés aujourd’hui » sont retirés.' },
+      { id: '093n18', platforms: ['web', 'android', 'server'], text: 'Mode démo : connectez-vous avec « test » / « test » pour essayer Atlas sur une base fictive séparée, que vous pouvez modifier librement ; vos vraies données ne sont jamais touchées. 1 heure par appareil toutes les 24 heures, puis la base de démo est remise à zéro ; un avertissement s’affiche à la connexion et un compteur reste visible.' },
+      { id: '093n19', platforms: ['web', 'server'], text: 'Rapports & crashs : chaque application a désormais son propre dépôt et son propre jeton (web et Android, dans Paramètres → API & Clés), et une analyse automatique facultative propose pour chaque nouveau ticket un titre clair, une gravité, la zone concernée et des pistes de correction.' },
+      { id: '093n20', platforms: ['web', 'server'], text: 'Journal d’audit : chaque appel à l’API est enregistré, y compris les échecs (statut, durée, route), et conservé 30 jours au maximum ; nouveau panneau « Journal des appels API » avec filtres.' },
+      { id: '093n21', platforms: ['web', 'server'], text: 'Adresse IP du journal : ville, pays, opérateur et repère VPN / proxy / hébergeur ; bouton « Expliquer » qui décrit une ligne du journal en langage clair.' },
+      { id: '093n22', platforms: ['web'], text: 'Rapports GitHub : « Crashs récents » et « Signalements utilisateurs » paginés par 10, et les signalements qui se ressemblent sont regroupés dans une section (5 groupes par page).' },
+      { id: '093n23', platforms: ['web'], text: 'Listes déroulantes redessinées : plus de libellé coupé (« Toutes catégories »), recherche dans les longues listes, thème sombre et clavier pris en charge.' },
+      { id: '093n24', platforms: ['web'], text: 'Cases à cocher redessinées dans toute l’application, y compris « Se souvenir de moi » à la connexion sur ordinateur et mobile.' },
+      { id: '093n25', platforms: ['web', 'android'], text: 'Langue sur mobile : le réglage « Langue » ouvre désormais le vrai choix français / arabe / anglais.' },
+      { id: '093n26', platforms: ['web', 'server'], text: 'Bons de livraison imprimables depuis les factures et les ventes rapides, sans prix et avec signatures.' },
+      { id: '093n27', platforms: ['web'], text: 'Accueil mobile : graphiques des mouvements de stock et de la trésorerie, et indicateurs plus compacts.' },
+    ] }, { kind: 'improvements', items: [
+      { id: '093i1', platforms: ['web'], text: 'Navigation entre les pages réécrite sur toutes les listes (Produits, Factures, Devis, Reçus, Achats, Clients, Fournisseurs, Employés, Pointage, Balance, Remboursements, Vente rapide, Boîte d’actions et Journal d’audit) : numéros de page avec points de suspension, page courante animée, navigation au clavier (flèches, Début, Fin) et rendu soigné en thème clair comme en sombre.' },
+      { id: '093i2', platforms: ['web'], text: 'Tableau de bord : « Voir la balance », « Voir la boîte », « Voir le catalogue » et « Ouvrir » deviennent de vrais boutons arrondis avec flèche animée au lieu de liens soulignés.' },
+      { id: '093i3', platforms: ['web'], text: 'Chargement : squelette du tableau de bord identique à la nouvelle mise en page (graphiques 2×2, anneaux et listes) et nouveau squelette éditorial pour l’accueil et les pages Android, Desktop et Support, en clair et en sombre, sans animation lorsque la réduction des animations est activée.' },
+      { id: '093i4', platforms: ['web'], text: 'Thème sombre charbon neutre unifié sur les surfaces, tableaux, menus, fenêtres et graphiques, sur ordinateur comme sur mobile ; surfaces blanches en thème clair comme sur Android et Atlas Agent mobile harmonisé.' },
+      { id: '093i5', platforms: ['web', 'server'], text: 'Nettoyage du code : 38 fichiers et exports inutilisés retirés, analyse statique à 0 avertissement et 0 erreur ; les e-mails du desktop réutilisent le service d’envoi déjà configuré pour le site.' },
+      { id: '093i6', platforms: ['web'], text: 'Barre flottante du haut : le titre ne ressemble plus à un bouton ; un appui agrandit la barre avec une animation fluide et les commandes glissent en place ; titres en casse normale (« Tableau de bord »).' },
+      { id: '093i7', platforms: ['web'], text: 'Thème sombre : nouvelle passe sur les boutons et badges, le bouton « Enregistrer » des Paramètres, le bandeau de rapprochement du Solde et la légende du catalogue.' },
+      { id: '093i8', platforms: ['web'], text: 'Guide de bienvenue : « Visite rapide des modules » devient une simple information (non cliquable), le comparatif papier / Atlas est conservé et le titre « Bonjour » n’affiche plus de contour orange.' },
+      { id: '093i9', platforms: ['web'], text: 'Bandeau cookies : « Retour », « Personnaliser » et la croix de fermeture sont de vrais boutons au lieu de liens soulignés.' },
+      { id: '093i10', platforms: ['web'], text: 'Paramètres : Paie CNSS / AMO, Plan comptable (FEC) et Relances impayés s’ouvrent directement depuis la barre des Paramètres.' },
+      { id: '093i11', platforms: ['desktop'], text: 'Client bureau : références visuelles mises à jour (captures 1280×800 en clair et en sombre de chaque page, de chaque section des Paramètres, d’Atlas Agent, du menu du compte, de la confirmation de déconnexion et de la visite guidée, avec les mesures de chaque élément).' },
+      { id: '093i12', platforms: ['web'], text: 'Nettoyage : ancienne visite à cartes, maquettes dessinées, scripts de capture obsolètes et règles de style inutilisées retirés.' },
+      { id: '093i13', platforms: ['web'], text: 'Barre d’actions en haut à droite : icônes plus nettes quand elle est dépliée ; une fois réduite, seul le bouton survolé (ou sélectionné au clavier) s’élargit pour afficher son nom, sans déplier toute la barre.' },
+      { id: '093i14', platforms: ['web'], text: 'Barre flottante du haut : la flèche de retour (« ← Paramètres ») laisse place à un bouton « Tableau de bord » séparé, à gauche, qui n’affiche que son icône et révèle son nom au survol.' },
+      { id: '093i15', platforms: ['web'], text: 'Journal d’audit : périodes 24 h / 7 j / 30 j / Tout, « Actualiser » et « Export CSV » regroupés au-dessus de la recherche ; pagination en haut à côté de « Historique détaillé » ; menu « 7 derniers jours » en double retiré ; la colonne Détail n’a plus l’air d’un lien (toute la ligne s’ouvre).' },
+      { id: '093i16', platforms: ['web'], text: 'Tableaux harmonisés sur toutes les listes (employés, factures, devis, clients, fournisseurs, passkeys, journal…) : en-têtes sobres, espacement régulier, séparateurs fins, survol discret ; numéros et montants ne se coupent plus sur deux lignes.' },
+      { id: '093i17', platforms: ['web'], text: 'Visite guidée mobile : chaque étape ouvre vraiment sa page (Produits, Atlas Agent, Profil) au lieu de seulement la montrer, puis revient à l’accueil à la fin.' },
+      { id: '093i18', platforms: ['web'], text: 'Bouton retour sur les pages de détail (historique d’un produit, facture, vente rapide) à la place de « Tableau de bord », qui n’apparaît plus que sur Paramètres, À propos et Licences. Les deux restent déployés en haut de page et se réduisent dès que l’on fait défiler.' },
+      { id: '093i19', platforms: ['web'], text: 'Logo Atlas animé partout : les rayons se dessinent, le trait central s’allonge vers « Atlas » et reste visible quand la barre latérale est réduite ; le même logo animé apparaît sur l’accueil, Support, Bureau et Android.' },
+      { id: '093i20', platforms: ['web'], text: 'Connexion : le logo Atlas est maintenant animé (rayons, trait central puis « Atlas », suivi d’une légère vague), plus grand, et garde exactement la même taille en thème clair comme en sombre. Le petit logo des pages Nouveautés, À propos et légales s’anime aussi, sur ordinateur comme sur téléphone, et réagit au toucher.' },
+      { id: '093i21', platforms: ['web'], text: 'Captures d’écran des pages Accueil, Android et Bureau : en thème sombre, les aperçus mobile et ordinateur passent eux aussi en sombre.' },
+      { id: '093i22', platforms: ['web'], text: 'Moins de lectures en base de données : les graphiques d’indicateurs ne recalculent plus tout après chaque enregistrement (au plus une fois par minute, filtres par date indexés), la sauvegarde automatique respecte vraiment son rythme de 12 heures, et les vérifications de structure ne sont faites qu’une fois au lieu d’à chaque requête.' },
+      { id: '093i23', platforms: ['web'], text: 'Notifications : les messages (erreurs comprises) s’affichent désormais en bas de l’écran, au-dessus de la barre d’onglets et de la barre « Modifications non enregistrées » ; le message « N sauvegarde(s) » à l’ouverture des Paramètres disparaît.' },
+      { id: '093i24', platforms: ['web'], text: 'Paramètres : la barre « Modifications non enregistrées » apparaît dès la première saisie, dans n’importe quel champ ; les boutons d’enregistrement de la page restent disponibles. Les champs « Choisir un fichier » ont un nouveau style (zone en pointillés et bouton arrondi), en clair comme en sombre.' },
+      { id: '093i25', platforms: ['web'], text: 'Barre latérale des Paramètres et d’À propos : repliée, elle est maintenant plus compacte que dépliée ; À propos affiche ses chiffres en grille 2 × 2 et son titre n’est plus caché par la barre du haut sur téléphone.' },
+      { id: '093i26', platforms: ['web', 'server'], text: 'Moins de lectures en base de données : index pour les clients et fournisseurs, structure des tables mémorisée plus longtemps, rafraîchissement des produits du tableau de bord espacé.' },
+      { id: '093i27', platforms: ['web', 'server'], text: 'Tableau de bord plus léger : son rafraîchissement ne recharge plus la fiche complète de chaque produit, seulement les colonnes affichées ; la liste produits et le scan de code-barres ne relisent plus la structure de la table à chaque appel.' },
+    ] }, { kind: 'fixes', items: [
+      { id: '093f1', platforms: ['web'], text: 'Passkeys web : l’enregistrement et la connexion par passkey fonctionnent de nouveau.' },
+      { id: '093f2', platforms: ['web', 'server'], text: 'Paie : fenêtre de réglages CNSS/AMO corrigée, fenêtres affichées en plein écran et téléchargement des documents de paie rétabli.' },
+      { id: '093f3', platforms: ['web'], text: 'Mobile : lignes du menu utilisateur aplaties, bouton « Copier » placé dans la bulle de l’agent et contrastes du thème sombre corrigés.' },
+      { id: '093f4', platforms: ['web'], text: 'Journal d’audit en thème sombre : lignes du tableau de nouveau lisibles (plus de lignes blanches) et icône de recherche qui ne chevauche plus le texte.' },
+      { id: '093f5', platforms: ['web'], text: 'Bandeau cookies en thème sombre : boutons et lien « Personnaliser » corrigés.' },
+      { id: '093f6', platforms: ['web'], text: 'Fenêtres « Connexion par QR », guide et profil : la page reste visible derrière en thème sombre, avec un fond translucide au lieu d’un aplat opaque.' },
+      { id: '093f7', platforms: ['web'], text: 'Paramètres « Atlas Agent » et « Mise à jour app » : une réponse incomplète du serveur n’interrompt plus la page.' },
+      { id: '093f8', platforms: ['web'], text: 'Solde en thème sombre : l’en-tête du rapprochement n’est plus blanc.' },
+      { id: '093f9', platforms: ['web'], text: 'Mobile : page « Scanner un appareil » en thème sombre et boutons retour aux couleurs de la barre flottante, sans contour.' },
+      { id: '093f10', platforms: ['web'], text: 'Atlas Agent : le quota n’affiche plus « NaN » quand la limite est inconnue, une limite inconnue ne bloque plus l’envoi et les boutons de l’en-tête sont lisibles en thème sombre.' },
+      { id: '093f11', platforms: ['web'], text: 'Clôtures de caisse : une réponse incomplète du serveur n’interrompt plus la page.' },
+      { id: '093f12', platforms: ['web'], text: 'Photo de profil : elle s’affiche de nouveau à chaque fois et plus vite ; chaque actualisation du profil ne recharge plus l’image (qui pouvait rester sur les initiales) et un échec de chargement est réessayé automatiquement.' },
+      { id: '093f13', platforms: ['web'], text: 'Fenêtres qui s’ouvraient ou se fermaient toutes seules : la fenêtre « Langue » et la confirmation de déconnexion ne disparaissent plus quand la barre du haut se rétracte au défilement, le menu mobile des pages publiques ne les ferme plus, et « Nouveautés » attend la fin de la visite guidée et des autres fenêtres avant de s’afficher.' },
+      { id: '093f14', platforms: ['web'], text: 'Barre d’actions réduite : les icônes s’affichent de nouveau au lieu de carrés vides ou de points.' },
+      { id: '093f15', platforms: ['web'], text: 'Nouveautés : le fil d’Ariane « Accueil › Nouveautés » est retiré ; la page reste centrée et ne bouge plus quand on ouvre ou réduit la barre latérale. Paramètres et À propos, eux, s’élargissent pour suivre la barre.' },
+      { id: '093f16', platforms: ['web'], text: 'Visite guidée mobile : le halo de l’étape « Scanner » entoure tout le bouton, y compris le rond surélevé.' },
+      { id: '093f17', platforms: ['web'], text: 'Barre d’actions réduite : boutons ronds alignés, icônes parfaitement centrées, plus de carré dans le cercle (bouton « À jour ») ; bouton « Tableau de bord » aligné sur la barre latérale réduite, dont les icônes sont plus lisibles.' },
+      { id: '093f18', platforms: ['web', 'server'], text: 'Migration de base de données : la base cible « atlas-db » est liée par son nom (DB_TARGET) à chaque déploiement, et l’action GitHub utilise les secrets CF_API_TOKEN et CF_ZONE_ID déjà présents (identifiant du compte déduit de la zone).' },
+      { id: '093f19', platforms: ['web'], text: 'Assistants (fiche employé et formulaires en étapes) : la fenêtre tremble à chaque tentative de passer une étape incomplète, et « Annuler », la croix, Échap ou un clic à l’extérieur demandent « Abandonner la saisie ? » avant de fermer.' },
+      { id: '093f20', platforms: ['web'], text: 'Barre du haut sur petit téléphone : le bouton de langue ne laisse plus de fond gris après un appui, garde la même hauteur que le choix du thème, et le bouton menu ne passe plus sous les autres boutons (« Se connecter » devient « Connexion » sur les écrans étroits).' },
+      { id: '093f21', platforms: ['web'], text: 'Produits : la page ne plante plus si les statistiques des 7 derniers jours arrivent incomplètes ; les tendances sont simplement masquées.' },
+      { id: '093f22', platforms: ['web'], text: 'Connexion : le bouton « Continuer » reste lisible au survol et quand on le touche sur téléphone, en clair comme en sombre ; le texte de l’identifiant n’est plus pâle.' },
+      { id: '093f23', platforms: ['web', 'server'], text: 'Rapports & crashs : « Renvoyer la file » crée de nouveau les tickets (les envois étaient bloqués avant d’atteindre GitHub, comme certains e-mails) ; les plantages identiques sont regroupés dans un seul ticket et les envois restent dans les limites de l’offre gratuite.' },
+      { id: '093f24', platforms: ['web'], text: 'Plusieurs pages (Tableau de bord, Employés, Clients, Produits, Factures, Paramètres…) ne plantent plus quand le pointeur quitte la fenêtre depuis la barre flottante ; les erreurs dues aux extensions du navigateur ne sont plus remontées.' },
+      { id: '093f25', platforms: ['web'], text: 'Menu hamburger des pages publiques : l’ouvrir ne décale plus la page ; boutons « Modifier », actions des lignes produit, cartes de l’accueil et pied des assistants qui ne débordent plus.' },
+      { id: '093f26', platforms: ['web'], text: 'Menu des pages À propos, Nouveautés et légales en thème sombre : le voile derrière le menu reste translucide au lieu de masquer la page.' },
+      { id: '093f27', platforms: ['web', 'server'], text: 'Mode démo : la liste produits légère fonctionne dès la première ouverture d’une base neuve, le compte démo s’affiche « Compte démo » sur mobile, et « Sauvegarder maintenant » explique clairement qu’il est indisponible en démo.' },
+    ] }],
+  },
+  {
+    version: '0.9.2',
+    date: '24 novembre 2026',
+    sections: [{ kind: 'improvements', items: [
+      { id: '092i1', platforms: ['web'], text: 'Interfaces de chargement harmonisées : squelettes animés (.skeleton et PageSkeleton) sur les listes, détails, rapports, opérations de stock et panneaux de réglages à la place des textes bruts.' },
+      { id: '092i2', platforms: ['web'], text: 'Rapports et filtres de dates : sélecteur DateRangePicker avec raccourcis rapides (7j, 1m, 6m, 1a, 2a, YTD) aligné sur le tableau de bord et menus déroulants corrigés sans rognage de texte.' },
+      { id: '092i3', platforms: ['web'], text: 'Pages publiques, légales et barre supérieure : menu utilisateur unifié avec accès direct au tableau de bord, boutons de recherche globale redondants retirés et mise en page focus/légale centrée.' },
+      { id: '092i4', platforms: ['web'], text: 'Écrans Bento allégés : suppression des titres redondants dans Rapports, Opérations stock, Paie et Clôtures de caisse (indicateurs de lot et de session replacés dans leurs panneaux), barre de date du pointage alignée sur le tableau de bord et squelettes de chargement affinés.' },
+    ] }, { kind: 'features', items: [
+      { id: '092n1', platforms: ['desktop', 'server'], text: 'Authentification Desktop v3 et cœur Rust atlas-auth-core : jetons nv3. contraints par preuve DPoP ES256 et nonce D1 à usage unique, boîte e-mail vérifiée dédiée, récupération approuvée par administrateur et suite de contrat Rust ↔ Worker.' },
+      { id: '092n2', platforms: ['web', 'server'], text: 'Modules ERP & conformité Maroc : clôtures de caisse (X / Z), paie mensuelle (CNSS / AMO / IGR), pointage avec fiche présence (cycle de paie et carrière), export comptable FEC, suivi des relances et adaptateur de télédéclaration DGI.' },
+      { id: '092n3', platforms: ['web', 'android', 'server'], text: 'Inventaire hors ligne et clients mobiles : contrat de synchronisation idempotente multi-dépôts hors ligne, annuaire Clients et fiche Employés sur web mobile et aperçus isolés.' },
+    ] }, { kind: 'fixes', items: [
+      { id: '092f1', platforms: ['web'], text: 'Connexion mobile : suppression du lien « ••• », centrage de la carte et verrouillage du défilement horizontal.' },
+      { id: '092f2', platforms: ['web'], text: 'Thème sombre unifié (#121317 / #181a20) : contraste de la barre flottante, exclusion des boutons de navigation/date des styles génériques et carte dédiée pour les modules désactivés (Pointage).' },
+      { id: '092f3', platforms: ['web'], text: 'Actions entrepôts et modale Pointage : alignement horizontal sur une ligne des boutons d’action entrepôt (Défaut, Renommer, Supprimer) avec icônes, coloration adoucie de la bannière Module Présence désactivé et statuts localisés en français dans la fiche présence.' },
+      { id: '092f4', platforms: ['server', 'desktop', 'web'], text: 'Durcissement des sessions et déconnexions : schéma Authorization DPoP strict pour nv3., révocation côté serveur des jetons web à la déconnexion, contrôle atomique lors du rafraîchissement de rôle et garde de révocation d’appareil sur la boîte de confiance.' },
+    ] }],
+  },
   {
     version: '0.9.1',
     date: '22 novembre 2026',
@@ -1265,15 +1420,29 @@ export const KIND_META: Record<
 
 export default function WhatsNew() {
   const [params] = useSearchParams();
+  const lang = useLang();
+  const [releaseTimes, setReleaseTimes] = useState<Record<string, string>>({});
+  const [clock, setClock] = useState(() => new Date());
+  useEffect(() => {
+    let alive = true;
+    void fetchGithubReleaseTimes().then(times => { if (alive) setReleaseTimes(times); });
+    const timer = window.setInterval(() => setClock(new Date()), 60_000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
   const filter = params.get('f') || 'all';
   const [contributors, setContributors] = useState<Contributor[]>(REPO_CONTRIBUTORS);
+  const [contribLoading, setContribLoading] = useState(true);
 
   useEffect(() => {
     markWhatsNewSeen();
     let alive = true;
-    fetchRepoContributors().then((list) => {
-      if (alive) setContributors(list);
-    });
+    fetchRepoContributors()
+      .then((list) => {
+        if (alive) setContributors(list);
+      })
+      .finally(() => {
+        if (alive) setContribLoading(false);
+      });
     return () => { alive = false; };
   }, []);
 
@@ -1289,18 +1458,8 @@ export default function WhatsNew() {
     })).filter((rel) => rel.sections.length > 0);
   }, [filter]);
 
-  // v0.7 — public reading: breadcrumb targets /login when there is no session.
-  const wnLoggedIn = typeof isLoggedIn === 'function' ? isLoggedIn() : !!getToken();
   return (
     <div className="wn-changelog">
-      <nav className="wn-crumb" aria-label="Fil d'Ariane">
-        {wnLoggedIn
-          ? <Link to="/">Accueil</Link>
-          : <span>Atlas Commerce</span>}
-        <span aria-hidden>›</span>
-        <span>Nouveautés</span>
-      </nav>
-
       <motion.h1
         className="wn-title"
         initial={{ opacity: 0, y: 8 }}
@@ -1347,12 +1506,23 @@ export default function WhatsNew() {
               <span className="wn-contributor-name">{c.name !== c.login ? `${c.name} (${c.handle})` : c.handle}</span>
             </a>
           ))}
+          {contribLoading && (
+            <>
+              <span className="skeleton ac-skeleton-pill" style={{ width: 124 }} aria-hidden="true" />
+              <span className="skeleton ac-skeleton-pill" style={{ width: 112 }} aria-hidden="true" />
+            </>
+          )}
         </div>
       </motion.section>
 
       <div className="wn-releases">
         {releases.map((rel, ri) => {
           const relContributors = getContributorsForRelease(rel.version);
+          const githubTime = releaseTimes[rel.version];
+          const instant = githubTime || legacyReleaseInstant(rel.date);
+          const age = instant ? releaseAge(instant, lang, clock) : null;
+          const unavailable = lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible';
+          const approximate = lang === 'en' ? 'Date from release notes; approximate time' : lang === 'ar' ? 'التاريخ من ملاحظات الإصدار؛ الوقت تقريبي' : 'Date des notes de version ; heure approximative';
           return (
           <motion.section
             key={rel.version}
@@ -1362,7 +1532,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version} <span className="wn-ver-date">— {rel.date}</span>
+              {rel.version} <span className="wn-ver-date">— {age && instant ? <time tabIndex={0} dateTime={instant} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}</span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];

@@ -215,7 +215,9 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
   it('never logs OTPs or provider exception contents on preview hosts', async () => {
     env.EMAIL = { send: vi.fn(async () => { throw new Error('provider-private-content'); }) };
     const result = await call('/api/auth/login', { username: 'alice', password: 'ExamplePassword123!', fingerprint: BROWSER_FP, client: 'web' }, { web: true, origin: 'https://fictional.workers.dev', headers: { Authorization: '' } });
-    expect(result.body.needs_otp).toBe(true);
+    expect(result.status).toBe(503);
+    expect(result.body.code).toBe('OTP_DELIVERY_FAILED');
+    expect(result.body.token).toBeUndefined();
     const otp = sqlite.prepare("SELECT code FROM otp_codes WHERE resource_type = 'login' AND resource_id = ?").get(`fp:${BROWSER_FP}`).code;
     await Promise.resolve(); await Promise.resolve();
     expect(env.EMAIL.send).toHaveBeenCalled();
@@ -471,14 +473,41 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
     expect(JSON.stringify(logs)).not.toContain(VERIFIER);
   });
 
+  it('keeps the QR watch endpoint same-origin, read-only and optional', async () => {
+    const token = 'a'.repeat(48);
+    const invalid = await call('/api/auth/qr/session/bad/watch', undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: ORIGIN } });
+    expect(invalid.status).toBe(400);
+    const cross = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: 'https://attacker.example' } });
+    expect(cross.status).toBe(403);
+    const noSocket = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Origin: ORIGIN } });
+    expect(noSocket.status).toBe(400);
+    const noHub = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: ORIGIN } });
+    expect(noHub.status).toBe(503);
+  });
+
   it('legacy PC QR remains available, with its original 60-second expiry', async () => {
     sqlite.exec(`CREATE TABLE IF NOT EXISTS qr_login_sessions (token TEXT PRIMARY KEY, username TEXT, role TEXT, created_by TEXT, status TEXT DEFAULT 'pending', claim_fingerprint TEXT DEFAULT '', claim_ua TEXT DEFAULT '', claim_ip TEXT DEFAULT '', expires_at TEXT, consumed_at TEXT, created_at TEXT DEFAULT (datetime('now')))`);
     const legacy = await call('/api/auth/qr/pc-session', {});
     expect(legacy.status).toBe(200);
     expect(legacy.body.data.expires_in).toBe(60);
+    expect(legacy.body.data.qr_svg).toContain('<svg');
+    const fast = await call('/api/auth/qr/pc-session?format=url', {});
+    expect(fast.status).toBe(200); expect(fast.body.data.qr_svg).toBe(''); expect(fast.body.data.qr_url).toContain('/login/qr?');
     expect(new URL(legacy.body.data.qr_url).origin).toBe(ORIGIN);
     const qr = legacy.body.data.token;
     expect((await call(`/api/auth/qr/session/${qr}/phone-bind`, { fingerprint: BROWSER_FP, confirm: true }, { web: true })).status).toBe(200);
+    const originalPrepare = db.prepare.bind(db);
+    const contested = vi.spyOn(db, 'prepare').mockImplementation((...args: unknown[]) => {
+      const sql = String(args[0]);
+      if (sql.includes("SET status = 'consumed'") && sql.includes('qr_login_sessions')) {
+        const statement = { bind: () => ({ run: async () => ({ success: true, meta: { changes: 0 } }) }) };
+        return statement;
+      }
+      return originalPrepare(sql);
+    });
+    const lostRace = await call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP });
+    expect(lostRace.status).toBe(409); expect(lostRace.body.data?.token).toBeUndefined();
+    contested.mockRestore();
     const complete = await call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP });
     expect(complete.status).toBe(200);
     expect(atob(complete.body.data.token).split('|')[4]).toBe(DESKTOP_FP);
@@ -782,13 +811,13 @@ describe('staging challenge-only pilot on the real Worker', () => {
   const root = '/api/auth/desktop/v2/pilot';
   const browser = { headers: { Origin: ORIGIN } };
   let req: any;
-  async function createPilot(verifier = VERIFIER, state = STATE) {
-    const r = await call(`${root}/requests`, { origin: ORIGIN, state, code_challenge: await desktopHash(verifier), code_challenge_method: 'S256', device_label: 'Desktop test' });
+  async function createPilot(pkceVerifier = VERIFIER, state = STATE) {
+    const r = await call(`${root}/requests`, { origin: ORIGIN, state, code_challenge: await desktopHash(pkceVerifier), code_challenge_method: 'S256', device_label: 'Desktop test' });
     expect(r.status).toBe(201);
     return r.body.data;
   }
   const reference = (id = req.request_id) => ({ origin: ORIGIN, request_id: id });
-  const proof = (id = req.request_id, verifier = VERIFIER, state = STATE) => ({ ...reference(id), state, code_verifier: verifier });
+  const proof = (id = req.request_id, pkceVerifier = VERIFIER, state = STATE) => ({ ...reference(id), state, code_verifier: pkceVerifier });
   async function prepare(id = req.request_id) { return call(`${root}/browser/prepare`, reference(id), browser); }
   async function decide(id = req.request_id, decision = 'approve') {
     return call(`${root}/browser/decision`, { ...reference(id), decision, ...(decision === 'approve' ? { compare_confirmed: true, turnstile_token: 'test-provider-token' } : {}) }, browser);
@@ -957,7 +986,7 @@ describe('staging native password + OTP pilot', () => {
     env.ENVIRONMENT = 'staging'; env.DESKTOP_NATIVE_V2_PILOT_LOGIN = 'false'; expect((await p('login/password', {})).body.code).toBe('METHOD_DISABLED');
     env.DESKTOP_NATIVE_V2_PILOT_LOGIN = 'true'; env.DESKTOP_NATIVE_V2_PILOT_OTP_KEY = ''; expect((await p('login/password', {})).body.code).toBe('METHOD_DISABLED');
     env.DESKTOP_NATIVE_V2_PILOT_OTP_KEY = 'test-only-key-not-for-deployment-000000';
-    const create = await p('requests', { origin: ORIGIN, state:STATE, code_challenge:await desktopHash(VERIFIER), code_challenge_method:'S256', device_label:'PC' }); req=create.body.data;
+    const createReq = await p('requests', { origin: ORIGIN, state:STATE, code_challenge:await desktopHash(VERIFIER), code_challenge_method:'S256', device_label:'PC' }); req=createReq.body.data;
     expect((await password()).body.code).toBe('NOT_APPROVED');
   });
   it('serves an isolated challenge document only on the configured staging origin with restrictive headers', async () => {
@@ -1249,7 +1278,7 @@ describe('staging native password + OTP pilot', () => {
       const statement = prepare(sql);
       if (sql.includes('INSERT INTO desktop_native_sessions_pilot_v1')) {
         const bind = statement.bind.bind(statement);
-        statement.bind = (...args: any[]) => { const bound = bind(...args); bound.run = async () => { throw new Error('private storage error'); }; return bound; };
+        statement.bind = (...callArgs: any[]) => { const bound = bind(...callArgs); bound.run = async () => { throw new Error('private storage error'); }; return bound; };
       }
       return statement;
     });

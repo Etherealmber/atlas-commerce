@@ -1,10 +1,16 @@
+import { intlLocale, t, useLang } from '../i18n/core';
 import { useEffect, useMemo, useState } from 'react';
+import ProductArtwork from '../components/ProductArtwork';
 import { DateRangePicker } from '../components/DatePicker';
 import { Link, Navigate } from 'react-router-dom';
+import { ArrowRight, Inbox } from 'lucide-react';
 import { api } from '../api';
 import { getUsername, isStockRole } from '../auth';
 import { IconPackage } from '../components/Icons';
 import { AreaChart, BarChart, DonutChart, HBarChart, formatCompactNum } from '../components/DashboardCharts';
+import PageSkeleton from '../components/PageSkeleton';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+import Select from '../components/ui/Select';
 
 /**
  * Date + place from the *device* clock/timezone only (never IP geolocation).
@@ -32,7 +38,7 @@ function devicePlaceLabel(): string {
 function todayLabel() {
   const d = new Date(); // device local time
   const date = d
-    .toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
+    .toLocaleDateString(intlLocale(), { weekday: 'long', day: 'numeric', month: 'long' })
     .toUpperCase();
   const place = devicePlaceLabel();
   return place ? `${date} · ${place.toUpperCase()}` : date;
@@ -88,29 +94,41 @@ function NextActionsPanel() {
   }, []);
   if (err || !items.length) return null;
   return (
-    <div className="ac-panel ac-dash-next-strip">
-      <div className="ac-dash-next-head">
-        <span className="ac-dash-next-badge">{items.length}</span>
-        <strong>Que faire ensuite ?</strong>
-      </div>
-      <div className="ac-dash-next-items">
-        {items.map((it, i) => (
-          <div key={i} className="ac-dash-next-item">
-            <div className="ac-dash-next-text">
-              <strong>{it.title}</strong>
-              <span>{it.detail}</span>
-            </div>
-            {it.href ? (
-              <Link to={it.href} className="ac-dash-link">Ouvrir →</Link>
-            ) : null}
-          </div>
-        ))}
-      </div>
-    </div>
+    <section className="ac-panel ac-dash-next-strip" aria-labelledby="dash-next-title">
+      <header className="ac-dash-next-head">
+        <span className="ac-dash-next-badge" aria-hidden="true">{items.length}</span>
+        <div>
+          <strong id="dash-next-title">Que faire ensuite ?</strong>
+          <span className="ac-dash-next-sub">Priorités calculées à partir de vos données du jour</span>
+        </div>
+      </header>
+      <ul className="ac-dash-next-items">
+        {items.map((it, i) => {
+          const tone = it.priority >= 9 ? 'high' : it.priority >= 7 ? 'mid' : 'low';
+          const body = (
+            <>
+              <span className="ac-dash-next-text">
+                <strong>{it.title}</strong>
+                <span>{it.detail}</span>
+              </span>
+              {it.href ? (
+                <span className="ac-dash-next-go">Ouvrir<ArrowRight size={14} strokeWidth={2.25} aria-hidden="true" /></span>
+              ) : null}
+            </>
+          );
+          return (
+            <li key={i} className={`ac-dash-next-item is-${tone}`}>
+              {it.href ? <Link to={it.href} className="ac-dash-next-card">{body}</Link> : <div className="ac-dash-next-card">{body}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
 export default function Dashboard() {
+  useLang(); // re-render greeting/date on language change
   const [attEnabled, setAttEnabled] = useState(false);
   const [attWeek, setAttWeek] = useState<{ date: string; present: number; late: number; absent: number }[] | null>(null);
   const [attEmpId, setAttEmpId] = useState<string>('');
@@ -120,6 +138,9 @@ export default function Dashboard() {
   const stockOnly = isStockRole();
   const [data, setData] = useState<any>(null);
   const [actions, setActions] = useState<any[]>([]);
+  const [actionsStatus, setActionsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [productsStatus, setProductsStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [reload, setReload] = useState(0);
   const [products, setProducts] = useState<any[]>([]);
   const [pending, setPending] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -183,11 +204,18 @@ export default function Dashboard() {
   }, [attEmpId, attDays]);
 
   useEffect(() => {
+    if (stockOnly) return;
     let stopped = false;
+    let inFlight = false;
     let timer: number | null = null;
     let failStreak = 0;
     let lastLoadedAt = 0;
+    let productsLoadedAt = 0;
     const baseMs = 300_000;
+    // The full product list (with variants) only feeds the product count and the
+    // « stock bas » list, and the dashboard payload already carries the counts.
+    // Background refreshes re-read it at most every 15 min instead of every 5.
+    const PRODUCTS_REFRESH_MS = 900_000;
 
     const schedule = () => {
       if (stopped) return;
@@ -200,30 +228,37 @@ export default function Dashboard() {
     };
 
     const load = async (soft = false) => {
+      if (inFlight || stopped) return;
+      inFlight = true;
       if (!soft) setLoading(true);
       try {
-        const [dash, ac, pr, st] = await Promise.all([
-          api.getDashboard().catch((e) => {
-            throw e;
-          }),
-          api.listMobileActions({ status: 'all', limit: 12 }).catch(() => ({ data: [] })),
-          api.getProducts({ include_variants: true }).catch(() => ({ data: [] })),
-          api.getMobileActionStats().catch(() => ({ data: { pending: 0 } })),
-        ]);
+        // Render the primary dashboard as soon as it arrives. Optional lists
+        // must not keep the entire page behind a skeleton or compete with the
+        // first dashboard read on a cold D1 database.
+        const dash = await api.getDashboard();
         if (stopped) return;
         lastLoadedAt = Date.now();
         setData(dash.data);
-        setActions(ac.data || []);
-        setProducts(pr.data || []);
-        setPending(Number(st.data?.pending || 0));
         setError('');
+        setLoading(false);
         failStreak = 0;
+        const wantProducts = !soft || Date.now() - productsLoadedAt >= PRODUCTS_REFRESH_MS;
+        await Promise.all([
+          api.listMobileActions({ status: 'all', limit: 12 }).then((result) => { if (!stopped) { setActions(result.data || []); setActionsStatus('ready'); } }).catch(() => { if (!stopped) setActionsStatus('error'); }),
+          wantProducts
+            ? api.getProducts({ include_variants: true, fields: 'light' }).then((result) => {
+              if (!stopped) { productsLoadedAt = Date.now(); setProducts(result.data || []); setProductsStatus('ready'); }
+            }).catch(() => { if (!stopped) setProductsStatus('error'); })
+            : Promise.resolve(),
+          api.getMobileActionStats().then((result) => { if (!stopped) setPending(Number(result.data?.pending || 0)); }).catch(() => {}),
+        ]);
       } catch (e: any) {
         if (!stopped) {
           setError(e.message || 'Erreur réseau');
           failStreak += 1;
         }
       } finally {
+        inFlight = false;
         if (!stopped) {
           setLoading(false);
           schedule();
@@ -245,7 +280,7 @@ export default function Dashboard() {
       if (timer) window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, []);
+  }, [stockOnly, reload]);
 
   const filteredSeries = useMemo(() => {
     const series = data?.monthlySeries || data?.monthly_series || data?.cashflow || [];
@@ -306,21 +341,8 @@ export default function Dashboard() {
 
   if (loading && !data) {
     return (
-      <div className="atlas-page ac-dash ac-dash-page">
-        <div className="ac-dash-hero">
-          <div className="skeleton" style={{ height: 12, width: 160, marginBottom: 10 }} />
-          <div className="skeleton" style={{ height: 32, width: 240, marginBottom: 8 }} />
-          <div className="skeleton" style={{ height: 14, width: 320 }} />
-        </div>
-        <div className="ac-metric-grid">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="ac-metric skeleton" style={{ minHeight: 100 }} />
-          ))}
-        </div>
-        <div className="ac-dash-primary-grid" style={{ marginTop: 14 }}>
-          <div className="skeleton" style={{ height: 320, borderRadius: 16 }} />
-          <div className="skeleton" style={{ height: 320, borderRadius: 16 }} />
-        </div>
+      <div className="atlas-page ac-dash ac-dash-page" aria-busy="true" aria-label="Chargement du tableau de bord">
+        <PageSkeleton variant="dashboard" />
       </div>
     );
   }
@@ -330,6 +352,7 @@ export default function Dashboard() {
       <div className="ac-dash ac-dash-page ac-dash-error">
         <strong>Impossible de charger le tableau de bord</strong>
         <p>{error}</p>
+        <button type="button" onClick={() => setReload((n) => n + 1)}>Réessayer</button>
       </div>
     );
   }
@@ -376,7 +399,7 @@ export default function Dashboard() {
         <p className="ac-dash-eyebrow">{todayLabel()}</p>
         <div className="ac-dash-hero-row">
           <div>
-            <h1 className="ac-dash-hello">Bonjour, {name}.</h1>
+            <h1 className="ac-dash-hello">{t('Bonjour, {name}.', { name })}</h1>
             <p className="ac-dash-lead">
               Surface de vente synchronisée — voici ce qui mérite votre attention.
             </p>
@@ -418,32 +441,36 @@ export default function Dashboard() {
             <svg className="as-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>
             Produits
           </div>
-          <div className="as-value">{productCount}</div>
+          <div className="as-value">{productCount}<MetricTrend k="products" /></div>
           <div className="as-hint">valeur {fmt(Number(data?.stockValue ?? 0), cur)}</div>
+          <MetricSpark k="products" />
         </div>
         <div className={`ac-metric ${lowCount > 0 ? 'ac-metric--warn' : ''}`}>
           <div className="as-label">
             <svg className="as-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.3 4.3 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0z" /></svg>
             Stock bas
           </div>
-          <div className="as-value">{lowCount}</div>
+          <div className="as-value">{lowCount}<MetricTrend k="low_stock" invert /></div>
           <div className="as-hint">à vérifier en rayon</div>
+          <MetricSpark k="low_stock" invert />
         </div>
         <div className="ac-metric">
           <div className="as-label">
-            <svg className="as-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 4h16v12H4z" /><path d="M4 12l8 5 8-5" /></svg>
+            <Inbox className="as-icon" aria-hidden="true" />
             À traiter
           </div>
-          <div className="as-value">{pending}</div>
+          <div className="as-value">{pending}<MetricTrend k="pending_actions" invert /></div>
           <div className="as-hint">envois mobile</div>
+          <MetricSpark k="pending_actions" invert />
         </div>
         <div className="ac-metric">
           <div className="as-label">
             <svg className="as-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>
             Ventes du jour
           </div>
-          <div className="as-value">{fmt(todayRev, cur)}</div>
+          <div className="as-value">{fmt(todayRev, cur)}<MetricTrend k="sales" compare="day" /></div>
           <div className="as-hint">toutes factures</div>
+          <MetricSpark k="sales" unit="money" currency={cur} />
         </div>
       </div>
 
@@ -470,7 +497,7 @@ export default function Dashboard() {
               </div>
               <div title={fmt(netPeriod, cur)}>
                 <span className="ac-stat-pair-lab">NET</span>
-                <strong style={{ color: netPeriod > 0 ? '#10b981' : netPeriod < 0 ? '#ef4444' : undefined }}>
+                <strong style={{ color: netPeriod > 0 ? 'var(--ac-chart-green, #10b981)' : netPeriod < 0 ? 'var(--ac-chart-red, #ef4444)' : undefined }}>
                   {netPeriod > 0 ? '+' : ''}{formatCompactNum(netPeriod, cur, 1_000_000)}
                 </strong>
               </div>
@@ -479,8 +506,8 @@ export default function Dashboard() {
           <AreaChart
             series={filteredSeries}
             keys={[
-              { key: 'income', label: 'Entrées', color: '#2563eb' },
-              { key: 'expense', label: 'Sorties', color: '#f59e0b' },
+              { key: 'income', label: 'Entrées', color: 'var(--ac-chart-blue, #2563eb)' },
+              { key: 'expense', label: 'Sorties', color: 'var(--ac-chart-amber-bright, #f59e0b)' },
             ]}
             height={270}
             unit={cur}
@@ -504,7 +531,7 @@ export default function Dashboard() {
           </div>
           <AreaChart
             series={filteredSeries}
-            keys={[{ key: 'profit', label: 'Profit', color: '#0ea5e9' }]}
+            keys={[{ key: 'profit', label: 'Profit', color: 'var(--ac-chart-sky, #0ea5e9)' }]}
             height={270}
             unit={cur}
             allowNegative
@@ -521,8 +548,9 @@ export default function Dashboard() {
           </div>
           <div className="as-value" style={{ fontSize: '1.35rem' }}>
             {fmt(currentBalance, cur)}
-          </div>
+          <MetricTrend k="balance" /></div>
           <div className="as-hint">caisse &amp; banque</div>
+          <MetricSpark k="balance" unit="money" currency={cur} />
         </div>
         <div className="ac-metric">
           <div className="as-label">
@@ -531,8 +559,9 @@ export default function Dashboard() {
           </div>
           <div className="as-value" style={{ fontSize: '1.35rem' }}>
             {fmt(receivablesTotal, cur)}
-          </div>
+          <MetricTrend k="receivables" invert /></div>
           <div className="as-hint">clients</div>
+          <MetricSpark k="receivables" invert unit="money" currency={cur} />
         </div>
         <div className="ac-metric">
           <div className="as-label">
@@ -541,8 +570,9 @@ export default function Dashboard() {
           </div>
           <div className="as-value" style={{ fontSize: '1.35rem' }}>
             {fmt(payablesTotal, cur)}
-          </div>
+          <MetricTrend k="payables" invert /></div>
           <div className="as-hint">fournisseurs</div>
+          <MetricSpark k="payables" invert unit="money" currency={cur} />
         </div>
         <div className="ac-metric">
           <div className="as-label">
@@ -551,12 +581,13 @@ export default function Dashboard() {
           </div>
           <div className="as-value" style={{ fontSize: '1.35rem' }}>
             {fmt(netPeriod, cur)}
-          </div>
+          <MetricTrend k="net_flow" /></div>
           <div className="as-hint">selon filtre dates</div>
+          <MetricSpark k="net_flow" unit="money" currency={cur} />
         </div>
       </div>
 
-      <div className={`ac-dash-charts-grid ${expenseCategories.length > 0 ? 'has-four' : 'has-three'}`}>
+      <div className="ac-dash-charts-grid has-four">
         <div className="ac-panel">
           <div className="ac-panel-head">
             <div>
@@ -567,8 +598,8 @@ export default function Dashboard() {
           <BarChart
             series={filteredSeries}
             keys={[
-              { key: 'invoices_fa', color: '#2563eb', label: 'Factures (FA)' },
-              { key: 'sales_vr', color: '#0ea5e9', label: 'VR / Quick sale' },
+              { key: 'invoices_fa', color: 'var(--ac-chart-blue, #2563eb)', label: 'Factures (FA)' },
+              { key: 'sales_vr', color: 'var(--ac-chart-sky, #0ea5e9)', label: 'VR / Quick sale' },
             ]}
             height={215}
             unit={cur}
@@ -585,8 +616,8 @@ export default function Dashboard() {
           <BarChart
             series={filteredSeries}
             keys={[
-              { key: 'bills', color: '#d97706', label: 'Achats (bills)' },
-              { key: 'salaries', color: '#71717a', label: 'Salaires' },
+              { key: 'bills', color: 'var(--ac-chart-amber, #d97706)', label: 'Achats (bills)' },
+              { key: 'salaries', color: 'var(--ac-chart-zinc, #71717a)', label: 'Salaires' },
             ]}
             height={215}
             unit={cur}
@@ -602,25 +633,32 @@ export default function Dashboard() {
           </div>
           <BarChart
             series={filteredSeries}
-            keys={[{ key: 'receipts', color: '#10b981', label: 'Encaissements' }]}
-            secondaryLineKey={{ key: 'clients_new', color: '#0f172a', label: 'Nouveaux clients' }}
+            keys={[{ key: 'receipts', color: 'var(--ac-chart-green, #10b981)', label: 'Encaissements' }]}
+            secondaryLineKey={{ key: 'clients_new', color: 'var(--ac-chart-ink, #0f172a)', label: 'Nouveaux clients' }}
             height={215}
             unit={cur}
             secondaryUnit="clients"
           />
         </div>
 
-        {expenseCategories.length > 0 && (
-          <div className="ac-panel">
-            <div className="ac-panel-head">
-              <div>
-                <h3>Répartition des charges</h3>
-                <p>Top catégories de dépenses (hors achats)</p>
-              </div>
+        <div className="ac-panel ac-dash-charges-panel">
+          <div className="ac-panel-head">
+            <div>
+              <h3>Répartition des charges</h3>
+              <p>Top catégories de dépenses (hors achats)</p>
             </div>
-            <HBarChart color="#d97706" items={expenseCategories} unit={cur} />
+            <Link to="/balance" className="ac-dash-link">
+              Voir la balance
+              <ArrowRight className="ac-dash-link-arrow" size={14} strokeWidth={2.25} aria-hidden="true" />
+            </Link>
           </div>
-        )}
+          <HBarChart
+            color="var(--ac-chart-amber, #d97706)"
+            items={expenseCategories}
+            unit={cur}
+            placeholder={['Salaires', 'Loyer', 'Transport', 'Électricité', 'Autre']}
+          />
+        </div>
       </div>
 
       <div className="atlas-donut-wrap">
@@ -629,8 +667,8 @@ export default function Dashboard() {
           <p className="dd-sub">Crédit ouvert vs en retard</p>
           <DonutChart
             segments={[
-              { value: Number(data?.unpaidSales?.open ?? 0), color: '#3b82f6', label: 'Ouvert' },
-              { value: Number(data?.unpaidSales?.overdue ?? 0), color: '#ef4444', label: 'En retard' },
+              { value: Number(data?.unpaidSales?.open ?? 0), color: 'var(--ac-chart-blue-bright, #3b82f6)', label: 'Ouvert' },
+              { value: Number(data?.unpaidSales?.overdue ?? 0), color: 'var(--ac-chart-red, #ef4444)', label: 'En retard' },
             ]}
             centerLabel={cur}
             centerValue={formatCompactNum(Number(data?.unpaidSales?.total ?? receivablesTotal), '', 10_000)}
@@ -642,8 +680,8 @@ export default function Dashboard() {
           <p className="dd-sub">À payer</p>
           <DonutChart
             segments={[
-              { value: Number(data?.unpaidPurchases?.open ?? 0), color: '#f59e0b', label: 'Ouvert' },
-              { value: Number(data?.unpaidPurchases?.overdue ?? 0), color: '#ef4444', label: 'En retard' },
+              { value: Number(data?.unpaidPurchases?.open ?? 0), color: 'var(--ac-chart-amber-bright, #f59e0b)', label: 'Ouvert' },
+              { value: Number(data?.unpaidPurchases?.overdue ?? 0), color: 'var(--ac-chart-red, #ef4444)', label: 'En retard' },
             ]}
             centerLabel={cur}
             centerValue={formatCompactNum(Number(data?.unpaidPurchases?.total ?? payablesTotal), '', 10_000)}
@@ -655,8 +693,8 @@ export default function Dashboard() {
           <p className="dd-sub">OK vs sous seuil</p>
           <DonutChart
             segments={[
-              { value: Math.max(0, productCount - lowCount), color: '#10b981', label: 'OK' },
-              { value: lowCount, color: '#f59e0b', label: 'Bas' },
+              { value: Math.max(0, productCount - lowCount), color: 'var(--ac-chart-green, #10b981)', label: 'OK' },
+              { value: lowCount, color: 'var(--ac-chart-amber-bright, #f59e0b)', label: 'Bas' },
             ]}
             centerLabel="articles"
             centerValue={formatCompactNum(productCount, '', 10_000)}
@@ -666,9 +704,12 @@ export default function Dashboard() {
           <h4>Répartition charges</h4>
           <p className="dd-sub">Top catégories</p>
           <DonutChart
-            segments={expenseCategories.slice(0, 5).map((c: { label: string; value: number }, i: number) => ({
+            segments={(expenseCategories.length
+              ? expenseCategories
+              : [{ label: 'Salaires', value: 0 }, { label: 'Loyer', value: 0 }]
+            ).slice(0, 5).map((c: { label: string; value: number }, i: number) => ({
               value: c.value,
-              color: ['#2563eb', '#0ea5e9', '#f59e0b', '#ef4444', '#64748b'][i % 5],
+              color: ['var(--ac-chart-blue, #2563eb)', 'var(--ac-chart-sky, #0ea5e9)', 'var(--ac-chart-amber-bright, #f59e0b)', 'var(--ac-chart-red, #ef4444)', 'var(--ac-chart-slate, #64748b)'][i % 5],
               label: c.label,
             }))}
             centerLabel="charges"
@@ -686,7 +727,7 @@ export default function Dashboard() {
         <div className="ac-panel ac-presence-panel" style={{ marginBottom: 14 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 12 }}>
             <h3 style={{ margin: 0, fontSize: 15, flex: '1 1 auto' }}>Présence</h3>
-            <select
+            <Select
               value={attEmpId}
               onChange={(e) => setAttEmpId(e.target.value)}
               className="dash-range-select"
@@ -697,8 +738,8 @@ export default function Dashboard() {
               {attEmployees.map((e) => (
                 <option key={e.id} value={String(e.id)}>{e.name}</option>
               ))}
-            </select>
-            <select
+            </Select>
+            <Select
               value={attDays}
               onChange={(e) => setAttDays(Number(e.target.value))}
               className="dash-range-select"
@@ -708,7 +749,7 @@ export default function Dashboard() {
               <option value={7}>7 jours</option>
               <option value={14}>14 jours</option>
               <option value={30}>30 jours</option>
-            </select>
+            </Select>
           </div>
           {attWeek && attWeek.length > 0 ? (
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 6, height: 110, overflowX: 'auto' }}>
@@ -742,10 +783,11 @@ export default function Dashboard() {
               <p>Traitez les envois du terrain.</p>
             </div>
             <Link to="/actions" className="ac-dash-link">
-              Voir la boîte →
+              Voir la boîte
+              <ArrowRight className="ac-dash-link-arrow" size={14} strokeWidth={2.25} aria-hidden="true" />
             </Link>
           </div>
-          {pendingActions.length === 0 ? (
+          {actionsStatus === 'loading' ? <p role="status">Chargement…</p> : actionsStatus === 'error' ? <p role="alert">Impossible de charger les actions.</p> : pendingActions.length === 0 ? (
             <div className="ac-dash-empty">
               <div className="ae-ico">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -780,10 +822,11 @@ export default function Dashboard() {
               <p>Articles sous le minimum rayon.</p>
             </div>
             <Link to="/products" className="ac-dash-link">
-              Voir le catalogue →
+              Voir le catalogue
+              <ArrowRight className="ac-dash-link-arrow" size={14} strokeWidth={2.25} aria-hidden="true" />
             </Link>
           </div>
-          {lowList.length === 0 ? (
+          {productsStatus === 'loading' ? <p role="status">Chargement…</p> : productsStatus === 'error' ? <p role="alert">Impossible de charger les produits.</p> : lowList.length === 0 ? (
             <div className="ac-dash-empty">
               <div className="atlas-empty-icon" aria-hidden><IconPackage size={32} /></div>
               <strong>Stock OK</strong>
@@ -792,7 +835,7 @@ export default function Dashboard() {
           ) : (
             lowList.map((p: any) => (
               <div className="ac-dash-row" key={p.id || p.sku}>
-                <div className="ari-av" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><IconPackage size={18} /></div>
+                <ProductArtwork url={p.image_url} largeImageProductId={p.image_inline_large ? p.id : undefined} alt="" className="ari-av ac-dash-art" />
                 <div>
                   <div className="ari-title">{p.name}</div>
                   <div className="ari-sub">{p.sku}</div>

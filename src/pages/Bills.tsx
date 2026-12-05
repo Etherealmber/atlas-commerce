@@ -1,9 +1,13 @@
+import { prepareDocumentVisionInput } from '../lib/documentVisionInput';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
 import { Ban, CheckCircle2, CreditCard, FileDown, PackageCheck, Plus, Printer } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
-import { useEffect, useState } from 'react';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
+import { DeltaChip } from '../components/DeltaChip';
+import { MetricSpark } from '../components/MetricSpark';
+import { useEffect, useRef, useState } from 'react';
 import DatePicker from '../components/DatePicker';
 import { api, BASE } from '../api';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
@@ -14,18 +18,21 @@ import { openReport } from '../lib/reports';
 import { statusFr, statusBadgeClass } from '../lib/labels';
 import PasswordConfirm from '../components/PasswordConfirm';
 import { useUi } from '../components/AppDialogs';
-import { numStr, numFromInput } from '../lib/numInput';
 import NumberField from '../components/NumberField';
 import { friendlyError } from '../lib/errors';
 import { validateBillForm, firstError } from '../lib/formValidate';
 import { PAYMENT_METHODS, paymentMethodLabel, remainingBalance } from '../lib/money';
 import RefreshIconButton from '../components/RefreshIconButton';
+import PageSkeleton from '../components/PageSkeleton';
 import { FloatingPortal } from '../components/FloatingPortal';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
-import { ModalFormError, FieldHint } from '../components/ModalFormFeedback';
+import { ModalFormError } from '../components/ModalFormFeedback';
+import Select from '../components/ui/Select';
 
 const BILL_STEPS: readonly WizardStepDef[] = [
-  { id: 'vendor', label: 'Fournisseur', hint: 'Scanner une facture ou renseigner le fournisseur.' },
+  { id: 'scan', label: 'Scanner', hint: 'Facultatif : scannez la facture pour pré-remplir le formulaire, ou continuez.' },
+  { id: 'vendor', label: 'Fournisseur', hint: 'Fournisseur enregistré ou nouveau, avec son identifiant fiscal.' },
+  { id: 'details', label: 'Adresse & date', hint: 'Adresse du fournisseur et date d’émission de la facture.' },
   { id: 'items', label: 'Articles', hint: 'Lignes d’achat et coût unitaire pour le stock.' },
   { id: 'notes', label: 'Notes & validation', hint: 'Remarques complémentaires et validation finale.' },
 ];
@@ -42,7 +49,7 @@ export default function Bills() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showModal, setShowModal] = useState(false);
-  const wz = useWizard(3);
+  const wz = useWizard(BILL_STEPS.length);
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -64,32 +71,64 @@ export default function Bills() {
   const [pwTitle, setPwTitle] = useState('');
   const [pwDesc, setPwDesc] = useState('');
   const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrStatus, setOcrStatus] = useState<'idle' | 'running' | 'ok' | 'empty' | 'error'>('idle');
+  const [ocrMessage, setOcrMessage] = useState('');
+  const [ocrFailingStep, setOcrFailingStep] = useState('');
+  const [ocrSteps, setOcrSteps] = useState<{ id: string; label: string; status: 'ok' | 'error' | 'running' | 'skipped'; detail?: string }[]>([]);
+
+  const ocrGeneration = useRef(0);
+  const resetOcrState = () => {
+    ocrGeneration.current++; setOcrBusy(false);
+    setOcrStatus('idle');
+    setOcrMessage('');
+    setOcrFailingStep('');
+    setOcrSteps([]);
+  };
 
   /* OCR : photo/scan d'une facture fournisseur → champs pré-remplis à vérifier. */
   const runBillOcr = async (file: File | null) => {
     if (!file) return;
     if (!file.type.startsWith('image/') && file.type !== 'application/pdf') {
-      flash('Format non pris en charge — image ou PDF uniquement.', 'error');
+      setOcrStatus('error');
+      setOcrFailingStep('Validation du fichier');
+      setOcrMessage('Format non pris en charge — PDF, JPEG, PNG ou WebP.');
+      setOcrSteps([
+        { id: 'validation_fichier', label: 'Validation du fichier', status: 'error', detail: 'Format non pris en charge' },
+      ]);
       return;
     }
     if (file.size > 8 * 1024 * 1024) {
-      flash('Fichier trop volumineux (max 8 Mo).', 'error');
+      setOcrStatus('error');
+      setOcrFailingStep('Validation du fichier');
+      setOcrMessage('Fichier trop volumineux (max 8 Mo).');
+      setOcrSteps([
+        { id: 'validation_fichier', label: 'Validation du fichier', status: 'error', detail: 'Taille > 8 Mo' },
+      ]);
       return;
     }
+    const generation = ++ocrGeneration.current;
     setOcrBusy(true);
+    setOcrStatus('running');
+    setOcrFailingStep('');
+    setOcrMessage('Analyse du document par Groq (Qwen)…');
+    setOcrSteps([
+      { id: 'validation_fichier', label: 'Validation du fichier', status: 'ok' },
+      { id: 'moteur_ocr', label: 'Moteur OCR (Qwen)', status: 'running' },
+      { id: 'analyse_vision', label: 'Analyse visuelle', status: 'running' },
+      { id: 'extraction_champs', label: 'Extraction des champs', status: 'running' },
+    ]);
     try {
-      const dataUrl: string = await new Promise((res, rej) => {
-        const fr = new FileReader();
-        fr.onload = () => res(String(fr.result || ''));
-        fr.onerror = () => rej(new Error('lecture impossible'));
-        fr.readAsDataURL(file);
-      });
-      const r: any = await api.parseBillDocument({ data_url: dataUrl });
+      const images = await prepareDocumentVisionInput(file);
+      if (generation !== ocrGeneration.current) return;
+      const r: any = await api.parseBillDocument({ images });
+      if (generation !== ocrGeneration.current) return;
+      const serverSteps = Array.isArray(r?.data?.steps) ? r.data.steps : [];
       const f = r?.data?.fields || {};
       const its = Array.isArray(r?.data?.items) ? r.data.items : [];
       let applied = 0;
       if (f.vendor_name) {
         setVendorName(String(f.vendor_name));
+        setFieldErrors((x) => ({ ...x, vendor_name: '' }));
         const match = vendors.find(
           (v) => String(v.name || '').trim().toLowerCase() === String(f.vendor_name).trim().toLowerCase(),
         );
@@ -106,16 +145,48 @@ export default function Bills() {
         setItems(its.map((it: any) => ({ product_name: String(it.product_name), quantity: Number(it.quantity) || 1, unit_cost: Number(it.unit_cost) || 0 })));
         applied++;
       }
-      flash(
-        applied
-          ? r?.data?.review_message || 'Champs pré-remplis — vérifiez avant d’enregistrer.'
-          : 'Extraction impossible — vérifiez que la photo est nette, puis saisissez les champs.',
-        applied ? 'success' : 'error',
-      );
+      if (serverSteps.length) setOcrSteps(serverSteps);
+      if (applied > 0) {
+        setOcrStatus('ok');
+        setOcrFailingStep('');
+        setOcrMessage(r?.data?.review_message || 'Champs pré-remplis — vérifiez avant d’enregistrer.');
+        // Scan done: move on to the pre-filled supplier step for review.
+        window.setTimeout(() => { if (generation === ocrGeneration.current) wz.go(2); }, 700);
+      } else {
+        setOcrStatus('empty');
+        setOcrSteps([]);
+        setOcrFailingStep('');
+        setOcrMessage(r?.data?.review_message || 'Aucune donnée de facture d’achat reconnue. Vérifiez le document ou saisissez les champs manuellement.');
+      }
     } catch (e: any) {
-      flash(e?.message || 'OCR indisponible pour le moment.', 'error');
+      if (generation !== ocrGeneration.current) return;
+      const body = e?.body || {};
+      const serverSteps = Array.isArray(body.steps) ? body.steps : [];
+      const failed = serverSteps.find((s: any) => s.status === 'error');
+      setOcrStatus('error');
+      setOcrFailingStep(
+        failed?.label ||
+          (body.failing_step === 'validation_fichier'
+            ? 'Validation du fichier'
+            : body.failing_step === 'moteur_ocr'
+              ? 'Moteur OCR (Qwen)'
+              : body.failing_step === 'analyse_vision'
+                ? 'Analyse visuelle Qwen'
+                : body.failing_step === 'extraction_champs'
+                  ? 'Extraction des champs'
+                  : 'Lecture OCR'),
+      );
+      if (serverSteps.length) {
+        setOcrSteps(serverSteps);
+      } else {
+        setOcrSteps([
+          { id: 'validation_fichier', label: 'Validation du fichier', status: 'ok' },
+          { id: 'analyse_vision', label: 'Analyse OCR (Qwen)', status: 'error', detail: e?.message || 'Erreur OCR' },
+        ]);
+      }
+      setOcrMessage(e?.message || 'OCR indisponible pour le moment.');
     } finally {
-      setOcrBusy(false);
+      if (generation === ocrGeneration.current) setOcrBusy(false);
     }
   };
   const [pendingAction, setPendingAction] = useState<null | ((password: string) => Promise<void>)>(null);
@@ -136,15 +207,17 @@ export default function Bills() {
     setTimeout(() => setSaveMsg(''), 4500);
   };
 
+  const printBill = (id: number) => window.open(`${BASE}/api/bills/${id}/print?token=${encodeURIComponent(getToken() || '')}`, '_blank', 'noopener,noreferrer');
+
   const load = (soft = false) => {
     if (soft) setRefreshing(true);
     else setLoading(true);
-    Promise.all([api.getBills(filter || undefined), api.getProducts(), api.getVendors()])
-      .then(([b, p, v]) => { setBills(b.data); setProducts(p.data); setVendors(v.data); })
-      .finally(() => {
-        setLoading(false);
-        setRefreshing(false);
-      });
+    void api.getBills(filter || undefined)
+      .then(b => setBills(b.data || []))
+      .catch(() => { /* preserve the last list; API reports the error */ })
+      .finally(() => { setLoading(false); setRefreshing(false); });
+    void api.getProducts().then(p => setProducts(p.data || [])).catch(() => {});
+    void api.getVendors().then(v => setVendors(v.data || [])).catch(() => {});
   };
 
   
@@ -157,6 +230,7 @@ export default function Bills() {
   }, []);
 
   useEffect(() => { load(); }, [filter]);
+
 
   const selectVendor = (id: number | '') => {
     setVendorId(id);
@@ -179,9 +253,27 @@ export default function Bills() {
   const resetForm = () => {
     setVendorId(''); setVendorName(''); setVendorIce(''); setVendorAddress(''); setNotes('');
     setItems([{ product_name: '', quantity: 1, unit_cost: 0 }]);
+    resetOcrState();
+  };
+
+  const validateBillForward = (targetStep: number): boolean => {
+    if (targetStep >= 3 && !vendorName.trim()) {
+      setFieldErrors({ vendor_name: 'Le nom du fournisseur est obligatoire.' });
+      setModalError('Le nom du fournisseur est obligatoire.');
+      return false;
+    }
+    if (targetStep >= 5 && !items.some((it) => String(it.product_name || '').trim() && Number(it.quantity) > 0)) {
+      setFieldErrors({ items: "Ajoutez au moins une ligne d'achat." });
+      setModalError("Ajoutez au moins une ligne d'achat avec une quantité > 0.");
+      return false;
+    }
+    setFieldErrors({});
+    setModalError('');
+    return true;
   };
 
   const create = async () => {
+    if (ocrBusy) { setModalError('Attendez la fin de l’analyse avant d’enregistrer.'); return; }
     const fe = validateBillForm({ vendor_name: vendorName, items });
     setFieldErrors(fe);
     if (Object.keys(fe).length) return; // erreurs affichées sous chaque champ
@@ -199,6 +291,31 @@ export default function Bills() {
 
   const remainingOf = (b: any) =>
     remainingBalance(b.total, b.amount_paid);
+
+  // Purchase KPIs from the list itself (no extra request).
+  const billKpis = (() => {
+    const today = new Date();
+    const ym = today.toISOString().slice(0, 7);
+    const prev = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+    const todayIso = today.toISOString().slice(0, 10);
+    const since90 = new Date(today.getTime() - 90 * 86_400_000).toISOString().slice(0, 10);
+    const live = (bills || []).filter((b: any) => b.status !== 'cancelled');
+    const inMonth = live.filter((b: any) => String(b.issue_date || '').startsWith(ym));
+    const open = live.filter((b: any) => remainingOf(b) > 0.001);
+    const late = open.filter((b: any) => b.due_date && String(b.due_date) < todayIso);
+    const sum = (rows: any[], f: (b: any) => number) => Math.round(rows.reduce((a, b) => a + f(b), 0) * 100) / 100;
+    return {
+      month: sum(inMonth, (b) => Number(b.total || 0)),
+      monthCount: inMonth.length,
+      prevMonth: sum(live.filter((b: any) => String(b.issue_date || '').startsWith(prev)), (b) => Number(b.total || 0)),
+      due: sum(open, remainingOf),
+      openCount: open.length,
+      overdue: sum(late, remainingOf),
+      overdueCount: late.length,
+      paidMonth: sum(inMonth, (b) => Number(b.amount_paid || 0)),
+      vendors: new Set(live.filter((b: any) => String(b.issue_date || '') >= since90).map((b: any) => b.vendor_id || b.vendor_name)).size,
+    };
+  })();
 
   const openPay = async (b: any) => {
     const rest = remainingOf(b);
@@ -334,7 +451,7 @@ export default function Bills() {
   const safePage = Math.min(page, totalPages - 1);
   const paged = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
-  if (loading) return <div className="empty">Chargement des factures d'achat...</div>;
+  if (loading) return <div className="bills-page"><PageSkeleton variant="table-only" /></div>;
 
   return (
     <div className="bills-page">
@@ -358,15 +475,41 @@ export default function Bills() {
 
       <SaveFeedback message={saveMsg} type={saveMsgType} />
 
+      <div className="ac-metric-grid ac-bills-kpis" style={{ marginBottom: 16 }}>
+        <div className="ac-metric">
+          <div className="as-label">Achats du mois</div>
+          <div className="as-value">{fmt(billKpis.month)}<DeltaChip current={billKpis.month} previous={billKpis.prevMonth} against="le mois précédent" invert /></div>
+          <div className="ac-kpi-sub">{billKpis.monthCount} facture{billKpis.monthCount === 1 ? '' : 's'} · {fmt(billKpis.prevMonth)} le mois précédent</div>
+          <MetricSpark k="purchases" unit="money" invert />
+        </div>
+        <div className="ac-metric">
+          <div className="as-label">Reste à payer</div>
+          <div className="as-value">{fmt(billKpis.due)}</div>
+          <div className="ac-kpi-sub">{billKpis.openCount} facture{billKpis.openCount === 1 ? '' : 's'} non soldée{billKpis.openCount === 1 ? '' : 's'}</div>
+          <MetricSpark k="payables" unit="money" invert />
+        </div>
+        <div className="ac-metric">
+          <div className="as-label">En retard</div>
+          <div className="as-value" style={billKpis.overdue > 0 ? { color: 'var(--bad)' } : undefined}>{fmt(billKpis.overdue)}</div>
+          <div className="ac-kpi-sub">{billKpis.overdueCount ? `${billKpis.overdueCount} échéance${billKpis.overdueCount === 1 ? '' : 's'} dépassée${billKpis.overdueCount === 1 ? '' : 's'}` : 'aucune échéance dépassée'}</div>
+        </div>
+        <div className="ac-metric">
+          <div className="as-label">Réglé ce mois</div>
+          <div className="as-value">{fmt(billKpis.paidMonth)}</div>
+          <div className="ac-kpi-sub">{billKpis.vendors} fournisseur{billKpis.vendors === 1 ? '' : 's'} actif{billKpis.vendors === 1 ? '' : 's'} sur 90 jours</div>
+          <MetricSpark k="bills_paid" unit="money" />
+        </div>
+      </div>
+
       <div className="ac-panel ac-products-filters">
         <div className="ac-products-filters-row"><div className="ac-search-field"><input className="ac-search-input" type="search" aria-label="Rechercher les factures d’achat" placeholder="Rechercher par numéro ou nom de fournisseur..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
-          <select value={filter} onChange={(e) => setFilter(e.target.value)} className="ac-filter-select" aria-label="Filtrer par statut">
+          <Select value={filter} onChange={(e) => setFilter(e.target.value)} className="ac-filter-select" aria-label="Filtrer par statut">
             <option value="">Tous les statuts</option>
             <option value="sent">Non payées / envoyées</option>
             <option value="partial">Partiellement payées</option>
             <option value="paid">Payées</option>
             <option value="cancelled">Annulées</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -411,7 +554,7 @@ export default function Bills() {
                   </td>
                   <td>{b.number}<DocumentActors document={b} /></td>
                   <td>
-                    {b.vendor_name}
+                    <span translate="no">{b.vendor_name}</span>
                     {b.vendor_id && <small style={{ display: 'block', color: 'var(--muted)', fontSize: 11 }}>Fiche fournisseur #{b.vendor_id}</small>}
                   </td>
                   <td>{b.issue_date}</td>
@@ -423,62 +566,53 @@ export default function Bills() {
                       <small style={{ display: 'block', color: 'var(--bad)', fontSize: 11 }}>Reste {fmt(remainingOf(b))}</small>
                     )}
                   </td>
-                  <td className="row-actions-cell"><div className="row-actions">
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => window.open(`${BASE}/api/bills/${b.id}/print?token=${encodeURIComponent(getToken() || '')}`, '_blank', 'noopener,noreferrer')}
-                    >
-                      <Printer size={14} aria-hidden="true" />
-                      <span>Imprimer</span>
-                    </button>
-                    {b.status !== 'cancelled' && (
-                      <button type="button" className="secondary" onClick={() => openReceive(b)}>
-                        <PackageCheck size={14} aria-hidden="true" />
-                        <span>Réception</span>
-                      </button>
-                    )}
+                  <td className="row-actions-cell"><div className="row-actions ac-row-actions-compact">
                     {b.receive_status && (
                       <span className={`receive-status-${b.receive_status || 'pending'}`}>
                         {b.receive_status === 'matched' ? '3-voies OK' : b.receive_status === 'partial' ? 'Récep. partielle' : ''}
                       </span>
                     )}
-                    {b.status !== 'paid' && b.status !== 'cancelled' && (
-                      <>
-                        <button type="button" className="secondary" onClick={() => openPay(b)}>
-                          <CreditCard size={14} aria-hidden="true" />
-                          <span>Paiement…</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={async () => {
-                            setModalError('');
-                            setPayTarget(b);
-                            setPayAmount(remainingOf(b));
-                            setPayMethod('cash');
-                            setPayNote('Règlement intégral');
-                            setPayDate(new Date().toISOString().slice(0, 10));
-                            setPayMode('full');
-                            setPayHistory([]);
-                          }}
-                        >
-                          <CheckCircle2 size={14} aria-hidden="true" />
-                          <span>Tout payer</span>
-                        </button>
-                      </>
-                    )}
-                    {b.status !== 'cancelled' && (
-                      <button type="button" className="danger" onClick={() => cancelBill(b.id)}>
-                        <Ban size={14} aria-hidden="true" />
-                        <span>Annuler</span>
+                    {b.status !== 'paid' && b.status !== 'cancelled' ? (
+                      <button type="button" className="secondary" onClick={() => openPay(b)}>
+                        <CreditCard size={14} aria-hidden="true" />
+                        <span>Paiement</span>
+                      </button>
+                    ) : (
+                      <button type="button" className="secondary" onClick={() => printBill(b.id)}>
+                        <Printer size={14} aria-hidden="true" />
+                        <span>Imprimer</span>
                       </button>
                     )}
+                    <RowActionsMenu
+                      label={`Plus d’actions pour ${b.number}`}
+                      actions={[
+                        ...(b.status !== 'paid' && b.status !== 'cancelled' ? [
+                          { key: 'print', label: 'Imprimer', icon: <Printer size={15} />, onSelect: () => printBill(b.id) },
+                          {
+                            key: 'payall', label: `Tout payer (${fmt(remainingOf(b))})`, icon: <CheckCircle2 size={15} />,
+                            onSelect: () => {
+                              setModalError('');
+                              setPayTarget(b);
+                              setPayAmount(remainingOf(b));
+                              setPayMethod('cash');
+                              setPayNote('Règlement intégral');
+                              setPayDate(new Date().toISOString().slice(0, 10));
+                              setPayMode('full');
+                              setPayHistory([]);
+                            },
+                          },
+                        ] : []),
+                        ...(b.status !== 'cancelled' ? [
+                          { key: 'receive', label: 'Réception de marchandise', icon: <PackageCheck size={15} />, onSelect: () => openReceive(b) },
+                          { key: 'cancel', label: 'Annuler la facture', icon: <Ban size={15} />, tone: 'danger' as const, onSelect: () => cancelBill(b.id) },
+                        ] : []),
+                      ]}
+                    />
                     {deleteArmId === b.id ? (
-                      <TimedUndoDelete autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
+                      <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
                         onConfirm={() => { setDeleteArmId(null); openDelete([b.id]); }} />
                     ) : (
-                      <TimedUndoDelete deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete([b.id]); }} />
+                      <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete([b.id]); }} />
                     )}
                   </div></td>
                 </tr>
@@ -502,9 +636,16 @@ export default function Bills() {
       </div>
 
       {showModal && (
-        <FloatingPortal><div className="modal-overlay" onClick={() => { setShowModal(false); setModalError(''); setFieldErrors({}); wz.reset(); }}>
+        <FloatingPortal><div className="modal-overlay" onClick={() => { setShowModal(false); setModalError(''); setFieldErrors({}); resetOcrState(); wz.reset(); }}>
           <div className="modal step-wizard step-wizard--wide" role="dialog" aria-modal="true" aria-labelledby="bill-wizard-title" onClick={(e) => e.stopPropagation()}>
-            <WizardHeader eyebrow="ACHAT FOURNISSEUR" title="Nouvelle facture d'achat" titleId="bill-wizard-title" wz={wz} steps={BILL_STEPS} />
+            <WizardHeader
+              eyebrow="ACHAT FOURNISSEUR"
+              title="Nouvelle facture d'achat"
+              titleId="bill-wizard-title"
+              wz={wz}
+              steps={BILL_STEPS}
+              onBeforeJump={(targetStep) => validateBillForward(targetStep)}
+            />
             <div className="step-wizard__body">
             <WizardIntro step={BILL_STEPS[wz.step - 1]} />
 
@@ -520,8 +661,8 @@ export default function Bills() {
               }}
             >
               <span className="dropzone-ico" aria-hidden>📷</span>
-              <span className="dropzone-title">Scanner une facture (OCR) — image ou PDF</span>
-              <span className="dropzone-hint">Glissez un fichier ici ou cliquez pour pré-remplir</span>
+              <span className="dropzone-title">Analyser une facture — image ou PDF</span>
+              <span className="dropzone-hint">Glissez un document ici ou cliquez pour l’analyser. Les pages sont envoyées à Groq (prestataire externe) ; vérifiez les champs proposés.</span>
               <input
                 type="file"
                 accept="image/*,application/pdf"
@@ -533,10 +674,54 @@ export default function Bills() {
                   runBillOcr(f);
                 }}
               />
-              {ocrBusy && <span className="dropzone-busy">Extraction en cours…</span>}
+              {ocrBusy && <span className="dropzone-busy">Extraction OCR en cours…</span>}
             </label>
 
-            <div className="grid grid-2">
+            {ocrStatus !== 'idle' && (
+              <div
+                className={`wz-ocr-panel ${
+                  ocrStatus === 'error' ? 'is-error' : ocrStatus === 'ok' ? 'is-ok' : ''
+                }`}
+                role={ocrStatus === 'error' ? 'alert' : 'status'}
+              >
+                <div className="wz-ocr-head">
+                  <strong>
+                    {ocrStatus === 'running'
+                      ? 'Analyse OCR en cours…'
+                      : ocrStatus === 'ok'
+                        ? 'OCR terminé — vérifiez les champs extraits'
+                        : ocrStatus === 'empty' ? 'Aucune donnée reconnue' : `Échec OCR${ocrFailingStep ? ` · Étape : ${ocrFailingStep}` : ''}`}
+                  </strong>
+                  {ocrStatus !== 'running' && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      style={{ minHeight: '26px', padding: '2px 10px', fontSize: '0.72rem' }}
+                      onClick={resetOcrState}
+                    >
+                      Fermer
+                    </button>
+                  )}
+                </div>
+                {ocrSteps.length > 0 && (
+                  <ul className="wz-ocr-steps">
+                    {ocrSteps.map((s) => (
+                      <li key={s.id} className={`wz-ocr-step is-${s.status}`}>
+                        <span aria-hidden="true">
+                          {s.status === 'ok' ? '✓' : s.status === 'error' ? '✕' : s.status === 'running' ? '⋯' : '–'}
+                        </span>
+                        <span>{s.label}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {ocrMessage && <p className="wz-ocr-detail">{ocrMessage}</p>}
+              </div>
+            )}
+
+            </StepBody>
+
+            <StepBody active={wz.step === 2}>
               <div className="form-row">
                 <label>Fournisseur enregistré</label>
                 <TypeaheadField
@@ -553,17 +738,20 @@ export default function Bills() {
                   emptyLabel="Aucun fournisseur"
                 />
               </div>
-              <div className="form-row"><label>Date d'émission</label><DatePicker value={issueDate} onChange={setIssueDate} /></div>
-            </div>
 
-            <div className="grid grid-3">
+            <div className="grid grid-2">
               <div className="form-row"><label>Nom du fournisseur *</label><input className={fieldErrors.vendor_name ? 'field-error' : undefined} value={vendorName} onChange={(e) => { setVendorName(e.target.value); setFieldErrors((x) => ({ ...x, vendor_name: '' })); if (modalError) setModalError(''); }} placeholder="Ex. Ciments du Maroc" /><span className="field-error-msg">{fieldErrors.vendor_name || ''}</span></div>
               <div className="form-row"><label>ICE / Identifiant</label><input value={vendorIce} onChange={(e) => setVendorIce(e.target.value)} /></div>
-              <div className="form-row"><label>Adresse</label><input value={vendorAddress} onChange={(e) => setVendorAddress(e.target.value)} /></div>
             </div>
-
             </StepBody>
-            <StepBody active={wz.step === 2}>
+
+            <StepBody active={wz.step === 3}>
+            <div className="grid grid-2">
+              <div className="form-row"><label>Adresse</label><input value={vendorAddress} onChange={(e) => setVendorAddress(e.target.value)} /></div>
+              <div className="form-row"><label>Date d'émission</label><DatePicker value={issueDate} onChange={setIssueDate} /></div>
+            </div>
+            </StepBody>
+            <StepBody active={wz.step === 4}>
             <div className="wizard-items-scroll">
             <div
               style={{
@@ -669,8 +857,35 @@ export default function Bills() {
             </div>
 
             </StepBody>
-            <StepBody active={wz.step === 3}>
-            <div className="form-row"><label>Notes</label><textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
+            <StepBody active={wz.step === 5}>
+            <div className="wz-recap-card">
+              <div className="wz-recap-item">
+                <span>Fournisseur</span>
+                <strong>{vendorName.trim() || '—'}</strong>
+              </div>
+              <div className="wz-recap-item">
+                <span>ICE / Identifiant</span>
+                <strong>{vendorIce.trim() || '—'}</strong>
+              </div>
+              <div className="wz-recap-item">
+                <span>Date d&apos;émission</span>
+                <strong>{issueDate || '—'}</strong>
+              </div>
+              <div className="wz-recap-item">
+                <span>Lignes d&apos;achat</span>
+                <strong>{items.filter((it) => String(it.product_name || '').trim()).length} article(s)</strong>
+              </div>
+              <div className="wz-recap-item">
+                <span>Total estimé</span>
+                <strong>
+                  {items
+                    .reduce((s, it) => s + Number(it.quantity || 0) * Number(it.unit_cost || 0), 0)
+                    .toLocaleString('fr-FR', { maximumFractionDigits: 2 })}{' '}
+                  DH
+                </strong>
+              </div>
+            </div>
+            <div className="form-row"><label>Notes</label><textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Référence bon de livraison, remarques de réception…" /></div>
             </StepBody>
             <ModalFormError message={modalError || firstError(fieldErrors)} />
             </div>
@@ -678,23 +893,9 @@ export default function Bills() {
               title="Nouvelle facture d'achat"
               wz={wz}
               stepLabel={BILL_STEPS[wz.step - 1].label}
-              onCancel={() => { setShowModal(false); setModalError(''); setFieldErrors({}); wz.reset(); }}
+              onCancel={() => { setShowModal(false); setModalError(''); setFieldErrors({}); resetOcrState(); wz.reset(); }}
               onBack={() => { setModalError(''); setFieldErrors({}); }}
-              onNext={() => {
-                if (wz.step === 1 && !vendorName.trim()) {
-                  setFieldErrors({ vendor_name: 'Le nom du fournisseur est obligatoire.' });
-                  setModalError('Le nom du fournisseur est obligatoire.');
-                  return false;
-                }
-                if (wz.step === 2 && !items.some((it) => String(it.product_name || '').trim() && Number(it.quantity) > 0)) {
-                  setFieldErrors({ items: "Ajoutez au moins une ligne d'achat." });
-                  setModalError("Ajoutez au moins une ligne d'achat avec une quantité > 0.");
-                  return false;
-                }
-                setFieldErrors({});
-                setModalError('');
-                return true;
-              }}
+              onNext={() => validateBillForward(wz.step + 1)}
               onSubmit={() => void create()}
               submitLabel={saving ? 'Enregistrement…' : 'Créer et enregistrer'}
               saving={saving}
@@ -781,11 +982,11 @@ export default function Bills() {
 
             <div className="form-row">
               <label>Mode de paiement *</label>
-              <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} disabled={saving}>
+              <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} disabled={saving}>
                 {PAYMENT_METHODS.map((m) => (
                   <option key={m.value} value={m.value}>{m.label}</option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div className="form-row">

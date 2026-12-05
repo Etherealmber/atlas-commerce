@@ -1,3 +1,4 @@
+import { controllerChangeRequiresReload } from './lib/serviceWorkerController';
 
 // Permanently disable liquid glass (stuck blur on some devices)
 try {
@@ -24,12 +25,26 @@ import './styles/motion-polish.css';
 import './styles/overrides-final.css';
 import './styles/bits.css';
 import './styles/focus-sidebar.css';
+import './styles/density-compact.css';
+import './styles/element-pills.css'; /* in-element action pills (Produits row style) */
+import './styles/input-actions.css'; /* buttons beside fields + settings save bar */
+import './styles/button-groups.css'; /* one height per button row + popup footers */
+import './styles/form-controls.css'; /* date pickers, selects, settings top actions, product grid */
+import './styles/tables.css'; /* one modern look for every list table */
+import './styles/guard-confirm.css'; /* « Abandonner la saisie ? » above dialogs */
+import './styles/atlas-agent-workspace.css'; /* Agent workspace, before dark overrides */
 import './styles/dark-force.css'; /* absolute last — dark surfaces */
 import { isNativeApp } from './config';
 import { applyDensityFromStorage } from './lib/density';
 import { installCrashReporting } from './lib/crashReporter';
+import { installUnsavedGuards } from './lib/unsavedGuard';
+import { installScrollGutter } from './lib/scrollGutter';
+import { installI18n } from './i18n';
+import './styles/rtl.css'; /* Arabic: right-to-left shell */
+import './styles/controls.css'; /* shared checkbox / select look — after every theme file */
 
 // v260 — global crash reporting (fire-and-forget, throttled, sanitized server-side)
+installI18n();
 installCrashReporting();
 
 document.title = 'Atlas Commerce';
@@ -47,33 +62,33 @@ try {
     html[data-theme="dark"] .sidebar, html[data-theme="dark"] aside.sidebar,
     html[data-theme="dark"] .ac-topbar, html[data-theme="dark"] .settings-topbar,
     html[data-theme="dark"] .content, html[data-theme="dark"] body {
-      background: #121317 !important;
-      color: #e3e5eb !important;
+      background: #121215 !important;
+      color: #e4e4e7 !important;
       border-color: rgba(255, 255, 255, 0.08) !important;
     }
     html[data-theme="dark"] .ac-mail-panel .ac-notif-item,
     html[data-theme="dark"] button.ac-notif-item {
-      background: #27272a !important;
-      color: #e4e4e7 !important;
-      border: 1px solid #3f3f46 !important;
+      background: transparent !important;
+      color: #f4f4f5 !important;
+      border: 1px solid transparent !important;
     }
     html[data-theme="dark"] .ac-mail-panel .ac-notif-item:hover,
     html[data-theme="dark"] button.ac-notif-item:hover,
     html[data-theme="dark"] button.ac-notif-item:active {
-      background: #3f3f46 !important;
+      background: #27272b !important;
       color: #fafafa !important;
     }
     html[data-theme="dark"] .account-menu-panel .account-menu-item,
     html[data-theme="dark"] .account-menu-panel--portal .account-menu-item {
-      background: #27272a !important;
+      background: #27272b !important;
       color: #f4f4f5 !important;
-      border: 1px solid #3f3f46 !important;
+      border: 1px solid rgba(255, 255, 255, 0.08) !important;
     }
     .sidebar .logo-mark { color: inherit !important; }
     .sidebar nav a { color: #475569 !important; }
     html[data-theme="dark"] .sidebar nav a { color: #a1a1aa !important; }
     .sidebar nav a.active { background: #f1f5f9 !important; color: #0f172a !important; }
-    html[data-theme="dark"] .sidebar nav a.active { background: #1a1a1a !important; color: #fafafa !important; }
+    html[data-theme="dark"] .sidebar nav a.active { background: #27272b !important; color: #fafafa !important; }
     [data-atlas-delete-btn="1"], .ac-timed-delete [role="button"],
     button.ac-timed-delete-btn, .ac-timed-delete-btn, .ac-btn.ac-btn-delete,
     .content button.ac-timed-delete-btn, .content button.danger.ac-timed-delete-btn,
@@ -110,6 +125,10 @@ if (typeof document !== 'undefined') {
   } catch { /* ignore */ }
 }
 
+// Before React mounts, so its capture listeners run ahead of the app's own.
+installUnsavedGuards();
+installScrollGutter();
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary label="root">
@@ -125,21 +144,13 @@ createRoot(document.getElementById('root')!).render(
   const rootEl = document.getElementById('root');
   if (!splash || !rootEl) return;
   let done = false;
-  const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   const hide = () => {
     if (done) return;
     done = true;
-    // Reste visible au moins 450 ms : pas de flash splash→shell ni de
-    // disparition avant le premier paint réel (glitch ressenti).
-    const wait = Math.max(0, 450 - ((typeof performance !== 'undefined' ? performance.now() : 0) - t0));
-    window.setTimeout(() => {
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          splash.classList.add('sp-hide');
-          window.setTimeout(() => splash.remove(), 340);
-        }),
-      );
-    }, wait);
+    requestAnimationFrame(() => {
+      splash.classList.add('sp-hide');
+      window.setTimeout(() => splash.remove(), 180);
+    });
   };
   if (rootEl.children.length) {
     hide();
@@ -162,14 +173,18 @@ createRoot(document.getElementById('root')!).render(
 // Offline PWA: cache shell + GET /api/* for hors-ligne scan / catalogue
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
+    // Initial activation may claim this tab; that is not an update and must not reload it.
+    const shouldReloadForController = controllerChangeRequiresReload(!!navigator.serviceWorker.controller);
     navigator.serviceWorker.register('/sw.js?v=12').then((reg) => {
       // Prefer fresh worker after deploy
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ServiceWorker.postMessage has no targetOrigin
       if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
       reg.addEventListener('updatefound', () => {
         const nw = reg.installing;
         if (!nw) return;
         nw.addEventListener('statechange', () => {
           if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ServiceWorker.postMessage has no targetOrigin
             nw.postMessage({ type: 'SKIP_WAITING' });
           }
         });
@@ -178,6 +193,7 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     // v0.7 — when a fresher worker takes control, reload ONCE so the open tab
     // never keeps rendering the previous bundle after a deploy.
     navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!shouldReloadForController()) return;
       try {
         if (sessionStorage.getItem('atlas-sw-reload')) return;
         sessionStorage.setItem('atlas-sw-reload', '1');

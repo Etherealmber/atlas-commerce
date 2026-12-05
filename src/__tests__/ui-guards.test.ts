@@ -104,7 +104,7 @@ describe('UI guards: Rapports modal close button & floating pill stability', () 
     expect(phoneCss).toMatch(/\.ph-profile-avatar\s*\{[^}]*width:\s*64px;[^}]*aspect-ratio:\s*1\s*\/\s*1;/);
   });
 
-  it('TopbarUserMenu renders circular trigger with initials fallback', async () => {
+  it('TopbarUserMenu renders circular trigger with default avatar', async () => {
     await act(async () => {
       root.render(
         createElement(
@@ -124,7 +124,7 @@ describe('UI guards: Rapports modal close button & floating pill stability', () 
     expect(btn).toBeTruthy();
     const avatar = btn!.querySelector('.ac-topbar-avatar');
     expect(avatar).toBeTruthy();
-    expect(avatar!.textContent).toBe('OE');
+    expect(avatar!.tagName.toLowerCase()).toBe('svg');
   });
 
   it('TopbarUserMenu dropdown matches floating deck styling without .secondary bleed and highlights logout as danger', async () => {
@@ -165,6 +165,21 @@ describe('UI guards: Rapports modal close button & floating pill stability', () 
     expect(logoutBtn).toBeTruthy();
     expect(logoutBtn!.classList.contains('ac-user-dropdown-item--danger')).toBe(true);
     expect(dropdown!.querySelectorAll('.ac-user-dropdown-sep').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it.each([
+    ['/whats-new', 'Nouveautés'], ['/about', 'À propos'], ['/settings?tab=audit', 'Paramètres'], ['/dashboard', 'Tableau de bord'],
+  ])('hides only the current destination from the user menu on %s', async (route, current) => {
+    await act(async () => {
+      root.render(createElement(MemoryRouter, { initialEntries: [route] }, createElement(TopbarUserMenu, {
+        displayName: 'Atlas', roleLabel: 'Owner', initials: 'AT', onLogout: () => {}, showDashboardLink: true,
+      })));
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>('.ac-topbar-user-btn')!.click(); });
+    const names = Array.from(document.body.querySelectorAll('.ac-user-dropdown-item b')).map(el => el.textContent);
+    expect(names).not.toContain(current);
+    expect(names).toContain('Langue');
+    for (const other of ['Nouveautés', 'À propos', 'Paramètres', 'Tableau de bord'].filter(item => item !== current)) expect(names).toContain(other);
   });
 
   it('scopes desktop hover micro-animations away from mobile shell and keeps mobile theme transitions unified', () => {

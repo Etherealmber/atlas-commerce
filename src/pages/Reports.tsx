@@ -1,16 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarCheck,
   ClipboardCopy,
+  Download,
+  FileSpreadsheet,
   FileText,
   Layers,
   Lock,
   PackageCheck,
+  Printer,
   Receipt,
 } from 'lucide-react';
-import DatePicker from '../components/DatePicker';
+import { DateRangePicker } from '../components/DatePicker';
 import TopPageActions from '../components/TopPageActions';
+import PageSkeleton from '../components/PageSkeleton';
 import { openReport } from '../lib/reports';
 import { api } from '../api';
 import { useUi } from '../components/AppDialogs';
@@ -20,20 +24,67 @@ import { RunActionButton, EXPORT_REPORT_STEPS } from '../components/ui';
 import { draftReorderMessage, demandHint } from '../lib/assist';
 import { canAccessCompanySettings, getRole } from '../auth';
 import RefreshIconButton from '../components/RefreshIconButton';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+
+type ReportKey = 'aging' | 'tva' | 'reorder' | 'cogs' | 'period';
+type ReportStatus = 'loading' | 'ready' | 'error';
+
+function ReportPending({ status }: { status: ReportStatus }) {
+  return status === 'error'
+    ? <p role="alert">Impossible de charger cette section. Actualisez pour réessayer.</p>
+    : <div aria-busy="true" aria-label="Chargement du rapport"><PageSkeleton variant="table-only" /></div>;
+}
 
 const fmt = (n: number) => Math.round(Number(n || 0)).toLocaleString('fr-FR');
+
+function toLocalYMD(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function presetRange(preset: string): { from: string; to: string } {
+  const to = new Date();
+  to.setHours(12, 0, 0, 0);
+  let from = new Date(to);
+  if (preset === '7d') from = new Date(to.getFullYear(), to.getMonth(), to.getDate() - 6);
+  else if (preset === '1m') from = new Date(to.getFullYear(), to.getMonth(), 1);
+  else if (preset === '6m') from = new Date(to.getFullYear(), to.getMonth() - 5, 1);
+  else if (preset === '12m' || preset === '1y') from = new Date(to.getFullYear(), to.getMonth() - 11, 1);
+  else if (preset === '24m' || preset === '2y') from = new Date(to.getFullYear(), to.getMonth() - 23, 1);
+  else if (preset === 'ytd' || preset === 'year') from = new Date(to.getFullYear(), 0, 1);
+  else from = new Date(to.getFullYear(), to.getMonth() - 5, 1);
+  from.setHours(12, 0, 0, 0);
+  return { from: toLocalYMD(from), to: toLocalYMD(to) };
+}
+
+const PRESET_OPTIONS = [
+  ['7d', '7j', '7 jours'],
+  ['1m', '1m', '1 mois'],
+  ['6m', '6m', '6 mois'],
+  ['12m', '1a', '1 an'],
+  ['24m', '2a', '2 ans'],
+  ['ytd', 'YTD', 'Cette année'],
+] as const;
 
 export default function Reports() {
   const { toast, alert } = useUi();
   const [loading, setLoading] = useState(false);
+  const [reportStatus, setReportStatus] = useState<Record<ReportKey, ReportStatus>>({ aging: 'loading', tva: 'loading', reorder: 'loading', cogs: 'loading', period: 'loading' });
+  const requests = useRef<Record<ReportKey, number>>({ aging: 0, tva: 0, reorder: 0, cogs: 0, period: 0 });
+  const loadOperation = useRef(0);
   const [aging, setAging] = useState<any>(null);
   const [tva, setTva] = useState<any>(null);
   const [reorder, setReorder] = useState<any[]>([]);
   const [cogs, setCogs] = useState<any>(null);
   const [period, setPeriod] = useState('');
+  const [rangePreset, setRangePreset] = useState<string>('custom');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const isOwner = getRole() === 'owner' || canAccessCompanySettings();
+  const [fecPreview, setFecPreview] = useState<any>(null);
+  const [fecBusy, setFecBusy] = useState(false);
 
   const openHtmlReport = (path: string) => {
     const [p, qs] = path.split('?');
@@ -47,61 +98,43 @@ export default function Reports() {
     openReport(p, Object.keys(params).length ? params : undefined);
   };
 
+  const loadPart = useCallback(async (key: ReportKey, request: () => Promise<any>, apply: (value: any) => void) => {
+    const generation = ++requests.current[key];
+    setReportStatus(current => ({ ...current, [key]: 'loading' }));
+    try {
+      const result = await request();
+      if (requests.current[key] !== generation) return;
+      const data = result?.data;
+      if (key === 'reorder' ? !Array.isArray(data) : !data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid report response');
+      apply(data);
+      setReportStatus(current => ({ ...current, [key]: 'ready' }));
+    } catch {
+      if (requests.current[key] === generation) setReportStatus(current => ({ ...current, [key]: 'error' }));
+    }
+  }, []);
   const loadAll = useCallback(async (rangeFrom = from, rangeTo = to) => {
+    const operation = ++loadOperation.current;
     setLoading(true);
     try {
-      const [agingRes, tvaRes, reorderRes, cogsRes, periodRes] = await Promise.allSettled([
-        api.getAgingReport(),
-        api.getTvaReport(rangeFrom || undefined, rangeTo || undefined),
-        api.getReorderList(),
-        api.getCogsReport(rangeFrom || undefined, rangeTo || undefined),
-        api.getPeriodLock(),
+      await Promise.all([
+        loadPart('aging', () => api.getAgingReport(), d => setAging(d && typeof d === 'object' && !Array.isArray(d) ? d : null)),
+        loadPart('tva', () => api.getTvaReport(rangeFrom || undefined, rangeTo || undefined), d => setTva(d && typeof d === 'object' && !Array.isArray(d) ? d : null)),
+        loadPart('reorder', () => api.getReorderList(), d => setReorder(Array.isArray(d) ? d : [])),
+        loadPart('cogs', () => api.getCogsReport(rangeFrom || undefined, rangeTo || undefined), d => setCogs(d && typeof d === 'object' && !Array.isArray(d) ? d : null)),
+        loadPart('period', () => api.getPeriodLock(), d => setPeriod(d?.fiscal_locked_through || '')),
       ]);
-      if (agingRes.status === 'fulfilled') {
-        const d = (agingRes.value as any)?.data;
-        setAging(d && typeof d === 'object' && !Array.isArray(d) ? d : null);
-      }
-      if (tvaRes.status === 'fulfilled') {
-        const d = (tvaRes.value as any)?.data;
-        setTva(d && typeof d === 'object' && !Array.isArray(d) ? d : null);
-      }
-      if (reorderRes.status === 'fulfilled') {
-        const d = (reorderRes.value as any)?.data;
-        setReorder(Array.isArray(d) ? d : []);
-      }
-      if (cogsRes.status === 'fulfilled') {
-        const d = (cogsRes.value as any)?.data;
-        setCogs(d && typeof d === 'object' && !Array.isArray(d) ? d : null);
-      }
-      if (periodRes.status === 'fulfilled') {
-        const d = (periodRes.value as any)?.data;
-        setPeriod(d?.fiscal_locked_through || '');
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [from, to]);
+    } finally { if (operation === loadOperation.current) setLoading(false); }
+  }, [from, to, loadPart]);
 
   const loadTvaAndCogs = async (rangeFrom = from, rangeTo = to) => {
+    const operation = ++loadOperation.current;
     setLoading(true);
     try {
-      const [tvaRes, cogsRes] = await Promise.allSettled([
-        api.getTvaReport(rangeFrom || undefined, rangeTo || undefined),
-        api.getCogsReport(rangeFrom || undefined, rangeTo || undefined),
+      await Promise.all([
+        loadPart('tva', () => api.getTvaReport(rangeFrom || undefined, rangeTo || undefined), d => setTva(d && typeof d === 'object' && !Array.isArray(d) ? d : null)),
+        loadPart('cogs', () => api.getCogsReport(rangeFrom || undefined, rangeTo || undefined), d => setCogs(d && typeof d === 'object' && !Array.isArray(d) ? d : null)),
       ]);
-      if (tvaRes.status === 'fulfilled') {
-        const d = (tvaRes.value as any)?.data;
-        setTva(d && typeof d === 'object' && !Array.isArray(d) ? d : null);
-      }
-      if (cogsRes.status === 'fulfilled') {
-        const d = (cogsRes.value as any)?.data;
-        setCogs(d && typeof d === 'object' && !Array.isArray(d) ? d : null);
-      }
-    } catch (e: any) {
-      toast(friendlyError(e), 'error');
-    } finally {
-      setLoading(false);
-    }
+    } finally { if (operation === loadOperation.current) setLoading(false); }
   };
 
   useEffect(() => {
@@ -129,6 +162,7 @@ export default function Reports() {
       Number(b.d90_plus || 0)
     );
   }, [aging]);
+
 
   return (
     <div className="atlas-page ac-dash reports-page">
@@ -165,60 +199,71 @@ export default function Reports() {
         </TopPageActions>
       </div>
 
-      {/* Bento Hero */}
-      <header className="ac-dash-hero">
-        <div className="ac-dash-hero-text">
-          <p className="ac-dash-eyebrow">
-            <span>Finance &amp; conformité</span>
-          </p>
-          <h2>Rapports &amp; clôture</h2>
-          <p className="ac-dash-lead">
-            Balance âgée, récapitulatif TVA, coût des ventes COGS / FIFO, réassort fournisseur et clôture fiscale sur une même vue.
-          </p>
-        </div>
-        <div className="ac-dash-hero-side">
-          <div className="ac-reports-range-bar">
-            <div className="form-row" style={{ margin: 0 }}>
-              <label>Du</label>
-              <DatePicker value={from} onChange={setFrom} />
+      {/* Controls bar (no redundant title — active item is already in the dock) */}
+      <div className="ac-dash-hero ac-dash-hero--compact" style={{ padding: '12px 16px', marginBottom: 14 }}>
+        <div className="ac-dash-hero-row" style={{ justifyContent: 'flex-end' }}>
+          <div className="ac-dash-hero-controls">
+            <div className="ac-dash-period-pills" role="group" aria-label="Période rapide">
+              {PRESET_OPTIONS.map(([key, short, title]) => (
+                <button
+                  key={key}
+                  type="button"
+                  title={title}
+                  className="ac-seg-btn"
+                  aria-pressed={rangePreset === key}
+                  onClick={() => {
+                    const r = presetRange(key);
+                    setRangePreset(key);
+                    setFrom(r.from);
+                    setTo(r.to);
+                    void loadTvaAndCogs(r.from, r.to);
+                  }}
+                >
+                  {short}
+                </button>
+              ))}
             </div>
-            <div className="form-row" style={{ margin: 0 }}>
-              <label>Au</label>
-              <DatePicker value={to} onChange={setTo} />
+            <div className="ac-dash-hero-picker">
+              <DateRangePicker
+                size="sm"
+                from={from}
+                to={to}
+                showPresets
+                onChange={(nextFrom, nextTo) => {
+                  setRangePreset('custom');
+                  setFrom(nextFrom);
+                  setTo(nextTo);
+                  void loadTvaAndCogs(nextFrom, nextTo);
+                }}
+              />
             </div>
-            <button
-              type="button"
-              className="secondary"
-              disabled={loading}
-              onClick={() => void loadTvaAndCogs(from, to)}
-            >
-              Appliquer
-            </button>
           </div>
         </div>
-      </header>
+      </div>
 
       {/* Bento 4-Metric Row */}
       <section className="ac-metric-grid" aria-label="Indicateurs financiers">
         <article className="ac-metric">
           <span className="ac-metric-label">Créances ouvertes</span>
-          <strong className="ac-metric-val">{fmt(totalAging)} MAD</strong>
-          <span className="ac-metric-meta">{(aging?.rows || []).length} facture(s) en attente</span>
+          <strong className="ac-metric-val">{reportStatus.aging === 'ready' ? `${fmt(totalAging)} MAD` : '—'}<MetricTrend k="receivables" invert /></strong>
+          <span className="ac-metric-meta">{reportStatus.aging === 'ready' ? `${(aging?.rows || []).length} facture(s) en attente` : 'Données indisponibles pour le moment'}</span>
+          <MetricSpark k="receivables" invert unit="money" />
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">TVA nette</span>
-          <strong className="ac-metric-val">{fmt(Number(tva?.net_tva || 0))} MAD</strong>
-          <span className="ac-metric-meta">Collectée {fmt(Number(tva?.total_sales_tva || 0))} · Avoirs {fmt(Number(tva?.total_credits_tva || 0))}</span>
+          <strong className="ac-metric-val">{reportStatus.tva === 'ready' ? `${fmt(Number(tva?.net_tva || 0))} MAD` : '—'}</strong>
+          <span className="ac-metric-meta">{reportStatus.tva === 'ready' ? `Collectée ${fmt(Number(tva?.total_sales_tva || 0))} · Avoirs ${fmt(Number(tva?.total_credits_tva || 0))}` : 'Données indisponibles pour le moment'}</span>
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">COGS période</span>
-          <strong className="ac-metric-val">{fmt(Number(cogs?.total_cogs || 0))} MAD</strong>
+          <strong className="ac-metric-val">{reportStatus.cogs === 'ready' ? `${fmt(Number(cogs?.total_cogs || 0))} MAD` : '—'}</strong>
           <span className="ac-metric-meta">Méthode : {cogs?.method || 'FIFO / CUMP'}</span>
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">À réapprovisionner</span>
-          <strong className="ac-metric-val">{reorder.length} article(s)</strong>
-          <span className="ac-metric-meta">{period ? `Clôturé jusqu’à ${period}` : 'Période ouverte'}</span>
+          <strong className="ac-metric-val">{reportStatus.reorder === 'ready' ? `${reorder.length} article(s)` : '—'}<MetricTrend k="low_stock" invert /></strong>
+          <span className="ac-metric-meta">{reportStatus.period !== 'ready' ? 'Période indisponible' : period ? `Clôturé jusqu’à ${period}` : 'Période ouverte'}</span>
+          <MetricSpark k="low_stock" invert />
         </article>
       </section>
 
@@ -229,12 +274,14 @@ export default function Reports() {
             <h2>Balance âgée — créances clients{aging?.as_of ? ` au ${aging.as_of}` : ''}</h2>
             <span className="ac-panel-sub">Répartition des impayés par ancienneté d’échéance</span>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="ac-head-actions">
             <button type="button" className="secondary" onClick={() => openHtmlReport('/api/reports/aging.html')}>
+              <Printer size={15} strokeWidth={2.2} aria-hidden="true" />
               Imprimer / PDF
             </button>
             <RunActionButton
-              size="sm"
+              size="xs"
+              icon={FileSpreadsheet}
               idleLabel="Excel / CSV"
               doneLabel="Téléchargé"
               steps={EXPORT_REPORT_STEPS}
@@ -245,6 +292,7 @@ export default function Reports() {
           </div>
         </div>
 
+        {reportStatus.aging !== 'ready' ? <ReportPending status={reportStatus.aging} /> : <>
         <div className="ac-bento-buckets">
           {[
             ['Courant', aging?.buckets?.current],
@@ -295,19 +343,21 @@ export default function Reports() {
             </tbody>
           </table>
         </div>
+        </>}
       </section>
 
-      {/* Section 2 & 3: TVA + COGS / FIFO (2-column Bento grid) */}
+      {/* Sections 2–5: TVA + Réassort (left column) & COGS + Clôture fiscale (right column) */}
       <div className="ac-bento-grid-2">
+        <div className="ac-bento-stack">
         <section className="ac-panel">
           <div className="ac-panel-head">
             <div>
               <h2>Récapitulatif TVA</h2>
               <span className="ac-panel-sub">
-                Collectée : {fmt(tva?.total_sales_tva ?? 0)} · Avoirs : {fmt(tva?.total_credits_tva ?? 0)} · Net : {fmt(tva?.net_tva ?? 0)} MAD
+                {reportStatus.tva === 'ready' ? `Collectée : ${fmt(tva?.total_sales_tva ?? 0)} · Avoirs : ${fmt(tva?.total_credits_tva ?? 0)} · Net : ${fmt(tva?.net_tva ?? 0)} MAD` : 'Données en attente'}
               </span>
             </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="ac-head-actions">
               <button
                 type="button"
                 className="secondary"
@@ -319,10 +369,12 @@ export default function Reports() {
                   openHtmlReport(`/api/reports/tva.html${s ? `?${s}` : ''}`);
                 }}
               >
+                <Printer size={15} strokeWidth={2.2} aria-hidden="true" />
                 Imprimer / PDF
               </button>
               <RunActionButton
-                size="sm"
+                size="xs"
+                icon={FileSpreadsheet}
                 idleLabel="CSV"
                 doneLabel="Téléchargé"
                 steps={EXPORT_REPORT_STEPS}
@@ -337,7 +389,7 @@ export default function Reports() {
             </div>
           </div>
 
-          <div className="ac-bento-stack">
+          {reportStatus.tva !== 'ready' ? <ReportPending status={reportStatus.tva} /> : <div className="ac-bento-stack">
             <div>
               <h3 style={{ fontSize: 13.5, margin: '0 0 8px' }}>Ventes</h3>
               <div className="table-wrap">
@@ -383,53 +435,9 @@ export default function Reports() {
                 </table>
               </div>
             </div>
-          </div>
+          </div>}
         </section>
 
-        <section className="ac-panel">
-          <div className="ac-panel-head">
-            <div>
-              <h2>Coût des ventes (COGS) &amp; couches FIFO</h2>
-              <span className="ac-panel-sub">
-                Méthode active : <strong>{cogs?.method || '…'}</strong>
-                {cogs?.method === 'fifo'
-                  ? ` · Couches restantes : ${fmt(cogs.fifo_layers_qty)} u. / ${fmt(cogs.fifo_layers_value)} MAD`
-                  : ''}
-              </span>
-            </div>
-            <span className="ac-status-pill">
-              <Receipt size={13} strokeWidth={2} aria-hidden="true" />
-              {fmt(cogs?.total_cogs ?? 0)} MAD
-            </span>
-          </div>
-          {cogs?.note && (
-            <p className="muted" style={{ fontSize: 12.5, marginTop: 0, marginBottom: 12 }}>{cogs.note}</p>
-          )}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr><th>Produit</th><th>Qté vendue</th><th>Coût u.</th><th>COGS</th></tr>
-              </thead>
-              <tbody>
-                {(cogs?.lines || []).map((l: any) => (
-                  <tr key={l.product_id}>
-                    <td>{l.name}</td>
-                    <td>{l.qty_sold}</td>
-                    <td>{fmt(l.unit_cost)}</td>
-                    <td style={{ fontWeight: 700 }}>{fmt(l.cogs)}</td>
-                  </tr>
-                ))}
-                {!(cogs?.lines || []).length && (
-                  <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>Aucun mouvement de vente sur la période.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-
-      {/* Section 4 & 5: Réassort + Clôture fiscale (2-column Bento grid) */}
-      <div className="ac-bento-grid-2">
         <section className="ac-panel">
           <div className="ac-panel-head">
             <div>
@@ -461,6 +469,7 @@ export default function Reports() {
             </button>
           </div>
 
+          {reportStatus.reorder !== 'ready' ? <ReportPending status={reportStatus.reorder} /> : <>
           <div className="table-wrap">
             <table>
               <thead>
@@ -507,6 +516,52 @@ export default function Reports() {
               {demandHint((reorder || []).slice(0, 6).map(() => 1))} — indication basée sur la liste de réassort.
             </p>
           </div>
+          </>}
+        </section>
+        </div>
+
+        <div className="ac-bento-stack">
+        <section className="ac-panel">
+          <div className="ac-panel-head">
+            <div>
+              <h2>Coût des ventes (COGS) &amp; couches FIFO</h2>
+              <span className="ac-panel-sub">
+                Méthode active : <strong>{cogs?.method || '…'}</strong>
+                {cogs?.method === 'fifo'
+                  ? ` · Couches restantes : ${fmt(cogs.fifo_layers_qty)} u. / ${fmt(cogs.fifo_layers_value)} MAD`
+                  : ''}
+              </span>
+            </div>
+            <span className="ac-status-pill">
+              <Receipt size={13} strokeWidth={2} aria-hidden="true" />
+              {reportStatus.cogs === 'ready' ? `${fmt(cogs?.total_cogs ?? 0)} MAD` : '—'}
+            </span>
+          </div>
+          {reportStatus.cogs !== 'ready' ? <ReportPending status={reportStatus.cogs} /> : <>
+          {cogs?.note && (
+            <p className="muted" style={{ fontSize: 12.5, marginTop: 0, marginBottom: 12 }}>{cogs.note}</p>
+          )}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Produit</th><th>Qté vendue</th><th>Coût u.</th><th>COGS</th></tr>
+              </thead>
+              <tbody>
+                {(cogs?.lines || []).map((l: any) => (
+                  <tr key={l.product_id}>
+                    <td>{l.name}</td>
+                    <td>{l.qty_sold}</td>
+                    <td>{fmt(l.unit_cost)}</td>
+                    <td style={{ fontWeight: 700 }}>{fmt(l.cogs)}</td>
+                  </tr>
+                ))}
+                {!(cogs?.lines || []).length && (
+                  <tr><td colSpan={4} style={{ color: 'var(--muted)' }}>Aucun mouvement de vente sur la période.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          </>}
         </section>
 
         <section className="ac-panel">
@@ -519,7 +574,7 @@ export default function Reports() {
             </div>
             <span className={`ac-status-pill ${period ? 'is-ok' : ''}`}>
               <Lock size={13} strokeWidth={2} aria-hidden="true" />
-              {period || 'Ouverte'}
+              {reportStatus.period === 'ready' ? (period || 'Ouverte') : 'Indisponible'}
             </span>
           </div>
 
@@ -541,16 +596,16 @@ export default function Reports() {
               value={period}
               onChange={(e) => setPeriod(e.target.value)}
               placeholder="2026-06"
-              disabled={!isOwner}
+              disabled={!isOwner || reportStatus.period !== 'ready'}
             />
           </div>
           {isOwner ? (
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => void savePeriod(false)}>
+            <div className="ac-head-actions">
+              <button type="button" disabled={reportStatus.period !== 'ready'} onClick={() => void savePeriod(false)}>
                 <CalendarCheck size={14} aria-hidden="true" />
                 Enregistrer
               </button>
-              <button type="button" className="secondary" onClick={() => void savePeriod(true)}>
+              <button type="button" className="secondary" disabled={reportStatus.period !== 'ready'} onClick={() => void savePeriod(true)}>
                 <AlertTriangle size={14} aria-hidden="true" />
                 Rouvrir tout
               </button>
@@ -559,6 +614,76 @@ export default function Reports() {
             <p className="muted" style={{ fontSize: 13, margin: 0 }}>Lecture seule — contactez le propriétaire.</p>
           )}
         </section>
+
+        <section className="ac-panel">
+          <div className="ac-panel-head">
+            <div>
+              <h2>Export comptable FEC (PCGE)</h2>
+              <span className="ac-panel-sub">
+                Journaux VE (ventes), AC (achats), CA (caisse), BQ (banque), PA (paie), OD · balance de contrôle + manifeste (.zip).
+              </span>
+            </div>
+            <span className="ac-status-pill">Admin · Secrétaire</span>
+          </div>
+          <p className="muted" style={{ fontSize: 12.5, marginTop: 0 }}>
+            Extrait comptable au format FEC à destination de votre expert-comptable — non certifié légalement tant qu’il n’est pas validé par votre comptable.
+          </p>
+          {isOwner ? (
+            <>
+              <div className="ac-head-actions" style={{ marginBottom: 10 }}>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={fecBusy}
+                  onClick={async () => {
+                    setFecBusy(true);
+                    try {
+                      const f = from || `${new Date().getFullYear()}-01-01`;
+                      const t = to || toLocalYMD(new Date());
+                      const res = await api.previewFecExport(f, t);
+                      setFecPreview(res.data);
+                    } catch (e: any) {
+                      toast(friendlyError(e), 'error');
+                    } finally {
+                      setFecBusy(false);
+                    }
+                  }}
+                >
+                  {fecBusy ? 'Vérification…' : 'Vérifier l’équilibre (aperçu)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={fecBusy}
+                  onClick={async () => {
+                    setFecBusy(true);
+                    try {
+                      const f = from || `${new Date().getFullYear()}-01-01`;
+                      const t = to || toLocalYMD(new Date());
+                      await downloadExport(api.fecExportUrl(f, t), `FEC_${f}_${t}.zip`);
+                    } finally {
+                      setFecBusy(false);
+                    }
+                  }}
+                >
+                  <Download size={15} strokeWidth={2.2} aria-hidden="true" />
+                  Télécharger l’archive FEC (.zip)
+                </button>
+              </div>
+              {fecPreview && (
+                <div style={{ fontSize: 12.5 }}>
+                  <p style={{ margin: '0 0 6px' }}>
+                    Période {fecPreview.from} → {fecPreview.to} · {fecPreview.entry_count} écriture(s) · Débit{' '}
+                    <strong>{fmt(fecPreview.total_debit)}</strong> · Crédit <strong>{fmt(fecPreview.total_credit)}</strong> ·{' '}
+                    {fecPreview.balanced ? 'Équilibré' : 'Écart détecté'}
+                  </p>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="muted" style={{ fontSize: 13, margin: 0 }}>Lecture seule — réservé aux rôles administrateur ou secrétaire.</p>
+          )}
+        </section>
+        </div>
       </div>
     </div>
   );

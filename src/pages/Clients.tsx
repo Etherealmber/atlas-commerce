@@ -2,23 +2,23 @@ import TopPageActions from '../components/TopPageActions';
 import { BarChart3, FileText, UserPlus } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
-import { downloadExport } from '../lib/export';
 import { onAgentDraft } from '../lib/agentDraft';
 import { useEffect, useState } from 'react';
 import EmptyState from '../components/EmptyState';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
-import { validateClientForm, isEmail, firstError } from '../lib/formValidate';
+import { validateClientForm, isEmail } from '../lib/formValidate';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import PasswordConfirm from '../components/PasswordConfirm';
 import SaveFeedback from '../components/SaveFeedback';
-import { numStr, numFromInput } from '../lib/numInput';
 import { openReport } from '../lib/reports';
 import NumberField from '../components/NumberField';
 import RefreshIconButton from '../components/RefreshIconButton';
+import PageSkeleton from '../components/PageSkeleton';
 import '../components/erp/crm-parties.css';
 import { FloatingPortal } from '../components/FloatingPortal';
-import { ModalFormError, FieldHint } from '../components/ModalFormFeedback';
+import { ModalFormError } from '../components/ModalFormFeedback';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
 
 const CLIENT_STEPS: readonly WizardStepDef[] = [
   { id: 'identity', label: 'Identité', hint: 'Nom du client et identifiants fiscaux.' },
@@ -46,7 +46,7 @@ export default function Clients() {
   }, [searchParams]);
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState('');
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [, setFieldErrors] = useState<Record<string, string>>({});
   const [saveMsg, setSaveMsg] = useState('');
   const [saveMsgType, setSaveMsgType] = useState<'success' | 'error'>('success');
   const [form, setForm] = useState({ name: '', ice: '', if_number: '', address: '', city: '', phone: '', email: '', tax_exempt: false as boolean, credit_limit: 0 as number });
@@ -242,7 +242,7 @@ export default function Clients() {
     setPwOpen(true);
   };
 
-  if (loading) return <div className="empty">Chargement des clients...</div>;
+  if (loading) return <div className="atlas-crm clients-page"><PageSkeleton variant="kpis3-list" /></div>;
 
   return (
     <div className="atlas-crm clients-page">
@@ -274,19 +274,22 @@ export default function Clients() {
           <div className="ac-metric-grid ac-metric-grid--3" style={{ marginBottom: 16 }}>
             <div className="ac-metric">
               <div className="as-label">Solde total dû</div>
-              <div className="as-value" style={{ fontSize: '1.35rem' }}>{Math.round(totalDue).toLocaleString('fr-FR')} MAD</div>
-              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>sur {withDue} compte{withDue !== 1 ? 's' : ''}</div>
-              {withDue > 0 && <span className="badge" style={{ marginTop: 6, background: '#fef3c7', color: '#92400e' }}>à relancer</span>}
+              <div className="as-value" style={{ fontSize: '1.35rem' }}>{Math.round(totalDue).toLocaleString('fr-FR')} MAD<MetricTrend k="receivables" invert /></div>
+              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{`sur ${withDue} compte${withDue !== 1 ? 's' : ''}`}</div>
+              {withDue > 0 && <span className="badge" style={{ marginTop: 6, background: 'var(--ac-ui-warn-bg, #fef3c7)', color: 'var(--ac-ui-warn-ink, #92400e)' }}>à relancer</span>}
+              <MetricSpark k="receivables" invert unit="money" />
             </div>
             <div className="ac-metric">
               <div className="as-label">Nouveaux ce mois</div>
-              <div className="as-value" style={{ fontSize: '1.35rem' }}>{newMonth}</div>
+              <div className="as-value" style={{ fontSize: '1.35rem' }}>{newMonth}<MetricTrend k="clients_new" /></div>
               <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>clients ajoutés</div>
+              <MetricSpark k="clients_new" />
             </div>
             <div className="ac-metric">
               <div className="as-label">Comptes actifs</div>
-              <div className="as-value" style={{ fontSize: '1.35rem' }}>{list.length}</div>
+              <div className="as-value" style={{ fontSize: '1.35rem' }}>{list.length}<MetricTrend k="clients_total" /></div>
               <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>dans le fichier</div>
+              <MetricSpark k="clients_total" />
             </div>
           </div>
         );
@@ -352,7 +355,7 @@ export default function Clients() {
                         onClick={() => openEdit(c)}
                         onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openEdit(c); } }}
                       >
-                        {c.name}
+                        <span translate="no">{c.name}</span>
                       </span>
                     {(c.ice || c.city) && <div className="party-sub">{[c.ice, c.city].filter(Boolean).join(' · ')}</div>}
                   </td>
@@ -360,8 +363,8 @@ export default function Clients() {
                   <td>{c.city || '—'}</td>
                   <td style={{ fontWeight: 600 }}>{Math.round(Number((c as any).balance_due || 0)).toLocaleString('fr-FR')} MAD</td>
                   <td>{Number((c as any).balance_due || 0) > 0.001
-                    ? <span className="badge" style={{ background: '#fef3c7', color: '#92400e' }}>Solde dû</span>
-                    : <span className="badge" style={{ background: '#f1f5f9', color: '#334155' }}>Soldé</span>}</td>
+                    ? <span className="badge" style={{ background: 'var(--ac-ui-warn-bg, #fef3c7)', color: 'var(--ac-ui-warn-ink, #92400e)' }}>Solde dû</span>
+                    : <span className="badge" style={{ background: 'var(--ac-ui-surface-2, #f1f5f9)', color: 'var(--ac-ui-ink-2, #334155)' }}>Soldé</span>}</td>
                   <td>{c.phone || '—'}</td>
                   <td>{c.email ? (
                     <span
@@ -380,7 +383,7 @@ export default function Clients() {
                       {c.email}
                     </span>
                   ) : '—'}</td>
-                  <td>{c.tax_exempt ? <span className="badge" style={{ background: '#f1f5f9', color: '#334155' }}>Exonéré</span> : 'Assujetti'}</td>
+                  <td>{c.tax_exempt ? <span className="badge" style={{ background: 'var(--ac-ui-surface-2, #f1f5f9)', color: 'var(--ac-ui-ink-2, #334155)' }}>Exonéré</span> : 'Assujetti'}</td>
                   <td>
                     <span className="mono-amt">{Number(c.credit_limit) > 0 ? Number(c.credit_limit).toLocaleString('fr-FR') : '∞'}</span>
                     {Number(c.credit_limit) > 0 && Number((c as any).balance_due || 0) > Number(c.credit_limit) && (
@@ -409,10 +412,10 @@ export default function Clients() {
                       <span>Situation</span>
                     </button>
                     {deleteArmId === c.id ? (
-                      <TimedUndoDelete autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
+                      <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
                         onConfirm={() => { setDeleteArmId(null); openDelete([c.id]); }} />
                     ) : (
-                      <TimedUndoDelete deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete([c.id]); }} />
+                      <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete([c.id]); }} />
                     )}
                   </div></td>
                 </tr>

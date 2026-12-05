@@ -106,7 +106,7 @@ export function AppDialogsProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback((message: string, kind: ToastKind = 'info') => {
     const id = idSeq++;
-    setToasts((prev) => [...prev, { id, message, kind }]);
+    setToasts((prev) => prev.some((item) => item.message === message && item.kind === kind) ? prev : [...prev, { id, message, kind }]);
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4200);
@@ -379,16 +379,4 @@ export function uiToast(message: string, kind: ToastKind = 'info') {
   else console.warn('[toast]', message);
 }
 
-export function uiConfirm(message: string, opts?: { title?: string; danger?: boolean }) {
-  const api = (window as any).__atlasUi as UiApi | undefined;
-  if (api) return api.confirm({ message, title: opts?.title, danger: opts?.danger });
-  console.warn('[confirm]', message);
-  return Promise.resolve(false);
-}
 
-export function uiAlert(message: string, title?: string) {
-  const api = (window as any).__atlasUi as UiApi | undefined;
-  if (api) return api.alert(message, title);
-  console.warn('[alert]', title || '', message);
-  return Promise.resolve();
-}

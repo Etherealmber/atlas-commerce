@@ -52,7 +52,15 @@ jobs:
       # Fails on ANY correctness error in src/ or worker/ (warnings, like the
       # known no-unused-vars backlog, are reported but do not block).
       - run: npm ci
+      - name: Version sync guard (src/version.ts vs package.json)
+        run: npm run check:version
       - run: npm run lint
+      - name: Test issue triage without a checkout
+        run: node --test scripts/issue-triage-workflow.test.mjs
+      - name: Validate translation catalogs
+        run: |
+          npm run i18n:validate
+          node --test scripts/i18n-validate.test.mjs scripts/i18n-ast-scan.test.mjs
 
   client-build:
     name: Vite build + bundle sanity

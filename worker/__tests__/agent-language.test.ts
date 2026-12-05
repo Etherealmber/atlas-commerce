@@ -84,3 +84,10 @@ describe('atlasAgentSystem language directive', () => {
     expect(s).not.toContain('HARD RULE');
   });
 });
+
+it('prefers readable narrow-panel answers without prohibiting requested tables', () => {
+  const system = atlasAgentSystem({ role: 'admin', username: 'test' });
+  expect(system).toContain('panneau étroit');
+  expect(system).toContain('sauf si l’utilisateur en demande un');
+  expect(system).toContain('Ne sacrifie pas des détails demandés');
+});

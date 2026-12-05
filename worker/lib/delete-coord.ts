@@ -2,45 +2,24 @@
  * Coordinated delete: D1 rows + R2 objects + KV cache invalidation.
  */
 import { invalidateDashboardCache } from './cache';
-import { keyFromCdnUrl, deleteR2Object, isNormalizedProductKey } from './r2';
-
+/**
+ * Product URLs may be shared by products, variants or pending requests. D1
+ * reference checks cannot be atomic with R2 deletes, so deleting an object
+ * here could break a concurrent or legacy reference. Keep all objects until a
+ * separately fenced, audited garbage-collection process exists.
+ */
 export async function deleteProductImagesFromR2(
   db: D1Database,
-  images: R2Bucket | undefined,
-  env: { CDN_BASE?: string },
+  _images: R2Bucket | undefined,
+  _env: { CDN_BASE?: string },
   productId: string | number
 ): Promise<number> {
-  let n = 0;
   try {
-    const { results } = await db
-      .prepare(`SELECT id, url FROM product_images WHERE product_id = ?`)
-      .bind(productId)
-      .all();
-    for (const row of (results || []) as any[]) {
-      const key = keyFromCdnUrl(env, String(row.url || ''));
-      if (key && !isNormalizedProductKey(key)) {
-        await deleteR2Object(images, key);
-        n++;
-      }
-    }
     await db.prepare(`DELETE FROM product_images WHERE product_id = ?`).bind(productId).run();
   } catch {
-    /* best-effort */
+    /* preserve existing best-effort behavior where catalog tables are absent */
   }
-  // Also remove product.image_url object if CDN
-  try {
-    const p = await db.prepare(`SELECT image_url FROM products WHERE id = ?`).bind(productId).first() as any;
-    if (p?.image_url) {
-      const key = keyFromCdnUrl(env, String(p.image_url));
-      if (key && !isNormalizedProductKey(key)) {
-        await deleteR2Object(images, key);
-        n++;
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return n;
+  return 0;
 }
 
 export async function afterBusinessMutation(

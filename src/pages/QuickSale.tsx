@@ -1,11 +1,11 @@
+import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
-import { Plus, RotateCcw, CheckCircle2, CreditCard, Printer, Ban, Pencil } from 'lucide-react';
+import { Ban, CheckCircle2, CreditCard, Pencil, Plus, Printer, RotateCcw, Truck } from 'lucide-react';
+import { openDeliveryNote, reserveDeliveryNoteTab } from '../lib/deliveryNote';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { useEffect, useState } from 'react';
 import DatePicker from '../components/DatePicker';
-import { matchProducts } from '../lib/assist';
-import { SuggestList } from '../components/AssistBits';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, BASE } from '../api';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
@@ -20,17 +20,21 @@ import { useUi } from '../components/AppDialogs';
 import PasswordConfirm from '../components/PasswordConfirm';
 import { friendlyError } from '../lib/errors';
 import RefreshIconButton from '../components/RefreshIconButton';
+import PageSkeleton from '../components/PageSkeleton';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
 
 const QUICKSALE_STEPS: readonly WizardStepDef[] = [
-  { id: 'client', label: 'Client', hint: 'Client, coordonnées et date d’émission (aucune TVA sur les tickets VR).' },
+  { id: 'client', label: 'Client', hint: 'Client enregistré ou client comptoir (aucune TVA sur les tickets VR).' },
+  { id: 'contact', label: 'Contact & date', hint: 'Téléphone du client et date d’émission du ticket.' },
   { id: 'items', label: 'Articles', hint: 'Recherchez vos produits, prix et quantités.' },
   { id: 'payment', label: 'Paiement', hint: 'Mode de règlement, total et notes.' },
 ];
 import '../components/erp/orders-fulfillment.css';
 import RemboursementModal from '../components/RemboursementModal';
 import { FloatingPortal } from '../components/FloatingPortal';
-import { ModalFormError, FieldHint } from '../components/ModalFormFeedback';
+import { ModalFormError } from '../components/ModalFormFeedback';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+import Select from '../components/ui/Select';
 
 type Product = {
   id: number;
@@ -57,7 +61,6 @@ export default function QuickSale() {
   const navigate = useNavigate();
   const { toast, confirm, prompt } = useUi();
   const [modalError, setModalError] = useState('');
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [list, setList] = useState<any[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [clients, setClients] = useState<any[]>([]);
@@ -80,7 +83,7 @@ export default function QuickSale() {
   const PAGE_SIZE = 20;
   useEffect(() => { setPage(0); }, [search, filter]);
   const [showModal, setShowModal] = useState(false);
-  const wz = useWizard(3);
+  const wz = useWizard(QUICKSALE_STEPS.length);
 
   const [clientId, setClientId] = useState<number | ''>('');
   const [clientName, setClientName] = useState('');
@@ -88,12 +91,11 @@ export default function QuickSale() {
   const [clientPhone, setClientPhone] = useState('');
   const [issueDate, setIssueDate] = useState(today());
   const [notes, setNotes] = useState('');
+  const [withBl, setWithBl] = useState(false);
   const [items, setItems] = useState<Line[]>([
     { product_name: '', quantity: 1, list_price: 0, unit_price: 0, product_query: '' },
   ]);
   const [payMode, setPayMode] = useState<'cash' | 'card'>('cash');
-  const [barcodeScan, setBarcodeScan] = useState('');
-  const [scanError, setScanError] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [msgType, setMsgType] = useState<'success' | 'error'>('success');
@@ -112,26 +114,19 @@ export default function QuickSale() {
   const load = (soft = false) => {
     if (soft) setRefreshing(true);
     else setLoading(true);
-    Promise.all([
-      api.getInvoices(filter || undefined, { kind: 'quick_sale' }).catch(() => ({ data: [] })),
-      api.getProducts({ include_variants: true } as any).catch(() => ({ data: [] })),
-      api.getClients().catch(() => ({ data: [] })),
-      api.getInvoices(undefined, { kind: 'all' } as any).catch(() => ({ data: [] })),
-    ])
-      .then(([i, p, c, all]: any[]) => {
-        setList(i.data || []);
-        setProducts(p.data || []);
-        setClients(c.data || []);
-        const allArr: any[] = all.data || [];
-        const isVR = (x: any) => /^VR[-/]/.test(x.number || '') || ['quick_sale', 'ticket'].includes(x.doc_kind || '');
-        const isWR = (x: any) => /^WR[-/]/.test(x.number || '') || (x.doc_kind || '') === 'remboursement';
-        setCashIn(allArr.filter((x) => isVR(x) && x.status === 'paid').reduce((s2, x) => s2 + (Number(x.amount_paid) || Number(x.total) || 0), 0));
-        setWrTotal(allArr.filter((x) => isWR(x) && x.status !== 'cancelled').reduce((s2, x) => s2 + (Number(x.total) || 0), 0));
-      })
-      .finally(() => {
-        setLoading(false);
-        setRefreshing(false);
-      });
+    void api.getInvoices(filter || undefined, { kind: 'quick_sale' })
+      .then(i => setList(i.data || []))
+      .catch(() => { /* preserve the last list; API reports the error */ })
+      .finally(() => { setLoading(false); setRefreshing(false); });
+    void api.getProducts({ include_variants: true } as any).then(p => setProducts(p.data || [])).catch(() => {});
+    void api.getClients().then(c => setClients(c.data || [])).catch(() => {});
+    void api.getInvoices(undefined, { kind: 'all' }).then(all => {
+      const allArr: any[] = all.data || [];
+      const isVR = (x: any) => /^VR[-/]/.test(x.number || '') || ['quick_sale', 'ticket'].includes(x.doc_kind || '');
+      const isWR = (x: any) => /^WR[-/]/.test(x.number || '') || (x.doc_kind || '') === 'remboursement';
+      setCashIn(allArr.filter((x) => isVR(x) && x.status === 'paid').reduce((s2, x) => s2 + (Number(x.amount_paid) || Number(x.total) || 0), 0));
+      setWrTotal(allArr.filter((x) => isWR(x) && x.status !== 'cancelled').reduce((s2, x) => s2 + (Number(x.total) || 0), 0));
+    }).catch(() => {});
   };
   
   useEffect(() => {
@@ -143,55 +138,6 @@ export default function QuickSale() {
   }, []);
 
 
-  const applyBarcodeScan = async (code: string) => {
-    const c = code.trim();
-    if (!c) return;
-    let p = products.find(
-      (x) => String(x.barcode || '') === c || String(x.sku || '') === c || String(x.id) === c,
-    );
-    if (!p) {
-      try {
-        const list: any = await api.getProducts({ q: c, limit: 8 } as any);
-        const rows = list?.data || [];
-        p = rows.find(
-          (x: any) => String(x.barcode || '') === c || String(x.sku || '').toLowerCase() === c.toLowerCase(),
-        ) || rows[0];
-      } catch { /* */ }
-    }
-    if (!p) {
-      setScanError('Produit introuvable pour ce code.');
-      setBarcodeScan('');
-      return;
-    }
-    let unit = Number(p.price || 0);
-    if (clientId) {
-      try {
-        const pr: any = await api.getClientPriceForProduct(Number(clientId), Number(p.id));
-        if (pr?.data?.unit_price != null) unit = Number(pr.data.unit_price);
-      } catch { /* */ }
-    }
-    setItems((prev) => {
-      const emptyIdx = prev.findIndex((it) => !it.product_id && !String(it.product_name || '').trim());
-      const row = {
-        product_id: p.id,
-        product_name: p.name || '',
-        product_query: p.name || '',
-        sku: p.sku || '',
-        quantity: 1,
-        list_price: Number(p.price || 0),
-        unit_price: unit,
-      };
-      if (emptyIdx >= 0) {
-        const next = [...prev];
-        next[emptyIdx] = { ...next[emptyIdx], ...row };
-        return next;
-      }
-      return [...prev, row];
-    });
-    setBarcodeScan('');
-    setScanError('');
-    flash(`Ajouté: ${p.name}`);
-  };
 
   useEffect(() => { load(); }, [filter]);
 
@@ -374,6 +320,7 @@ export default function QuickSale() {
     setClientPhone('');
     setIssueDate(today());
     setNotes('');
+    setWithBl(false);
     setPayMode('cash');
     setItems([{ product_name: '', quantity: 1, list_price: 0, unit_price: 0, product_query: '' }]);
   };
@@ -391,6 +338,8 @@ export default function QuickSale() {
       return;
     }
     setBusy(true);
+    // Reserve the BL tab inside the click, before any await (popup blockers).
+    const blTab = withBl ? reserveDeliveryNoteTab() : null;
     try {
       const inv: any = await api.createInvoice({
         client_id: clientId || undefined,
@@ -424,19 +373,23 @@ export default function QuickSale() {
       if (clientId) {
         for (const it of items) {
           if (!it.product_id) continue;
-          const list = Number(it.list_price || 0);
+          const nextList = Number(it.list_price || 0);
           const unit = Number(it.unit_price || 0);
-          if (unit > 0 && (list <= 0 || Math.abs(unit - list) > 0.001)) {
+          if (unit > 0 && (nextList <= 0 || Math.abs(unit - nextList) > 0.001)) {
             api.setClientProductPrice(Number(clientId), Number(it.product_id), unit).catch(() => {});
           }
         }
       }
       flash(`Ticket ${number} créé · ${fmt(invTotal)} (à encaisser)`, 'success');
       toast(`Ticket ${number} créé — à encaisser · ${fmt(invTotal)}`, 'success');
+      if (withBl && invId) {
+        openDeliveryNote(invId, blTab).catch((e: any) => toast(e?.message || 'Bon de livraison impossible', 'error'));
+      }
       resetForm();
       setShowModal(false);
       refreshCounts();
     } catch (e: any) {
+      try { blTab?.close(); } catch { /* ignore */ }
       flash(e?.message || 'Échec de la vente rapide', 'error');
     } finally {
       setBusy(false);
@@ -466,7 +419,7 @@ export default function QuickSale() {
 
   const token = getToken() || '';
 
-  if (loading) return <div className="empty">Chargement des ventes rapides...</div>;
+  if (loading) return <div className="atlas-orders quicksale-page"><PageSkeleton variant="kpis4-list" /></div>;
 
   const qsKpis = (() => {
     const open = filtered.filter((i: any) => i.status !== 'paid' && i.status !== 'cancelled').length;
@@ -497,10 +450,18 @@ export default function QuickSale() {
 
       
       <div className="ac-metric-grid" style={{ marginBottom: 16 }}>
-        <div className="ac-metric"><div className="as-label">Tickets</div><div className="as-value">{qsKpis.n}</div></div>
-        <div className="ac-metric"><div className="as-label">Ouverts</div><div className="as-value">{qsKpis.open}</div></div>
-        <div className="ac-metric"><div className="as-label">Payés</div><div className="as-value">{qsKpis.paid}</div></div>
-        <div className="ac-metric ac-metric--solde"><div className="as-label">Solde caisse</div><div className="as-value">{new Intl.NumberFormat('fr-MA', { maximumFractionDigits: 2 }).format(cashIn - wrTotal)} <small>MAD</small></div><div className="as-hint">encaissé {new Intl.NumberFormat('fr-MA', { maximumFractionDigits: 0 }).format(cashIn)} − remboursements {new Intl.NumberFormat('fr-MA', { maximumFractionDigits: 0 }).format(wrTotal)}</div></div>
+        <div className="ac-metric"><div className="as-label">Tickets</div><div className="as-value">{qsKpis.n}<MetricTrend k="tickets_count" /></div>
+          <MetricSpark k="tickets_count" />
+        </div>
+        <div className="ac-metric"><div className="as-label">Ouverts</div><div className="as-value">{qsKpis.open}<MetricTrend k="open_tickets" invert /></div>
+          <MetricSpark k="open_tickets" invert />
+        </div>
+        <div className="ac-metric"><div className="as-label">Payés</div><div className="as-value">{qsKpis.paid}<MetricTrend k="sales_vr" /></div>
+          <MetricSpark k="sales_vr" unit="money" />
+        </div>
+        <div className="ac-metric ac-metric--solde"><div className="as-label">Solde caisse</div><div className="as-value">{new Intl.NumberFormat('fr-MA', { maximumFractionDigits: 2 }).format(cashIn - wrTotal)} <small>MAD</small><MetricTrend k="cash_net" /></div><div className="as-hint">encaissé {new Intl.NumberFormat('fr-MA', { maximumFractionDigits: 0 }).format(cashIn)} − remboursements {new Intl.NumberFormat('fr-MA', { maximumFractionDigits: 0 }).format(wrTotal)}</div>
+          <MetricSpark k="cash_net" unit="money" />
+        </div>
       </div>
 <SaveFeedback message={msg} type={msgType} />
 
@@ -514,13 +475,13 @@ export default function QuickSale() {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <select value={filter} onChange={(e) => setFilter(e.target.value)} className="ac-filter-select" aria-label="Filtrer par statut">
+          <Select value={filter} onChange={(e) => setFilter(e.target.value)} className="ac-filter-select" aria-label="Filtrer par statut">
             <option value="">Tous les tickets</option>
             <option value="sent">Non soldés</option>
             <option value="partial">Partiels</option>
             <option value="paid">Encaissés</option>
             <option value="cancelled">Annulés</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -565,7 +526,7 @@ export default function QuickSale() {
                 getKey={(inv) => inv.id}
                 renderRow={(inv) => (
                   <tr>
-                    <td><Link to={`/quick-sale/${inv.id}`} className="ac-number-link" title="Ouvrir le ticket"><strong>{inv.number}</strong></Link></td>
+                    <td><Link to={`/quick-sale/${inv.id}`} className="ac-number-link" title="Ouvrir le ticket"><strong>{inv.number}</strong></Link><DocumentActors document={inv} /></td>
                     <td>{inv.client_name}</td>
                     <td>{inv.issue_date}</td>
                     <td><span className={`badge ${statusBadgeClass(inv.status)}`}>{statusFr(inv.status)}</span></td>
@@ -612,6 +573,18 @@ export default function QuickSale() {
                           <Printer size={14} aria-hidden="true" />
                           <span>Imprimer</span>
                         </button>
+                        {inv.status !== 'cancelled' && inv.status !== 'remboursement' && (
+                          <button
+                            type="button"
+                            className="secondary"
+                            title="Bon de livraison (PDF)"
+                            aria-label={`Bon de livraison du ticket ${inv.number}`}
+                            onClick={() => { openDeliveryNote(inv.id).then((r) => toast(r.message, 'success')).catch((e: any) => toast(e?.message || 'Bon de livraison impossible', 'error')); }}
+                          >
+                            <Truck size={14} aria-hidden="true" />
+                            <span>BL</span>
+                          </button>
+                        )}
                         {inv.status !== 'cancelled' && (
                           <button
                             type="button"
@@ -622,7 +595,7 @@ export default function QuickSale() {
                             <span>Annuler</span>
                           </button>
                         )}
-                        <TimedUndoDelete
+                        <TimedUndoDelete iconOnly width="34px"
                           deleteLabel="Supprimer"
                           undoLabel="Annuler"
                           initialSeconds={10}
@@ -684,6 +657,9 @@ export default function QuickSale() {
                 <input value={clientIce} onChange={(e) => setClientIce(e.target.value)} />
               </div>
             </div>
+            </StepBody>
+
+            <StepBody active={wz.step === 2}>
             <div className="grid grid-2">
               <div className="form-row">
                 <label>Téléphone</label>
@@ -696,7 +672,7 @@ export default function QuickSale() {
             </div>
 
             </StepBody>
-            <StepBody active={wz.step === 2}>
+            <StepBody active={wz.step === 3}>
             <div className="wizard-items-scroll">
             <div
               style={{
@@ -803,7 +779,7 @@ export default function QuickSale() {
             </button>
 
             </StepBody>
-            <StepBody active={wz.step === 3}>
+            <StepBody active={wz.step === 4}>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
               {([['cash', 'Espèces'], ['card', 'Carte']] as const).map(([k, lab]) => (
                 <button
@@ -826,6 +802,14 @@ export default function QuickSale() {
               <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optionnel" />
             </div>
 
+            <label className="qs-bl-toggle">
+              <input type="checkbox" checked={withBl} onChange={(e) => setWithBl(e.target.checked)} />
+              <span>
+                <strong>Bon de livraison</strong>
+                <small>Ouvre le BL (PDF) du ticket après l’enregistrement.</small>
+              </span>
+            </label>
+
             </StepBody>
             <ModalFormError message={modalError} />
             </div>
@@ -840,7 +824,7 @@ export default function QuickSale() {
                   setModalError('Le nom du client est obligatoire.');
                   return false;
                 }
-                if (wz.step === 2 && !items.some((it) => String(it.product_name || '').trim() && Number(it.quantity) > 0)) {
+                if (wz.step === 3 && !items.some((it) => String(it.product_name || '').trim() && Number(it.quantity) > 0)) {
                   setModalError('Ajoutez au moins un article avec une quantité > 0.');
                   return false;
                 }
@@ -922,11 +906,11 @@ export default function QuickSale() {
 
             <div className="form-row">
               <label>Mode de paiement *</label>
-              <select value={settleMethod} onChange={(e) => setSettleMethod(e.target.value)} disabled={settleSaving}>
+              <Select value={settleMethod} onChange={(e) => setSettleMethod(e.target.value)} disabled={settleSaving}>
                 {PAYMENT_METHODS.map((m) => (
                   <option key={m.value} value={m.value}>{m.label}</option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div className="form-row">

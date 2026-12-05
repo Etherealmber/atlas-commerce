@@ -1,10 +1,3 @@
-/**
- * Lightweight PDF generator for Cloudflare Workers (no native deps).
- * Produces valid PDF 1.4 with Helvetica — suitable for invoices / receipts.
- * For richer HTML→PDF later: Cloudflare Browser Rendering or pdf-lib.
- */
-
-type RGB = [number, number, number];
 
 function esc(s: string): string {
   return String(s || '')
@@ -38,7 +31,7 @@ function fmtMoney(n: number): string {
   return Math.round(Number(n || 0)).toLocaleString("fr-FR");
 }
 
-export type PdfDocInput = {
+type PdfDocInput = {
   title: string; // FACTURE | DEVIS | RECU
   number: string;
   issueDate: string;
@@ -256,7 +249,7 @@ export function buildInvoicePdf(input: PdfDocInput): Uint8Array {
 
 /* ─── v254 — Monthly finance report (owner/admin only, generated on demand) ─── */
 
-export type FinanceReportDocLine = {
+type FinanceReportDocLine = {
   number: string;
   party: string;
   due_date: string;
@@ -264,7 +257,7 @@ export type FinanceReportDocLine = {
   state: string;
 };
 
-export type FinanceReportInput = {
+type FinanceReportInput = {
   companyName: string;
   currency: string;
   period: string;
@@ -391,6 +384,192 @@ export function buildFinanceReportPdf(input: FinanceReportInput): Uint8Array {
   text('Document confidentiel — reserve au proprietaire et aux administrateurs.', margin, 52, 7);
   text('Calcul serveur depuis le journal persiste (reglements, depenses, paie) — ne modifiez jamais les totaux a la main.', margin, 42, 7);
   text(`Source reconciliation: d1-live — ${String(input.generatedAt).slice(0, 19)} UTC`, margin, 32, 7);
+
+  const contentStream = lines.join('\n');
+  const contentLen = new TextEncoder().encode(contentStream).length;
+
+  const objects: string[] = [];
+  objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  objects.push('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+  objects.push(
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>\nendobj\n`,
+  );
+  objects.push(`4 0 obj\n<< /Length ${contentLen} >>\nstream\n${contentStream}\nendstream\nendobj\n`);
+  objects.push('5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+  objects.push('6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
+
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(new TextEncoder().encode(pdf).length);
+    pdf += obj;
+  }
+  const xrefPos = new TextEncoder().encode(pdf).length;
+  pdf += `xref\n0 ${objects.length + 1}\n`;
+  pdf += '0000000000 65535 f \n';
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
+
+  return new TextEncoder().encode(pdf);
+}
+
+type PayslipPdfInput = {
+  periodMonth: string;
+  runId: number;
+  runKind: string;
+  status: string;
+  company: {
+    name: string;
+    address?: string;
+    city?: string;
+    ice?: string;
+    if_number?: string;
+    rc?: string;
+    cnss?: string;
+  };
+  employee: {
+    emp_number?: string;
+    name: string;
+    cin?: string;
+    cnss_number?: string;
+    role_title?: string;
+  };
+  line: {
+    base_salary: number;
+    days_worked: number;
+    overtime_hours: number;
+    overtime_amount: number;
+    late_minutes: number;
+    attendance_adjustment: number;
+    bonuses: number;
+    gross_salary: number;
+    cnss_base: number;
+    cnss_emp: number;
+    amo_emp: number;
+    prof_expenses: number;
+    taxable_net: number;
+    igr: number;
+    advances_deducted: number;
+    net_salary: number;
+    cnss_employer: number;
+    amo_employer: number;
+    employer_cost: number;
+  };
+  generatedAt: string;
+};
+
+/** French Bulletin de Paie PDF (Moroccan CNSS/AMO/IGR format, Helvetica PDF 1.4). */
+export function buildPayslipPdf(input: PayslipPdfInput): Uint8Array {
+  const W = 595;
+  const H = 842;
+  const margin = 42;
+  const lines: string[] = [];
+  let y = H - margin;
+  const fmtAmount = (n: number) => Number(n || 0).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const push = (cmd: string) => lines.push(cmd);
+  const text = (str: string, x: number, yy: number, size = 10) => {
+    push(`BT /F1 ${size} Tf ${x.toFixed(1)} ${yy.toFixed(1)} Td (${esc(str)}) Tj ET`);
+  };
+  const bold = (str: string, x: number, yy: number, size = 10) => {
+    push(`BT /F2 ${size} Tf ${x.toFixed(1)} ${yy.toFixed(1)} Td (${esc(str)}) Tj ET`);
+  };
+  const hline = (x1: number, x2: number, yy: number) => {
+    push(`${x1} ${yy} m ${x2} ${yy} l S`);
+  };
+
+  bold('BULLETIN DE PAIE', margin, y, 16);
+  bold(`Periode: ${input.periodMonth}`, W - margin - 140, y, 11);
+  y -= 15;
+  text(`Lot paie #${input.runId} (${input.runKind === 'corrective' ? 'Correctif' : 'Mensuel'}) - Statut: ${input.status === 'closed' ? 'Cloture' : 'Brouillon'}`, margin, y, 9);
+  y -= 14;
+  hline(margin, W - margin, y);
+  y -= 16;
+
+  bold('EMPLOYEUR', margin, y, 9);
+  bold('SALARIE', margin + 270, y, 9);
+  y -= 13;
+  bold(input.company.name || 'Societe', margin, y, 11);
+  bold(input.employee.name, margin + 270, y, 11);
+  y -= 12;
+  text(`ICE: ${input.company.ice || '-'}`, margin, y, 9);
+  text(`Matricule: ${input.employee.emp_number || '-'}`, margin + 270, y, 9);
+  y -= 11;
+  text(`Affiliation CNSS: ${input.company.cnss || '-'}`, margin, y, 9);
+  text(`N CNSS salarie: ${input.employee.cnss_number || '-'}`, margin + 270, y, 9);
+  y -= 11;
+  const coLoc = [input.company.address, input.company.city].filter(Boolean).join(', ');
+  if (coLoc) text(coLoc.slice(0, 48), margin, y, 8);
+  text(`CIN: ${input.employee.cin || '-'} | Poste: ${input.employee.role_title || '-'}`, margin + 270, y, 8);
+  y -= 16;
+  hline(margin, W - margin, y);
+  y -= 16;
+
+  bold('Rubrique', margin, y, 9);
+  bold('Base / Quantite', margin + 230, y, 9);
+  bold('Gain (+)', margin + 355, y, 9);
+  bold('Retenue (-)', margin + 440, y, 9);
+  y -= 6;
+  hline(margin, W - margin, y);
+  y -= 14;
+
+  const row = (label: string, base: string, gain: string, deduct: string) => {
+    text(label, margin, y, 9);
+    text(base, margin + 230, y, 9);
+    if (gain) text(gain, margin + 355, y, 9);
+    if (deduct) text(deduct, margin + 440, y, 9);
+    y -= 14;
+  };
+
+  const L = input.line;
+  row('Salaire de base', `${L.days_worked} j`, `${fmtAmount(L.base_salary)} MAD`, '');
+  if (L.overtime_hours > 0 || L.overtime_amount > 0) {
+    row('Heures supplementaires', `${L.overtime_hours} h`, `${fmtAmount(L.overtime_amount)} MAD`, '');
+  }
+  if (L.attendance_adjustment !== 0) {
+    const pos = L.attendance_adjustment > 0;
+    row(
+      'Ajustement presence / retard',
+      `${L.late_minutes} min retard`,
+      pos ? `${fmtAmount(L.attendance_adjustment)} MAD` : '',
+      !pos ? `${fmtAmount(Math.abs(L.attendance_adjustment))} MAD` : '',
+    );
+  }
+  if (L.bonuses > 0) {
+    row('Primes & indemnites', '-', `${fmtAmount(L.bonuses)} MAD`, '');
+  }
+  y -= 2;
+  hline(margin, W - margin, y);
+  y -= 14;
+  bold('SALAIRE BRUT IMPOSABLE', margin, y, 9);
+  bold(`${fmtAmount(L.gross_salary)} MAD`, margin + 355, y, 9);
+  y -= 16;
+
+  row('Cotisation CNSS salariale', `Base ${fmtAmount(L.cnss_base)}`, '', `${fmtAmount(L.cnss_emp)} MAD`);
+  row('Cotisation AMO salariale', `Base ${fmtAmount(L.gross_salary)}`, '', `${fmtAmount(L.amo_emp)} MAD`);
+  row('Frais professionnels (deduction)', `Net imp. ${fmtAmount(L.taxable_net)}`, `${fmtAmount(L.prof_expenses)} MAD`, '');
+  row('Impot sur le revenu (IGR / IR)', `Net imp. ${fmtAmount(L.taxable_net)}`, '', `${fmtAmount(L.igr)} MAD`);
+  if (L.advances_deducted > 0) {
+    row('Acomptes / avances deduits', '-', '', `${fmtAmount(L.advances_deducted)} MAD`);
+  }
+
+  y -= 4;
+  hline(margin, W - margin, y);
+  y -= 18;
+  bold('NET A PAYER (MAD)', margin, y, 13);
+  bold(`${fmtAmount(L.net_salary)} MAD`, margin + 355, y, 13);
+  y -= 20;
+  hline(margin, W - margin, y);
+  y -= 16;
+
+  bold('CHARGES PATRONALES (INFORMATION)', margin, y, 9);
+  y -= 13;
+  text(`CNSS patronale: ${fmtAmount(L.cnss_employer)} MAD   |   AMO patronale: ${fmtAmount(L.amo_employer)} MAD   |   Cout total employeur: ${fmtAmount(L.employer_cost)} MAD`, margin, y, 9);
+  y -= 24;
+
+  text('Bareme indicatif Maroc — a verifier avec votre comptable.', margin, 54, 8);
+  text(`Document genere le ${String(input.generatedAt).slice(0, 19)} UTC — Atlas Commerce`, margin, 40, 8);
 
   const contentStream = lines.join('\n');
   const contentLen = new TextEncoder().encode(contentStream).length;

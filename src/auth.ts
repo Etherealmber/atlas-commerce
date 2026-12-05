@@ -1,6 +1,8 @@
 import { getCachedFingerprint } from './fingerprint';
 import { getApiBase } from './config';
 import { invalidateGetCache } from './lib/perf';
+import { clearDemoSession, isDemoToken } from './lib/demoSession';
+import { clearDemoAgentCache } from './lib/demoAgentCache';
 
 const TOKEN_KEY = 'stock_auth_token';
 const SESSION_IP_KEY = 'stock_session_ip';
@@ -59,10 +61,17 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string, ip?: string, username?: string, role?: string) {
+  const previous = getToken();
+  if (previous !== token) clearDemoAgentCache(previous);
   localStorage.setItem(TOKEN_KEY, token);
   if (ip) localStorage.setItem(SESSION_IP_KEY, ip);
   if (username) localStorage.setItem(USER_KEY, username);
   if (role) localStorage.setItem(ROLE_KEY, role);
+  // Demo sandbox tokens expire after 1 hour: never keep them in the
+  // account switcher, and leave demo mode as soon as a real session starts.
+  if (isDemoToken(token)) return;
+  try { localStorage.removeItem('atlas_demo_return_session_v1'); } catch { /* */ }
+  clearDemoSession();
   // v0.7.5 — switch de comptes façon app Android : chaque session réussie est
   // conservée (token + profil) pour pouvoir basculer sans se re-authentifier.
   if (username && token) upsertSavedAccount({ username, role, token });
@@ -84,7 +93,7 @@ export function listSavedAccounts(): SavedAccount[] {
     return Array.isArray(raw) ? raw.filter((a) => a && a.token && a.username) : [];
   } catch { return []; }
 }
-export function upsertSavedAccount(a: { username: string; role?: string; token: string }) {
+function upsertSavedAccount(a: { username: string; role?: string; token: string }) {
   try {
     const u = String(a.username).trim().toLowerCase();
     const list = listSavedAccounts().filter((x) => x.username.toLowerCase() !== u);
@@ -97,12 +106,6 @@ export function upsertSavedAccount(a: { username: string; role?: string; token: 
       saved_at: Date.now(),
     });
     localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list.slice(0, 6)));
-  } catch { /* */ }
-}
-export function removeSavedAccount(username: string) {
-  try {
-    const u = String(username).toLowerCase();
-    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(listSavedAccounts().filter((x) => x.username.toLowerCase() !== u)));
   } catch { /* */ }
 }
 export function switchSavedAccount(username: string): boolean {
@@ -174,10 +177,15 @@ export function setProfileCache(partial: {
     localStorage.setItem(DISPLAY_NAME_KEY, String(partial.display_name).trim());
   }
   if (partial.avatar_url != null) {
-    memoryAvatarUrl = sanitizeAvatarUrl(partial.avatar_url);
-    // Lets the avatar blob cache drop stale entries + prefetch the new one
-    // without auth.ts importing it (no cycle).
-    try { window.dispatchEvent(new CustomEvent('atlas-avatar-changed')); } catch { /* */ }
+    const nextAvatar = sanitizeAvatarUrl(partial.avatar_url);
+    if (nextAvatar !== memoryAvatarUrl) {
+      memoryAvatarUrl = nextAvatar;
+      // Lets the avatar blob cache drop stale entries + prefetch the new one
+      // without auth.ts importing it (no cycle). Only on a real change: every
+      // profile refresh used to fire it, which revoked the blob on screen and
+      // left the avatar blank or slow to come back.
+      try { window.dispatchEvent(new CustomEvent('atlas-avatar-changed')); } catch { /* */ }
+    }
   }
   if (partial.username) localStorage.setItem(USER_KEY, String(partial.username));
   if (partial.role) localStorage.setItem(ROLE_KEY, String(partial.role));
@@ -197,12 +205,23 @@ export function getDisplayInitials(): string {
 }
 
 export function clearToken() {
+  try { localStorage.removeItem('atlas_demo_return_session_v1'); } catch { /* */ }
+  // Session drafts can contain private text and attachments. Clear them when
+  // logging out, without touching unrelated browser session data.
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key?.startsWith('atlas-agent-composer-v1:')) sessionStorage.removeItem(key);
+    }
+  } catch { /* storage unavailable */ }
+  clearDemoAgentCache(getToken());
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(SESSION_IP_KEY);
   localStorage.removeItem(ROLE_KEY);
   localStorage.removeItem(USER_KEY);
   localStorage.removeItem(DISPLAY_NAME_KEY);
   memoryAvatarUrl = '';
+  clearDemoSession();
 }
 
 export function isLoggedIn(): boolean {
@@ -223,18 +242,19 @@ export function refreshSessionRole(token: string, fingerprint: string): Promise<
   if (getToken() !== token) return Promise.resolve(roleTransitions.get(token) === getToken() ? 'updated' : 'switched');
   const inFlight = roleRefreshes.get(token);
   if (inFlight) return inFlight;
+  const base = getApiBase();
   const pending: Promise<RoleRefreshResult> = (async () => {
     try {
-      const res = await fetch(`${getApiBase()}/api/auth/role-refresh`, {
+      const res = await fetch(`${base}/api/auth/role-refresh`, {
         method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Device-Fingerprint': fingerprint || 'none' },
       });
-      if (getToken() !== token) return 'switched';
+      if (getToken() !== token || getApiBase() !== base) return 'switched';
       if (res.status === 401) return 'invalid';
       if (!res.ok) return 'unavailable';
       const body: any = await res.json();
       const data = body?.data;
       if (!body?.success || typeof data?.token !== 'string' || !data.token || data.username !== getUsername() || !['owner', 'admin', 'secretaire', 'stock', 'user'].includes(data.role)) return 'unavailable';
-      if (getToken() !== token) return 'switched';
+      if (getToken() !== token || getApiBase() !== base) return 'switched';
       roleTransitions.clear();
       roleTransitions.set(token, data.token);
       setToken(data.token, undefined, data.username, data.role);
@@ -341,9 +361,6 @@ export function getRole(): string {
   return localStorage.getItem(ROLE_KEY) || 'user';
 }
 
-export function isOwnerRole(): boolean {
-  return getRole() === 'owner';
-}
 
 /** Floor scan / products list (includes magasinier). */
 export function canManageStock(): boolean {
@@ -376,14 +393,16 @@ export function canOfficeWork(): boolean {
   return r === 'owner' || r === 'admin' || r === 'secretaire';
 }
 
-export function canViewReports(): boolean {
-  return canOfficeWork();
-}
 
 /** Server / users / audit — principal admin (owner) only. Legacy role 'admin' treated as owner for access. */
 export function canAccessAdminSettings(): boolean {
   const r = getRole();
   return r === 'owner' || r === 'admin';
+}
+
+/** Payroll CNSS / AMO / IGR — owner and admin only (matches /api/payroll/*). */
+export function canManagePayroll(): boolean {
+  return canAccessAdminSettings();
 }
 
 /** Company / legal / banking / warehouse settings — office roles only */
@@ -397,7 +416,3 @@ export function canAccessSettings(): boolean {
   return !!getRole();
 }
 
-/** Company+ tabs in Settings (not profile). */
-export function canAccessSettingsBeyondProfile(): boolean {
-  return canAccessCompanySettings();
-}

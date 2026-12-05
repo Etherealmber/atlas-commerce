@@ -38,6 +38,12 @@ html body .modal-overlay .modal.employee-wizard {
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
+/* The dialog close X (34px, pinned top-right) sat on top of the step counter:
+   keep the counter clear of it. */
+.modal-overlay .step-wizard__header,
+.modal-overlay .employee-wizard__header {
+  padding-right: 48px;
+}
 .step-wizard__count,
 .employee-wizard__count {
   flex: none;
@@ -83,8 +89,8 @@ html body .modal-overlay .modal.employee-wizard {
   padding: 4px 10px 4px 4px !important;
   border-radius: 999px !important;
   border: 1px solid var(--line, #e4e4e7) !important;
-  background: #f8fafc !important;
-  color: #475569 !important;
+  background: var(--ac-ui-surface-2, #f8fafc) !important;
+  color: var(--ac-ui-ink-2, #475569) !important;
   font: inherit !important;
   font-size: 0.72rem !important;
   font-weight: 600 !important;
@@ -93,11 +99,16 @@ html body .modal-overlay .modal.employee-wizard {
   box-shadow: none !important;
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease !important;
 }
-.step-wizard__step-btn:hover {
+.step-wizard__step-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   transform: scale(1.02);
   border-color: #cbd5e1 !important;
-  background: #f1f5f9 !important;
-  color: #0f172a !important;
+  background: var(--ac-ui-surface-2, #f1f5f9) !important;
+  color: var(--ac-ui-ink, #0f172a) !important;
+}
+.step-wizard__step-btn:disabled,
+.step-wizard__step-btn[aria-disabled="true"] {
+  opacity: 0.55 !important;
+  cursor: not-allowed !important;
 }
 .step-wizard__progress li.is-complete .step-wizard__step-btn,
 .employee-wizard__progress li.is-complete .step-wizard__step-btn {
@@ -155,8 +166,8 @@ html[data-theme="dark"] .wizard-items-scroll {
   display: grid;
   place-items: center;
   flex: none;
-  background: #ffffff;
-  color: #475569;
+  background: var(--ac-ui-surface, #ffffff);
+  color: var(--ac-ui-ink-2, #475569);
   border: 1px solid #cbd5e1;
   border-radius: 50%;
   font-size: 0.68rem;
@@ -284,4 +295,161 @@ html[data-theme="dark"] .employee-wizard__body {
     flex: 1 1 auto;
     padding-inline: 8px !important;
   }
+}
+
+/* Inline OCR pipeline diagnostic inside wizard dialog */
+.wz-ocr-panel {
+  border: 1px solid var(--ac-ui-border, #e2e8f0);
+  background: var(--ac-ui-surface-2, #f8fafc);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  font-size: 0.82rem;
+}
+.wz-ocr-panel.is-error {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+.wz-ocr-panel.is-ok {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+.wz-ocr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.wz-ocr-head strong {
+  font-size: 0.84rem;
+  color: var(--ac-ui-ink, #0f172a);
+}
+.wz-ocr-panel.is-error .wz-ocr-head strong {
+  color: #991b1b;
+}
+.wz-ocr-panel.is-ok .wz-ocr-head strong {
+  color: #166534;
+}
+.wz-ocr-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wz-ocr-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ac-ui-surface, #ffffff);
+  border: 1px solid var(--ac-ui-border, #e2e8f0);
+  color: var(--ac-ui-ink-2, #475569);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.wz-ocr-step.is-ok {
+  border-color: #bbf7d0;
+  color: #166534;
+}
+.wz-ocr-step.is-error {
+  border-color: #fca5a5;
+  background: #fee2e2;
+  color: #991b1b;
+}
+.wz-ocr-step.is-running {
+  border-color: #cbd5e1;
+  color: var(--ac-ui-ink, #0f172a);
+}
+.wz-ocr-detail {
+  margin: 8px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ac-ui-ink-2, #475569);
+}
+.wz-ocr-panel.is-error .wz-ocr-detail {
+  color: #7f1d1d;
+}
+
+.wz-recap-card {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--ac-ui-surface-2, #f8fafc);
+  border: 1px solid var(--ac-ui-border, #e2e8f0);
+  margin-bottom: 14px;
+}
+.wz-recap-item span {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ac-ui-muted, #64748b);
+}
+.wz-recap-item strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.9rem;
+  color: var(--ac-ui-ink, #0f172a);
+}
+
+html[data-theme="dark"] .wz-ocr-panel {
+  background: #181b25;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+html[data-theme="dark"] .wz-ocr-panel.is-error {
+  background: rgba(127, 29, 29, 0.28);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+html[data-theme="dark"] .wz-ocr-panel.is-ok {
+  background: rgba(20, 83, 45, 0.28);
+  border-color: rgba(74, 222, 128, 0.3);
+}
+html[data-theme="dark"] .wz-ocr-head strong,
+html[data-theme="dark"] .wz-recap-item strong {
+  color: #f4f4f6;
+}
+html[data-theme="dark"] .wz-ocr-panel.is-error .wz-ocr-head strong,
+html[data-theme="dark"] .wz-ocr-panel.is-error .wz-ocr-detail {
+  color: #fca5a5;
+}
+html[data-theme="dark"] .wz-ocr-panel.is-ok .wz-ocr-head strong {
+  color: #86efac;
+}
+html[data-theme="dark"] .wz-ocr-step {
+  background: #222634;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .wz-ocr-step.is-error {
+  background: rgba(153, 27, 27, 0.5);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+}
+html[data-theme="dark"] .wz-recap-card {
+  background: #181b25;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+
+/* Desktop wizards: `.grid-2` / `.grid-3` rows really are columns (there is no
+   global `.grid` rule, so they used to stack into one long scrolling column).
+   Phones keep one column. */
+@media (min-width: 900px) {
+  html body :is(.step-wizard, .employee-wizard) .wz-step > .grid.grid-2,
+  html body :is(.step-wizard, .employee-wizard) .wz-step > .grid.grid-3 {
+    display: grid;
+    column-gap: 16px;
+    row-gap: 0;
+    align-items: start;
+  }
+  html body :is(.step-wizard, .employee-wizard) .wz-step > .grid.grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html body :is(.step-wizard, .employee-wizard) .wz-step > .grid.grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  html body :is(.step-wizard, .employee-wizard) .wz-step > .grid > .form-row { min-width: 0; }
 }

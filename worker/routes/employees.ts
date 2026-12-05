@@ -1,3 +1,4 @@
+import { extractDocumentVision, readVisionRequest } from '../lib/documentVision';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
 import { addColumnIfMissing } from '../lib/schema';
@@ -7,7 +8,7 @@ import type { AtlasApp } from './types';
 
 const _empSchemaOnce = new WeakSet<D1Database>();
 
-async function ensureEmployeeTables(db: D1Database): Promise<void> {
+export async function ensureEmployeeTables(db: D1Database): Promise<void> {
   if (_empSchemaOnce.has(db)) return;
   await db
     .prepare(
@@ -86,6 +87,10 @@ async function ensureEmployeeTables(db: D1Database): Promise<void> {
     ['weekly_hours', "REAL DEFAULT 44"],
     ['trial_days', "INTEGER DEFAULT 90"],
     ['contract_type', "TEXT DEFAULT 'CDI'"],
+    // Déclaration CNSS : déclaré ou non, et jours déclarés par mois (max 26),
+    // proposés par défaut sur chaque ligne de paie (modifiable par lot).
+    ['cnss_declared', 'INTEGER DEFAULT 1'],
+    ['cnss_days', 'REAL DEFAULT 26'],
     // v256 — link an employee file to a login account so GET /api/me/payroll
     // can expose ONLY that employee's own pay date to their own session.
     ['user_username', "TEXT DEFAULT ''"],
@@ -273,6 +278,18 @@ async function persistHrExtras(db: D1Database, id: number, body: any) {
       id,
     ).run();
   } catch { /* columns may lag */ }
+  // Only touch the CNSS declaration when the client sent it (older clients / mobile keep the stored value).
+  if (body.cnss_declared !== undefined || body.cnss_days !== undefined) {
+    const declared = body.cnss_declared === undefined ? null : body.cnss_declared === false || Number(body.cnss_declared) === 0 ? 0 : 1;
+    const rawDays = Number(body.cnss_days);
+    const days = body.cnss_days === undefined || !Number.isFinite(rawDays) ? null : Math.max(0, Math.min(26, Math.round(rawDays * 2) / 2));
+    try {
+      await db
+        .prepare(`UPDATE employees SET cnss_declared = COALESCE(?, cnss_declared), cnss_days = COALESCE(?, cnss_days) WHERE id = ?`)
+        .bind(declared, days, id)
+        .run();
+    } catch { /* columns may lag */ }
+  }
 }
 
 /** Days between two YMD dates (inclusive of end, exclusive of start if start is a pay day). */
@@ -526,24 +543,6 @@ async function sumAdvancesInPeriod(db: D1Database, employeeId: number, from: str
   }
 }
 
-/** Sum of non-acompte (full) payments in window — optional diagnostics */
-async function sumFullPayInPeriod(db: D1Database, employeeId: number, from: string | null, to: string): Promise<number> {
-  const fromD = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : '2000-01-01';
-  const toD = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : moroccoToday();
-  try {
-    const r = await db.prepare(
-      `SELECT COALESCE(SUM(amount), 0) as s FROM employee_payments
-       WHERE employee_id = ? AND paid_at >= ? AND paid_at <= ?
-         AND period_label NOT LIKE 'Acompte%'
-         AND (note IS NULL OR note NOT LIKE '%[acompte]%')`,
-    )
-      .bind(employeeId, fromD, toD)
-      .first() as any;
-    return Number(r?.s || 0);
-  } catch {
-    return 0;
-  }
-}
 
 
 async function idCryptoKey(env: any): Promise<CryptoKey> {
@@ -616,7 +615,7 @@ function parseIdText(text: string): Record<string, string> {
   return out;
 }
 
-export type EmployeeRouteDeps = {
+type EmployeeRouteDeps = {
   requireEmployeeAdmin: (c: any) => Promise<Response | null>;
   /** Allows owner, admin, or secretary for employee list, detail, and update routes only. */
   requireEmployeeDirectory?: (c: any) => Promise<Response | null>;
@@ -778,8 +777,10 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
         str(body, 'user_username').trim().toLowerCase().slice(0, 64),
       )
       .run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
     const id = r.meta?.last_row_id;
+    // Contract / RIB / CNSS declaration live outside the base INSERT — persist them too.
+    if (id) { try { await persistHrExtras(c.env.DB, Number(id), body); } catch { /* */ } }
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
     const row = id
       ? await c.env.DB.prepare(`SELECT * FROM employees WHERE id = ?`).bind(id).first()
       : null;
@@ -868,9 +869,9 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
         id,
       )
       .run();
+    try { await persistHrExtras(c.env.DB, Number(id), body); } catch { /* */ }
     await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
     const row = await c.env.DB.prepare(`SELECT * FROM employees WHERE id = ?`).bind(id).first();
-    try { await persistHrExtras(c.env.DB, Number(id), body); } catch { /* */ }
     return c.json({ success: true, data: enrich(row), message: 'Employé mis à jour' });
   });
 
@@ -920,67 +921,17 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
   /** Parse ID document text / optional AI vision — returns suggested fields for user review. */
   app.post('/api/employees/parse-id', async (c) => {
     { const denied = await deps.requireEmployeeAdmin(c); if (denied) return denied; }
-    const body = await c.req.json().catch(() => ({}));
-    const dataUrl = String(body.data_url || body.dataUrl || '');
-    const textHint = String(body.text || '');
-    let extracted: Record<string, string> = {};
-    let source = 'none';
-
-    if (textHint.trim()) {
-      extracted = parseIdText(textHint);
-      source = 'text';
-    }
-
-    // Optional Workers AI vision if binding exists
     try {
-      const ai = (c.env as any).AI;
-      if (ai && dataUrl.startsWith('data:image')) {
-        const m = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
-        if (m) {
-          const result = await ai.run('@cf/llava-hf/llava-1.5-7b-hf', {
-            image: [...Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0))],
-            prompt:
-              'Extract from this ID or passport: first name, last name, date of birth YYYY-MM-DD, gender, nationality, national ID number. Reply as JSON only.',
-            max_tokens: 400,
-          });
-          const raw = String(result?.description || result?.response || result || '');
-          const jsonMatch = raw.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            try {
-              const j = JSON.parse(jsonMatch[0]);
-              extracted = {
-                first_name: j.first_name || j.firstName || extracted.first_name || '',
-                last_name: j.last_name || j.lastName || extracted.last_name || '',
-                date_of_birth: j.date_of_birth || j.dob || extracted.date_of_birth || '',
-                gender: j.gender || extracted.gender || '',
-                nationality: j.nationality || extracted.nationality || '',
-                national_id: j.national_id || j.nationalId || j.cin || extracted.national_id || '',
-              };
-              source = 'ai';
-            } catch {
-              extracted = { ...extracted, ...parseIdText(raw) };
-              source = 'ai-text';
-            }
-          } else {
-            extracted = { ...extracted, ...parseIdText(raw) };
-            source = 'ai-text';
-          }
-        }
+      const body = await readVisionRequest(c.req.raw);
+      // Keep the existing text-only API for callers with their own OCR; image requests always use vision.
+      if (!body.images && !body.data_url && typeof body.text === 'string' && body.text.trim()) {
+        const fields = parseIdText(body.text.slice(0, 50000));
+        return c.json({ success: true, data: { fields, items: [], found: Object.keys(fields).length > 0, source: 'text', review_message: 'Vérifiez les champs avant d’enregistrer.' } }, 200, { 'Cache-Control': 'no-store' });
       }
-    } catch (e) {
-      console.log('parse-id ai', e);
-    }
+      const result = await extractDocumentVision(c.env, 'identity', body.images || (body.data_url ? [body.data_url] : []));
+      return c.json({ success: true, data: { ...result, source: 'groq', review_message: result.found ? 'Vérifiez chaque information avant d’enregistrer.' : 'Aucune donnée de CIN ou pièce d’identité reconnue. Vérifiez le document ou saisissez les champs manuellement.' } }, 200, { 'Cache-Control': 'no-store' });
+    } catch (e: any) { return c.json({ success: false, code: e?.code || 'DOCUMENT_AI_UNAVAILABLE', error: e?.code ? e.message : 'Analyse IA indisponible. Réessayez ou saisissez les champs manuellement.' }, e?.status || 503); }
 
-    // PDF text-ish base64: skip heavy parse — client shows review anyway
-    return c.json({
-      success: true,
-      data: {
-        fields: extracted,
-        source,
-        review_message:
-          'Veuillez vérifier chaque information extraite de la pièce d’identité avant d’enregistrer. Corrigez si nécessaire.',
-      },
-    });
   });
 
   app.post('/api/employees/:id/id-document', async (c) => {
@@ -1050,23 +1001,6 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
       .run();
     await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
 
-    // parse suggestions for client review
-    let fields: Record<string, string> = {};
-    try {
-      if (mime.startsWith('image/') && dataUrl) {
-        const pr = await fetch(new URL('/api/employees/parse-id', c.req.url), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: c.req.header('Authorization') || '',
-          },
-          body: JSON.stringify({ data_url: dataUrl }),
-        }).catch(() => null);
-        // skip self-fetch in worker - parse inline
-      }
-    } catch {
-      /* */
-    }
 
     return c.json({
       success: true,
@@ -1182,7 +1116,16 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
     let amount = Math.max(0, Number(body.amount != null ? body.amount : Math.min(fivePct, hardLeft)));
     amount = roundCurrency(amount, empCurrency, 'ledger');
     if (amount <= 0) return c.json({ success: false, error: 'Montant invalide' }, 400);
-    if (amount > hardLeft) amount = hardLeft;
+    if (amount > hardLeft) {
+      // Never silently shrink a requested payroll amount: a second (or concurrent)
+      // acompte that would cross the 50% cap is refused, whatever the timing.
+      return c.json({
+        success: false,
+        error: `Plafond d’acompte dépassé : il reste ${hardLeft.toLocaleString('fr-FR')} ${empCurrency} possibles sur cette période (max. 50% du salaire de cycle).`,
+        code: 'ADVANCE_CAP_EXCEEDED',
+        data: { max_advance: hardLeft, already, half_cycle_cap: halfCap, requested: amount },
+      }, 409);
+    }
     const note = String(body.note || '').trim();
     const payment_method = String(body.payment_method || 'cash').trim() || 'cash';
     const empLabel = displayName(emp);
@@ -1341,12 +1284,13 @@ app.post('/api/employees/:id/pay', async (c) => {
           `INSERT INTO payroll_assertions(marker, ok)
            SELECT ?, CASE WHEN EXISTS (
              SELECT 1 FROM employees WHERE id = ? AND COALESCE(last_paid_at, '') IS ?
+               AND (last_paid_at IS NULL OR last_paid_at = '' OR substr(last_paid_at, 1, 10) < ?)
            ) AND (
              SELECT COALESCE(SUM(amount), 0) FROM employee_payments
              WHERE employee_id = ? AND paid_at >= ? AND paid_at <= ?
                AND (period_label LIKE 'Acompte%' OR note LIKE '%[acompte]%')
            ) IS ? THEN 1 ELSE 0 END`
-        ).bind(payMarker, Number(id), emp.last_paid_at ?? '', Number(id), fromD, toD, advances),
+        ).bind(payMarker, Number(id), emp.last_paid_at ?? '', toD, Number(id), fromD, toD, advances),
         c.env.DB.prepare(
           `INSERT INTO employee_payments (employee_id, amount, paid_at, period_label, note) VALUES (?, ?, ?, ?, ?)`,
         ).bind(id, amount, paid_at, label, note),

@@ -4,6 +4,7 @@
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-19",
   "compatibility_flags": ["nodejs_compat"],
+  "preview_urls": false,
   // Rebuilds and verifies `worker/wasm/atlas_finance_core.wasm` (cached when unchanged)
   // whenever `wrangler dev` watches Rust source changes or `wrangler deploy --config wrangler.jsonc` runs.
   "build": {
@@ -27,7 +28,8 @@
   // duplicated trigger never re-notifies. POST /api/cron/finance-reminders
   // (CRON_SECRET) remains available for external schedulers.
   "triggers": {
-    "crons": ["35 7 * * *"]
+    // Agent cleanup is separately routed and is a no-op until independently enabled.
+    "crons": ["35 7 * * *", "*/15 * * * *"]
   },
   "assets": {
     "directory": "./dist",
@@ -47,6 +49,15 @@
       "database_id": "aba10fd7-bb8b-432c-a5ec-1701e43654c6",
       "preview_database_id": "local-company-stock-db",
       "migrations_dir": "migrations"
+    },
+    // L — migration target for Paramètres › Base de données (D1 → D1 copy + cutover).
+    // No database_id on purpose: Wrangler ≥ 4.x provisions by name on deploy — it binds
+    // the existing "atlas-db" (or creates it once) with the deploy token, so the binding
+    // can never be "non détecté" again after a deploy. `wrangler d1 info atlas-db` shows the id.
+    {
+      "binding": "DB_TARGET",
+      "database_name": "atlas-db",
+      "migrations_dir": "migrations"
     }
   ],
   "kv_namespaces": [
@@ -56,15 +67,18 @@
       "preview_id": "local-company-stock-cache"
     }
   ],
-  // Optional Workers AI (vision OCR for /api/bills/parse-document and
-  // /api/employees/parse-id): routes use env.AI when present and degrade
-  // gracefully when absent. To enable, uncomment and redeploy:
-  // "ai": { "binding": "AI" },
+  // Workers AI remains available for vision OCR, not French speech.
+  "ai": { "binding": "AI" },
   "r2_buckets": [
     {
       "binding": "IMAGES",
       "bucket_name": "company-stock-images",
       "preview_bucket_name": "company-stock-images-preview"
+    },
+    {
+      "binding": "JOURNAL_ARCHIVE",
+      "bucket_name": "atlas-commerce-private-api-journal-1",
+      "preview_bucket_name": "atlas-commerce-private-api-journal-preview"
     }
   ],
   "send_email": [
@@ -76,6 +90,33 @@
   // Public / non-secret config only. Everything sensitive → `wrangler secret put`
   "vars": {
     "ENVIRONMENT": "production",
+    // Agent conversations and transcripts use Supabase only; missing credentials fail closed.
+    // Existing R2 history is not imported or deleted. Agent encryption key is a Worker secret.
+    "AGENT_HISTORY_STORAGE": "supabase",
+    // Fresh-start Agent knowledge: provision and verify the Supabase RPCs and
+    // encryption key before deployment. No legacy D1 knowledge is imported.
+    // This namespace is persistent identity, not a secret: do not regenerate it.
+    "AGENT_QUOTA_NAMESPACE": "dbb399e7750403ee844d1be072a09d40",
+    // Beta rollout accepted by operator after synthetic database tests. Quotas
+    // are approximate; existing users begin at full current-period limits.
+    "AGENT_QUOTA_STORAGE": "supabase",
+    "AGENT_QUOTA_ESTIMATION": "beta",
+    "AGENT_QUOTA_EXISTING_USERS": "conservative",
+    "AGENT_SAFETY_MODERATION": "beta",
+    // This is beta acceptance, NOT an assertion of live contract verification.
+    // Capability still requires the read-only key and RPC probes to succeed.
+    "AGENT_HISTORY_BETA_ACCEPTED": "1",
+    // Encrypted, account-scoped Agent image objects; cleanup is asynchronous.
+    "AGENT_IMAGE_STORAGE": "r2-beta",
+    "AGENT_MEMORY_STORAGE": "supabase",
+    "AGENT_SHARED_CONFIG_STORAGE": "supabase",
+    "AGENT_DOCUMENTS_STORAGE": "supabase",
+    // On deployment, expire inactive Agent conversations and process their image cleanup queue.
+    "AGENT_CLEANUP_ENABLED": "1",
+    // Journal events use the encrypted Durable Object outbox → Supabase only.
+    // Install the Supabase schema and Worker secrets before deploying; no journal fallback.
+    // JOURNAL_ENCRYPTION_KEY must be installed as a Worker secret, not a var.
+    "JOURNAL_ARCHIVE_MODE": "supabase",
     "CACHE_TTL_SECONDS": "900",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAEco33YS31FvWems",
     // v259 — WebAuthn/passkeys capability config (non-secret). Hardened
@@ -99,48 +140,44 @@
     // Optional SHA-1 fingerprint of the SAME signing certificate — enables the
     // legacy `android:apk-key-hash:` origin format (base64 of SHA-1) documented
     // by Android's FIDO2 stack. Both formats are accepted byte-for-byte.
-    "WEBAUTHN_ANDROID_CERT_SHA1": ""
+    "WEBAUTHN_ANDROID_CERT_SHA1": "",
+    // Desktop native login v3 (docs/desktop-native-login-api.md) — ON in prod on
+    // the owner's order. Fails CLOSED (capabilities.enabled=false, 503) until the
+    // two secrets below exist, so these flags alone cannot expose anything:
+    //   wrangler secret put DESKTOP_NATIVE_V3_OTP_KEY        (openssl rand -base64 48)
+    //   wrangler secret put DESKTOP_NATIVE_MAILBOX_MAC_KEY   (openssl rand -base64 48, different value)
+    // Mail reuses the website's RESEND_API_KEY (no separate desktop key needed);
+    // TURNSTILE_SECRET_KEY is the website's existing one. Secrets live only in
+    // Cloudflare — not in GitHub (no workflow deploys or reads them).
+    // NATIVE_LOGIN = browser-free password+OTP, QR and passkey. Rollback: "false".
+    "DESKTOP_NATIVE_V3_ENABLED": "true",
+    "DESKTOP_NATIVE_V3_PROD_APPROVED": "true",
+    "DESKTOP_NATIVE_V3_NATIVE_LOGIN": "true",
+    "DESKTOP_NATIVE_MAIL_TRANSPORT": "resend-v1",
+    // Same sender the website OTP mail already uses (domain verified in Resend).
+    "DESKTOP_NATIVE_MAIL_FROM": "security@afmarbre.com",
+    // macOS passkeys need a paid Apple Team ID — intentionally not used (free
+    // setup). Empty = /.well-known/apple-app-site-association stays 404; desktop
+    // password+OTP and QR login work without it. Windows/Linux unaffected.
+    "APPLE_WEBCREDENTIALS_APP_IDS": ""
   },
 
-  // Required by `wrangler preview` (Workers Builds deploy command).
-  // Mirrors the production bindings above so preview deployments run with the
-  // same resources; only ENVIRONMENT differs. Durable Objects are intentionally
-  // omitted here — wrangler excludes them from previews (warning only).
+  // Preview isolation: `wrangler preview` ONLY reads `previews` (it does NOT
+  // inherit top-level bindings). Omitting kv_namespaces, d1_databases,
+  // r2_buckets, and send_email prevents previews from touching production
+  // resources AND avoids Cloudflare API validation failures (code 10042) on
+  // unprovisioned local placeholder IDs.
   "previews": {
     "vars": {
       "ENVIRONMENT": "preview",
       "CACHE_TTL_SECONDS": "300",
-      "TURNSTILE_SITE_KEY": "0x4AAAAAAEco33YS31FvWems"
-    },
-    "kv_namespaces": [
-      {
-        "binding": "CACHE",
-        "id": "33a5cd31362243138590c446614ffb9b"
-      }
-    ],
-    "d1_databases": [
-      {
-        "binding": "DB",
-        "database_name": "company-stock-db",
-        "database_id": "aba10fd7-bb8b-432c-a5ec-1701e43654c6"
-      }
-    ],
-    "r2_buckets": [
-      {
-        "binding": "IMAGES",
-        "bucket_name": "company-stock-images"
-      }
-    ],
-    "send_email": [
-      {
-        "name": "EMAIL",
-        "destination_address": "admin@afmarbre.com"
-      }
-    ]
+      "TURNSTILE_SITE_KEY": "0x4AAAAAAEco33YS31FvWems",
+      "DESKTOP_NATIVE_V3_ENABLED": "false"
+    }
   },
 
 
-  // Free-tier SQLite Durable Objects (100k req/day)
+  // SQLite Durable Objects
   "durable_objects": {
     "bindings": [
       {
@@ -158,6 +195,14 @@
       {
         "name": "AGENT_QUOTA_HUB",
         "class_name": "AgentQuotaHub"
+      },
+      {
+        "name": "JOURNAL_BUFFER",
+        "class_name": "JournalBuffer"
+      },
+      {
+        "name": "DEMO_HUB",
+        "class_name": "DemoHub"
       }
     ]
   },
@@ -177,7 +222,17 @@
     {
       "tag": "v4-agent-quota-hub",
       "new_sqlite_classes": ["AgentQuotaHub"]
-    }
+    },
+    {
+      "tag": "v5-demo-hub",
+      "new_sqlite_classes": ["DemoHub"]
+    },
+    {
+      "tag": "v6-journal-buffer",
+      "new_sqlite_classes": ["JournalBuffer"]
+    },
+    { "tag": "v7-french-speech", "new_sqlite_classes": ["FrenchSpeechContainer"] },
+    { "tag": "v8-remove-french-speech", "deleted_classes": ["FrenchSpeechContainer"] }
   ],
   // Workers Logs + Traces (dashboard Observability toggles also work after deploy)
   
@@ -199,7 +254,8 @@
     },
     "traces": {
       "enabled": true,
-      "head_sampling_rate": 1,
+      // Sample traces independently; retain full invocation logs for diagnostics.
+      "head_sampling_rate": 0.05,
       "persist": true
     },
     "issues": {

@@ -1,3 +1,5 @@
+import { demoAgentPrefix } from '../lib/demoAgentCache';
+import ModelComingSoon from '../components/ui/ModelComingSoon';
 /**
  * Phone-limited experience (APK + mobile browser).
  * Floor operator: scan, stock check, request product, see own sends.
@@ -5,23 +7,25 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type ReactNode } from 'react';
 import { NavLink, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, Settings, Sparkles, ShoppingCart, Search, ScanLine, RefreshCw, Grid2X2, List, Package, MessageSquarePlus, Plus, Send, ChevronRight, Home, Bell, Bot, Wallet, Users, Receipt, Warehouse, FileText, Monitor, UserRound, Minus, Trash2, CircleAlert, CircleCheck, CreditCard, ShieldCheck, Copy, ChevronDown, History, Hourglass } from 'lucide-react';
+import { ArrowLeft, Settings, Sparkles, ShoppingCart, Search, ScanLine, RefreshCw, Grid2X2, List, Package, MessageSquarePlus, Plus, Send, ChevronRight, Bell, Minus, Trash2, CircleAlert, CircleCheck, CreditCard, ShieldCheck, Copy, ChevronDown, History, Hourglass } from 'lucide-react';
 import PhoneDeviceScan from './PhoneDeviceScan';
-import PhoneBills from './PhoneBills';
-import PhoneWarehouse from './PhoneWarehouse';
+import PhoneClients from './PhoneClients';
+import { PhoneEmployeeDetail, PhoneEmployeeDirectory } from './PhoneEmployees';
 import PhoneSettings from './PhoneSettings';
 import PhoneProfile from './PhoneProfile';
 const PhoneWhatsNew = lazy(() => import('./PhoneWhatsNew'));
-import PhoneDock, { canOpenPhoneBalance, canOpenPhoneEmployees, phoneBackTarget, phoneDockItems, phoneShowsBack, showPhoneDock } from './PhoneDock';
+import PhoneDock, { canOpenPhoneBalance, canOpenPhoneClients, canOpenPhoneEmployees, phoneBackTarget, phoneDockItems, phoneShowsBack, showPhoneDock } from './PhoneDock';
 import { usePhoneTheme } from './usePhoneTheme';
 import { usePhoneTopBar } from './usePhoneTopBar';
 import { api, getBase } from '../api';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { preparePhonePreviewTurn, finishPhonePreviewTurn, reconcilePhoneReply, guardPhoneAgentClient, strictMessages } from './agentPreviewSync';
+import { readPendingPhoneReply, savePendingPhoneReply, clearPendingPhoneReply, type PendingRead } from './agentPhonePending';
+import { t as translate } from '../i18n/core';
+import { AgentMarkdown } from '../components/agent/AgentMarkdown';
+import { AgentClarification, parseClarification } from '../components/agent/AgentClarification';
 import PhoneAgentActivity from './PhoneAgentActivity';
-import { clearToken, getUsername, getDisplayInitials, hasAvatarUrl, getRole, setProfileCache, isStockRole, canSell, canAccessSettings, canAccessSettingsBeyondProfile } from '../auth';
-import { setDensity, type UiScale } from '../lib/density';
-import { APP_VERSION } from '../version';
+import { getUsername, getRole, getToken, isStockRole, canSell } from '../auth';
+import type { UiScale } from '../lib/density';
 import './phone.css';
 import PageTransition from '../components/PageTransition';
 import PhoneDialog from './PhoneDialog';
@@ -33,17 +37,20 @@ import { useProfileWarm } from '../lib/useProfileWarm';
 import {
   cacheProducts,
   cacheLocations,
+  listCachedLocations,
   lookupOffline,
-  enqueueOutbox,
   enqueueOutboxAndSync,
   countOutbox,
-  listOutbox,
+  countOfflineInventoryOps,
   flushOutbox,
   isOnline,
-  cacheCount,
 } from '../lib/offlineCatalog';
-import { startBarcodeScan, isBarcodeLike, captureAndDecode, decodeImageFile, preloadBarcodeScanner, prepareZXing } from '../lib/barcodeScan';
-import { IconPackage, IconInbox } from '../components/Icons';
+import {
+  executeOrQueueOfflineInventoryOp,
+  replayOfflineInventoryQueue,
+} from '../lib/offlineInventoryClient';
+import { startBarcodeScan, captureAndDecode, preloadBarcodeScanner, prepareZXing } from '../lib/barcodeScan';
+import { IconInbox } from '../components/Icons';
 import OfflineBanner from '../components/OfflineBanner';
 import PhoneHome from './PhoneHome';
 import ProductArtwork from '../components/ProductArtwork';
@@ -52,8 +59,13 @@ import PhoneProductCreate from './PhoneProductCreate';
 import { dualStockLabel } from '../lib/dualUnit';
 import PhoneSkeleton from './PhoneSkeleton';
 import PhoneQuickActions from './PhoneQuickActions';
+import PhoneOnboarding from './PhoneOnboarding';
 import AtlasAgentMascot from './AtlasAgentMascot';
+import { AtlasLoader } from '../components/brand/AtlasLoader';
 import { getScanPreference, phoneScanFeedback } from './phoneScanPreferences';
+import { PhoneKpiStrip, SCAN_KPIS } from './PhoneKpis';
+import { keyboardInset } from './keyboardViewport';
+import Select from '../components/ui/Select';
 
 
 type Product = {
@@ -91,7 +103,6 @@ type Action = {
 
 const Balance = lazy(() => import('../pages/Balance'));
 const PhoneBalance = lazy(() => import('./PhoneBalance'));
-const Employees = lazy(() => import('../pages/Employees'));
 
 const PHONE_CART_KEY = 'atlas-phone-cart';
 
@@ -103,19 +114,6 @@ function addToPhoneCart(productId: number) {
     cart[key] = Number(cart[key] || 0) + 1;
     sessionStorage.setItem(PHONE_CART_KEY, JSON.stringify(cart));
   } catch { /* session storage may be unavailable in private WebViews */ }
-}
-
-function takePhoneCart(): Record<number, number> {
-  try {
-    const raw = sessionStorage.getItem(PHONE_CART_KEY);
-    sessionStorage.removeItem(PHONE_CART_KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return Object.fromEntries(
-      Object.entries(parsed).map(([id, qty]) => [Number(id), Number(qty) || 0])
-    );
-  } catch {
-    return {};
-  }
 }
 
 function loadPhoneCart(): Record<number, number> {
@@ -174,6 +172,7 @@ const TAB_TITLES: [string, string][] = [
   ['/m/warehouse', 'Entrepôt'],
   ['/m/bills', 'Achats'],
   ['/m/balance', 'Balance'],
+  ['/m/clients', 'Clients'],
   ['/m/employees', 'Employés'],
   ['/m/invoice', 'Devis'],
   ['/m/more', 'Plus'],
@@ -187,54 +186,14 @@ function tabTitleFor(pathname: string): string {
   return 'Accueil';
 }
 
-
-
-function PhoneMore() {
-  const stockOnly = isStockRole();
-  const office = canSell();
-  const groups = [
-    { title: 'Navigation', items: [
-      { to: '/m', label: 'Accueil', icon: Home }, { to: '/m/products', label: 'Produits', icon: Package },
-      { to: '/m/scan', label: 'Scan code-barres', icon: ScanLine }, { to: '/m/inbox', label: 'Notifications', icon: Bell },
-      { to: '/m/agent', label: 'Atlas Agent', icon: Bot },
-      ...(canOpenPhoneBalance(getRole()) ? [{ to: '/m/balance', label: 'Balance', icon: Wallet }] : []),
-      ...(canOpenPhoneEmployees(getRole()) ? [{ to: '/m/employees', label: 'Employés', icon: Users }] : []),
-    ] },
-    { title: 'Outils', items: [
-      ...(office ? [{ to: '/m/vente', label: 'Vente rapide', icon: ShoppingCart }, { to: '/m/bills', label: 'Achats & réception', icon: Receipt }] : []),
-      { to: '/m/warehouse', label: 'Entrepôts · inventaire · transfert', icon: Warehouse },
-      ...(office ? [{ to: '/m/invoice', label: 'Nouveau devis', icon: FileText }, { to: '/?mode=pc', label: 'Rapports & clôture (PC)', icon: Monitor, external: true }] : []),
-    ] },
-    { title: 'Personnel', items: [
-      { to: '/m/profile', label: 'Mon profil', icon: UserRound }, { to: '/m/settings', label: 'Paramètres', icon: Settings },
-      ...(office ? [{ to: '/?mode=pc', label: 'Tous les outils de la version PC', icon: Monitor, external: true }] : []),
-    ] },
-  ];
-  return <div className="ph-more-native">
-    <p className="ph-settings-lead">Retrouvez vos outils et préférences.</p>
-    {groups.map(group => <section className="ph-settings-card ph-more-group" key={group.title}><h2>{group.title}</h2><ul className="phone-more-list">{group.items.map(item => {
-      const Icon = item.icon;
-      const content = <><span className="ph-more-icon"><Icon size={19} aria-hidden="true" /></span><span className="ph-more-label">{item.label}</span><ChevronRight size={18} aria-hidden="true" /></>;
-      return <li key={item.label}>{'external' in item && item.external ? <a href={item.to}>{content}</a> : <NavLink to={item.to}>{content}</NavLink>}</li>;
-    })}</ul></section>)}
-    <p className="ph-settings-hint">{stockOnly ? 'Rôle magasinier : scan, stock et propositions produit. Caisse et argent sont gérés sur le PC.' : 'Réception des achats, UBL et clôture fiscale sont aussi sur PC (menu latéral).'}</p>
-  </div>;
-}
-
-function PhoneEmbed({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="phone-panel phone-embed-page">
-      <h1 style={{ fontSize: '1.1rem', margin: '4px 0 12px' }}>{title}</h1>
-      {children}
-    </div>
-  );
-}
 export default function PhoneApp() {
   useProfileWarm();
   useEffect(() => {
+    // Mobile is always comfortable (tap targets). Only the DOM flag changes, so a
+    // desktop « Compacte » choice saved on this device is kept for the desktop.
     try {
-      setDensity('comfortable');
       document.documentElement.dataset.density = 'comfortable';
+      document.documentElement.dataset.uiDensity = 'comfortable';
       document.documentElement.classList.remove('density-compact');
     } catch { /* */ }
   }, []);
@@ -394,7 +353,8 @@ export default function PhoneApp() {
     <div data-phone-scale={phoneScale} className={`phone-root${scanDialogOpen ? ' phone-root--dialog-open' : ''}${hasDock ? '' : ' phone-root--no-dock'}${animations ? '' : ' phone-root--no-motion'}${compact ? ' phone-root--compact' : ''}`}>
       <OfflineBanner />
       {pathname !== '/m/agent' && <header className={`phone-topbar${topCollapsed ? ' is-collapsed' : ''}`}>
-        {showBack && <button type="button" className="ph-top-back" aria-label="Retour" onClick={() => navigate(backTarget)}><ArrowLeft size={21} /></button>}
+        {/* Minimised bar = title pill only: no back button (tap the pill to expand, then go back). */}
+        {showBack && !topCollapsed && <button type="button" className="ph-top-back" aria-label="Retour" onClick={() => navigate(backTarget)}><ArrowLeft size={21} /></button>}
         {topCollapsed ? <button type="button" className="ph-top-expand" aria-label={`Développer la barre : ${tabTitleFor(pathname)}`} onClick={() => setTopCollapsed(false)}>{tabTitleFor(pathname)}</button> : <>
         <div className="pt-titles">
           <span className="pt-title">{tabTitleFor(location.pathname)}</span>
@@ -402,18 +362,14 @@ export default function PhoneApp() {
         </div>
         {!showBack && <div className="phone-top-actions">
           <button type="button" className="ph-top-agent" aria-label="Ouvrir Atlas Agent" onClick={() => navigate('/m/agent')}><Sparkles size={21} aria-hidden="true" /></button>
-          <PhoneQuickActions open={quickOpen} setOpen={setQuickOpen} pending={pending} allowSell={allowSell} onNavigate={navigate} />
+          <PhoneQuickActions open={quickOpen} setOpen={setQuickOpen} pending={pending} allowSell={allowSell} allowClients={canOpenPhoneClients(getRole())} onNavigate={navigate} />
           <button
             type="button"
             className="phone-avatar phone-profile-btn"
             aria-label="Mon profil"
             onClick={() => navigate('/m/profile')}
           >
-            {hasAvatarUrl() ? (
-              <AvatarImage className="phone-avatar-img" />
-            ) : (
-              getDisplayInitials()
-            )}
+            <AvatarImage className="phone-avatar-img" />
           </button>
         </div>}
         {pathname === '/m/profile' && <button type="button" className="ph-top-settings" aria-label="Paramètres" onClick={() => navigate('/m/settings', { state: { phoneBack: '/m/profile' } })}><Settings size={20} aria-hidden="true" /></button>}
@@ -439,7 +395,6 @@ export default function PhoneApp() {
             element={
               <PhoneScan
                 products={products}
-                actions={actions}
                 onDecisionVisibilityChange={setScanDialogOpen}
                 onSent={async () => {
                   show('Envoyé au PC');
@@ -475,32 +430,13 @@ export default function PhoneApp() {
               )
             }
           />
-          <Route
-            path="/invoice"
-            element={
-              allowSell ? (
-                <PhoneInvoice
-                  products={products}
-                  onDone={async () => {
-                    show('Devis créé — à confirmer sur le PC');
-                    await refresh('actions');
-                  }}
-                  onToast={show}
-                />
-              ) : (
-                <div className="phone-panel"><p className="ph-perm-banner">Rôle magasinier : pas de devis / caisse.</p></div>
-              )
-            }
-          />
           <Route path="/balance" element={canOpenPhoneBalance(getRole()) ? <Suspense fallback={<PageSkeleton variant="phone" />}>{canOpenPhoneEmployees(getRole()) ? <PhoneBalance /> : <div className="phone-web-page"><Balance /></div>}</Suspense> : <div className="phone-panel"><p>Cette page n’est pas disponible pour votre rôle.</p></div>} />
-          <Route path="/balance/classic" element={canOpenPhoneBalance(getRole()) ? <div className="phone-web-page"><Suspense fallback={<PageSkeleton variant="phone" />}><Balance /></Suspense></div> : <div className="phone-panel"><p>Cette page n’est pas disponible pour votre rôle.</p></div>} />
-          <Route path="/employees" element={canOpenPhoneEmployees(getRole()) ? <div className="phone-web-page"><Suspense fallback={<PageSkeleton variant="phone" />}><Employees phone /></Suspense></div> : <div className="phone-panel"><p>Cette page n’est pas disponible pour votre rôle.</p></div>} />
-          <Route path="/more" element={<PhoneMore />} />
+          <Route path="/clients" element={canOpenPhoneClients(getRole()) ? <PhoneClients onToast={show} /> : <div className="phone-panel"><p>Cette page n’est pas disponible pour votre rôle.</p></div>} />
+          <Route path="/employees" element={canOpenPhoneEmployees(getRole()) ? <PhoneEmployeeDirectory /> : <div className="phone-panel"><p>Cette page n’est pas disponible pour votre rôle.</p></div>} />
+          <Route path="/employees/:id" element={canOpenPhoneEmployees(getRole()) ? <PhoneEmployeeDetail /> : <div className="phone-panel"><p>Cette page n’est pas disponible pour votre rôle.</p></div>} />
           <Route path="/profile" element={<PhoneProfile onChanged={() => setProfileTick(tick => tick + 1)} preferences={{ theme, onTheme: applyTheme, animations, onAnimations: applyAnimations, compact, onCompact: applyCompact, scale: phoneScale, onScale: applyPhoneScale, startTab, onStartTab: applyStartTab }} />} />
           <Route path="/settings" element={<PhoneSettings theme={theme} onTheme={applyTheme} animations={animations} onAnimations={applyAnimations} compact={compact} onCompact={applyCompact} scale={phoneScale} onScale={applyPhoneScale} startTab={startTab} onStartTab={applyStartTab} />} />
           <Route path="/settings/whats-new" element={<Suspense fallback={<PageSkeleton variant="phone" />}><PhoneWhatsNew /></Suspense>} />
-          <Route path="/bills" element={allowSell ? <PhoneBills onToast={show} /> : <div className="phone-panel"><p className="ph-perm-banner">Rôle magasinier : pas d’achats.</p></div>} />
-          <Route path="/warehouse" element={<PhoneWarehouse onToast={show} />} />
           <Route path="/agent" element={<PhoneAgentMobile onNavigate={path => navigate(path)} onBack={() => navigate(backTarget)} onTheme={applyTheme} onProductCreated={direct => { show(direct ? 'Produit créé au catalogue' : 'Demande envoyée à l’Admin'); void refresh(direct ? 'products' : 'actions'); }} />} />
           <Route path="/device-scan" element={<PhoneDeviceScan />} />
 
@@ -508,10 +444,9 @@ export default function PhoneApp() {
             path="*"
             element={
               <div className="ph-restricted">
-                <h1>Oups</h1>
+                <h1>Page non disponible sur mobile</h1>
                 <p>
-                  Cette page n&apos;est pas disponible sur mobile, ou elle a été restreinte.
-                  Utilisez le menu du bas ou retournez à l&apos;accueil terrain.
+                  Seules les pages accessibles depuis la barre du haut et la barre du bas sont disponibles sur mobile.
                 </p>
                 <button type="button" className="ph-primary" onClick={() => navigate('/m')}>
                   Retour à l&apos;accueil
@@ -525,17 +460,20 @@ export default function PhoneApp() {
 
       {hasDock && <PhoneDock role={getRole()} />}
       {toast && <div className="phone-toast">{toast}</div>}
+      <PhoneOnboarding />
     </div>
   );
 }
 
 function PhoneScan({
-  products, actions, onSent, onToast, onDecisionVisibilityChange,
+  onSent, onToast, onDecisionVisibilityChange,
 }: {
-  products: Product[]; actions: Action[]; onSent: () => void; onToast: (m: string) => void;
+  products: Product[]; onSent: () => void; onToast: (m: string) => void;
   onDecisionVisibilityChange: (open: boolean) => void;
 }) {
   const [code, setCode] = useState('');
+  /** The manual barcode / SKU card only appears once a camera or photo scan failed. */
+  const [scanFailed, setScanFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [hubSnap, setHubSnap] = useState<any>(null);
@@ -555,6 +493,11 @@ function PhoneScan({
     return () => onDecisionVisibilityChange(false);
   }, [decision, addNow, onDecisionVisibilityChange]);
   const [countedStock, setCountedStock] = useState('');
+  const [scanOpKind, setScanOpKind] = useState<'count' | 'receive' | 'issue'>('count');
+  const [scanLocs, setScanLocs] = useState<Array<{ id: number; name: string; code: string; quantity?: number; revision?: number }>>([]);
+  const [scanLocId, setScanLocId] = useState<number>(0);
+  const [scanPendingOps, setScanPendingOps] = useState(0);
+  const [scanConflict, setScanConflict] = useState<{ current_quantity: number; current_revision: number; message: string } | null>(null);
   const [np, setNp] = useState({ name: '', sku: '', barcode: '', price: '', stock: '0', image_data_url: '' });
   const navigate = useNavigate();
   const scanLocation = useLocation();
@@ -586,8 +529,11 @@ function PhoneScan({
     let stopped = false;
     const tick = async () => {
       try {
-        const n = await countOutbox();
-        if (!stopped) setOutboxN(n);
+        const [n, inv] = await Promise.all([countOutbox(), countOfflineInventoryOps()]);
+        if (!stopped) {
+          setOutboxN(n);
+          setScanPendingOps(inv.pending);
+        }
       } catch { /* */ }
       try {
         if (isOnline()) {
@@ -597,6 +543,15 @@ function PhoneScan({
       } catch { /* */ }
     };
     void tick();
+    const onOnline = async () => {
+      try {
+        const res = await replayOfflineInventoryQueue();
+        if (res.applied > 0) onToast(`${res.applied} mouvement(s) synchronisé(s)`);
+        if (res.conflicts > 0) onToast(`${res.conflicts} conflit(s) de comptage détecté(s)`);
+      } catch { /* */ }
+      void tick();
+    };
+    window.addEventListener('online', onOnline);
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') void tick();
     }, 90000);
@@ -606,10 +561,43 @@ function PhoneScan({
     void prepareZXing().catch(() => { /* scanner fallback stays available */ });
     return () => {
       stopped = true;
+      window.removeEventListener('online', onOnline);
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
+
+  useEffect(() => {
+    const pid = decision?.found?.id;
+    if (!pid) return;
+    setScanConflict(null);
+    if (isOnline()) {
+      api
+        .getStockLocationsForProduct(pid)
+        .then((res) => {
+          const list = (res.data || []).map((l) => ({
+            id: Number(l.id),
+            name: l.name,
+            code: l.code,
+            quantity: Number(l.quantity ?? 0),
+            revision: Number(l.revision ?? 0),
+          }));
+          setScanLocs(list);
+          if (list.length && !list.some((x) => x.id === scanLocId)) {
+            setScanLocId(list[0].id);
+          }
+        })
+        .catch(() => { /* */ });
+    } else {
+      listCachedLocations()
+        .then((cached) => {
+          const list = (cached || []).map((l: any) => ({ id: Number(l.id), name: l.name, code: l.code, quantity: 0, revision: 0 }));
+          setScanLocs(list);
+          if (list.length && !scanLocId) setScanLocId(list[0].id);
+        })
+        .catch(() => { /* */ });
+    }
+  }, [decision?.found?.id]);
 
   const startCamera = async () => {
     if (busy) return;
@@ -620,7 +608,8 @@ function PhoneScan({
       setAddNow(false);
       if (!navigator.mediaDevices?.getUserMedia) {
         setCamPermission('unavailable');
-        onToast('Caméra non supportée sur cet appareil — utilisez Image ou saisie');
+        setScanFailed(true);
+        onToast('Caméra non supportée sur cet appareil — saisissez le code');
         return;
       }
       setScanning(true);
@@ -629,7 +618,8 @@ function PhoneScan({
       if (generation !== cameraGeneration.current) return;
       const reader = readerRef.current;
       if (!reader) {
-        onToast('Caméra non prête — réessayez');
+        onToast('Caméra non prête — réessayez ou saisissez le code');
+        setScanFailed(true);
         setScanning(false);
         return;
       }
@@ -647,7 +637,9 @@ function PhoneScan({
           void resolveCode(text);
         },
         (msg) => {
-          if (generation === cameraGeneration.current) onToast(msg);
+          if (generation !== cameraGeneration.current) return;
+          setScanFailed(true);
+          onToast(msg);
         }
       );
       if (generation !== cameraGeneration.current) { stop(); return; }
@@ -656,12 +648,13 @@ function PhoneScan({
     } catch (e: any) {
       if (generation !== cameraGeneration.current) return;
       stopCamera();
+      setScanFailed(true);
       const name = String(e?.name || '');
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
         setCamPermission('denied');
-        onToast('Permission caméra refusée — autorisez-la dans Réglages, ou utilisez Image');
+        onToast('Permission caméra refusée — autorisez-la dans Réglages, ou saisissez le code');
       } else {
-        onToast(e?.message || 'Caméra indisponible — utilisez Image ou saisissez le code');
+        onToast(e?.message || 'Caméra indisponible — saisissez le code');
       }
     }
   };
@@ -762,6 +755,65 @@ function PhoneScan({
     }
   };
 
+  /** Exécuter un mouvement terrain (receive / issue / count) sur l'emplacement choisi */
+  const submitScanOfflineOp = async () => {
+    if (!decision?.found) return;
+    if (!scanLocId) {
+      onToast('Sélectionnez un emplacement');
+      return;
+    }
+    const val = Number(countedStock);
+    if (!Number.isFinite(val) || (scanOpKind === 'count' ? val < 0 : val <= 0)) {
+      onToast(scanOpKind === 'count' ? 'Saisissez une quantité comptée (≥ 0)' : 'Saisissez une quantité (> 0)');
+      return;
+    }
+    const loc = scanLocs.find((l) => l.id === scanLocId);
+    setBusy(true);
+    setScanConflict(null);
+    try {
+      const outcome = await executeOrQueueOfflineInventoryOp({
+        kind: scanOpKind,
+        product_id: decision.found.id,
+        location_id: scanLocId,
+        quantity_delta: scanOpKind === 'count' ? undefined : val,
+        counted_quantity: scanOpKind === 'count' ? val : undefined,
+        observed_quantity: scanOpKind === 'count' ? Number(loc?.quantity ?? 0) : undefined,
+        observed_revision: scanOpKind === 'count' ? Number(loc?.revision ?? 0) : undefined,
+        note: `Scan mobile · ${decision.code}`,
+        product_name: decision.found.name,
+        location_name: loc?.name,
+      });
+      const counts = await countOfflineInventoryOps();
+      setScanPendingOps(counts.pending);
+      if (outcome.state === 'applied') {
+        setDecision(null);
+        setCountedStock('');
+        setCode('');
+        onSent();
+        onToast(`Stock mis à jour (rév. ${outcome.data?.revision})`);
+      } else if (outcome.state === 'queued') {
+        setDecision(null);
+        setCountedStock('');
+        setCode('');
+        onToast('Hors ligne — mouvement mis en file d’attente');
+      } else if (outcome.state === 'conflict') {
+        setScanConflict({
+          current_quantity: outcome.current_quantity,
+          current_revision: outcome.current_revision,
+          message: outcome.message,
+        });
+        setScanLocs((prev) =>
+          prev.map((l) => (l.id === scanLocId ? { ...l, quantity: outcome.current_quantity, revision: outcome.current_revision } : l)),
+        );
+        onToast('Conflit de comptage détecté (409)');
+      }
+    } catch (e: any) {
+      onToast(e?.message || 'Erreur mouvement stock');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /** Ajuster le stock: send counted qty to PC for approval (does not change stock until PC approves). */
   const adjustStock = async () => {
     if (!decision?.found) return;
@@ -796,25 +848,6 @@ function PhoneScan({
     }
   };
 
-  const sendToPcLater = async () => {
-    if (!decision) return;
-    setBusy(true);
-    try {
-      await queueOrSend({
-        type: 'new_product',
-        title: `Produit à créer · ${decision.code}`,
-        detail: `Code ${decision.code} · produit non reconnu — approbation PC requise`,
-        barcode: decision.code,
-        meta: { needs_approval: true, create_product: true },
-      });
-      setCode('');
-      onToast('Envoyé au PC pour création');
-    } catch (e: any) {
-      onToast(e.message || 'Erreur');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const createNow = async () => {
     if (!decision) return;
@@ -865,32 +898,32 @@ function PhoneScan({
     }
   };
 
-  const shelf = async () => {
-    setBusy(true);
-    try {
-      await queueOrSend({
-        type: 'stock_check',
-        title: 'Contrôle rayon',
-        detail: 'Demande depuis le téléphone',
-      });
-    } catch (e: any) {
-      onToast(e.message || 'Erreur');
-    } finally {
-      setBusy(false);
-    }
+  /** Header « Ajouter un produit » : the same sheet an unknown scan opens, blank. */
+  const openAddProduct = () => {
+    stopCamera();
+    setNp({ name: '', sku: '', barcode: '', price: '', stock: '0', image_data_url: '' });
+    setAddNow(true);
+    setDecision({ code: '', found: null, offline: !isOnline() });
   };
-
-  const today = actions.filter((a) => (a.created_at || '').startsWith(new Date().toISOString().slice(0, 10)));
+  const showManualCode = scanFailed || camPermission === 'denied' || camPermission === 'unavailable' || code.trim() !== '';
 
   return (
     <div>
       <div className="ph-scan-native">
-        <div className="ph-scan-status">{isOnline() ? 'En ligne' : 'Hors ligne'}</div>
-        {(outboxN > 0 || (hubSnap && hubSnap.pending > 0)) && (
+        <div className="ph-scan-head">
+          {!isOnline() && <span className="ph-scan-status is-offline" role="status">Hors ligne</span>}
+          <button type="button" className="ph-scan-add" disabled={busy} onClick={openAddProduct}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            Ajouter un produit
+          </button>
+        </div>
+        {(outboxN > 0 || scanPendingOps > 0 || (hubSnap && hubSnap.pending > 0)) && (
           <p className="ph-hub-badge" role="status" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
             <span>
+              {scanPendingOps > 0 && <span>{scanPendingOps} en attente</span>}
+              {scanPendingOps > 0 && outboxN > 0 && ' · '}
               {outboxN > 0 && <span>{outboxN} action(s) hors ligne en attente de sync</span>}
-              {outboxN > 0 && hubSnap?.pending > 0 && ' · '}
+              {(outboxN > 0 || scanPendingOps > 0) && hubSnap?.pending > 0 && ' · '}
               {hubSnap?.pending > 0 && <span>{hubSnap.pending} en attente sur le PC</span>}
               {hubSnap?.lowStock > 0 && <span> · {hubSnap.lowStock} stock bas</span>}
             </span>
@@ -906,6 +939,7 @@ function PhoneScan({
             )}
           </p>
         )}
+        {!scanning && <PhoneKpiStrip items={SCAN_KPIS} label="Indicateurs de stock" />}
         {!scanning && <div className="ph-scan-idle">
           <span className="ph-scan-idle-icon" aria-hidden="true"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="5" width="14" height="14" rx="3" /><path d="m17 10 4-2v8l-4-2z" /></svg></span>
           <h2>Caméra en veille</h2>
@@ -918,14 +952,14 @@ function PhoneScan({
             <strong>Caméra bloquée</strong>
             <p>
               Autorisez la caméra pour ce site dans les réglages du navigateur (iPhone : Réglages → Safari → Caméra),
-              puis appuyez à nouveau sur Caméra. Sinon utilisez <em>Image</em> ou la saisie manuelle.
+              puis appuyez à nouveau sur Caméra. Sinon saisissez le code ci-dessous.
             </p>
           </div>
         )}
         {camPermission === 'unavailable' && (
           <div className="ph-perm-banner warn" role="status">
             <strong>Caméra indisponible</strong>
-            <p>Cet appareil n&apos;expose pas de caméra. Utilisez l&apos;import d&apos;image ou saisissez le code.</p>
+            <p>Cet appareil n&apos;expose pas de caméra. Saisissez le code ci-dessous.</p>
           </div>
         )}
 
@@ -945,7 +979,9 @@ function PhoneScan({
             </>
           )}
         </div>
-        <div className="ph-scan-controls">
+        {(showManualCode || scanning) && <div className="ph-scan-controls">
+        {showManualCode && <>
+        {scanFailed && <p className="ph-scan-failed" role="status">Lecture impossible — saisissez le code-barres ou le SKU.</p>}
         <label htmlFor="phone-scan-code">Code-barres ou SKU</label>
         <div className="ph-scan-row">
           <input
@@ -958,11 +994,13 @@ function PhoneScan({
           />
           <button type="button" className="theme-toggle" disabled={busy} onClick={() => resolveCode(code)}>Rechercher</button>
         </div>
+        </>}
         <div className="ph-phone-actions">
           {scanning && <button type="button" className="theme-toggle" onClick={stopCamera}>Arrêter la caméra</button>}
           {scanning && (
             <button
               type="button"
+              className="ph-scan-photo"
               disabled={busy}
               onClick={async () => {
                 setBusy(true);
@@ -975,7 +1013,8 @@ function PhoneScan({
                     stopCamera();
                     await resolveCode(decoded);
                   } else {
-                    onToast('Aucun code — rapprochez le code, lumière, ou Image / saisie');
+                    setScanFailed(true);
+                    onToast('Aucun code — rapprochez le code, plus de lumière, ou saisissez-le');
                   }
                 } catch (e: any) {
                   onToast(e?.message || 'Échec lecture');
@@ -987,61 +1026,9 @@ function PhoneScan({
               Photo
             </button>
           )}
-          <label className="ph-file-label" style={{ display: 'inline-flex', alignItems: 'center' }}>
-            <input
-              type="file"
-              accept="image/*"
-              className="ph-scan-file-input"
-              aria-label="Importer une image de code-barres"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                e.target.value = '';
-                if (!f) return;
-                setBusy(true);
-                onToast('Lecture de l\'image…');
-                try {
-                  // Multi-pass: full image, crops, rotations — barcode need not be centered
-                  const decoded = await decodeImageFile(f);
-                  if (decoded) {
-                    setCode(decoded);
-                    if (isSafeInventoryCode(decoded)) phoneScanFeedback();
-                    stopCamera();
-                    await resolveCode(decoded);
-                  } else {
-                    onToast('Aucun code-barres dans l\'image — recadrez ou saisissez le code');
-                  }
-                } catch (err: any) {
-                  onToast(err?.message || 'Erreur image — saisissez le code manuellement');
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-            <span className="ph-chip" style={{ cursor: 'pointer' }}>Image</span>
-          </label>
-          <button type="button" className="theme-toggle" disabled={busy} onClick={shelf}>Contrôle rayon</button>
         </div>
-        </div>
+        </div>}
       </div>
-
-      <div className="ph-section" style={{ marginTop: 8 }}>Envoyés aujourd&apos;hui</div>
-      {today.length === 0 && (
-        <div className="ph-empty">
-          <div className="ph-empty-ico" aria-hidden><IconInbox size={28} /></div>
-          <h2>Rien aujourd&apos;hui</h2>
-          <p>Rien d&apos;envoyé aujourd&apos;hui.</p>
-        </div>
-      )}
-      {today.map((a) => (
-        <div className="ph-row ph-card" key={a.id}>
-          <div className={`ph-ico ${a.type}`}>{a.type.slice(0, 2).toUpperCase()}</div>
-          <div>
-            <div className="ph-meta">{a.type} · {a.created_at?.slice(0, 16)}</div>
-            <div className="ph-row-title">{a.title}</div>
-            <div className="ph-row-detail">{a.detail}</div>
-          </div>
-        </div>
-      ))}
 
       {/* Single modal only: found product → adjust stock (no second popup) */}
       {decision && decision.found && !addNow && (
@@ -1056,19 +1043,59 @@ function PhoneScan({
               Stock système : <strong>{stockOf(decision.found)}</strong> · min {minOf(decision.found)}
               {!isStockRole() && <> · {priceOf(decision.found)} MAD</>}
             </div>
-            <label htmlFor="phone-counted-stock">Stock compté en rayon</label>
+            {scanLocs.length > 0 && (
+              <>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
+                  {([
+                    ['count', 'Comptage'],
+                    ['receive', 'Réception'],
+                    ['issue', 'Sortie'],
+                  ] as const).map(([k, label]) => (
+                    <button key={k} type="button" className={`ph-chip ${scanOpKind === k ? 'on' : ''}`} onClick={() => { setScanOpKind(k); setScanConflict(null); }}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label htmlFor="phone-scan-loc">Emplacement</label>
+                <Select
+                  id="phone-scan-loc"
+                  value={scanLocId}
+                  onChange={(e) => setScanLocId(Number(e.target.value))}
+                  style={{ width: '100%', height: 42, borderRadius: 10, marginBottom: 8 }}
+                >
+                  {scanLocs.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.code} — {l.name} (qté {l.quantity ?? 0}, rév. {l.revision ?? 0})
+                    </option>
+                  ))}
+                </Select>
+              </>
+            )}
+            <label htmlFor="phone-counted-stock">
+              {scanOpKind === 'count' ? 'Quantité comptée en rayon' : scanOpKind === 'receive' ? 'Quantité reçue' : 'Quantité sortie'}
+            </label>
             <input
               id="phone-counted-stock"
               value={countedStock}
               onChange={(e) => setCountedStock(e.target.value)}
               inputMode="numeric"
-              placeholder="Quantité réelle"
+              placeholder={scanOpKind === 'count' ? 'Quantité réelle' : 'Quantité'}
             />
+            {scanConflict && (
+              <div role="alert" className="ph-sale-error" style={{ marginTop: 8, padding: 8, borderRadius: 8 }}>
+                <strong>Conflit de révision (409)</strong> : serveur qté {scanConflict.current_quantity} (rév. {scanConflict.current_revision}).
+              </div>
+            )}
             <p className="ph-sub" style={{ marginTop: 8, marginBottom: 12 }}>
-              L&apos;ajustement est envoyé au PC pour approbation avant d&apos;être appliqué.
+              Applique sur l’emplacement choisi (ou met en file hors ligne) ; ou proposez un ajustement au PC.
             </p>
             <div className="ph-modal-actions" style={{ flexDirection: 'column' }}>
-              <button type="button" className="ph-cta" style={{ margin: 0 }} disabled={busy} onClick={adjustStock}>
+              {scanLocs.length > 0 && (
+                <button type="button" className="ph-cta" style={{ margin: 0 }} disabled={busy} onClick={submitScanOfflineOp}>
+                  {scanOpKind === 'count' ? 'Valider comptage' : scanOpKind === 'receive' ? 'Enregistrer réception' : 'Enregistrer sortie'}
+                </button>
+              )}
+              <button type="button" className="ph-chip" style={{ width: '100%' }} disabled={busy} onClick={adjustStock}>
                 Ajuster le stock → PC
               </button>
               {canSell() && (
@@ -1086,11 +1113,13 @@ function PhoneScan({
       {/* Single modal only: unknown product */}
       {decision && !decision.found && addNow && (
         <PhoneDialog titleId="phone-new-product-dialog-title" onClose={closeDecision}>
-            <h3 id="phone-new-product-dialog-title">Produit inconnu</h3>
-            <p className="ph-sub" style={{ marginBottom: 12 }}>
-              Code <strong>{decision.code}</strong>
-              {decision.offline ? ' · hors ligne' : ''}
-            </p>
+            <h3 id="phone-new-product-dialog-title">{decision.code ? 'Produit inconnu' : 'Ajouter un produit'}</h3>
+            {(decision.code || decision.offline) && (
+              <p className="ph-sub" style={{ marginBottom: 12 }}>
+                {decision.code ? <>Code <strong>{decision.code}</strong></> : null}
+                {decision.offline ? (decision.code ? ' · hors ligne' : 'Hors ligne') : ''}
+              </p>
+            )}
             <p className="ph-sub" style={{ marginBottom: 12 }}>
               Donnez-lui un nom. Il sera envoyé au PC pour création / approbation.
             </p>
@@ -1169,8 +1198,8 @@ export function PhoneProduits({ products, actions, onRefresh, onToast, loading =
     </div>
     <div className="ph-catalog-filters" role="group" aria-label="Filtrer les produits">
       <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>Tous</button>
-      <button type="button" aria-pressed={filter === 'low'} onClick={() => setFilter('low')}>À réappro. ({lowCount})</button>
-      <button type="button" aria-pressed={filter === 'requests'} onClick={() => setFilter('requests')}>{getRole() === 'owner' || getRole() === 'admin' ? 'À valider' : 'Mes demandes'} ({requests.length})</button>
+      <button type="button" aria-pressed={filter === 'low'} onClick={() => setFilter('low')}><span>À réappro.</span> (<bdi dir="ltr">{lowCount}</bdi>)</button>
+      <button type="button" aria-pressed={filter === 'requests'} onClick={() => setFilter('requests')}><span>{getRole() === 'owner' || getRole() === 'admin' ? 'À valider' : 'Mes demandes'}</span> (<bdi dir="ltr">{requests.length}</bdi>)</button>
     </div>
     {showCreate && <PhoneProductCreate onClose={() => setShowCreate(false)} onCreated={(createdDirectly) => { setShowCreate(false); onToast(createdDirectly ? 'Produit créé au catalogue' : 'Demande envoyée à l’Admin'); onRefresh(createdDirectly ? 'products' : 'actions'); }} />}
     {filter !== 'requests' && loading && ready && <div className="ph-refresh-status" role="status">Actualisation du catalogue…</div>}
@@ -1178,10 +1207,10 @@ export function PhoneProduits({ products, actions, onRefresh, onToast, loading =
     {filter === 'requests' && actionsLoading && actionsReady && <div className="ph-refresh-status" role="status">Actualisation des demandes…</div>}
     {filter === 'requests' && actionsError && <p role="alert" className="ph-catalog-error">Impossible de charger les demandes. {actionsReady ? 'Les dernières données restent affichées.' : 'Vérifiez la connexion.'} <button type="button" onClick={() => onRefresh('actions')}>Réessayer</button></p>}
     {filter === 'requests' && !actionsReady && actionsLoading ? <PhoneSkeleton variant="rows" label="Chargement des demandes" /> : filter === 'requests' && !actionsReady ? null : filter !== 'requests' && !ready && loading ? <PhoneSkeleton variant={grid ? 'catalog-grid' : 'catalog-list'} label="Chargement du catalogue" /> : filter !== 'requests' && !ready ? null : filter === 'requests' ? <div className="ph-catalog-list">{requests.length ? requests.map(a => <div className="ph-catalog-card" key={a.id}><div className="ph-catalog-icon"><Package size={22} /></div><div><strong>{a.title}</strong><p>{a.detail || 'Demande en attente'}</p><small>En attente</small></div></div>) : <div className="ph-empty"><h2>Aucune demande en attente</h2></div>}</div> : <>
-      <div className="ph-catalog-summary" aria-live="polite"><span>{visible.length} résultat{visible.length === 1 ? '' : 's'}</span></div>
+      <div className="ph-catalog-summary" aria-live="polite"><span><bdi dir="ltr">{visible.length}</bdi> <span>{visible.length === 1 ? 'résultat' : 'résultats'}</span></span></div>
       <div className={`ph-catalog-list${grid ? ' is-grid' : ''}`}>{visible.map(p => <NavLink className="ph-catalog-card ph-catalog-product" to={`/m/products/${p.id}/historique`} key={p.id}>
         <ProductArtwork url={p.image_url} largeImageProductId={p.image_inline_large ? p.id : undefined} className="ph-catalog-art" />
-        <div className="ph-catalog-info"><strong>{p.name}</strong><p>{p.sku || p.barcode || 'Sans référence'}</p><small className={phoneStockIsLow(p) ? 'ph-low' : ''}>{p.track_inventory != null && !Number(p.track_inventory) ? 'Stock non suivi' : `Stock : ${dualStockLabel(p)} · min ${minOf(p)}`}</small></div>
+        <div className="ph-catalog-info"><strong translate="no" dir="auto">{p.name}</strong><p>{p.sku || p.barcode ? <bdi dir="ltr" translate="no">{p.sku || p.barcode}</bdi> : 'Sans référence'}</p><small className={phoneStockIsLow(p) ? 'ph-low' : ''}>{p.track_inventory != null && !Number(p.track_inventory) ? 'Stock non suivi' : <><span>Stock :</span> <bdi dir="ltr">{dualStockLabel(p)}</bdi> · <span>min</span> <bdi dir="ltr">{minOf(p)}</bdi></>}</small></div>
         {canSell() && typeof (p.unit_price ?? p.price) === 'number' && <strong className="ph-catalog-price">{priceOf(p).toLocaleString('fr-FR')} MAD</strong>}
       </NavLink>)}</div>
       {visible.length === 0 && <div className="ph-empty"><h2>Aucun produit</h2><p>Essayez une autre recherche ou actualisez le catalogue.</p></div>}
@@ -1194,8 +1223,8 @@ function alertDestination(href: unknown) {
     if (/^\/products(?:[/?#]|$)/.test(href)) return '/m/products';
     if (/^\/scan(?:[/?#]|$)/.test(href)) return '/m/scan';
     if (/^\/quick-sale(?:[/?#]|$)/.test(href) && canSell()) return '/m/vente';
-    if (/^\/bills(?:[/?#]|$)/.test(href) && canSell()) return '/m/bills';
     if (/^\/balance(?:[/?#]|$)/.test(href) && canOpenPhoneBalance(getRole())) return '/m/balance';
+    if (/^\/employees(?:[/?#]|$)/.test(href) && canOpenPhoneEmployees(getRole())) return '/m/employees';
     return null;
 }
 
@@ -1308,185 +1337,6 @@ export function PhoneVente({ products, ready = true, error = false, onRefresh, o
   </div>;
 }
 
-function PhoneInvoice({
-  products, onDone, onToast,
-}: {
-  products: Product[]; onDone: () => void; onToast: (m: string) => void;
-}) {
-  const [sel, setSel] = useState<Record<number, number>>(() => takePhoneCart());
-  const [clients, setClients] = useState<{ id: number; name: string }[]>([]);
-  const [clientId, setClientId] = useState('');
-  const [customer, setCustomer] = useState('Client de passage');
-  const [newClient, setNewClient] = useState(false);
-  const [newClientName, setNewClientName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [q, setQ] = useState('');
-
-  useEffect(() => {
-    api.getClients()
-      .then((res: any) => setClients((res.data || []).map((c: any) => ({ id: c.id, name: c.name }))))
-      .catch(() => {});
-  }, []);
-
-  const items = Object.entries(sel)
-    .filter(([, qty]) => qty > 0)
-    .map(([id, qty]) => {
-      const p = products.find((x) => x.id === Number(id))!;
-      return { product_id: p.id, product_name: p.name, quantity: qty, unit_price: priceOf(p) };
-    });
-  const total = items.reduce((s, i) => s + i.quantity * i.unit_price, 0);
-  const count = items.reduce((s, i) => s + i.quantity, 0);
-
-  const filteredProducts = products.filter((p) => {
-    if (!q.trim()) return true;
-    const s = q.toLowerCase();
-    return (p.name || '').toLowerCase().includes(s) || (p.sku || '').toLowerCase().includes(s);
-  });
-
-  const create = async () => {
-    if (!items.length || busy) return;
-    setBusy(true);
-    try {
-      let cid = clientId ? Number(clientId) : undefined;
-      let cname = customer.trim() || 'Client de passage';
-      if (newClient && newClientName.trim()) {
-        try {
-          const res: any = await api.createClient({ name: newClientName.trim() });
-          cid = res.data?.id;
-          cname = newClientName.trim();
-        } catch (e: any) {
-          onToast(e.message || 'Erreur client');
-          setBusy(false);
-          return;
-        }
-      } else if (cid) {
-        const cl = clients.find((c) => c.id === cid);
-        if (cl) cname = cl.name;
-      }
-      const inv: any = await api.createInvoice({
-        client_id: cid || null,
-        client_name: cname,
-        status: 'quote',
-        notes: 'Devis créé depuis le téléphone — à confirmer sur PC',
-        items: items.map((i) => ({
-          product_id: i.product_id,
-          product_name: i.product_name,
-          quantity: i.quantity,
-          unit_price: i.unit_price,
-          list_price: i.unit_price,
-        })),
-      });
-      const invId = inv?.data?.id;
-      await api.createMobileAction({
-        // The handoff table intentionally uses "invoice" for both invoice
-        // drafts and quote requests. "quote" is not a valid DB enum value.
-        type: 'invoice',
-        title: `Devis ${total} MAD`,
-        detail: `${count} articles · ${cname} · en attente conversion PC`,
-        meta: { quote_id: invId, needs_conversion: true },
-        created_by: 'mobile',
-      });
-      setSel({});
-      await onDone();
-    } catch (e: any) {
-      onToast(e.message || 'Erreur devis');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div>
-      <p className="ph-eyebrow">Devis terrain</p>
-      <h1 className="ph-title">Créer un devis</h1>
-      <p className="ph-sub">Devis sans impact stock. Le PC convertira en facture après confirmation client.</p>
-
-      <div className="ph-panel" style={{ marginBottom: 14 }}>
-        <div className="ph-section" style={{ marginBottom: 10 }}>Client</div>
-        {!newClient ? (
-          <>
-            <select
-              value={clientId}
-              onChange={(e) => {
-                setClientId(e.target.value);
-                const cl = clients.find((c) => String(c.id) === e.target.value);
-                if (cl) setCustomer(cl.name);
-              }}
-              style={{ width: '100%', height: 44, borderRadius: 12, border: '1px solid #e5e0d6', padding: '0 12px', marginBottom: 8 }}
-            >
-              <option value="">Client de passage</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-            <button type="button" className="ph-chip" onClick={() => setNewClient(true)}>+ Nouveau client</button>
-          </>
-        ) : (
-          <>
-            <input
-              value={newClientName}
-              onChange={(e) => setNewClientName(e.target.value)}
-              placeholder="Nom du nouveau client"
-              style={{ width: '100%', height: 44, borderRadius: 12, border: '1px solid #e5e0d6', padding: '0 12px', marginBottom: 8 }}
-            />
-            <button type="button" className="ph-chip" onClick={() => setNewClient(false)}>Choisir existant</button>
-          </>
-        )}
-      </div>
-
-      <input
-        className="ph-search"
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Filtrer les produits…"
-        style={{ marginBottom: 10 }}
-      />
-
-      <div className="ph-panel" style={{ padding: 0, overflow: 'hidden' }}>
-        {filteredProducts.map((p) => (
-          <label key={p.id} className="ph-inv-item">
-            <input
-              type="checkbox"
-              checked={!!sel[p.id]}
-              onChange={() =>
-                setSel((prev) => {
-                  const n = { ...prev };
-                  if (n[p.id]) delete n[p.id];
-                  else n[p.id] = 1;
-                  return n;
-                })
-              }
-            />
-            <div style={{ flex: 1 }}>
-              <div className="ph-row-title">{p.name}</div>
-              <div className="ph-row-detail">{p.sku} · {stockOf(p)} dispo</div>
-            </div>
-            {!isStockRole() && <strong>{priceOf(p)} MAD</strong>}
-          </label>
-        ))}
-        {filteredProducts.length === 0 && (
-        <div className="ph-empty">
-          <div className="ph-empty-ico" aria-hidden><IconPackage size={28} /></div>
-          <h2>Aucun produit</h2>
-          <p>Aucun article ne correspond à la recherche.</p>
-        </div>
-      )}
-      </div>
-
-      <div className="ph-inv-box">
-        <div className="ph-inv-line"><span>Client</span><span>{newClient ? (newClientName || '—') : (customer || 'Client de passage')}</span></div>
-        <div className="ph-inv-line"><span>Articles</span><span>{count}</span></div>
-        <div className="ph-inv-line"><span>TVA</span><span>Incluse</span></div>
-        <div className="ph-inv-total"><span>Total</span><span>{total} MAD</span></div>
-        <button type="button" className="ph-inv-go" disabled={!count || busy} onClick={create}>
-          Envoyer le devis →
-        </button>
-      </div>
-    </div>
-  );
-}
-
-
 function newPhoneAgentThreadId() {
   return `mobile-${globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`}`;
 }
@@ -1495,36 +1345,90 @@ function AgentMark() {
   return <span className="ph-agent-avatar" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.1">{Array.from({ length: 16 }, (_, index) => index).filter(index => index !== 4).map(index => <line key={index} x1="10" y1="4" x2="10" y2=".8" transform={`rotate(${index * 22.5} 10 10)`} />)}<line x1="10" y1="10" x2="19.6" y2="10" /></svg></span>;
 }
 
-function agentMarkdownUrl(url: string): string {
-  const trimmed = url.trim();
-  return /^(https?:\/\/|#|\/(?!\/))/i.test(trimmed) ? trimmed : '';
-}
-
 function PhonePageFrame({ agent, disabled, children }: { agent: boolean; disabled: boolean; children: ReactNode }) {
   // A transformed route wrapper can become the containing block for a fixed chat
   // and clip it to the zero-height phone main. Do not animate that wrapper here.
   return agent ? <>{children}</> : <PageTransition disabled={disabled}>{children}</PageTransition>;
 }
 
-export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated }: { onNavigate?: (path: string) => void; onBack?: () => void; onTheme?: (theme: 'light' | 'dark' | 'system') => void; onProductCreated?: (direct: boolean) => void } = {}) {
+type PhoneAgentProps = { onNavigate?: (path: string) => void; onBack?: () => void; onTheme?: (theme: 'light' | 'dark' | 'system') => void; onProductCreated?: (direct: boolean) => void };
+type PhoneAgentStorage = 'r2' | 'supabase' | 'supabase-preview';
+
+/** Never load local conversations until the server identifies its storage mode. */
+export function PhoneAgentMobile(props: PhoneAgentProps = {}) {
+  const [mode, setMode] = useState<PhoneAgentStorage | null>(null);
+  const [receiptsPreview, setReceiptsPreview] = useState(false);
+  const [failure, setFailure] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    setFailure(false);
+    api.assistStatus().then(result => {
+      if (cancelled) return;
+      if (!result?.data || typeof result.data.configured !== 'boolean') { setFailure(true); return; }
+      const capability = result.data.agent_history;
+      setReceiptsPreview(capability?.storage === 'supabase-preview' && capability.operation_receipts === 'preview-v1');
+      // Older Workers omit the field and use the legacy protocol.
+      if (capability === undefined) { setMode('r2'); return; }
+      if (capability === null) { setFailure(true); return; }
+      if (capability.storage === 'r2' && capability.require_expected_version === false) setMode('r2');
+      else if ((capability.storage === 'supabase' || capability.storage === 'supabase-preview') && capability.require_expected_version === true && capability.version_type === 'string') setMode(capability.storage);
+      else setFailure(true);
+    }).catch(() => { if (!cancelled) setFailure(true); });
+    return () => { cancelled = true; };
+  }, [attempt]);
+  if (!mode) return <div className="ph-agent-shell" role="status">{failure ? <><p>Stockage de l’Agent indisponible. Les conversations locales restent sur cet appareil.</p><button type="button" onClick={() => setAttempt(n => n + 1)}>Réessayer</button></> : <p>Chargement de l’Agent…</p>}</div>;
+  return <PhoneAgentMobileReady {...props} storageMode={mode} receiptsPreview={receiptsPreview} />;
+}
+
+function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, storageMode, receiptsPreview }: PhoneAgentProps & { storageMode: PhoneAgentStorage; receiptsPreview: boolean }) {
   type Msg = { role: 'user' | 'assistant'; text: string };
   // Never display the old unscoped local conversation for a different account.
   const storageKey = useMemo(() => {
     try {
       const username = localStorage.getItem('stock_auth_user');
       if (!username) return null;
-      return `atlas-agent-mobile-msgs-v2:${encodeURIComponent(getBase() || window.location.origin)}:${encodeURIComponent(username)}`;
+      const demo = demoAgentPrefix(getToken());
+      if (demo) return `${demo}mobile:${storageMode}`;
+      return `atlas-agent-mobile-msgs-v2:${encodeURIComponent(getBase() || window.location.origin)}:${encodeURIComponent(username)}${storageMode === 'r2' ? '' : `:${storageMode}`}`;
     } catch { return null; }
+  }, [storageMode]);
+  const identityAtMount = useRef({ user: getUsername(), base: getBase(), token: getToken() });
+  const [identityInvalid, setIdentityInvalid] = useState(false);
+  const identityInvalidRef = useRef(false);
+  const identityMatches = () => !identityInvalidRef.current && identityAtMount.current.user === getUsername() && identityAtMount.current.base === getBase() && identityAtMount.current.token === getToken();
+  const invalidateIdentity = () => { identityInvalidRef.current = true; setPartialReply(''); partialReplyRef.current = ''; setMsgs([]); setPendingReply({ kind: 'none' }); setInput(''); setIdentityInvalid(true); setQuickNotice('Le compte ou le serveur a changé. Fermez puis rouvrez l’Agent.'); };
+  // Hide all mounted account data on an observed identity change, including
+  // history dialogs and unsaved replies. Keep local recovery records intact.
+  useEffect(() => {
+    const verify = () => { if (!identityMatches()) { identityInvalidRef.current = true; setIdentityInvalid(true); } };
+    window.addEventListener('storage', verify);
+    window.addEventListener('atlas-profile-changed', verify);
+    window.addEventListener('focus', verify);
+    document.addEventListener('visibilitychange', verify);
+    verify();
+    return () => {
+      window.removeEventListener('storage', verify);
+      window.removeEventListener('atlas-profile-changed', verify);
+      window.removeEventListener('focus', verify);
+      document.removeEventListener('visibilitychange', verify);
+    };
   }, []);
+  const pendingKey = storageMode !== 'r2' && storageKey ? `${storageKey}:pending-reply` : null;
+  const prepareKey = storageMode !== 'r2' && storageKey ? `${storageKey}:pending-prepare` : null;
+  const [preparePending, setPreparePending] = useState(() => { try { return !!(prepareKey && localStorage.getItem(prepareKey)); } catch { return true; } });
+  const [pendingReply, setPendingReply] = useState<PendingRead>(() => pendingKey ? readPendingPhoneReply(localStorage, pendingKey, storageMode) : { kind: 'none' });
   const [threadId, setThreadId] = useState(() => {
+    if (pendingReply.kind === 'pending') return pendingReply.record.threadId;
     try {
       const raw = storageKey && localStorage.getItem(storageKey);
       const saved = raw ? JSON.parse(raw) : null;
-      if (typeof saved?.threadId === 'string' && /^mobile-[a-zA-Z0-9-]{1,70}$/.test(saved.threadId)) return saved.threadId;
+      if (typeof saved?.threadId === 'string' && /^[a-zA-Z0-9._-]{1,80}$/.test(saved.threadId) && saved.threadId !== '.' && saved.threadId !== '..') return saved.threadId;
     } catch { /* create a new thread */ }
     return newPhoneAgentThreadId();
   });
   const [msgs, setMsgs] = useState<Msg[]>(() => {
+    if (pendingReply.kind === 'pending') return [...pendingReply.record.prepared.messages, { role: 'assistant', text: pendingReply.record.reply }];
     try {
       const raw = storageKey && localStorage.getItem(storageKey);
       if (raw) {
@@ -1533,7 +1437,7 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
         if (Array.isArray(p)) {
           const valid = p.filter((m): m is Msg => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string');
           if (valid.length === 1 && valid[0].role === 'assistant' && ['Bonjour — je suis Atlas Agent (mobile). Posez une question sur le stock, les produits ou les actions terrain.', 'Bonjour, comment puis-je vous aider ?'].includes(valid[0].text)) return [];
-          if (valid.length) return valid.slice(-40);
+          if (valid.length) return storageMode === 'r2' ? valid.slice(-40) : valid;
         }
       }
     } catch { /* */ }
@@ -1542,9 +1446,48 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
   type SavedThread = { threadId: string; messages: Msg[] };
   const historyKey = storageKey ? `${storageKey}:history` : null;
   const [history, setHistory] = useState<SavedThread[]>(() => {
-    try { const value = historyKey && JSON.parse(localStorage.getItem(historyKey) || '[]'); return Array.isArray(value) ? value.filter(t => typeof t?.threadId === 'string' && Array.isArray(t.messages)).map(t => ({ threadId: t.threadId, messages: t.messages.filter((m: Msg) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string').slice(-40) })) : []; } catch { return []; }
+    try { const value = historyKey && JSON.parse(localStorage.getItem(historyKey) || '[]'); return Array.isArray(value) ? value.filter(t => typeof t?.threadId === 'string' && Array.isArray(t.messages)).map(t => ({ threadId: t.threadId, messages: t.messages.filter((m: Msg) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.text === 'string').slice(storageMode === 'r2' ? -40 : 0) })) : []; } catch { return []; }
   });
   const [dialog, setDialog] = useState<'history' | 'quota' | 'activity' | 'language' | 'unlock' | 'photo' | null>(null);
+  const [serverHistory, setServerHistory] = useState<{ id: string; title: string }[] | null>(null);
+  const [serverHistoryState, setServerHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [serverDetail, setServerDetail] = useState<{ id: string; title: string; messages: Msg[]; resumable: boolean } | null>(null);
+  const [serverDetailLoading, setServerDetailLoading] = useState(false);
+  const historyRequest = useRef(0);
+  useEffect(() => {
+    if (dialog !== 'history' || storageMode === 'r2') return;
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    const request = ++historyRequest.current;
+    const token = getToken(), user = getUsername(), base = getBase();
+    const same = () => request === historyRequest.current && token === getToken() && user === getUsername() && base === getBase() && identityMatches();
+    setServerHistory(null); setServerDetail(null); setServerDetailLoading(false); setServerHistoryState('loading');
+    void api.listAgentThreads().then(result => {
+      if (!same()) return;
+      if (result?.meta?.storage !== storageMode || !Array.isArray(result.data) || result.data.some(t => !t || typeof t.id !== 'string' || typeof t.title !== 'string')) throw new Error('invalid history');
+      setServerHistory(result.data.map(t => ({ id: t.id, title: t.title }))); setServerHistoryState('ready');
+    }).catch(() => { if (same()) setServerHistoryState('error'); });
+    return () => { historyRequest.current++; };
+  }, [dialog, storageMode]);
+  const viewServerThread = async (thread: { id: string; title: string }) => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    const request = ++historyRequest.current;
+    const token = getToken(), user = getUsername(), base = getBase();
+    const same = () => request === historyRequest.current && token === getToken() && user === getUsername() && base === getBase() && identityMatches();
+    setServerDetailLoading(true); setServerDetail(null);
+    try {
+      const result = await api.getAgentThread(thread.id);
+      if (!same()) return;
+      if (result.meta?.storage !== storageMode || result.meta?.empty || !Array.isArray(result.data?.messages)) throw new Error('invalid conversation');
+      const messages = result.data.messages.filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: any) => ({ role: m.role as Msg['role'], text: m.text }));
+      let resumable = typeof result.meta.version === 'string' && !!result.meta.version;
+      try { strictMessages(result.data.messages); } catch { resumable = false; }
+      setServerDetail({ id: thread.id, title: thread.title, messages, resumable });
+    } catch { if (same()) setQuickNotice('Lecture de la conversation serveur impossible.'); }
+    finally { if (same()) setServerDetailLoading(false); }
+  };
+  const [deleteHistoryId, setDeleteHistoryId] = useState<string | null>(null);
+  const [deletingHistory, setDeletingHistory] = useState(false);
+  const deletingHistoryRef = useRef(false);
   const [showCreate, setShowCreate] = useState(false);
   const [policy, setPolicy] = useState<Awaited<ReturnType<typeof api.getAgentPolicy>>['data'] | null>(null);
   const [policyStatus, setPolicyStatus] = useState('');
@@ -1552,6 +1495,14 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
   const [refreshing, setRefreshing] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [partialReply, setPartialReply] = useState('');
+  const partialReplyRef = useRef('');
+  const [demoAiReset, setDemoAiReset] = useState(0);
+  useEffect(() => {
+    if (!demoAiReset) return;
+    const timer = window.setTimeout(() => setDemoAiReset(0), Math.max(0, demoAiReset - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [demoAiReset]);
   const [showLatest, setShowLatest] = useState(false); const [quickNotice, setQuickNotice] = useState(''); const [copyNotice, setCopyNotice] = useState('');
   const shellRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -1599,36 +1550,83 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
 
   useEffect(() => {
     try {
-      if (storageKey) localStorage.setItem(storageKey, JSON.stringify({ threadId, messages: msgs.slice(-40) }));
+      if (storageKey && identityMatches() && !identityInvalid && pendingReply.kind === 'none') localStorage.setItem(storageKey, JSON.stringify({ threadId, messages: storageMode === 'r2' ? msgs.slice(-40) : msgs }));
     } catch { /* conversation remains available for this session */ }
+  }, [msgs, storageKey, storageMode, threadId, pendingReply.kind, identityInvalid]);
+
+  useEffect(() => {
     const el = listRef.current;
-    if (el && msgs.length && followMessages.current) {
+    if (el && (msgs.length || partialReply) && followMessages.current) {
       const frame = requestAnimationFrame(() => { el.dataset.phoneProgrammaticScroll = 'true'; el.scrollTop = el.scrollHeight; window.setTimeout(() => { delete el.dataset.phoneProgrammaticScroll; }, 150); });
       return () => cancelAnimationFrame(frame);
     }
-  }, [msgs, busy, storageKey, threadId]);
+  }, [msgs, busy, partialReply]);
 
   useEffect(() => {
     const viewport = window.visualViewport; const shell = shellRef.current;
     if (!viewport || !shell) return;
-    const update = () => shell.style.setProperty('--ph-agent-keyboard-inset', `${Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)}px`);
-    update(); viewport.addEventListener('resize', update); viewport.addEventListener('scroll', update);
-    return () => { viewport.removeEventListener('resize', update); viewport.removeEventListener('scroll', update); };
+    let frame = 0;
+    const update = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        shell.style.setProperty('--ph-agent-keyboard-inset', `${keyboardInset(window.innerHeight, viewport.height, viewport.offsetTop, viewport.scale)}px`);
+        shell.style.setProperty('--ph-agent-visible-height', `${viewport.height}px`);
+      });
+    };
+    update(); viewport.addEventListener('resize', update); viewport.addEventListener('scroll', update); window.addEventListener('resize', update);
+    return () => { cancelAnimationFrame(frame); viewport.removeEventListener('resize', update); viewport.removeEventListener('scroll', update); window.removeEventListener('resize', update); };
   }, []);
 
   // Archive only on explicit navigation; preserve the current cache format for existing users.
   const archiveCurrent = () => {
+    if (deletingHistoryRef.current) return false;
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return false; }
     if (!msgs.length) return true;
-    const next = [{ threadId, messages: msgs.slice(-40) }, ...history.filter(t => t.threadId !== threadId)];
+    const next = [{ threadId, messages: storageMode === 'r2' ? msgs.slice(-40) : msgs }, ...history.filter(t => t.threadId !== threadId)];
     if (historyKey) {
       try { localStorage.setItem(historyKey, JSON.stringify(next)); }
       catch { setQuickNotice('Impossible de conserver cette discussion sur cet appareil.'); return false; }
     }
     setHistory(next); return true;
   };
+  const resumeServerThread = () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (!serverDetail?.resumable || !storageKey || !pendingKey || !prepareKey || busy || deletingHistoryRef.current || partialReplyRef.current || preparePending || pendingReply.kind !== 'none') return;
+    if (input.trim()) { setQuickNotice('Conservez ou effacez votre brouillon avant de changer de discussion.'); return; }
+    try {
+      if (readPendingPhoneReply(localStorage, pendingKey, storageMode).kind !== 'none' || localStorage.getItem(prepareKey) !== null) throw new Error('Une sauvegarde locale attend une vérification.');
+      const cached = history.find(item => item.threadId === serverDetail.id);
+      if ((cached && JSON.stringify(cached.messages) !== JSON.stringify(serverDetail.messages)) || (threadId === serverDetail.id && JSON.stringify(msgs) !== JSON.stringify(serverDetail.messages))) throw new Error('Une copie locale différente existe. Conservez-la avant de continuer.');
+      if (!archiveCurrent()) return;
+      const encoded = JSON.stringify({ threadId: serverDetail.id, messages: serverDetail.messages });
+      localStorage.setItem(storageKey, encoded);
+      if (localStorage.getItem(storageKey) !== encoded) throw new Error('Copie locale non confirmée.');
+      setThreadId(serverDetail.id); setMsgs(serverDetail.messages); setInput(''); setShowLatest(false); followMessages.current = true;
+      setDialog(null); setQuickNotice('Conversation ouverte. La version serveur sera vérifiée avant chaque envoi.');
+    } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Impossible d’ouvrir cette conversation.'); }
+  };
   const newConversation = () => {
-    if (!archiveCurrent()) return;
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || !archiveCurrent()) return;
     followMessages.current = true; setThreadId(newPhoneAgentThreadId()); setMsgs([]); setInput(''); setShowLatest(false); setQuickNotice('');
+  };
+  const deleteSavedConversation = async (id: string) => {
+    if (deletingHistoryRef.current || busy || id === threadId || !identityMatches() || identityInvalid) return;
+    deletingHistoryRef.current = true;
+    const deleteToken = getToken();
+    setDeletingHistory(true); setQuickNotice('');
+    try {
+      const result = await api.deleteAgentThread(id);
+      if (result?.success !== true) throw new Error('not acknowledged');
+      if (!identityMatches() || getToken() !== deleteToken) { invalidateIdentity(); return; }
+      const next = history.filter(t => t.threadId !== id);
+      if (historyKey) {
+        try { localStorage.setItem(historyKey, JSON.stringify(next)); }
+        catch { setQuickNotice('Conversation supprimée du serveur, mais la copie locale ne peut pas être effacée.'); setDeleteHistoryId(null); return; }
+      }
+      setHistory(next); setDeleteHistoryId(null); setQuickNotice('Conversation supprimée.');
+    } catch { setQuickNotice('Suppression impossible. La conversation reste enregistrée ; réessayez.'); }
+    finally { deletingHistoryRef.current = false; setDeletingHistory(false); }
   };
   const refreshContext = async () => {
     setRefreshing(true); setQuickNotice('Actualisation du contexte…');
@@ -1649,34 +1647,198 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
   };
 
   const send = async (prompt?: string) => {
+    if (!identityMatches()) { invalidateIdentity(); return; }
+    if (identityInvalid) return;
     const text = (prompt ?? input).trim();
-    if (!text || sending.current) return;
+    if (!text || sending.current || partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || (demoAiReset && Date.now() < demoAiReset)) return;
     sending.current = true;
-    setQuickNotice('');
-    followMessages.current = true; setShowLatest(false);
-    if (inputRef.current) inputRef.current.style.height = '';
-    setInput('');
-    setMsgs((m) => [...m, { role: 'user', text }]);
-    setBusy(true);
+    const sendUser = getUsername(), sendToken = getToken(), sendBase = getBase();
+    const sameSession = () => identityMatches() && sendUser === getUsername() && sendToken === getToken() && sendBase === getBase();
+    const safeClient = guardPhoneAgentClient(api, sameSession);
+    setBusy(true); setQuickNotice('');
+    let prepared: Awaited<ReturnType<typeof preparePhonePreviewTurn>> = null;
+    let posted = false;
     try {
+      if (storageMode !== 'r2') {
+        if (!pendingKey) throw new Error('Stockage local indisponible. Impossible de sécuriser la réponse.');
+        // Another tab may have created a recovery record since this view mounted.
+        // This is a best-effort check, not an atomic cross-tab lock.
+        const existing = readPendingPhoneReply(localStorage, pendingKey, storageMode);
+        if (existing.kind !== 'none') {
+          setPendingReply(existing);
+          if (existing.kind === 'pending') {
+            setThreadId(existing.record.threadId);
+            setMsgs([...existing.record.prepared.messages, { role: 'assistant', text: existing.record.reply }]);
+          }
+          throw new Error('Une sauvegarde locale doit être vérifiée avant tout nouvel envoi.');
+        }
+        if (!prepareKey || localStorage.getItem(prepareKey) !== null) { setPreparePending(true); throw new Error('Une préparation précédente doit être vérifiée.'); }
+        let intentSerialized = '';
+        const operationId = receiptsPreview ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') : undefined;
+        prepared = await preparePhonePreviewTurn(safeClient, threadId, msgs, text, intent => {
+          if (!sameSession() || !identityMatches() || localStorage.getItem(prepareKey) !== null) throw new Error('Une préparation précédente doit être vérifiée.');
+          intentSerialized = JSON.stringify(intent);
+          localStorage.setItem(prepareKey, intentSerialized);
+          if (localStorage.getItem(prepareKey) !== intentSerialized) throw new Error('Copie locale non confirmée.');
+          setPreparePending(true);
+        }, operationId);
+        if (intentSerialized) {
+          if (!prepared || prepared.storage !== storageMode) throw new Error('Mode de stockage non confirmé.');
+          if (!sameSession() || !identityMatches() || localStorage.getItem(prepareKey) !== intentSerialized) throw new Error('La préparation locale a changé.');
+          if (!storageKey) throw new Error('Cache local indisponible.');
+          const confirmedCache = JSON.stringify({ threadId, messages: prepared.messages });
+          localStorage.setItem(storageKey, confirmedCache);
+          if (localStorage.getItem(storageKey) !== confirmedCache) throw new Error('Cache local non confirmé.');
+          localStorage.removeItem(prepareKey);
+          setPreparePending(false);
+        }
+        // A mode change or ambiguous response must never fall through to chat.
+        if (!prepared || prepared.storage !== storageMode || !sameSession()) throw new Error('La session ou le mode de stockage a changé. Rouvrez l’Agent.');
+      }
+      followMessages.current = true; setShowLatest(false);
+      if (inputRef.current) inputRef.current.style.height = '';
+      setInput('');
+      setMsgs((m) => [...m, { role: 'user', text }]);
+      posted = true;
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Africa/Casablanca';
-      const res = await api.assistChat(text, { task: 'mobile_field', timezone, thread_id: threadId });
+      const res = await api.assistChat(text, { task: 'mobile_field', timezone, thread_id: threadId,
+        onAgentEvent: (event, data) => {
+          if (!sameSession() || !identityMatches()) return;
+          if (event === 'token' && typeof data?.t === 'string' && data.t) {
+            partialReplyRef.current += data.t;
+            setPartialReply(partialReplyRef.current);
+          }
+        },
+      });
+      if (!sameSession() || !identityMatches()) { invalidateIdentity(); return; }
       const reply = res.data?.reply;
       if (typeof reply !== 'string' || !reply.trim()) throw new Error('Aucune réponse reçue. Réessayez.');
+      partialReplyRef.current = ''; setPartialReply('');
       setMsgs((m) => [...m, { role: 'assistant', text: reply }]);
+      if (prepared) {
+        const operationId = receiptsPreview ? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('') : undefined;
+        const record = { threadId, prepared, reply, ...(operationId ? { operationId } : {}) };
+        let serialized = '';
+        try {
+          if (!pendingKey || !sameSession() || !identityMatches()) throw new Error('Local storage or session unavailable');
+          serialized = savePendingPhoneReply(localStorage, pendingKey, record);
+          setPendingReply({ kind: 'pending', record, serialized });
+        } catch {
+          // Keep the reply in memory and fail closed rather than overwrite a
+          // pre-existing recovery record or pretend it is durable.
+          setPendingReply({ kind: 'invalid' });
+          setQuickNotice('Sauvegarde locale indisponible ou déjà occupée. Copiez la réponse et conservez cette fenêtre.');
+          return;
+        }
+        try {
+          if (!sameSession()) throw new Error('session changed');
+          await finishPhonePreviewTurn(safeClient, threadId, prepared, reply, operationId);
+          if (!sameSession()) throw new Error('session changed');
+          if (!clearPendingPhoneReply(localStorage, pendingKey!, serialized)) throw new Error('record changed');
+          setPendingReply({ kind: 'none' });
+        } catch { setQuickNotice('Réponse reçue mais sauvegarde serveur non confirmée. Réessayez la sauvegarde sans renvoyer la question.'); }
+      }
     } catch (e: any) {
-      setMsgs((m) => [
-        ...m,
-        {
-          role: 'assistant',
-          text: e?.message || 'Impossible de joindre l’assistant. Vérifiez la connexion ou la config API.',
-        },
-      ]);
+      if (!sameSession() || !identityMatches()) { invalidateIdentity(); return; }
+      if (e?.code === 'DEMO_AI_QUOTA') {
+        const reset = Date.parse(e?.body?.resets_at || '');
+        setDemoAiReset(Number.isFinite(reset) && reset > Date.now() ? reset : Date.now() + 60_000);
+      }
+      if (partialReplyRef.current) {
+        setQuickNotice('Flux interrompu : réponse partielle non confirmée, conservée uniquement dans cette fenêtre. Copiez-la avant de la fermer.');
+      } else if (storageMode !== 'r2') {
+        setQuickNotice(e?.message || 'Synchronisation impossible. Réessayez après vérification.');
+      } else if (posted) {
+        setMsgs((m) => [...m, { role: 'assistant', text: e?.message || 'Impossible de joindre l’assistant. Vérifiez la connexion ou la config API.' }]);
+      }
     } finally {
       sending.current = false;
       setBusy(false);
     }
   };
+
+  const checkInterruptedPrepare = async () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (!prepareKey || busy) return;
+    const user = getUsername(), token = getToken(), base = getBase();
+    const same = () => user === getUsername() && token === getToken() && base === getBase() && identityMatches();
+    setBusy(true);
+    try {
+      const raw = localStorage.getItem(prepareKey); if (!raw) throw new Error('Préparation locale introuvable.');
+      const intent = JSON.parse(raw);
+      if (!intent || intent.storage !== storageMode || typeof intent.threadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(intent.threadId) || !(intent.version === null || (typeof intent.version === 'string' && intent.version.length > 0))) throw new Error('Préparation locale invalide.');
+      if (intent.operation_id !== undefined && (!receiptsPreview || typeof intent.operation_id !== 'string' || !/^[a-f0-9]{32}$/.test(intent.operation_id))) throw new Error('Reçu non disponible pour cette préparation.');
+      let receipt: Awaited<ReturnType<typeof api.getAgentWriteReceipt>>['data'] | null = null;
+      if (intent.operation_id) {
+        try { if (!same()) throw new Error('La session a changé.'); receipt = (await api.getAgentWriteReceipt(intent.threadId, intent.operation_id)).data; }
+        catch (error: any) { if (error?.code !== 'AGENT_RECEIPT_NOT_FOUND') throw error; }
+      }
+      const remote = await guardPhoneAgentClient(api, same).getAgentThread(intent.threadId);
+      if (receipt) {
+        if (!same() || receipt.storage !== storageMode || receipt.operation_id !== intent.operation_id || !receipt.version || receipt.current_version !== receipt.version || remote.meta?.storage !== storageMode || remote.meta.version !== receipt.version) throw new Error('Conversation modifiée après la préparation ; copie locale conservée.');
+        const messages = strictMessages(remote.data?.messages);
+        if (!storageKey || localStorage.getItem(prepareKey) !== raw) throw new Error('La copie locale a changé.');
+        const cached = JSON.stringify({ threadId: intent.threadId, messages });
+        localStorage.setItem(storageKey, cached);
+        if (localStorage.getItem(storageKey) !== cached || !same() || localStorage.getItem(prepareKey) !== raw) throw new Error('Copie locale non confirmée.');
+        localStorage.removeItem(prepareKey); setThreadId(intent.threadId); setMsgs(messages); setInput(''); setPreparePending(false);
+        setQuickNotice('Question sauvegardée confirmée par reçu. La réponse de l’Agent n’a pas été demandée.');
+        return;
+      }
+      // A read that still shows the old version does not fence an earlier
+      // request that might commit later. Keep the marker until a receipt exists.
+      throw new Error('Aucun reçu confirmé : la requête peut encore être en cours. Aucune écriture automatique ; conservez cette copie et réessayez.');
+    } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Vérification indisponible.'); }
+    finally { setBusy(false); }
+  };
+
+  const preservePendingAndStartNew = () => {
+    if (!identityMatches() || identityInvalid) { invalidateIdentity(); return; }
+    if (busy || deletingHistoryRef.current || pendingReply.kind !== 'pending' || !pendingKey || !historyKey) return;
+    const pending = pendingReply;
+    const copy = { threadId: pending.record.threadId, messages: [...pending.record.prepared.messages, { role: 'assistant' as const, text: pending.record.reply }] };
+    const next = [copy, ...history.filter(item => item.threadId !== copy.threadId)];
+    try {
+      const encoded = JSON.stringify(next);
+      localStorage.setItem(historyKey, encoded);
+      if (localStorage.getItem(historyKey) !== encoded || !clearPendingPhoneReply(localStorage, pendingKey, pending.serialized)) throw new Error('unconfirmed local copy');
+      setHistory(next); setPendingReply({ kind: 'none' }); setThreadId(newPhoneAgentThreadId()); setMsgs([]); setInput('');
+      setQuickNotice('Copie locale conservée, sans confirmation de sauvegarde serveur.');
+    } catch { setQuickNotice('Impossible de confirmer la copie locale. La réponse reste en attente.'); }
+  };
+
+  const recoverReply = async () => {
+    if (!identityMatches()) { invalidateIdentity(); return; }
+    if (identityInvalid) return;
+    if (pendingReply.kind !== 'pending' || busy || !pendingKey || pendingReply.record.threadId !== threadId) return;
+    const pending = pendingReply; const user = getUsername(), token = getToken(), base = getBase();
+    setBusy(true); setQuickNotice('');
+    try {
+      const same = () => user === getUsername() && token === getToken() && base === getBase() && identityMatches();
+      const safeClient = guardPhoneAgentClient(api, same);
+      const operationId = pending.record.operationId;
+      if (operationId && !receiptsPreview) throw new Error('Le service de reçus est indisponible. Conservez la copie locale.');
+      let receipt: Awaited<ReturnType<typeof api.getAgentWriteReceipt>>['data'] | null = null;
+      if (operationId) {
+        try { if (!same()) throw new Error('La session a changé.'); receipt = (await api.getAgentWriteReceipt(threadId, operationId)).data; }
+        catch (error: any) { if (error?.code !== 'AGENT_RECEIPT_NOT_FOUND') throw error; }
+      }
+      if (receipt) {
+        const remote = await safeClient.getAgentThread(threadId);
+        const expected = [...pending.record.prepared.messages, { role: 'assistant', text: pending.record.reply }];
+        if (!same() || receipt.operation_id !== operationId || receipt.storage !== storageMode || !receipt.version || receipt.current_version !== receipt.version || remote.meta?.storage !== storageMode || remote.meta.version !== receipt.version || JSON.stringify(strictMessages(remote.data?.messages)) !== JSON.stringify(expected)) throw new Error('Conversation modifiée ailleurs : copie locale conservée.');
+      } else {
+        await reconcilePhoneReply(safeClient, threadId, pending.record.prepared, pending.record.reply, operationId);
+      }
+      if (user !== getUsername() || token !== getToken() || base !== getBase()) throw new Error('La session a changé.');
+      if (!clearPendingPhoneReply(localStorage, pendingKey, pending.serialized)) throw new Error('La copie locale a changé.');
+      setMsgs([...pending.record.prepared.messages, { role: 'assistant', text: pending.record.reply }]);
+      setPendingReply({ kind: 'none' }); setQuickNotice('Réponse sauvegardée.');
+    } catch (error) { setQuickNotice(error instanceof Error ? error.message : 'Sauvegarde toujours indisponible.'); }
+    finally { setBusy(false); }
+  };
+
+  if (identityInvalid) return <div className="ph-agent-shell" role="alert">Le compte ou le serveur a changé. L’ancienne conversation est masquée. Fermez puis rouvrez l’Agent ; les modifications non sauvegardées peuvent être perdues.</div>;
 
   return (
     <div className="ph-agent-shell" data-agent-mobile="1" ref={shellRef}>
@@ -1689,7 +1851,7 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
         </div>
         <div className="ph-agent-dock-actions">
           <button type="button" disabled={busy} title="Historique" aria-label="Historique des discussions" onClick={() => setDialog('history')}><History size={21} /></button>
-          <button type="button" disabled={busy} title="Nouvelle discussion" aria-label="Nouvelle discussion" onClick={newConversation}><MessageSquarePlus size={21} /></button>
+          <button type="button" disabled={busy || deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} title="Nouvelle discussion" aria-label="Nouvelle discussion" onClick={newConversation}><MessageSquarePlus size={21} /></button>
           <button type="button" disabled={refreshing} title="Actualiser le contexte" aria-label="Actualiser le contexte" onClick={() => void refreshContext()}><RefreshCw size={21} /></button>
           <button type="button" title="Quota IA" aria-label="Quota IA" onClick={() => void openQuota()}><Hourglass size={21} /></button>
         </div>
@@ -1697,6 +1859,9 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
       </nav>
       <div className="ph-agent-msgs" ref={listRef} role="log" aria-live="polite" aria-label="Conversation" onScroll={e => onConversationScroll(e.currentTarget)}>
         {quickNotice && <p className="ph-agent-quick-notice" role="status">{quickNotice}</p>}
+        {preparePending && <div role="alert"><p>Une préparation interrompue doit être vérifiée avant un nouvel envoi. Le texte non envoyé peut être perdu après fermeture de la page.</p><button type="button" disabled={busy || identityInvalid} onClick={() => void checkInterruptedPrepare()}>Vérifier le serveur</button></div>}
+        {pendingReply.kind === 'pending' && <div role="status"><p>Une réponse attend la confirmation de sauvegarde. Elle est conservée sur cet appareil, sans renvoyer la question.</p><button type="button" disabled={busy} onClick={() => void recoverReply()}>Réessayer la sauvegarde</button> <button type="button" disabled={busy || deletingHistory || identityInvalid} onClick={preservePendingAndStartNew}>Conserver une copie locale et ouvrir une nouvelle discussion</button></div>}
+        {pendingReply.kind === 'invalid' && <p role="alert">Récupération locale indisponible ou invalide. Ne supprimez pas les données de cet appareil.</p>}
         {msgs.length === 0 && <div className="ph-agent-quick" role="group" aria-label="Actions rapides">
             {onNavigate && <button type="button" onClick={() => onNavigate('/m/settings/whats-new')}>Mises à jour</button>}
             {onTheme && ([['light', 'Thème clair'], ['dark', 'Thème sombre'], ['system', 'Thème système']] as const).map(([theme, label]) => <button type="button" key={theme} data-theme-toggle onClick={() => { onTheme(theme); setQuickNotice(`${label} activé.`); }}>{label}</button>)}
@@ -1715,32 +1880,53 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
         {msgs.map((m, i) => (
           <div key={i} className={`ph-agent-message ${m.role}`}>
             {m.role === 'assistant' && <AgentMark />}
-            <div className="ph-agent-message-content"><span className="ph-agent-message-label">{m.role === 'user' ? 'Vous' : 'Assistant Atlas'}</span><div className={'ph-agent-bubble ' + m.role} dir="auto">{m.role === 'assistant' ? <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={agentMarkdownUrl} components={{ a: ({ href, children }) => href ? <a href={href} target={/^https?:/i.test(href) ? '_blank' : undefined} rel="noopener noreferrer">{children}</a> : <span>{children}</span>, img: ({ alt }) => <span>{alt || 'Image non affichée'}</span> }}>{m.text}</ReactMarkdown> : m.text}</div>{m.role === 'assistant' && <button type="button" className="theme-toggle ph-agent-copy" aria-label="Copier la réponse" onClick={() => { if (!navigator.clipboard?.writeText) { setCopyNotice('Copie indisponible dans ce navigateur.'); return; } void navigator.clipboard.writeText(m.text).then(() => setCopyNotice('Réponse copiée.'), () => setCopyNotice('Impossible de copier la réponse.')); }}><Copy size={15} aria-hidden="true" /> Copier</button>}</div>
+            <div className="ph-agent-message-content"><span className="ph-agent-message-label">{m.role === 'user' ? 'Vous' : 'Assistant Atlas'}</span><div className={'ph-agent-bubble ' + m.role} dir="auto">{m.role === 'assistant' ? <AgentMarkdown text={parseClarification(m.text).text} /> : m.text}{m.role === 'assistant' && <button type="button" className="theme-toggle ph-agent-copy" aria-label="Copier la réponse" onClick={() => { if (!navigator.clipboard?.writeText) { setCopyNotice('Copie indisponible dans ce navigateur.'); return; } void navigator.clipboard.writeText(m.text).then(() => setCopyNotice('Réponse copiée.'), () => setCopyNotice('Impossible de copier la réponse.')); }}><Copy size={15} aria-hidden="true" /> Copier</button>}</div>{m.role === 'assistant' && parseClarification(m.text).question && <AgentClarification key={`${threadId}-${i}`} question={parseClarification(m.text).question!} disabled={busy || i !== msgs.length - 1} onSubmit={answer => void send(answer)} />}</div>
           </div>
         ))}
+        {partialReply && <div className="ph-agent-message assistant"><AgentMark /><div className="ph-agent-message-content"><span className="ph-agent-message-label">{busy ? 'Atlas Agent répond…' : 'Réponse partielle non confirmée'}</span><div className="ph-agent-bubble assistant" dir="auto"><AgentMarkdown text={partialReply} />{!busy && <><button type="button" className="theme-toggle ph-agent-copy" onClick={() => { if (!navigator.clipboard?.writeText) { setCopyNotice('Copie indisponible dans ce navigateur.'); return; } void navigator.clipboard.writeText(partialReply).then(() => setCopyNotice('Réponse partielle copiée.'), () => setCopyNotice('Impossible de copier la réponse.')); }}>Copier la réponse partielle</button><button type="button" className="theme-toggle ph-agent-copy" onClick={() => { partialReplyRef.current = ''; setPartialReply(''); setQuickNotice('Réponse partielle écartée.'); }}>Écarter la réponse partielle</button></>}</div></div></div>}
         {copyNotice && <p className="ph-agent-copy-notice" role="status">{copyNotice}</p>}
-        {busy ? <div className="ph-agent-typing" role="status"><AtlasAgentMascot size={30} engaged /><span className="ph-agent-dots" aria-hidden="true"><i /><i /><i /></span> Atlas Agent réfléchit…</div> : null}
+        {busy && !partialReply ? (
+          <div className="ph-agent-message assistant ph-agent-pending" role="status" aria-label="Atlas Agent réfléchit…">
+            <span className="ph-agent-avatar ph-agent-avatar--pending" aria-hidden="true"><AtlasLoader mode="inline" size={19} label="" /></span>
+            <div className="ph-agent-message-content">
+              <span className="ph-agent-message-label ph-agent-shimmer-text">Atlas Agent réfléchit…</span>
+              <div className="ph-agent-shimmer" aria-hidden="true"><i /><i /><i /></div>
+            </div>
+          </div>
+        ) : null}
         <p className="ph-agent-disclaimer">Atlas Agent peut se tromper. Votre message est transmis au serveur Atlas et au fournisseur IA configuré. Ne partagez pas de mots de passe ni de données personnelles inutiles.</p>
       </div>
       {showCreate && <PhoneProductCreate onClose={() => setShowCreate(false)} onCreated={direct => { setShowCreate(false); onProductCreated?.(direct); setQuickNotice(direct ? 'Produit créé au catalogue.' : 'Demande envoyée à l’administrateur.'); }} />}
       {dialog === 'activity' && <PhoneAgentActivity onClose={() => setDialog(null)} />}
       {(dialog === 'language' || dialog === 'unlock' || dialog === 'photo') && <PhoneDialog titleId="ph-agent-info-title" onClose={() => setDialog(null)}>
         <h2 id="ph-agent-info-title">{dialog === 'language' ? 'Langue' : dialog === 'unlock' ? 'Déverrouillage' : 'Changer ma photo'}</h2>
-        <p>{dialog === 'language' ? 'La version web est disponible en français. Les autres langues arrivent bientôt.' : dialog === 'unlock' ? 'Le déverrouillage de l’appareil est disponible dans l’application Android, pas dans ce navigateur.' : 'Le changement de photo n’est pas encore disponible dans le profil mobile web.'}</p>
+        <p>{dialog === 'language' ? 'Bientôt disponible — l’arabe et l’anglais arrivent. La version web est en français pour le moment.' : dialog === 'unlock' ? 'Le déverrouillage de l’appareil est disponible dans l’application Android, pas dans ce navigateur.' : 'Le changement de photo n’est pas encore disponible dans le profil mobile web.'}</p>
         <button type="button" className="ph-btn" onClick={() => setDialog(null)}>Fermer</button>
       </PhoneDialog>}
       {dialog === 'history' && <PhoneDialog titleId="ph-agent-history-title" onClose={() => setDialog(null)}>
-        <h2 id="ph-agent-history-title">Historique des discussions</h2><p>Discussions enregistrées sur cet appareil pour ce compte.</p>{quickNotice && <p role="status">{quickNotice}</p>}
+        <h2 id="ph-agent-history-title">Historique des discussions</h2>{quickNotice && <p role="status">{quickNotice}</p>}
+        {storageMode !== 'r2' && <section aria-label="Conversations serveur">
+          <h3>Conversations récentes du serveur</h3><p>Jusqu’à 20 conversations. Les échanges texte compatibles peuvent être repris ; les pièces jointes et actions ne sont pas affichées ici.</p>
+          {serverHistoryState === 'loading' && <p role="status">Chargement de l’historique…</p>}
+          {serverHistoryState === 'error' && <p role="status">Historique serveur indisponible. Fermez puis rouvrez pour réessayer.</p>}
+          {serverHistoryState === 'ready' && !serverHistory?.length && <p>Aucune conversation récente sur le serveur.</p>}
+          {serverHistory?.map(t => <button key={t.id} type="button" disabled={serverDetailLoading} onClick={() => void viewServerThread(t)}>{t.title || 'Conversation'}</button>)}
+          {serverDetailLoading && <p role="status">Chargement de la conversation…</p>}
+          {serverDetail && <div><h4>{serverDetail.title}</h4>{serverDetail.messages.map((m, i) => <p key={i}><strong>{m.role === 'user' ? 'Vous' : 'Atlas Agent'} : </strong>{m.text}</p>)}{serverDetail.resumable ? <button type="button" disabled={busy || deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} onClick={resumeServerThread}>Reprendre cette discussion</button> : <p>Lecture seule : cette discussion contient des données non compatibles avec le mobile.</p>}</div>}
+        </section>}
+        <p>Copies enregistrées sur cet appareil pour ce compte.</p>
         {history.filter(t => t.threadId !== threadId).length === 0 && <p>Aucune autre discussion enregistrée.</p>}
-        <div className="ph-agent-history-list">{history.filter(t => t.threadId !== threadId).map(t => <button type="button" key={t.threadId} onClick={() => { if (!archiveCurrent()) return; setThreadId(t.threadId); setMsgs(t.messages); setInput(''); setShowLatest(false); followMessages.current = true; setDialog(null); }}>{t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'Discussion'}</button>)}</div>
+        <div className="ph-agent-history-list">{history.filter(t => t.threadId !== threadId).map(t => <div className="ph-agent-history-row" key={t.threadId}><button type="button" disabled={deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} onClick={() => { if (partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || !archiveCurrent()) return; setThreadId(t.threadId); setMsgs(t.messages); setInput(''); setShowLatest(false); followMessages.current = true; setDialog(null); }}>{t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'Discussion'}</button><button type="button" disabled={deletingHistory || busy} aria-label={`Supprimer ${t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'la discussion'}`} onClick={() => { setQuickNotice(''); setDeleteHistoryId(t.threadId); }}><Trash2 size={16} /></button></div>)}</div>
+        {deleteHistoryId && <div role="group" aria-label="Confirmer la suppression"><p>Supprimer cette discussion et son contexte du serveur ? Cette action est définitive.</p><button type="button" disabled={deletingHistory} onClick={() => void deleteSavedConversation(deleteHistoryId)}>{deletingHistory ? 'Suppression…' : 'Confirmer la suppression'}</button><button type="button" disabled={deletingHistory} onClick={() => setDeleteHistoryId(null)}>Annuler</button></div>}
         <button type="button" className="ph-btn" onClick={() => setDialog(null)}>Fermer</button>
       </PhoneDialog>}
       {dialog === 'quota' && <PhoneDialog titleId="ph-agent-quota-title" onClose={() => setDialog(null)}>
         <h2 id="ph-agent-quota-title">Quota IA</h2>{policyStatus && <p role="status">{policyStatus}</p>}
-        {!policyStatus && policy && (policy.blocked ? <p>Accès à l’Agent bloqué.</p> : policy.isAdmin ? <p>Compte administrateur : quota non limité.</p> : <><p>Jour : {policy.dailyUsed} / {policy.dailyLimit} jetons</p><p>Semaine : {policy.weeklyUsed} / {policy.weeklyLimit} jetons</p></>)}
+        {!policyStatus && policy && (policy.blocked ? <p>Accès à l’Agent bloqué.</p> : policy.isAdmin ? <p>Compte administrateur : quota non limité.</p> : <><p>Jour : {policy.dailyUsed} / {policy.dailyLimit} jetons utilisés{(policy.dailyReserved ?? 0) > 0 ? ` · ${policy.dailyReserved} réservés` : ''}</p><p>Semaine : {policy.weeklyUsed} / {policy.weeklyLimit} jetons utilisés{(policy.weeklyReserved ?? 0) > 0 ? ` · ${policy.weeklyReserved} réservés` : ''}</p></>)}
         <button type="button" className="ph-btn" onClick={() => setDialog(null)}>Fermer</button>
       </PhoneDialog>}
       {showLatest && msgs.length > 0 && <button type="button" className="theme-toggle ph-agent-latest" aria-label="Aller aux derniers messages" onClick={() => { const el = listRef.current; followMessages.current = true; setShowLatest(false); if (el) { el.dataset.phoneProgrammaticScroll = 'true'; el.scrollTop = el.scrollHeight; window.setTimeout(() => { delete el.dataset.phoneProgrammaticScroll; }, 150); } }}><ChevronDown size={20} /></button>}
+      {!!demoAiReset && <p role="status">{translate('La limite de l’Agent en démo est atteinte. Hébergez votre propre serveur ou réessayez après minuit UTC.')}</p>}
       <form
         className="ph-agent-composer"
         onSubmit={(e) => {
@@ -1751,20 +1937,22 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
         <textarea
           ref={inputRef}
           className="ph-agent-input"
+          dir="auto"
           rows={1}
           maxLength={2500}
           aria-label="Message à l’assistant Atlas"
           enterKeyHint="send"
           placeholder="Écrivez votre question…"
           value={input}
-          disabled={busy}
+          disabled={busy || !!partialReply || !!demoAiReset || identityInvalid || preparePending || pendingReply.kind !== 'none'}
           onChange={(e) => { const field = e.currentTarget; field.style.height = 'auto'; field.style.height = `${Math.min(120, field.scrollHeight)}px`; setInput(field.value); }}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
         />
+        <ModelComingSoon />
         <button
           type="submit"
           className="theme-toggle ph-agent-send"
-          disabled={busy || !input.trim()}
+          disabled={busy || !!partialReply || !!demoAiReset || identityInvalid || preparePending || pendingReply.kind !== 'none' || !input.trim()}
           aria-label="Envoyer"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
@@ -1777,43 +1965,3 @@ export function PhoneAgentMobile({ onNavigate, onBack, onTheme, onProductCreated
   );
 }
 
-
-function PhoneInbox() {
-  const navigate = useNavigate();
-  const [alerts, setAlerts] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    let cancelled = false;
-    api.getAlerts().then((r: any) => { if (!cancelled) setAlerts(r?.data || []); }).catch(() => { if (!cancelled) setAlerts([]); }).finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, []);
-  const dest = (href: string) => {
-    if (href.startsWith('/products')) return '/m/warehouse';
-    if (href.startsWith('/scan')) return '/m/scan';
-    if (href.startsWith('/quick-sale')) return '/m/vente';
-    if (href.startsWith('/bills')) return '/m/bills';
-    return '/m';
-  };
-  return (
-    <div className="phone-panel ph-inbox">
-      <h1 className="ph-title">Notifications</h1>
-      {loading ? <p className="ph-muted">Chargement…</p> : alerts.length === 0 ? (
-        <p className="ph-muted">Aucune alerte — tout est en ordre.</p>
-      ) : (
-        <ul className="ph-inbox-list">
-          {alerts.map((a: any, i: number) => (
-            <li key={`${a.kind}-${i}`}>
-              <button type="button" className="ph-inbox-item" onClick={() => navigate(dest(a.href || '/m'))}>
-                <span className={`ph-inbox-dot ${a.severity === 'high' ? 'danger' : a.severity === 'medium' ? 'warn' : ''}`} />
-                <span className="ph-inbox-text">
-                  <strong>{a.label}</strong>
-                  <em>{String(a.kind).replace(/_/g, ' ')}</em>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}

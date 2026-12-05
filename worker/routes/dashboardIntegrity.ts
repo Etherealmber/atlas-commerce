@@ -1,5 +1,4 @@
 import type { Hono } from 'hono';
-import type { Env } from '../env';
 import { generateInvoiceEmailHTML } from '../lib/printTemplates';
 import { doCacheGet, doCachePut, DEFAULT_CACHE_TTL } from '../lib/cache';
 import { nextDocumentNumber } from '../lib/numbering';
@@ -8,8 +7,9 @@ import { ensureMailSchema } from './mailbox';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { countEmployeesPayDue } from './employees';
 import { normalizeInventoryRole, roleCanSeeFinancial } from '../lib/inventory-policy';
+import { recordMetricSnapshots, todayUtc } from './metrics';
 
-export interface DashboardIntegrityRouteDeps {
+interface DashboardIntegrityRouteDeps {
   requireOwner: (c: any) => any;
   requireBizMutator: (c: any) => any;
   requireEmployeeAdmin: (c: any) => any;
@@ -34,7 +34,6 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
     requireOwner,
     requireBizMutator,
     requireEmployeeAdmin,
-    requireFloorStock,
     sessionUserFromHeader,
     refreshLimitGate,
     ensureCoreIndexes,
@@ -44,9 +43,6 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
     ensureIdempotencyTable,
     ensurePeriodLockColumn,
     ensureInvoiceRefundColumns,
-    ensureValuationTables,
-    getValuationMethod,
-    runAutoTransfers,
     applyStockDelta,
   } = deps;
 
@@ -267,7 +263,7 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
   });
   
   app.put('/api/fiscal/period-lock', async (c) => {
-    const gate = requireOwner(c);
+    const gate = requireBizMutator(c);
     if (!gate.ok) return gate.response;
     await ensurePeriodLockColumn(c.env.DB);
     const body = await c.req.json().catch(() => ({}));
@@ -293,7 +289,6 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
     const limited = refreshLimitGate(c, 'nav-badges', 45);
     if (limited) return limited;
     try {
-      await ensureCoreIndexes(c.env.DB);
       const canSeePayroll = !(await requireEmployeeAdmin(c));
       const NAV_BADGES_TTL = 300;
       const cached = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'nav-badges', NAV_BADGES_TTL);
@@ -302,6 +297,7 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
           'Cache-Control': 'private, max-age=60',
         });
       }
+      await ensureCoreIndexes(c.env.DB);
       const [invRow, billRow, lowStock, pendingActions, employees_pay_due] = await Promise.all([
         c.env.DB.prepare(
           `SELECT
@@ -403,7 +399,6 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
         meta: { privacy: 'inventory-policy' },
       });
     }
-    await ensureCoreIndexes(c.env.DB);
     // DO + memory cache reduces D1 reads & avoids KV write limits.
     const ttl = Math.max(120, Math.min(1800, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL)));
     const cached = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'dash', ttl);
@@ -411,6 +406,7 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
       return c.json({ success: true, data: cached, meta: { cache: 'hit' } });
     }
   
+    await ensureCoreIndexes(c.env.DB);
     await ensurePaymentHistoryTable(c.env.DB);
     await ensureInvoiceRefundColumns(c.env.DB);
     await ensureExpenseTypeColumn(c.env.DB);
@@ -693,6 +689,11 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
         })),
       };
     await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'dash', payload, ttl);
+    // KPI sparklines: the cash balance only exists as a computed total, so keep
+    // one value per day for the « Solde actuel » card (best effort).
+    try {
+      await recordMetricSnapshots(c.env.DB, todayUtc(), { balance });
+    } catch { /* metric_snapshots missing on an old tenant — card shows « Aucune donnée » */ }
     return c.json({
       success: true,
       data: payload,

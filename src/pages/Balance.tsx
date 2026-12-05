@@ -1,7 +1,7 @@
 import TopPageActions from '../components/TopPageActions';
-import DatePicker from '../components/DatePicker';
+import DatePicker, { MonthPicker } from '../components/DatePicker';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { api } from '../api';
 import SaveFeedback from '../components/SaveFeedback';
 import PasswordConfirm from '../components/PasswordConfirm';
@@ -22,6 +22,10 @@ import {
   ArrowDownLeft, ArrowUpRight, ArrowUpFromLine, PiggyBank, Wallet, Package,
   FileText, FileSpreadsheet, Files, UserCheck, X, ChevronRight,
 } from 'lucide-react';
+import PageSkeleton from '../components/PageSkeleton';
+import { MetricSpark, MetricTrend } from '../components/MetricSpark';
+import Select from '../components/ui/Select';
+import { intlLocale, useLang } from '../i18n/core';
 
 const BALANCE_STEPS: readonly WizardStepDef[] = [
   { id: 'type', label: 'Type & libellé', hint: 'Catégorie et description de l’écriture.' },
@@ -61,8 +65,9 @@ function BalanceMiniBars({ title, rows }: { title: string; rows: { label: string
                   className="balance-chart-fill"
                   style={{
                     width: `${Math.min(100, (Math.abs(r.value) / max) * 100)}%`,
-                    background: r.tone || '#0f172a',
-                  }}
+                    background: r.tone || 'var(--ac-chart-ink, #0f172a)',
+                    ['--balance-bar' as string]: r.tone || 'var(--ac-chart-ink, #0f172a)',
+                  } as CSSProperties}
                 />
               </div>
               <span className="balance-chart-val" title={Math.round(r.value).toLocaleString('fr-FR')}>
@@ -101,7 +106,7 @@ function txIcon(type: EntryType, category?: string) {
   return Wallet;
 }
 
-function formatTxDate(d: string) {
+function formatTxDate(d: string, locale: string) {
   if (!d) return '—';
   try {
     const dt = new Date(d.length === 10 ? d + 'T12:00:00' : d);
@@ -111,7 +116,7 @@ function formatTxDate(d: string) {
     const startY = new Date(startToday); startY.setDate(startY.getDate() - 1);
     if (dt >= startToday) return `Aujourd'hui`;
     if (dt >= startY) return 'Hier';
-    return dt.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+    return dt.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
   } catch {
     return d;
   }
@@ -172,6 +177,7 @@ function readStoredReportPeriod(): string {
 }
 
 export default function Balance() {
+  const lang = useLang();
   const { confirm, prompt } = useUi();
   const [expenses, setExpenses] = useState<any[]>([]);
   const [dashboard, setDashboard] = useState<any>(null);
@@ -353,6 +359,7 @@ export default function Balance() {
         amount: Number(e.amount),
         method: e.payment_method,
         direction: TYPE_META[t]?.direction || 'out',
+        createdBy: typeof e.created_by === 'string' && e.created_by.trim() ? e.created_by.trim() : '',
       };
     })
     .sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -370,7 +377,7 @@ export default function Balance() {
       map.set(cat, (map.get(cat) || 0) + Number((e as any).amount || 0));
     }
     return [...map.entries()]
-      .map(([label, value]) => ({ label, value, tone: '#0f172a' }))
+      .map(([label, value]) => ({ label, value, tone: 'var(--ac-chart-slate, #64748b)' }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 8);
   }, [expenses]);
@@ -382,23 +389,17 @@ export default function Balance() {
       if (map[tpe] !== undefined) map[tpe] += Number((e as any).amount || 0);
     }
     return [
-      { label: 'Dépenses', value: map.expense, tone: '#ef4444' },
-      { label: 'Recettes', value: map.income, tone: '#2563eb' },
-      { label: 'Prélèvements', value: map.owner_draw, tone: '#f59e0b' },
-      { label: 'Apports', value: map.owner_contrib, tone: '#0f172a' },
+      { label: 'Dépenses', value: map.expense, tone: 'var(--ac-chart-red, #ef4444)' },
+      { label: 'Recettes', value: map.income, tone: 'var(--ac-chart-blue, #2563eb)' },
+      { label: 'Prélèvements', value: map.owner_draw, tone: 'var(--ac-chart-amber-bright, #f59e0b)' },
+      { label: 'Apports', value: map.owner_contrib, tone: 'var(--ac-chart-green, #10b981)' },
     ];
   }, [expenses]);
 
   if (loading)
     return (
-      <div className="atlas-page balance-page">
-        <div className="skeleton" style={{ height: 14, width: 120, marginBottom: 10 }} />
-        <div className="skeleton" style={{ height: 32, width: 260, marginBottom: 18 }} />
-        <div className="atlas-loading-grid">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="skeleton" />
-          ))}
-        </div>
+      <div className="atlas-page ac-dash balance-page">
+        <PageSkeleton variant="balance" />
       </div>
     );
 
@@ -428,65 +429,62 @@ export default function Balance() {
       {loadError && <p role="alert">{loadError}</p>}
       <SaveFeedback message={saveMsg} type={saveMsgType} />
 
-      <header className="ac-dash-hero">
-        <div className="ac-dash-hero-text">
-          <p className="ac-dash-eyebrow">
-            <span>Trésorerie · {cur}</span>
-          </p>
-          <h2>Solde &amp; mouvements</h2>
-          <p className="ac-dash-lead">
-            Pilotage temps réel de la caisse, de la banque, des apports et du rapprochement comptable.
-          </p>
-        </div>
-        <div className="ac-dash-hero-side">
-          <button
-            type="button"
-            className="secondary bal-reports-trigger"
-            onClick={() => setShowReportsDialog(true)}
-          >
-            <span className="bal-reports-trigger-main">
-              <FileText size={18} aria-hidden="true" />
-              <span>
-                <strong>Rapports PDF &amp; exports</strong>
-                <small>Période : {reportPeriodLabel(reportPeriod)} · Solde, Stock, Créances, Dettes, Paie, CSV</small>
+      <div className="ac-dash-hero ac-dash-hero--compact" style={{ padding: '0', marginBottom: 14, justifyContent: 'flex-end' }}>
+        <div className="ac-dash-hero-row" style={{ width: '100%', justifyContent: 'flex-end' }}>
+          <div className="ac-dash-hero-side" style={{ marginLeft: 'auto', maxWidth: '100%' }}>
+            <button
+              type="button"
+              className="secondary bal-reports-trigger"
+              onClick={() => setShowReportsDialog(true)}
+            >
+              <span className="bal-reports-trigger-main">
+                <FileText size={18} aria-hidden="true" />
+                <span>
+                  <strong>Rapports PDF &amp; exports</strong>
+                  <small>Période : {reportPeriodLabel(reportPeriod)} · Solde, Stock, Créances, Dettes, Paie, CSV</small>
+                </span>
               </span>
-            </span>
-            <span className="bal-reports-trigger-cta">
-              <span>Ouvrir</span>
-              <ChevronRight size={16} aria-hidden="true" />
-            </span>
-          </button>
+              <span className="bal-reports-trigger-cta">
+                <span>Ouvrir</span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </span>
+            </button>
+          </div>
         </div>
-      </header>
+      </div>
 
       <section className="ac-metric-grid" aria-label="Indicateurs de trésorerie">
         <article className="ac-metric">
           <span className="ac-metric-label">Solde actuel</span>
           <strong className="ac-metric-val">
             {balance.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} {cur}
-          </strong>
+          <MetricTrend k="balance" /></strong>
           <span className="ac-metric-meta">Caisse &amp; banque</span>
+          <MetricSpark k="balance" unit="money" />
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Entrées</span>
           <strong className="ac-metric-val">
             {moneyIn.toLocaleString('fr-FR', { minimumFractionDigits: 0 })} {cur}
-          </strong>
+          <MetricTrend k="money_in" /></strong>
           <span className="ac-metric-meta">Ventes + recettes + apports</span>
+          <MetricSpark k="money_in" unit="money" />
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Sorties</span>
           <strong className="ac-metric-val">
             {moneyOut.toLocaleString('fr-FR', { minimumFractionDigits: 0 })} {cur}
-          </strong>
+          <MetricTrend k="money_out" invert /></strong>
           <span className="ac-metric-meta">Achats + dépenses + prélèvements</span>
+          <MetricSpark k="money_out" invert unit="money" />
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Flux net</span>
           <strong className="ac-metric-val">
             {(moneyIn - moneyOut).toLocaleString('fr-FR', { minimumFractionDigits: 0 })} {cur}
-          </strong>
+          <MetricTrend k="net_flow" /></strong>
           <span className="ac-metric-meta">Entrées − sorties</span>
+          <MetricSpark k="net_flow" unit="money" />
         </article>
       </section>
 
@@ -598,7 +596,7 @@ export default function Balance() {
               <div className="bal-reports-period-row">
                 <label className="bal-reports-field">
                   <span>Période</span>
-                  <select value={reportPeriod} onChange={(e) => changeReportPeriod(e.target.value)}>
+                  <Select value={reportPeriod} onChange={(e) => changeReportPeriod(e.target.value)}>
                     {/^\d{4}-(0[1-9]|1[0-2])$/.test(reportPeriod) && (
                       <option value={reportPeriod}>Mois : {reportPeriodLabel(reportPeriod)}</option>
                     )}
@@ -611,15 +609,14 @@ export default function Balance() {
                     <option value="36m">3 ans</option>
                     <option value="48m">4 ans</option>
                     <option value="year">Année civile</option>
-                  </select>
+                  </Select>
                 </label>
                 <label className="bal-reports-field">
                   <span>Mois précis</span>
-                  <input
-                    type="month"
+                  <MonthPicker
                     aria-label="Choisir un mois précis"
                     value={reportPeriodMonthValue(reportPeriod)}
-                    onChange={(e) => changeReportPeriod(e.target.value || 'month')}
+                    onChange={(v) => changeReportPeriod(v || 'month')}
                   />
                 </label>
                 <div className="bal-reports-active-period" aria-live="polite">
@@ -693,23 +690,27 @@ export default function Balance() {
       <div className="ac-metric-grid">
         <div className="ac-metric">
           <span className="ac-metric-label">Caisse (espèces)</span>
-          <strong className="ac-metric-val">{fmt(stats.cashIn - stats.cashOut)} {cur}</strong>
+          <strong className="ac-metric-val">{fmt(stats.cashIn - stats.cashOut)} {cur}<MetricTrend k="cash_net" /></strong>
           <span className="ac-metric-meta">+{fmt(stats.cashIn)} / −{fmt(stats.cashOut)}</span>
+          <MetricSpark k="cash_net" unit="money" />
         </div>
         <div className="ac-metric">
           <span className="ac-metric-label">Banque &amp; virements</span>
-          <strong className="ac-metric-val">{fmt(stats.bankIn - stats.bankOut)} {cur}</strong>
+          <strong className="ac-metric-val">{fmt(stats.bankIn - stats.bankOut)} {cur}<MetricTrend k="bank_net" /></strong>
           <span className="ac-metric-meta">+{fmt(stats.bankIn)} / −{fmt(stats.bankOut)}</span>
+          <MetricSpark k="bank_net" unit="money" />
         </div>
         <div className="ac-metric">
           <span className="ac-metric-label">Apports propriétaire</span>
-          <strong className="ac-metric-val">+{fmt(stats.ownerContrib)} {cur}</strong>
+          <strong className="ac-metric-val">+{fmt(stats.ownerContrib)} {cur}<MetricTrend k="owner_contrib" /></strong>
           <span className="ac-metric-meta">Capital &amp; compte courant</span>
+          <MetricSpark k="owner_contrib" unit="money" />
         </div>
         <div className="ac-metric">
           <span className="ac-metric-label">Prélèvements</span>
-          <strong className="ac-metric-val">−{fmt(stats.ownerDraw)} {cur}</strong>
+          <strong className="ac-metric-val">−{fmt(stats.ownerDraw)} {cur}<MetricTrend k="owner_draw" invert /></strong>
           <span className="ac-metric-meta">Associés &amp; dividendes</span>
+          <MetricSpark k="owner_draw" invert unit="money" />
         </div>
       </div>
 
@@ -718,7 +719,7 @@ export default function Balance() {
           <div className="bal-tx-toolbar-left">
             <label className="bal-tx-filter-label">
               <span>Filtrer</span>
-              <select
+              <Select
                 value={filterType}
                 onChange={(e) => { setFilterType(e.target.value as any); setTxPage(0); }}
               >
@@ -727,7 +728,7 @@ export default function Balance() {
                 <option value="expense">Dépenses</option>
                 <option value="owner_contrib">Apports</option>
                 <option value="owner_draw">Prélèvements</option>
-              </select>
+              </Select>
             </label>
             <input
               type="search"
@@ -742,7 +743,6 @@ export default function Balance() {
             pageSize={50}
             total={sortedRows.length}
             onPageChange={setTxPage}
-            pageBase={0}
             className="bal-tx-pager"
           />
         </div>
@@ -762,14 +762,14 @@ export default function Balance() {
                 </div>
                 <div className="bal-tx-main">
                   <div className="bal-tx-name">{m.label || meta.label}</div>
-                  <div className="bal-tx-cat">{m.category || meta.label}</div>
+                  <div className="bal-tx-cat">{m.category || meta.label}{m.createdBy ? <span className="bal-tx-actor"> · Créé par {m.createdBy}</span> : null}</div>
                 </div>
-                <div className="bal-tx-date">{formatTxDate(m.date)}</div>
+                <div className="bal-tx-date">{formatTxDate(m.date, intlLocale(lang))}</div>
                 <div className={`bal-tx-amount${isIn ? ' is-in' : ' is-out'}`}>
                   {isIn ? '+' : '−'}{fmt(m.amount)} {cur}
                 </div>
                 <div className="bal-tx-actions">
-                  <TimedUndoDelete
+                  <TimedUndoDelete iconOnly width="34px"
                     deleteLabel="Supprimer"
                     undoLabel="Annuler"
                     initialSeconds={10}
@@ -814,7 +814,7 @@ export default function Balance() {
             <div className="grid grid-2">
             <div className="form-row">
               <label>Type</label>
-              <select
+              <Select
                 value={entryType}
                 onChange={(e) => {
                   const t = e.target.value as EntryType;
@@ -826,13 +826,13 @@ export default function Balance() {
                 <option value="income">Recette</option>
                 <option value="owner_contrib">Apport propriétaire</option>
                 <option value="owner_draw">Prélèvement propriétaire</option>
-              </select>
+              </Select>
             </div>
             <div className="form-row">
               <label>Catégorie</label>
-              <select value={category} onChange={(e) => setCategory(e.target.value)}>
+              <Select value={category} onChange={(e) => setCategory(e.target.value)}>
                 {catsFor(entryType).map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
+              </Select>
             </div>
             </div>
             <div className="form-row">
@@ -854,12 +854,12 @@ export default function Balance() {
             <div className="grid grid-2">
               <div className="form-row">
                 <label>Mode de paiement</label>
-                <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+                <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
                   <option value="cash">Espèces (caisse)</option>
                   <option value="bank">Banque / virement</option>
                   <option value="card">Carte</option>
                   <option value="check">Chèque</option>
-                </select>
+                </Select>
               </div>
               <div className="form-row">
                 <label>Tiers / note</label>

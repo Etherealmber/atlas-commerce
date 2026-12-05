@@ -5,7 +5,7 @@ import type { Env } from '../env';
  * plus per-user profile cache (idFromName('profile:' + username)).
  * Keep writes sparse (on mutations only) to stay under free DO request limits.
  */
-export type HubSnapshot = {
+type HubSnapshot = {
   pending: number;
   productCount: number;
   lowStock: number;
@@ -16,7 +16,7 @@ export type HubSnapshot = {
   updatedAt: string | null;
 };
 
-export type UserProfile = {
+type UserProfile = {
   display_name: string;
   email: string;
   phone: string;
@@ -237,6 +237,19 @@ export class MobileHub {
         return Response.json({ success: true, data: await this.readSnapshot() });
       }
 
+      // Hibernating WebSockets carry only an invalidation hint, never account data.
+      if (path === '/qr/watch' && request.method === 'GET') {
+        if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response(null, { status: 426 });
+        const bag = await this.state.storage.get(['status', 'created_by', 'expires_at']);
+        const status = String(bag.get('status') || '');
+        const expiry = Date.parse(String(bag.get('expires_at') || ''));
+        if (bag.get('created_by') !== 'pc-login' || !status || !Number.isFinite(expiry) || expiry <= Date.now() || ['consumed', 'denied', 'expired'].includes(status)) return new Response(null, { status: 404 });
+        if (this.state.getWebSockets().length >= 4) return new Response(null, { status: 429 });
+        const pair = new WebSocketPair();
+        this.state.acceptWebSocket(pair[1]);
+        return new Response(null, { status: 101, webSocket: pair[0] });
+      }
+
       // ─── Short-lived QR login session (idFromName('qr:' + token)) ───
       // Keeps poll/claim off D1 to avoid Worker CPU limits. Alarm deletes after ~2 min.
       if (path === '/qr' || path.endsWith('/qr')) {
@@ -282,6 +295,11 @@ export class MobileHub {
           if (Object.keys(patch).length) {
             await this.state.storage.put(patch);
           }
+          if (body.status !== undefined) {
+            for (const socket of (this.state.getWebSockets?.() || [])) {
+              try { socket.send('changed'); } catch { /* disconnected */ }
+            }
+          }
           // Auto-delete ~130s after create/update to respect free-tier storage
           if (body.status === 'pending' || body._schedule_alarm) {
             await this.state.storage.setAlarm(Date.now() + 130_000);
@@ -312,7 +330,12 @@ export class MobileHub {
     }
   }
 
+  async webSocketMessage(socket: WebSocket): Promise<void> { socket.close(1008, 'Read only'); }
+  async webSocketClose(socket: WebSocket): Promise<void> { try { socket.close(); } catch { /* already closed */ } }
+  async webSocketError(socket: WebSocket): Promise<void> { try { socket.close(1011, 'Unavailable'); } catch { /* already closed */ } }
+
   async alarm(): Promise<void> {
+    for (const socket of (this.state.getWebSockets?.() || [])) { try { socket.close(1000, 'Expired'); } catch { /* disconnected */ } }
     try {
       await this.state.storage.deleteAll();
     } catch { /* */ }
