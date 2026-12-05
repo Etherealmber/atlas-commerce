@@ -290,10 +290,38 @@ html body aside.atlas-agent-panel .prompt-bar button.prompt-bar__pick:not(#agent
 .agent-voice-setting__controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .agent-voice-setting__controls select { max-width: 100%; }
 
-/* Ultra hard remains visible on both the closed mascot and open workspace. */
+/* Ultra Hard: quiet graphite and silver depth instead of gold outlines. */
 html body :is(.atlas-agent-panel.atlas-agent-ultra, .atlas-agent-fab.atlas-agent-ultra) .ph-mascot {
-  background: linear-gradient(135deg, #18181b, #7c3a22, #d6a449) !important;
-  box-shadow: 0 0 0 2px #d6a44988, 0 0 18px #b77b3a66;
+  background: linear-gradient(145deg, #111318 5%, #434752 58%, #858a94 100%) !important;
+  box-shadow: 0 0 0 2px rgba(115, 122, 134, .30), 0 4px 16px rgba(25, 28, 35, .20);
 }
-html body aside.atlas-agent-panel.atlas-agent-ultra { --agent-line: #c59c68; box-shadow: 0 0 0 1px #c59c68, 0 20px 55px #50331635 !important; }
-html[data-theme="dark"] body aside.atlas-agent-panel.atlas-agent-ultra { --agent-line: #8c6841; box-shadow: 0 0 0 1px #8c6841, 0 20px 55px #0009 !important; }
+html body aside.atlas-agent-panel.atlas-agent-ultra {
+  --agent-line: rgba(82, 87, 98, .18);
+  box-shadow: 0 18px 48px rgba(25, 28, 35, .18) !important;
+}
+html body aside.atlas-agent-panel.atlas-agent-ultra .atlas-agent-head {
+  background: linear-gradient(115deg, #f4f4f5, #fff 70%) !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel.atlas-agent-ultra {
+  --agent-line: rgba(220, 224, 232, .14);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .45) !important;
+}
+html[data-theme="dark"] body aside.atlas-agent-panel.atlas-agent-ultra .atlas-agent-head {
+  background: linear-gradient(115deg, #24262b, #1b1c20 70%) !important;
+}
+
+/* Keep the browser page scroll on the page side of the dock, separate from the conversation. */
+@media (min-width: 901px) {
+  html.atlas-agent-page-rail { scrollbar-width: none; }
+  html.atlas-agent-page-rail::-webkit-scrollbar { width: 0; height: 0; }
+  html body .atlas-agent-page-scrollbar {
+    position: fixed; top: 0; bottom: 0; right: var(--atlas-agent-w, 380px);
+    width: 14px; z-index: 111; overflow-x: hidden; overflow-y: scroll;
+    overscroll-behavior: contain; scrollbar-width: thin;
+    scrollbar-color: #8b8b93 transparent; background: transparent;
+  }
+  html[dir="rtl"] body .atlas-agent-page-scrollbar { right: auto; left: var(--atlas-agent-w, 380px); }
+  html body .atlas-agent-page-scrollbar > div { width: 1px; pointer-events: none; }
+  html body .atlas-agent-page-scrollbar:focus-visible { outline: 2px solid #71717a; outline-offset: -2px; }
+}
+@media (max-width: 900px) { .atlas-agent-page-scrollbar { display: none; } }

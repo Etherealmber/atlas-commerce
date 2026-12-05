@@ -27,7 +27,14 @@ describe('Agent speech', () => {
     for (const chunk of chunks) expect(Array.from(chunk).length).toBeLessThanOrEqual(200);
   });
   it('removes markdown before speaking', () => {
-    expect(speechChunks('## Titre\n**Gras** et `code` — [lien](https://example.com)')).toEqual(['Titre Gras et code — lien']);
+    expect(speechChunks('## Titre\n**Gras** et `code` — [lien](https://example.com)')).toEqual(['Titre. Gras et code — lien']);
+  });
+  it('keeps markdown content and pauses between list items and table cells', () => {
+    const text = '## Résumé\n- **Stock** : 12 unités\n- [Factures](https://example.com) : 3\n\n| Produit | Quantité |\n| --- | --- |\n| Café | 2 |\n\n```txt\nCode produit ABC\n```';
+    const spoken = speechChunks(text).join(' ');
+    for (const word of ['Résumé', 'Stock', '12 unités', 'Factures', 'Produit', 'Quantité', 'Café', 'Code produit ABC']) expect(spoken).toContain(word);
+    expect(spoken).not.toMatch(/https:|\*\*|```|---/);
+    expect(spoken).toContain('12 unités.');
   });
   it('detects supported reply languages conservatively', () => {
     expect(detectReplyLanguage('Le stock de votre entrepôt est prêt pour la vente.')).toBe('fr');

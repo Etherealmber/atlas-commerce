@@ -29,11 +29,15 @@ export function normalizeSpeechSettings(language: unknown, voice: unknown): Spee
 /** Speaker tags count towards the 200-character cap and are removed before sending text. */
 export function speechText(raw: unknown): string {
   return String(raw ?? '')
-    .replace(/```[\s\S]*?```/g, ' ')
+    // Keep the content of code blocks, but not their fences or language tag.
+    .replace(/^[ \t]*```[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm, '$1')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$/gm, '')
+    // Separate list items and table cells so the voice does not run them together.
+    .replace(/^[ \t]{0,3}(?:#{1,6}|>|[-*+]|\d+[.)])[ \t]+(.+)$/gm, (_line, content: string) => /[.!?。！？:؛]$/.test(content.trim()) ? content : content + '.')
+    .replace(/\s*\|\s*/g, ', ')
     .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
     .replace(/[*_~]{1,3}/g, '')
     .replace(/\s+/g, ' ')

@@ -75,7 +75,9 @@ export default function AgentModelSettings() {
       if (!mounted.current) return;
       const bytes = Uint8Array.from(atob(result.data.audio), c => c.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: result.data.mime }));
-      const audio = new Audio(url); playback.current = { audio, url };
+      const audio = new Audio(url);
+      if (language === 'fr') audio.playbackRate = 0.9;
+      playback.current = { audio, url };
       audio.onended = () => stopPlayback();
       await audio.play();
       setMessage('Test vocal en cours.');

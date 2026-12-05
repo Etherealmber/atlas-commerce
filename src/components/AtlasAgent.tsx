@@ -1,3 +1,5 @@
+import AgentPageScrollbar from './agent/AgentPageScrollbar';
+import { useLang } from '../i18n/core';
 import { pickThinkingLabel } from '../lib/agentThinking';
 import { detectSpeechLanguage } from '../../shared/speechLanguage';
 import { findReplyTarget, replyExcerpt, type AgentReplyReference } from '../lib/agentReplies';
@@ -584,6 +586,7 @@ function clipAgent(s: string) {
 
 
 export default function AtlasAgent() {
+  const uiLang = useLang();
   const location = useLocation();
   const navigate = useNavigate();
   const page = pageMeta(location.pathname);
@@ -723,10 +726,10 @@ export default function AtlasAgent() {
   const [thinkingLabel, setThinkingLabel] = useState('Réflexion');
   useEffect(() => {
     if (!busy) return;
-    const update = () => setThinkingLabel(pickThinkingLabel(effortMode === 'Hard' || effortMode === 'Ultra Hard'));
+    const update = () => setThinkingLabel(pickThinkingLabel(effortMode === 'Hard' || effortMode === 'Ultra Hard', uiLang));
     update(); const timer = setInterval(update, 5000);
     return () => clearInterval(timer);
-  }, [busy, effortMode]);
+  }, [busy, effortMode, uiLang]);
   // Remote (R2) hydration blocks edits until the saved version is known.
   // Cached conversations remain visible; empty threads show a shimmer.
   const [loadingThread, setLoadingThread] = useState(false);
@@ -1616,6 +1619,7 @@ export default function AtlasAgent() {
       const bytes = Uint8Array.from(atob(res.data.audio), ch => ch.charCodeAt(0));
       const url = URL.createObjectURL(new Blob([bytes], { type: res.data.mime || 'audio/wav' }));
       const audio = new Audio(url);
+      if (language === 'fr') audio.playbackRate = 0.9;
       speechAudio.current = { audio, url, at };
       setSpeaking({ at }); setSpeakingBusy(null);
       audio.onended = () => { if (speechAudio.current?.audio === audio) stopSpeaking(); };
@@ -1746,6 +1750,7 @@ export default function AtlasAgent() {
   };
   return (
     <>
+      <AgentPageScrollbar enabled={open && !expanded && !isPhoneShell} />
 {!isPhoneShell && !open && mascotHint && <div className="atlas-agent-mascot-hint" role="status">
   <button type="button" className="atlas-agent-hint-open" onClick={openAgent}>{mascotHint}</button>
   <button type="button" className="atlas-agent-hint-close" aria-label="Masquer le conseil" onClick={() => setMascotHint('')}>×</button>
