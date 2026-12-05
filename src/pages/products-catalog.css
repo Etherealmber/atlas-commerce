@@ -481,3 +481,18 @@ html[data-ui-density="compact"] body .ac-products .pc-actions button.pc-act:not(
 }
 html[data-ui-density="compact"] body .ac-products .pc-actions .ac-timed-delete:not(#pc-a) { flex-basis: 30px !important; width: 30px !important; min-width: 30px !important; max-width: 30px !important; }
 html[data-ui-density="compact"] body .ac-products .pc-actions .ac-timed-delete-btn:not(#pc-a):not(#pc-b):not(#pc-c) { width: 30px !important; min-width: 30px !important; height: 30px !important; min-height: 30px !important; }
+
+/* Product selection is a checkbox, not an on/off switch. */
+html body .ac-products .ac-products-table input.pc-table-checkbox[type="checkbox"]:not(#pc-a):not(#pc-b):not(#pc-c):not(#pc-d):not(#pc-e):not(#pc-f) {
+  appearance: none !important; -webkit-appearance: none !important;
+  width: 20px !important; min-width: 20px !important; max-width: 20px !important; height: 20px !important;
+  border: 1.5px solid #a1a1aa !important; border-radius: 6px !important;
+  background: #fff no-repeat center / 13px 13px !important; cursor: pointer;
+}
+html body .ac-products .ac-products-table input.pc-table-checkbox[type="checkbox"]:checked:not(#pc-a):not(#pc-b):not(#pc-c):not(#pc-d):not(#pc-e):not(#pc-f) {
+  border-color: #18181b !important; background-color: #18181b !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") !important;
+}
+html body .ac-products .ac-products-table input.pc-table-checkbox[type="checkbox"]:not(#pc-a):not(#pc-b):not(#pc-c):not(#pc-d):not(#pc-e):not(#pc-f)::after { content: none !important; display: none !important; }
+html[data-theme="dark"] body .ac-products .ac-products-table input.pc-table-checkbox[type="checkbox"]:not(#pc-a):not(#pc-b):not(#pc-c):not(#pc-d):not(#pc-e):not(#pc-f) { border-color: #71717a !important; background-color: #27272a !important; }
+html[data-theme="dark"] body .ac-products .ac-products-table input.pc-table-checkbox[type="checkbox"]:checked:not(#pc-a):not(#pc-b):not(#pc-c):not(#pc-d):not(#pc-e):not(#pc-f) { border-color: #f4f4f5 !important; background-color: #f4f4f5 !important; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2318181b' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E") !important; }

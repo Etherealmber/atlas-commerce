@@ -243,3 +243,6 @@ html[data-theme='dark'] body .demo-intro button.demo-intro-go:not(#sm-g1):not(#s
   -webkit-text-fill-color: #0a0a0a !important;
 }
 html body .demo-intro button.demo-intro-go:not(#sm-g1):not(#sm-g2):not(#sm-g3):focus:not(:focus-visible) { outline: none !important; }
+
+html body .demo-chip .demo-chip-drag:not(#demo-a):not(#demo-b) { width: 24px; padding: 0; cursor: grab; touch-action: none; letter-spacing: -3px; background: transparent; }
+html body .demo-chip .demo-chip-drag:active { cursor: grabbing; }

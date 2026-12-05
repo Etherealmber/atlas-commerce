@@ -321,10 +321,10 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
   return <div className={`product-history${mobile ? ' product-history--phone' : ''}`}>
     {!mobile && <h1 className="sr-only">Historique du produit</h1>}
     {!mobile && <TopPageActions>
-      {product && canSell() && Number(product.track_inventory) !== 0 && <button type="button" className="secondary product-history-action-stock" aria-label="Ajuster le stock" onClick={openAdjustModal}><SlidersHorizontal size={14} aria-hidden="true" /><span>Ajuster le stock</span></button>}
-      {product && canSell() && <button type="button" className="secondary product-history-action-edit" aria-label="Modifier les détails" onClick={openEditModal}><Pencil size={14} aria-hidden="true" /><span>Modifier les détails</span></button>}
-      {product && canSell() && <button type="button" className="secondary product-history-action-label" aria-label="Étiquette" onClick={() => setLabelOpen(true)}><Tags size={14} aria-hidden="true" /><span>Étiquette</span></button>}
-      <button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={15} aria-hidden="true" /><span>Actualiser</span></button>
+      {product && canSell() && Number(product.track_inventory) !== 0 && <button type="button" className="secondary product-history-action-stock" aria-label="Ajuster le stock" onClick={openAdjustModal}><SlidersHorizontal size={14} aria-hidden="true" /><span className="tpa-label">Ajuster le stock</span></button>}
+      {product && canSell() && <button type="button" className="secondary product-history-action-edit" aria-label="Modifier les détails" onClick={openEditModal}><Pencil size={14} aria-hidden="true" /><span className="tpa-label">Modifier les détails</span></button>}
+      {product && canSell() && <button type="button" className="secondary product-history-action-label" aria-label="Étiquette" onClick={() => setLabelOpen(true)}><Tags size={14} aria-hidden="true" /><span className="tpa-label">Étiquette</span></button>}
+      <button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={15} aria-hidden="true" /><span className="tpa-label">Actualiser</span></button>
     </TopPageActions>}
     {productError && <div className="product-history-card" role="alert">{productError} {valid && <button type="button" onClick={() => void load()}>Réessayer</button>}</div>}
     {!product && !productError && <ProductHeroSkeleton withActions={!mobile && canSell()} />}
@@ -338,6 +338,11 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
       </div>
     </section>}
     <section className={`product-history-card product-history-movements${loading && rows.length ? ' is-refreshing' : ''}`} aria-busy={loading || undefined}><div className="product-history-section-head"><History size={20} /><h2>Historique des mouvements</h2>{!loading && !error && <span className="product-history-tag">{rows.length}{hasMore ? '+' : ''}</span>}{mobile && <button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={19} /></button>}</div>
+      {(page > 0 || hasMore) && <nav className="product-history-pagination product-history-pagination--top" aria-label="Pagination des mouvements">
+        <button type="button" className="secondary" disabled={loading || loadingMore || page === 0} onClick={() => void goToPage(page - 1)}>Précédent</button>
+        <span aria-live="polite">Page {page + 1}</span>
+        <button type="button" className="secondary" disabled={loading || loadingMore || !hasMore} onClick={() => void goToPage(page + 1)}>Suivant</button>
+      </nav>}
       {loading && !rows.length && <MovementSkeleton rows={mobile ? 3 : 4} />}
       {error && <p role="alert">{error} <button type="button" onClick={() => void refreshMovements()}>Réessayer</button></p>}
       {!loading && !error && rows.length === 0 && <p>Aucun mouvement enregistré pour ce produit.</p>}

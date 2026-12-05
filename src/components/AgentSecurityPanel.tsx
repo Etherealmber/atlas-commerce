@@ -108,7 +108,7 @@ export default function AgentSecurityPanel({ isOwner, role }: { isOwner: boolean
 
         <div className="form-row">
           <label>Identifiant du compte Atlas (D1)</label>
-          <div>{policy?.ownerUid ? <bdi>{policy.ownerUid}</bdi> : policy?.userId != null ? <bdi>{policy.userId}</bdi> : 'Indisponible pour ce compte'}</div>
+          <div style={{ overflowWrap: 'anywhere', fontFamily: 'monospace' }}><bdi dir="ltr" translate="no">{policy?.ownerUid || (policy?.userId != null ? policy.userId : 'Indisponible pour ce compte')}</bdi></div>
           <small className="muted">Identifiant Atlas enregistré dans D1 : UUID pour le propriétaire, numéro pour les autres comptes. Distinct d’un UID Supabase Auth.</small>
         </div>
         <div className="form-row">
