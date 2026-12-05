@@ -396,3 +396,23 @@ html body aside.atlas-agent-panel .atlas-agent-foot .prompt-bar__field:focus-wit
 }
 
 html body aside.atlas-agent-panel .atlas-agent-bubble .agent-clarification { margin: 8px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--agent-line); border-radius: 0; background: transparent; }
+
+/* Text selectors are pills, not square icon buttons: allow every effort label to fit. */
+html body aside.atlas-agent-panel .prompt-bar button.prompt-bar__pick:not(#agent-label-a):not(#agent-label-b) {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: max-content !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 0 10px !important;
+  white-space: nowrap;
+  overflow: visible;
+  border-radius: 9px !important;
+}
+@media (pointer: coarse), (max-width: 760px) {
+  html body aside.atlas-agent-panel .prompt-bar button.prompt-bar__pick:not(#agent-label-a):not(#agent-label-b) { min-height: 44px !important; height: 44px !important; }
+}

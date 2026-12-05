@@ -325,24 +325,32 @@ html body .ph-setting-toggle input[type="checkbox"][role="switch"]:not(#ctl-g):n
 html[data-theme="dark"] body .atlas-login .atlas-remember-input:focus-visible + .atlas-remember-box:not(#ctl-g):not(#ctl-h),
 html.atlas-login-page body .atlas-login:not(.atlas-login--phone) .atlas-remember-input:focus-visible + .atlas-remember-box:not(#ctl-g):not(#ctl-h) { outline: 2px solid #a1a1aa !important; outline-offset: 3px !important; }
 
-/* Agent clarification radios retain native input semantics without OS artwork. */
+/* Compact radio choices remain native controls for keyboard and screen readers. */
 html body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h) {
   appearance: none !important;
   -webkit-appearance: none !important;
   box-sizing: border-box !important;
-  flex: 0 0 20px !important;
-  width: 20px !important;
-  height: 20px !important;
+  flex: 0 0 18px !important;
+  width: 18px !important;
+  min-width: 18px !important;
+  max-width: 18px !important;
+  height: 18px !important;
+  min-height: 18px !important;
+  max-height: 18px !important;
   margin: 0 !important;
   border: 1.5px solid #a1a1aa !important;
   border-radius: 50% !important;
   background: #fff !important;
+  box-shadow: none !important;
   cursor: pointer;
 }
-html body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h):checked { border: 6px solid #18181b !important; }
+html body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h):checked {
+  border-color: #3f3f46 !important;
+  background: radial-gradient(circle, #3f3f46 0 4px, transparent 4.5px) #fff !important;
+}
 html body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h):focus-visible { outline: 2px solid #71717a !important; outline-offset: 3px !important; }
 html[data-theme="dark"] body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h) { background: #27272a !important; border-color: #a1a1aa !important; }
-html[data-theme="dark"] body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h):checked { background: #18181b !important; border-color: #f4f4f5 !important; }
+html[data-theme="dark"] body .agent-clarification input[type="radio"]:not(#ctl-g):not(#ctl-h):checked { border-color: #e4e4e7 !important; background: radial-gradient(circle, #e4e4e7 0 4px, transparent 4.5px) #27272a !important; }
 html body .ph-setting-toggle input[type="checkbox"][role="switch"]:not(#ctl-g):not(#ctl-h):focus-visible { outline: 2px solid #71717a !important; outline-offset: 3px !important; }
 
 /* Compact toggle-shaped checkboxes keep their native checkbox semantics,

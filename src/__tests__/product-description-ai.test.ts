@@ -88,7 +88,6 @@ describe('Products AI description generation', () => {
     expect(prompt).not.toContain('produit marbre');
     expect(opts).toMatchObject({
       task: 'description',
-      thread_id: 'product-description',
       product: expect.objectContaining({
         name: 'Carrelage Grès Beige 60×60',
       }),

@@ -73,11 +73,13 @@ describe('product description AI helpers & route behavior', () => {
     const env = {
       GROQ_API_KEY: 'gsk-test',
       JWT_SECRET: 'test-secret',
+      ENVIRONMENT: 'production',
+      AGENT_HISTORY_STORAGE: 'supabase',
       DB: {
         batch: async () => [],
         prepare: (sql: string) => ({
-          bind: () => ({
-            first: async () => sql.includes('FROM agent_controls') ? {blocked:0,daily_tokens:0,weekly_tokens:0} : null,
+          bind: (...args: unknown[]) => ({
+            first: async () => sql.includes('FROM agent_controls') ? {blocked:0,daily_tokens:0,weekly_tokens:0} : sql.includes('FROM app_config') && args[0] === 'agent_models_v1' ? { value: JSON.stringify({ agent: 'openai/gpt-oss-20b', agent_vision: 'qwen/qwen3.8-27b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b', description: 'openai/gpt-oss-120b' }) } : null,
             all: async () => ({ results: [] }),
             run: async () => ({ success: true }),
           }),
@@ -109,6 +111,15 @@ describe('product description AI helpers & route behavior', () => {
     expect(missingBody.code).toBe('PRODUCT_NAME_REQUIRED');
     expect(fetchSpy).not.toHaveBeenCalled();
 
+    // Ordinary chat still requires a parent when Supabase history is selected.
+    const chat = await app.fetch(new Request('http://test.local/api/assist/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ message: 'Bonjour' }),
+    }), env);
+    expect(chat.status).toBe(400);
+    expect((await chat.json() as any).code).toBe('AGENT_PARENT_REQUIRED');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
     const validRes = await app.fetch(
       new Request('http://test.local/api/assist/chat', {
         method: 'POST',
@@ -127,6 +138,7 @@ describe('product description AI helpers & route behavior', () => {
     expect(validBody.data.history_turns).toBe(0);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const sentPayload = JSON.parse(String((fetchSpy.mock.calls[0][1] as RequestInit).body));
+    expect(sentPayload.model).toBe('openai/gpt-oss-120b');
     expect(sentPayload.temperature).toBe(0.3);
     expect(sentPayload.tools).toBeUndefined();
     expect(sentPayload.messages[0].content).toContain('N’invente JAMAIS');

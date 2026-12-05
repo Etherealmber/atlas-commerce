@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import Select from '../ui/Select';
 
-type Selections = { agent: string; agent_vision: string; identity: string; invoice: string };
+type Selections = { agent: string; agent_vision: string; identity: string; invoice: string; description: string };
 type Model = { id: string; agent: boolean; vision: boolean; available: boolean | null };
 const fields = [
   { id: 'agent', label: 'Atlas Agent · conversation texte' },
   { id: 'agent_vision', label: 'Atlas Agent · images' },
+  { id: 'description', label: 'Génération de descriptions produits' },
   { id: 'identity', label: 'Analyse des pièces d’identité' },
   { id: 'invoice', label: 'Analyse des factures d’achat' },
 ] as const;
@@ -91,12 +92,12 @@ export default function AgentModelSettings() {
   const changed = !!values && JSON.stringify(values) !== JSON.stringify(saved);
   const voicesChanged = !!speech && JSON.stringify(speechValues) !== JSON.stringify(savedSpeech);
   return <div className="ac-panel" data-settings-anchor="agent-models">
-    <div className="ac-settings-panel-head"><div><h2>Modèles Agent et analyse de documents</h2><span className="ac-settings-panel-sub">Quatre réglages indépendants pour Groq. Les prix et limites dépendent du modèle et de votre compte.</span></div></div>
+    <div className="ac-settings-panel-head"><div><h2>Modèles Agent et analyse de documents</h2><span className="ac-settings-panel-sub">Cinq réglages indépendants pour Groq. Les prix et limites dépendent du modèle et de votre compte.</span></div></div>
     <p className="muted">Cette liste ne contient pas tous les modèles Groq : seuls les modèles compatibles avec chaque usage y figurent. La disponibilité est vérifiée à l’ouverture. Le bouton et la récupération après retrait testent jusqu’à deux nouveaux modèles avec des données fictives : ces tests consomment du quota Groq et peuvent être facturés. Un modèle absent peut être retiré ou inaccessible à ce compte.</p>
     {values && fields.map(field => <div key={field.id} style={{ margin: '12px 0' }}>
       <label htmlFor={`model-${field.id}`}>{field.label}</label>
       <Select id={`model-${field.id}`} value={values[field.id]} disabled={busy} onChange={e => setValues({ ...values, [field.id]: e.target.value })}>
-        {models.filter(m => (m.available !== false || values[field.id] === m.id) && (field.id === 'agent' ? m.agent : m.vision)).map(m => <option key={m.id} value={m.id} disabled={m.available === false && values[field.id] !== m.id}>{m.id}{m.available === false ? ' — indisponible' : m.available === null ? ' — état inconnu' : ''}</option>)}
+        {models.filter(m => (m.available !== false || values[field.id] === m.id) && (field.id === 'agent' || field.id === 'description' ? m.agent : m.vision)).map(m => <option key={m.id} value={m.id} disabled={m.available === false && values[field.id] !== m.id}>{m.id}{m.available === false ? ' — indisponible' : m.available === null ? ' — état inconnu' : ''}</option>)}
       </Select>
     </div>)}
     <p className="muted">Atlas utilise le modèle texte pour les messages sans image et le modèle images quand une image est jointe. Pour les images, pièces d’identité et factures, seul un modèle vision vérifié peut être choisi. Les tests ne garantissent pas la qualité de l’analyse. Le réglage d’effort de raisonnement est disponible avec Qwen 3.8 et GPT-OSS ; il est ignoré pour les autres modèles découverts. Un effort supérieur peut consommer plus de quota et prendre plus de temps.</p>

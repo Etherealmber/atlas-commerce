@@ -971,7 +971,6 @@ export default function Products() {
                             `Rédige une courte description catalogue réelle et factuelle (sans inventer de caractéristiques absentes) pour ce produit :\n${details}`,
                             {
                               task: 'description',
-                              thread_id: 'product-description',
                               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                               product: {
                                 name: cleanName,
