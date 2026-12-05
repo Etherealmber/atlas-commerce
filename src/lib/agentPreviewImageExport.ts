@@ -1,3 +1,4 @@
+import { exportToolActivity, exportProgress, type ExportTool, type SavedProgress } from './agentExportActivity';
 /**
  * Isolated-preview image export preparation. This is not a complete account
  * export: callers must supply trusted image references from a saved snapshot.
@@ -45,17 +46,19 @@ export async function preparePreviewImageExport(client: ImageExportClient, threa
 }
 
 /** Extract only explicit preview references from saved visible messages. */
-export function collectPreviewImageReferences(messages: unknown, allowNoImages = false): { messages: Array<{ role: 'user' | 'assistant'; text: string; image_refs?: string[] }>; ids: string[] } {
+export function collectPreviewImageReferences(messages: unknown, allowNoImages = false): { messages: Array<{ role: 'user' | 'assistant'; text: string; image_refs?: string[]; tools?: ExportTool[]; progress?: SavedProgress }>; ids: string[] } {
   if (!Array.isArray(messages) || messages.length > 500) throw new Error('Conversation invalide. Aucun fichier téléchargé.');
   const ids = new Set<string>();
   const visible = messages.filter((m: any) => m && !m.streaming && !m.partial && (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string').map((m: any) => {
     if (m.text.length > 1_500_000) throw new Error('Conversation trop volumineuse. Aucun fichier téléchargé.');
-    if (m.image_refs === undefined) return { role: m.role as 'user' | 'assistant', text: m.text as string };
+    const tools = exportToolActivity(m.tools);
+    const progress = exportProgress(m.progress);
+    if (m.image_refs === undefined) return { role: m.role as 'user' | 'assistant', text: m.text as string, ...(tools.length ? { tools } : {}), ...(progress ? { progress } : {}) };
     if (!Array.isArray(m.image_refs) || m.image_refs.length > 4 || m.image_refs.some((id: unknown) => typeof id !== 'string' || !IMAGE.test(id))) throw new Error('Références d’images invalides. Aucun fichier téléchargé.');
     const refs: string[] = m.image_refs;
     for (const id of refs) ids.add(id);
     if (ids.size > MAX_IMAGES) throw new Error('Trop d’images. Aucun fichier téléchargé.');
-    return { role: m.role as 'user' | 'assistant', text: m.text as string, ...(refs.length ? { image_refs: refs } : {}) };
+    return { role: m.role as 'user' | 'assistant', text: m.text as string, ...(refs.length ? { image_refs: refs } : {}), ...(tools.length ? { tools } : {}), ...(progress ? { progress } : {}) };
   });
   if (!visible.some(m => m.role === 'user') || (!allowNoImages && !ids.size)) throw new Error('Aucune image référencée dans cette conversation.');
   return { messages: visible, ids: [...ids] };

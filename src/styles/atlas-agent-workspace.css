@@ -292,6 +292,7 @@ html body aside.atlas-agent-panel .prompt-bar button.prompt-bar__pick:not(#agent
 
 /* Ultra Hard: quiet graphite and silver depth instead of gold outlines. */
 html body :is(.atlas-agent-panel.atlas-agent-ultra, .atlas-agent-fab.atlas-agent-ultra) .ph-mascot {
+  --mascot-mouth: #fff;
   background: linear-gradient(145deg, #111318 5%, #434752 58%, #858a94 100%) !important;
   box-shadow: 0 0 0 2px rgba(115, 122, 134, .30), 0 4px 16px rgba(25, 28, 35, .20);
 }
@@ -319,9 +320,21 @@ html[data-theme="dark"] body aside.atlas-agent-panel.atlas-agent-ultra .atlas-ag
     width: 14px; z-index: 111; overflow-x: hidden; overflow-y: scroll;
     overscroll-behavior: contain; scrollbar-width: thin;
     scrollbar-color: #8b8b93 transparent; background: transparent;
+    animation: atlas-page-rail-enter 260ms cubic-bezier(.2, .8, .2, 1) 120ms both;
   }
+  @keyframes atlas-page-rail-enter { from { opacity: 0; transform: translateX(5px); } to { opacity: 1; transform: translateX(0); } }
+  html[dir="rtl"] body .atlas-agent-page-scrollbar { animation-name: atlas-page-rail-enter-rtl; }
+  @keyframes atlas-page-rail-enter-rtl { from { opacity: 0; transform: translateX(-5px); } to { opacity: 1; transform: translateX(0); } }
+  @media (prefers-reduced-motion: reduce) { html body .atlas-agent-page-scrollbar { animation: none; } }
   html[dir="rtl"] body .atlas-agent-page-scrollbar { right: auto; left: var(--atlas-agent-w, 380px); }
   html body .atlas-agent-page-scrollbar > div { width: 1px; pointer-events: none; }
   html body .atlas-agent-page-scrollbar:focus-visible { outline: 2px solid #71717a; outline-offset: -2px; }
 }
 @media (max-width: 900px) { .atlas-agent-page-scrollbar { display: none; } }
+
+/* Controls in the effort menu: clear states without imitating tool activity. */
+html body aside.atlas-agent-panel .atlas-agent-effort-options { display: grid; gap: 4px; margin: 10px 4px 4px; padding-top: 8px; border-top: 1px solid var(--agent-line); }
+html body aside.atlas-agent-panel .atlas-agent-effort-options button.atlas-agent-effort-option:not(#agent-opt-a):not(#agent-opt-b) { display: flex !important; justify-content: space-between !important; align-items: center !important; width: 100% !important; min-height: 36px !important; height: auto !important; padding: 6px 9px !important; border: 0 !important; border-radius: 8px !important; background: transparent !important; color: var(--agent-ink) !important; -webkit-text-fill-color: var(--agent-ink) !important; text-align: start; }
+html body aside.atlas-agent-panel .atlas-agent-effort-options button.atlas-agent-effort-option:hover:not(:disabled) { background: var(--agent-canvas) !important; }
+html body aside.atlas-agent-panel .atlas-agent-effort-options button.atlas-agent-effort-option:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.atlas-agent-effort-unavailable, .atlas-agent-effort-options p { padding: 4px 9px; color: var(--agent-muted); font-size: 11px; line-height: 1.45; margin: 0; }

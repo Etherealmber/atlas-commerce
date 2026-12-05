@@ -277,9 +277,105 @@ async function streamChat(token: string, body: any) {
 const toolNames = (body: any) => (body.tools || []).map((t: any) => t?.function?.name);
 
 describe('POST /api/assist/chat/stream — parité outils (v0.7.8)', () => {
+  it('disables saved-memory prompts and tools without removing guardrails in both chat modes', async () => {
+    const secret = await seedUser('memorytester', 'Test1234!', 'owner');
+    seedDevice('fpMem', 'memorytester');
+    sqlite.exec(`CREATE TABLE agent_memory (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, scope TEXT NOT NULL DEFAULT 'user', content TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+      INSERT INTO agent_memory (username, scope, content) VALUES ('memorytester', 'user', 'SYNTHETIC_MEMORY_MARKER');
+      CREATE TABLE agent_guardrails (id INTEGER PRIMARY KEY AUTOINCREMENT, rule TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+      INSERT INTO agent_guardrails (rule) VALUES ('SYNTHETIC_GUARDRAIL_MARKER');`);
+    vi.stubGlobal('fetch', (async (_url: any, init: any) => {
+      const body = JSON.parse(init.body); groqBodies.push(body);
+      return body.stream ? sseResponse([contentDelta('OK')]) : Response.json({ model: body.model, choices: [{ message: { content: 'OK' } }] });
+    }) as typeof fetch);
+    const token = await tokenFor('memorytester', 'owner', secret, 'fpMem');
+    for (const path of ['/api/assist/chat', '/api/assist/chat/stream']) {
+      for (const enabled of [true, false]) {
+        const response = await app.fetch(new Request(`http://test.local${path}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP },
+          body: JSON.stringify({ message: 'status please', use_memory: enabled }),
+        }), env);
+        expect(response.status).toBe(200); await response.text();
+        const sent = groqBodies.at(-1)!;
+        const system = sent.messages.find((m: any) => m.role === 'system').content;
+        expect(system).toContain('SYNTHETIC_GUARDRAIL_MARKER');
+        expect(system.includes('SYNTHETIC_MEMORY_MARKER')).toBe(enabled);
+        expect(toolNames(sent).includes('save_memory')).toBe(enabled);
+        expect(toolNames(sent).includes('recall_memory')).toBe(enabled);
+        expect(toolNames(sent)).toContain('search_knowledge');
+      }
+    }
+  });
+
+  it('runs opted-in web search in isolation and reports real activity in both routes', async () => {
+    const secret = await seedUser('webtester', 'Test1234!', 'owner');
+    seedDevice('fpWeb', 'webtester');
+    sqlite.prepare('INSERT INTO app_config (key, value) VALUES (?, ?)').run('agent_models_v1', JSON.stringify({ agent: 'openai/gpt-oss-20b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' }));
+    vi.stubGlobal('fetch', (async (_url: any, init: any) => {
+      const body = JSON.parse(init.body); groqBodies.push(body);
+      const searching = body.tools?.some((t: any) => t.type === 'browser_search');
+      return Response.json({ model: body.model, usage: { prompt_tokens: 5, completion_tokens: 5 }, choices: [{ finish_reason: 'stop', message: { content: searching ? 'Public fact https://example.com/source' : 'Source: https://example.com/source' } }] });
+    }) as typeof fetch);
+    const token = await tokenFor('webtester', 'owner', secret, 'fpWeb');
+    for (const path of ['/api/assist/chat', '/api/assist/chat/stream']) {
+      const response = await app.fetch(new Request(`http://test.local${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP },
+        body: JSON.stringify({ message: 'PRIVATE_PAGE_CONTEXT', user_message: 'public test question', web_search: true, thread_id: 'web-isolated' }),
+      }), env);
+      expect(response.status).toBe(200);
+      const output = await response.text();
+      expect(output).toContain('https://example.com/source');
+      expect(output).toContain('web_search');
+      if (path.endsWith('/stream')) expect(output.indexOf('event: tool_start')).toBeLessThan(output.indexOf('event: tool\n'));
+    }
+    expect(groqBodies).toHaveLength(4);
+    for (const i of [0, 2]) {
+      const search = groqBodies[i], answer = groqBodies[i + 1];
+      expect(search.tool_choice).toBe('required');
+      expect(search.tools).toEqual([{ type: 'browser_search' }]);
+      expect(JSON.stringify(search)).toContain('public test question');
+      expect(JSON.stringify(search)).not.toContain('PRIVATE_PAGE_CONTEXT');
+      expect(JSON.stringify(search)).not.toContain('web-isolated');
+      expect(answer.tools).toBeUndefined();
+      expect(JSON.stringify(answer.messages)).toContain('https://example.com/source');
+    }
+  });
+
+  it('rejects unsupported web-search models before searching', async () => {
+    const secret = await seedUser('webunsupported', 'Test1234!', 'owner');
+    seedDevice('fpNoWeb', 'webunsupported');
+    sqlite.prepare('INSERT INTO app_config (key, value) VALUES (?, ?)').run('agent_models_v1', JSON.stringify({ agent: 'qwen/qwen3.8-27b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' }));
+    const token = await tokenFor('webunsupported', 'owner', secret, 'fpNoWeb');
+    for (const path of ['/api/assist/chat', '/api/assist/chat/stream']) {
+      const response = await app.fetch(new Request(`http://test.local${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'CF-Connecting-IP': IP },
+        body: JSON.stringify({ message: 'search this public question', web_search: true }),
+      }), env);
+      expect(response.status).toBe(422);
+      expect((await response.json() as any).code).toBe('WEB_SEARCH_UNSUPPORTED');
+    }
+    expect(groqBodies).toHaveLength(0);
+  });
+
+  it('reports search failure without a retry or a successful response', async () => {
+    const secret = await seedUser('webfail', 'Test1234!', 'owner');
+    seedDevice('fpWebFail', 'webfail');
+    sqlite.prepare('INSERT INTO app_config (key, value) VALUES (?, ?)').run('agent_models_v1', JSON.stringify({ agent: 'openai/gpt-oss-20b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' }));
+    let calls = 0;
+    vi.stubGlobal('fetch', (async () => { calls++; return new Response('', { status: 429 }); }) as typeof fetch);
+    const token = await tokenFor('webfail', 'owner', secret, 'fpWebFail');
+    const result = await streamChat(token, { message: 'a public question', web_search: true });
+    expect(calls).toBe(1);
+    const events = parseEvents(result.text);
+    expect(events.find(e => e.event === 'tool')?.data).toMatchObject({ name: 'web_search', ok: false });
+    expect(events.find(e => e.event === 'error')?.data.code).toBe('AGENT_PROVIDER_RATE_LIMIT');
+    expect(events.some(e => e.event === 'done' || e.event === 'token')).toBe(false);
+  });
+
   it('switches a retired model but does not replay an Agent tool request', async () => {
     const secret = await seedUser('retire', 'Test1234!', 'owner');
     seedDevice('fpR', 'retire');
+    sqlite.prepare('INSERT INTO app_config (key, value) VALUES (?, ?)').run('agent_models_v1', JSON.stringify({ agent: 'qwen/qwen3.8-27b', identity: 'qwen/qwen3.8-27b', invoice: 'qwen/qwen3.8-27b' }));
     let attempts = 0;
     vi.stubGlobal('fetch', (async (url: any) => {
       if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'openai/gpt-oss-20b', active: true }] });

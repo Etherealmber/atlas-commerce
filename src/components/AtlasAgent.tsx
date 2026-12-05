@@ -1,3 +1,4 @@
+import { exportProgress, type ProgressEntry, type SavedProgress } from '../lib/agentExportActivity';
 import AgentPageScrollbar from './agent/AgentPageScrollbar';
 import { useLang } from '../i18n/core';
 import { pickThinkingLabel } from '../lib/agentThinking';
@@ -66,6 +67,7 @@ function IconRetry({ size = 14 }: { size?: number }) {
 
 type ToolTrace = { name: string; ok?: boolean; error?: string; data?: unknown };
 const TOOL_LABELS: Record<string, string> = {
+  web_search: 'Rechercher sur le web',
   get_dashboard_snapshot: 'Consulter le tableau de bord', search_products: 'Rechercher des produits',
   get_product: 'Consulter un produit', list_actions_pending: 'Consulter les actions en attente',
   list_open_quotes: 'Consulter les devis', list_unpaid_invoices: 'Consulter les factures impayées',
@@ -87,6 +89,7 @@ type Msg = {
   replyTo?: AgentReplyReference;
   ms?: number;
   tools?: ToolTrace[];
+  progress?: SavedProgress;
   proposals?: Array<Record<string, any>>;
   sources?: { label: string; href: string }[];
   failed?: boolean;
@@ -693,7 +696,11 @@ export default function AtlasAgent() {
   const [annotator, setAnnotator] = useState<{ index: number; src: string; name: string } | null>(null);
   const [execMode] = useState<ExecMode>('ask');
   const [effortMode, setEffortMode] = useState<'Très rapide' | 'Rapide' | 'Normal' | 'Moyenne' | 'Hard' | 'Ultra Hard'>('Normal');
-  const reasoningEffort = effortMode === 'Très rapide' ? 'none' : effortMode === 'Moyenne' ? 'medium' : effortMode === 'Hard' || effortMode === 'Ultra Hard' ? 'high' : 'low';
+  const [reasoningEnabled, setReasoningEnabled] = useState(true);
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [webSearchAvailable, setWebSearchAvailable] = useState(false);
+  const reasoningEffort = !reasoningEnabled || effortMode === 'Très rapide' ? 'none' : effortMode === 'Moyenne' ? 'medium' : effortMode === 'Hard' || effortMode === 'Ultra Hard' ? 'high' : 'low';
   const ultraMode = effortMode === 'Ultra Hard';
   const [speechFrench, setSpeechFrench] = useState<false | 'selfhosted'>(false);
   const [speaking, setSpeaking] = useState<{ at: string } | null>(null);
@@ -927,12 +934,12 @@ export default function AtlasAgent() {
   }, [threadId, open, reloadThread]);
 
   useEffect(() => {
-    if (!open) { setImageCapability(null); return; }
+    if (!open) { setImageCapability(null); setWebSearchAvailable(false); setWebSearchEnabled(false); return; }
     let cancelled = false;
     const sameSession = captureBoundSession();
     void api.assistStatus().then(result => {
-      if (!cancelled && sameSession()) setImageCapability(result.data?.agent_history || null);
-    }).catch(() => { if (!cancelled) setImageCapability(null); });
+      if (!cancelled && sameSession()) { setImageCapability(result.data?.agent_history || null); setWebSearchAvailable(result.data?.web_search === true); if (!result.data?.web_search) setWebSearchEnabled(false); }
+    }).catch(() => { if (!cancelled) { setImageCapability(null); setWebSearchAvailable(false); setWebSearchEnabled(false); } });
     return () => { cancelled = true; };
   }, [open]);
 
@@ -1365,6 +1372,7 @@ export default function AtlasAgent() {
         : picked;
       if (!isRetry && picked.length) lastFilesRef.current = picked;
       if ((!q && !files.length) || busy || loadingThread || deletingThread) return;
+      if (webSearchEnabled && (files.length || !q)) { uiToast('Pour la recherche web, envoyez une question sans pièce jointe.', 'error'); return; }
       const currentStorage = syncRef.current;
       if (!currentStorage?.ready || !currentStorage.storage || currentStorage.id !== threadId || !currentStorage.sameSession()) { setSyncStatus('offline'); return; }
       if (msgs.some(m => m.partial)) return;
@@ -1451,7 +1459,7 @@ export default function AtlasAgent() {
 
       // Local UI actions (client, expense, density, permissions) — no round-trip
       // Attachments require the model/storage path, even if the text resembles a local shortcut.
-      const local = files.length || quoted ? null : parseLocalAction(q || userText, location.pathname);
+      const local = webSearchEnabled || files.length || quoted ? null : parseLocalAction(q || userText, location.pathname);
       if (local) {
         void applyAction(local);
         return;
@@ -1465,6 +1473,12 @@ export default function AtlasAgent() {
       const ac = new AbortController();
       abortRef.current = ac;
       const t0 = performance.now();
+      const progress: ProgressEntry[] = [{ kind: 'preparing', ms: 0 }];
+      const record = (kind: ProgressEntry['kind'], name?: string) => {
+        if (progress.length >= 49 || (name && !/^[A-Za-z0-9_]{1,80}$/.test(name))) return;
+        progress.push({ kind, ms: Math.min(86_400_000, Math.max(0, Math.round(performance.now() - t0))), ...(name ? { name } : {}) });
+      };
+      let recordedAnswer = false;
       try {
         // Send the user text cleanly; page is context only (never inject "quoi faire"
         // into every prompt — that was matching local canned tips and making the agent dumb).
@@ -1527,15 +1541,20 @@ export default function AtlasAgent() {
           exec_mode: execMode,
           agent_perm_mode: agentPermMode,
           reasoning_effort: reasoningEffort,
+          use_memory: memoryEnabled,
+          web_search: webSearchEnabled,
           signal: ac.signal,
           onAgentEvent: (event, data) => {
             if (ac.signal.aborted || !currentStorage.sameSession()) return;
             if (event === 'tool_start' && typeof data?.name === 'string') {
+              record('tool_start', data.name);
               setActiveTool(data.name);
             } else if (event === 'tool' && typeof data?.name === 'string') {
+              record(data.ok === false ? 'tool_error' : 'tool_ok', data.name);
               setActiveTool('');
               setLiveTools((items) => [...items, { name: data.name, ok: data.ok !== false }]);
             } else if (event === 'token' && typeof data?.t === 'string' && data.t) {
+              if (!recordedAnswer) { record('answer_start'); recordedAnswer = true; }
               setReceivingReply(true);
               setMsgs((messages) => {
                 let index = -1;
@@ -1558,8 +1577,10 @@ export default function AtlasAgent() {
         }));
         const sources = sourcesFromTools(tools);
         const reply = clipAgent(res.data?.reply || 'Pas de réponse.');
+        record('completed');
         finishReply({
           role: 'assistant', text: reply, ms,
+          progress: { requested_effort: reasoningEffort, events: progress },
           tools,
           sources,
           proposals: res.data?.proposals || [],
@@ -1580,7 +1601,7 @@ export default function AtlasAgent() {
         abortRef.current = null;
       }
     },
-    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo],
+    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo, reasoningEffort, memoryEnabled, webSearchEnabled],
   );
 
   const stopSpeaking = useCallback(() => {
@@ -1894,6 +1915,13 @@ export default function AtlasAgent() {
           {loadingThread && !msgs.some((m) => m.role === 'user') && <AtlasAgentShimmerBody rows={2} />}
           {!(loadingThread && !msgs.some((m) => m.role === 'user')) && msgs.map((m, i) => ((m.streaming && !String(m.text || '').trim()) || (i === 0 && m.role === 'assistant' && m.text === WELCOME.text)) ? null : (
             <div key={i} data-agent-message-index={i} tabIndex={-1} className={`atlas-agent-msg ${m.role}`}>
+              {exportProgress(m.progress) && <details className="atlas-agent-tools atlas-agent-saved-progress">
+                <summary>Progression enregistrée</summary>
+                <p>Effort demandé : {exportProgress(m.progress)!.requested_effort} (selon le modèle)</p>
+                <ol>{exportProgress(m.progress)!.events.map((event, index) => <li key={index}>
+                  {({ preparing: 'Préparation de la réponse', tool_start: 'Outil démarré', tool_ok: 'Outil terminé', tool_error: 'Échec de l’outil', answer_start: 'Réponse commencée', completed: 'Réponse terminée' })[event.kind]}{event.name ? ` : ${toolLabel(event.name)}` : ''} · {(event.ms / 1000).toFixed(1)} s
+                </li>)}</ol>
+              </details>}
               {m.tools && m.tools.length > 0 && (
                 <div className="atlas-agent-tools">
                   <button
@@ -2152,7 +2180,8 @@ export default function AtlasAgent() {
                   Arrêter
                 </button>
               </div>}
-              {(liveTools.length > 0 || activeTool) && <div className="atlas-agent-live-activity" aria-label="Activité des outils">
+              {(liveTools.length > 0 || activeTool || reasoningEffort !== 'none') && <div className="atlas-agent-live-activity" aria-label="Activité de l’agent">
+                {reasoningEffort !== 'none' && !hasStreamingText && <div><span>Raisonnement demandé</span><span>En cours…</span></div>}
                 <strong>Activité</strong>
                 {liveTools.map((tool, index) => <div key={index}><span>{toolLabel(tool.name)}</span><span>{tool.ok ? 'Terminé' : 'Échec'}</span></div>)}
                 {activeTool && <div><span>{toolLabel(activeTool)}</span><span>En cours…</span></div>}
@@ -2325,7 +2354,17 @@ export default function AtlasAgent() {
             models={[]}
             efforts={['Très rapide', 'Rapide', 'Normal', 'Moyenne', 'Hard', 'Ultra Hard']}
             defaultEffort={effortMode}
-            onEffortChange={value => setEffortMode(value as typeof effortMode)}
+            onEffortChange={value => { setEffortMode(value as typeof effortMode); setReasoningEnabled(value !== 'Très rapide'); }}
+            effortMenuExtra={<div className="atlas-agent-effort-options">
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={reasoningEffort !== 'none'} disabled={busy} onClick={() => {
+                if (reasoningEffort === 'none') { setReasoningEnabled(true); if (effortMode === 'Très rapide') setEffortMode('Rapide'); }
+                else setReasoningEnabled(false);
+              }}><span>Raisonnement</span><span aria-hidden="true">{reasoningEffort !== 'none' ? '✓' : '—'}</span></button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={memoryEnabled} disabled={busy} onClick={() => setMemoryEnabled(on => !on)}><span>Mémoire enregistrée</span><span aria-hidden="true">{memoryEnabled ? '✓' : '—'}</span></button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={webSearchEnabled} disabled={busy || !webSearchAvailable} onClick={() => setWebSearchEnabled(on => !on)}><span>Recherche web{!webSearchAvailable ? ' · indisponible pour ce modèle' : ''}</span><span aria-hidden="true">{webSearchEnabled ? '✓' : '—'}</span></button>
+              {webSearchAvailable && <p>Activée, chaque question est envoyée à la recherche web via Groq et Exa : n’y incluez pas de données privées. Des frais peuvent s’appliquer. Les pièces jointes et outils métier ne sont pas disponibles pendant la recherche.</p>}
+              <p>Le raisonnement dépend du modèle : certains imposent un effort minimal. Les étapes affichées indiquent l’activité des outils, pas les pensées internes. Désactiver la mémoire exclut les souvenirs enregistrés, pas l’historique de cette conversation.</p>
+            </div>}
             busy={busy || loadingThread || !!agentPolicy?.blocked}
             sendDisabled={msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}
             onSend={(text) => {

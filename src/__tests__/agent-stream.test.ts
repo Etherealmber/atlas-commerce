@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../fingerprint', () => ({ getCachedFingerprint: async () => 'device' }));
 import { readAgentStream } from '../lib/agentStream';
+import { failAgentReply } from '../lib/agentMessages';
 import { api } from '../api';
 import { clearToken, setToken } from '../auth';
 
@@ -19,6 +20,18 @@ describe('Agent tool event streaming', () => {
   it('does not treat a truncated or failed stream as success', async () => {
     await expect(readAgentStream(stream('event: token\ndata: {"t":"partial"}\n\n'), () => {}, () => {})).rejects.toThrow('interrompue');
     await expect(readAgentStream(stream('event: error\ndata: {"code":"failed","error":"Indisponible"}\n\n'), () => {}, () => {})).rejects.toThrow('Indisponible');
+  });
+  it('keeps emitted tokens explicitly partial when a later persistence error arrives', async () => {
+    let messages: Array<{ role: 'assistant'; text: string; streaming?: boolean; partial?: boolean; failed?: boolean }> = [{ role: 'assistant', text: '', streaming: true }];
+    const wire = stream('event: token\ndata: {"t":"partial answer"}\n\nevent: error\ndata: {"code":"AGENT_STORAGE_UNAVAILABLE","error":"Unavailable"}\n\n');
+    try {
+      await readAgentStream(wire, (event, data) => { if (event === 'token') messages[0].text += data.t; }, () => {});
+      throw new Error('unexpected success');
+    } catch (error: any) {
+      expect(error.code).toBe('AGENT_STORAGE_UNAVAILABLE');
+      messages = failAgentReply(messages, { role: 'assistant', text: 'failure', failed: true });
+    }
+    expect(messages).toEqual([{ role: 'assistant', text: 'partial answer', streaming: false, failed: true, partial: true }]);
   });
   it('uses the authenticated streaming endpoint and returns the final trace', async () => {
     const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response(stream('event: tool\ndata: {"name":"search_products","ok":true}\n\nevent: done\ndata: {"reply":"Stock","tool_trace":[{"name":"search_products","ok":true}]}\n\n'), { headers: { 'Content-Type': 'text/event-stream' } }));
