@@ -597,10 +597,13 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     let discovered;
     try {
       discovered = await readDiscoveredModels(c.env.DB);
-      // Older settings clients submit three fields; do not erase the separately
-      // configured image model when they save their existing choices.
-      if (body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).sort().join(',') === 'agent,identity,invoice') {
-        body = { ...body, agent_vision: (await readModelSelections(c.env.DB)).agent_vision };
+      // Old clients may omit newer fields; retain the current settings.
+      if (body && typeof body === 'object' && !Array.isArray(body)) {
+        const keys = Object.keys(body).sort().join(',');
+        if (keys === 'agent,identity,invoice' || keys === 'agent,agent_vision,identity,invoice') {
+          const current = await readModelSelections(c.env.DB);
+          body = { ...body, ...(!('agent_vision' in body) ? { agent_vision: current.agent_vision } : {}), description: current.description };
+        }
       }
     } catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
     if (!validModels(body, discovered)) return c.json({ success: false, code: 'INVALID_MODELS' }, 400);
@@ -1059,9 +1062,9 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
   
     const task = String(body.task || 'general').toLowerCase();
     const rawThreadId = body?.thread_id ?? body?.threadId;
-    if (useAgentSupabaseStorage(c.env) && (typeof rawThreadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(rawThreadId) || rawThreadId === '.' || rawThreadId === '..')) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Conversation valide requise.' }, 400);
+    if (task !== 'description' && useAgentSupabaseStorage(c.env) && (typeof rawThreadId !== 'string' || !/^[a-zA-Z0-9._-]{1,80}$/.test(rawThreadId) || rawThreadId === '.' || rawThreadId === '..')) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Conversation valide requise.' }, 400);
     const threadId = String(rawThreadId || 'live').slice(0, 80);
-    if (useAgentSupabaseStorage(c.env)) {
+    if (task !== 'description' && useAgentSupabaseStorage(c.env)) {
       try {
         if (!await getAgentDraft(c.env, username, threadId)) return c.json({ success: false, code: 'AGENT_PARENT_REQUIRED', error: 'Créez la conversation avant de discuter.' }, 409);
       } catch { return c.json({ success: false, code: 'AGENT_STORAGE_UNAVAILABLE', error: 'Historique indisponible.' }, 503); }
@@ -1081,7 +1084,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const source = String(body.source || body.client || c.req.header('x-atlas-client') || 'web').slice(0, 32);
     const sourceRefined = source;
     let model: string;
-    try { const selections = await readModelSelections(c.env.DB); model = images.length ? selections.agent_vision : selections.agent; }
+    try { const selections = await readModelSelections(c.env.DB); model = task === 'description' ? selections.description : images.length ? selections.agent_vision : selections.agent; }
     catch { return c.json({ success: false, code: 'MODEL_SETTINGS_UNAVAILABLE' }, 503); }
     if (images.length && !isVisionModel(model) && !(await readDiscoveredModels(c.env.DB)).some(m => m.id === model && m.vision)) return c.json({ success: false, code: 'MODEL_IMAGE_UNSUPPORTED', error: 'Le modèle Agent choisi ne prend pas en charge les images. Choisissez un modèle compatible dans les paramètres.' }, 422);
     const useWebSearch = body.web_search === true;
@@ -1136,6 +1139,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     }
 
     if (task === 'description') {
+      if (images.length || docsRes.docs.length) return c.json({ success: false, code: 'DESCRIPTION_TEXT_ONLY', error: 'La génération de description accepte uniquement du texte.' }, 422);
       const descInput = extractProductDescriptionInput(body, message);
       if (!descInput) {
         return c.json(
@@ -1169,7 +1173,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
         }
         await auditAssist(c.env, { username, role, message: descInput.name, tools: 'groq:description', ok: true });
         await writeAudit(c.env.DB, {
-          username, role, action: 'assist.description', entity: 'product', detail: descInput.name, ip: clientIp(c),
+          username, role, action: 'assist.description', entity: 'product', detail: 'description_generated', ip: clientIp(c),
         });
         return c.json({
           success: true,

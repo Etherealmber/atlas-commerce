@@ -14094,10 +14094,8 @@ html body .atlas-agent-foot .prompt-bar__bar {
 }
 /* Reset global .content button paint on PromptBar controls */
 html body .atlas-agent-foot .prompt-bar button.prompt-bar__tool,
-html body .atlas-agent-foot .prompt-bar button.prompt-bar__pick,
 html body .atlas-agent-foot .prompt-bar button.prompt-bar__send,
 html body .atlas-agent-panel .prompt-bar button.prompt-bar__tool,
-html body .atlas-agent-panel .prompt-bar button.prompt-bar__pick,
 html body .atlas-agent-panel .prompt-bar button.prompt-bar__send {
   display: inline-grid !important;
   place-items: center !important;

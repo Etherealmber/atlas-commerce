@@ -3143,10 +3143,8 @@ html body .ac-panel-head { margin-bottom: 12px; }
 }
 @media (pointer: coarse), (max-width: 760px) {
   html body .atlas-agent-foot .prompt-bar button.prompt-bar__tool,
-  html body .atlas-agent-foot .prompt-bar button.prompt-bar__pick,
   html body .atlas-agent-foot .prompt-bar button.prompt-bar__send,
   html body .atlas-agent-panel .prompt-bar button.prompt-bar__tool,
-  html body .atlas-agent-panel .prompt-bar button.prompt-bar__pick,
   html body .atlas-agent-panel .prompt-bar button.prompt-bar__send {
     width: 44px !important;
     height: 44px !important;

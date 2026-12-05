@@ -14,7 +14,7 @@ const TOOL_DEFS = [
     type: 'function',
     function: {
       name: 'get_dashboard_snapshot',
-      description: 'KPIs du jour: produits, ventes, impayés, devis ouverts, stock bas',
+      description: 'KPIs du jour: produits, ventes, impayés, devis ouverts, stock bas. Les montants du tableau de bord utilisent la devise currency indiquée dans le résultat.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
     },
   },
@@ -531,7 +531,15 @@ export async function runAssistTool(
             },
           };
         }
-        return { ok: true, data: dash };
+        // Dashboard totals are in the company's configured currency, not the model's locale.
+        // If settings cannot be read, do not invent a currency for these amounts.
+        let currency: string | null = null;
+        try {
+          const settings = await db.prepare('SELECT currency FROM company_settings WHERE id = 1').first();
+          const value = String(settings?.currency || 'MAD').trim().toUpperCase();
+          currency = value === 'DH' || value === 'MADH' ? 'MAD' : /^[A-Z]{3}$/.test(value) ? value : null;
+        } catch { /* Currency remains unknown when settings are unavailable. */ }
+        return { ok: true, data: { ...dash, currency } };
       }
       case 'search_products': {
         const q = String(args.query || '').trim().slice(0, 80);
@@ -627,6 +635,8 @@ export async function runAssistTool(
       }
       case 'draft_day_close_report': {
         const snap = await runAssistTool(env, 'get_dashboard_snapshot', {}, role);
+        if (!snap.ok) return snap;
+        const currency = (snap.data as any)?.currency || '(devise indisponible)';
         return {
           ok: true,
           data: {
@@ -634,8 +644,8 @@ export async function runAssistTool(
             snapshot: snap.data,
             template_fr: [
               `Clôture du ${day}`,
-              `• Ventes du jour : ${(snap.data as any)?.sales_today ?? '—'} MAD (${(snap.data as any)?.inv_today ?? 0} pièces)`,
-              `• Impayés ouverts : ${(snap.data as any)?.unpaid ?? '—'} MAD`,
+              `• Ventes du jour : ${(snap.data as any)?.sales_today ?? '—'} ${currency} (${(snap.data as any)?.inv_today ?? 0} pièces)`,
+              `• Impayés ouverts : ${(snap.data as any)?.unpaid ?? '—'} ${currency}`,
               `• Stock bas : ${(snap.data as any)?.low_stock ?? 0} article(s)`,
               `• Devis ouverts : ${(snap.data as any)?.open_quotes ?? 0}`,
               `• Actions mobile : ${(snap.data as any)?.actions_pending ?? 0}`,
