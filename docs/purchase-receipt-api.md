@@ -46,3 +46,20 @@ Existing external clients must add `operation_id` before using this endpoint.
 Reversing a receipt that originally changed stock deducts the recorded stock even
 if inventory tracking was subsequently disabled. The product and sufficient
 global and original-location stock must still exist; otherwise it fails closed.
+
+Receipt reversals tolerate shortages up to 0.000000001 units. The transaction
+allocates the actual available deduction across locations in location order,
+limited by both original-location and global stock, and records those same
+allocated quantities in stock movements. Larger shortages and negative or
+missing stock are refused. The allocations are transaction-local scratch rows;
+they are removed before commit. This tolerance does not make floating-point
+inventory generally exact.
+
+For fallback merge restores containing receipt history, the receipt, bill and
+stock tables must be present together, and the corresponding destination tables
+must be empty. At most 5,000 rows are restored as one checked D1 batch; missing
+schemas, conflicting data, inconsistent receipt/stock totals or incomplete
+provenance cause the group to fail and roll back. Reversed legacy lines without
+a linked reversal are not accepted. This conservative fallback does not solve
+RestoreHub's table-by-table replacement or make the rest of a restore globally
+atomic; use the pre-restore recovery copy and verify the result.

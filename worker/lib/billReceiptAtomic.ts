@@ -3,7 +3,7 @@ import { schemaOnceForDb } from './schema';
 
 /** Permanent replay records: do not expire financial stock operations. */
 export async function ensureBillReceiptOperations(db: D1Database) {
-  await schemaOnceForDb(db, 'bill_receipt_operations_v3', async () => {
+  await schemaOnceForDb(db, 'bill_receipt_operations_v4', async () => {
     await db.prepare(`CREATE TABLE IF NOT EXISTS bill_receipt_operations (
       operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
       bill_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -25,6 +25,12 @@ export async function ensureBillReceiptOperations(db: D1Database) {
       try { await db.prepare(`ALTER TABLE bill_receipt_lines ADD COLUMN ${column} ${type}`).run(); }
       catch (error) { if (!/duplicate column name/i.test(String((error as Error)?.message || error))) throw error; }
     }
+    // Scratch allocations exist only inside the reversal transaction and are
+    // removed before commit. They keep stock and movement deductions identical.
+    await db.prepare(`CREATE TABLE IF NOT EXISTS bill_receipt_reversal_allocations (
+      marker TEXT NOT NULL, product_id INTEGER NOT NULL, location_id INTEGER NOT NULL,
+      quantity REAL NOT NULL CHECK(quantity >= 0), PRIMARY KEY(marker, product_id, location_id)
+    )`).run();
     await db.prepare(`CREATE INDEX IF NOT EXISTS idx_bill_receipt_lines_bill_active ON bill_receipt_lines(bill_id, reversed_at)`).run();
     await db.prepare(`CREATE TABLE IF NOT EXISTS bill_receipt_reversals (
       id INTEGER PRIMARY KEY AUTOINCREMENT, bill_id INTEGER NOT NULL, bill_number TEXT NOT NULL,
@@ -125,8 +131,8 @@ export async function verifyReceiptReplay(db: D1Database, operationId: string, b
   }
   return (results as any[]).every(line => {
     const id = Number(line.bill_item_id), wanted = expected.get(id);
-    if (Number(line.bill_id) !== Number(billId) || wanted == null || Math.abs(Number(line.quantity) - wanted) > 1e-9) return false;
+    if (Number(line.bill_id) !== Number(billId) || wanted == null || !Number.isFinite(Number(line.quantity)) || Math.abs(Number(line.quantity) - wanted) > 1e-9) return false;
     if (line.reversed_at) return Number(line.reversals) > 0;
-    return line.current_item_id != null && line.current_product_id === line.product_id && Number(line.opening_received ?? 0) >= 0 && Math.abs(Number(line.current_received) - Number(line.active_total) - Number(line.opening_received ?? 0)) <= 1e-9;
+    return line.current_item_id != null && line.current_product_id === line.product_id && Number.isFinite(Number(line.opening_received ?? 0)) && Number.isFinite(Number(line.current_received)) && Number.isFinite(Number(line.active_total)) && Number(line.opening_received ?? 0) >= 0 && Math.abs(Number(line.current_received) - Number(line.active_total) - Number(line.opening_received ?? 0)) <= 1e-9;
   });
 }

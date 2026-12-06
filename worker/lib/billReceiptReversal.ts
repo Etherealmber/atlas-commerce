@@ -22,37 +22,48 @@ export async function reverseBillReceipts(db: D1Database, input: {
       AND NOT EXISTS (
         SELECT 1 FROM bill_receipt_lines l LEFT JOIN products p ON p.id = l.product_id
         WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1
-        GROUP BY l.product_id HAVING p.id IS NULL
-          OR COALESCE(p.stock_quantity, 0) < SUM(l.quantity)
+        GROUP BY l.product_id HAVING p.id IS NULL OR p.stock_quantity IS NULL OR p.stock_quantity < 0
+          OR COALESCE(p.stock_quantity, 0) + 0.000000001 < SUM(l.quantity)
       )
       AND NOT EXISTS (
         SELECT 1 FROM bill_receipt_lines l LEFT JOIN stock_location_qty q
           ON q.product_id = l.product_id AND q.location_id = l.location_id
         WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1
-        GROUP BY l.product_id, l.location_id HAVING q.product_id IS NULL OR COALESCE(q.quantity, 0) < SUM(l.quantity)
+        GROUP BY l.product_id, l.location_id HAVING q.product_id IS NULL OR q.quantity IS NULL OR q.quantity < 0 OR COALESCE(q.quantity, 0) + 0.000000001 < SUM(l.quantity)
       ) THEN 1 ELSE 0 END`).bind(marker, billId, billNumber, previousStatus, billId, billId, billId, billId, billId),
-    // A previously tracked receipt is reversed against its recorded stock even
-    // if tracking was later disabled. Both global and location stock must exist.
-    // Each location receives its own movement; cumulative totals make the
-    // before/after trail coherent even when one product has multiple locations.
+    // Allocate a small rounding shortfall consistently across the original
+    // locations. The same quantities drive movements and both stock updates.
+    // Genuine shortages are rejected by the assertion above.
     db.prepare(`WITH grouped AS (
-      SELECT product_id, location_id, SUM(quantity) AS qty FROM bill_receipt_lines
-      WHERE bill_id = ? AND reversed_at IS NULL AND stock_applied = 1 GROUP BY product_id, location_id
-    ), movement AS (
-      SELECT g.*, p.stock_quantity AS total,
-        SUM(g.qty) OVER (PARTITION BY g.product_id ORDER BY g.location_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS consumed
-      FROM grouped g JOIN products p ON p.id = g.product_id
-    ) INSERT INTO stock_movements(product_id, type, quantity, previous_quantity, new_quantity, reason, reference, created_by, location_id)
-      SELECT product_id, 'out', qty, total - consumed + qty, total - consumed, ?, ?, ?, location_id FROM movement`)
-      .bind(billId, action === 'cancel' ? 'Annulation réception achat' : 'Suppression réception achat', billNumber, actor),
-    db.prepare(`UPDATE stock_location_qty SET quantity = quantity - COALESCE((SELECT SUM(l.quantity) FROM bill_receipt_lines l
+      SELECT l.product_id, l.location_id, SUM(l.quantity) AS requested,
+        COALESCE(q.quantity, 0) AS available, COALESCE(p.stock_quantity, 0) AS total
+      FROM bill_receipt_lines l JOIN products p ON p.id = l.product_id
+      JOIN stock_location_qty q ON q.product_id = l.product_id AND q.location_id = l.location_id
       WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1
-        AND l.product_id = stock_location_qty.product_id AND l.location_id = stock_location_qty.location_id), 0)
-      WHERE EXISTS (SELECT 1 FROM bill_receipt_lines l WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1
-        AND l.product_id = stock_location_qty.product_id AND l.location_id = stock_location_qty.location_id)`).bind(billId, billId),
-    db.prepare(`UPDATE products SET stock_quantity = stock_quantity - COALESCE((SELECT SUM(l.quantity) FROM bill_receipt_lines l
-      WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1 AND l.product_id = products.id), 0), updated_at = datetime('now')
-      WHERE EXISTS (SELECT 1 FROM bill_receipt_lines l WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1 AND l.product_id = products.id)`).bind(billId, billId),
+      GROUP BY l.product_id, l.location_id
+    ), capped AS (
+      SELECT *, min(requested, max(0, available)) AS location_qty FROM grouped
+    ), allocated AS (
+      SELECT *, COALESCE(SUM(location_qty) OVER (PARTITION BY product_id ORDER BY location_id
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior FROM capped
+    ) INSERT INTO bill_receipt_reversal_allocations (marker, product_id, location_id, quantity)
+      SELECT ?, product_id, location_id, min(location_qty, max(0, total - prior)) FROM allocated`)
+      .bind(billId, marker),
+    // A previously tracked receipt is reversed even if tracking was disabled.
+    db.prepare(`WITH movement AS (
+      SELECT a.*, p.stock_quantity AS total,
+        SUM(a.quantity) OVER (PARTITION BY a.product_id ORDER BY a.location_id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS consumed
+      FROM bill_receipt_reversal_allocations a JOIN products p ON p.id = a.product_id WHERE a.marker = ?
+    ) INSERT INTO stock_movements(product_id, type, quantity, previous_quantity, new_quantity, reason, reference, created_by, location_id)
+      SELECT product_id, 'out', quantity, total - consumed + quantity, max(0, total - consumed), ?, ?, ?, location_id FROM movement`)
+      .bind(marker, action === 'cancel' ? 'Annulation réception achat' : 'Suppression réception achat', billNumber, actor),
+    db.prepare(`UPDATE stock_location_qty SET quantity = max(0, quantity - (SELECT a.quantity FROM bill_receipt_reversal_allocations a
+      WHERE a.marker = ? AND a.product_id = stock_location_qty.product_id AND a.location_id = stock_location_qty.location_id))
+      WHERE EXISTS (SELECT 1 FROM bill_receipt_reversal_allocations a WHERE a.marker = ?
+        AND a.product_id = stock_location_qty.product_id AND a.location_id = stock_location_qty.location_id)`).bind(marker, marker),
+    db.prepare(`UPDATE products SET stock_quantity = max(0, stock_quantity - (SELECT SUM(a.quantity) FROM bill_receipt_reversal_allocations a
+      WHERE a.marker = ? AND a.product_id = products.id)), updated_at = datetime('now')
+      WHERE EXISTS (SELECT 1 FROM bill_receipt_reversal_allocations a WHERE a.marker = ? AND a.product_id = products.id)`).bind(marker, marker),
     db.prepare(`INSERT INTO stock_location_revisions (product_id, location_id, revision, updated_at)
       SELECT product_id, location_id, 1, datetime('now') FROM bill_receipt_lines
       WHERE bill_id = ? AND reversed_at IS NULL AND stock_applied = 1 GROUP BY product_id, location_id
@@ -67,6 +78,7 @@ export async function reverseBillReceipts(db: D1Database, input: {
     stmts.push(db.prepare(`DELETE FROM bill_items WHERE bill_id = ?`).bind(billId));
     stmts.push(db.prepare(`DELETE FROM bills WHERE id = ?`).bind(billId));
   }
+  stmts.push(db.prepare(`DELETE FROM bill_receipt_reversal_allocations WHERE marker = ?`).bind(marker));
   stmts.push(db.prepare(`DELETE FROM bill_receipt_assertions WHERE marker = ?`).bind(marker));
   await db.batch(stmts);
 }

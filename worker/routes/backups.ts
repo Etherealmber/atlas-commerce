@@ -5,6 +5,7 @@ import { purgeOldLogs } from '../lib/apiLog';
 import { withBufferedJournal } from '../lib/journalBuffered';
 import { ensureBankStatementMatchSchema } from './bankStatementMatches';
 import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
+import { restoreReceiptGroupIfNeeded } from '../lib/restoreReceiptGroup';
 
 interface BackupRouteDeps {
   requireOwner: (c: any) => { ok: true; username: string } | { ok: false; response: Response };
@@ -978,6 +979,7 @@ export async function restoreFromBackupPayload(
   // Lazy-created operational tables must exist before restoring their rows.
   if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
   if (Array.isArray(tables.bill_receipt_operations) || Array.isArray(tables.bill_receipt_lines) || Array.isArray(tables.bill_receipt_reversals)) await ensureBillReceiptOperations(db);
+  const receiptGroup = await restoreReceiptGroupIfNeeded(db, tables);
   // Prefer a stable order so progress is predictable; only allowlisted table names are permitted.
   const preferred = [
     'product_units', 'units', 'categories', 'product_categories', 'product_catalog', 'catalog_settings',
@@ -1007,11 +1009,12 @@ export async function restoreFromBackupPayload(
   for (const t of allNames) if (!ordered.includes(t)) ordered.push(t);
 
   const total = Math.max(1, ordered.length);
-  const restored: string[] = [];
-  let rows = 0;
+  const restored: string[] = receiptGroup ? [...receiptGroup.tables] : [];
+  let rows = receiptGroup?.rows || 0;
   let index = 0;
   for (const table of ordered) {
     index += 1;
+    if (receiptGroup?.tables.includes(table)) continue;
     const data = tables[table] as any[];
     if (!Array.isArray(data) || !data.length) continue;
     const sample = data[0];

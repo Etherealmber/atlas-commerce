@@ -107,4 +107,31 @@ describe('purchase receipt reversal', () => {
     expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE location_id=2 AND product_id=7').get()).toMatchObject({ quantity: 0 });
   });
 
+  it.each(['location', 'global'] as const)('normalizes tiny %s shortage and uses the same deductions for stock and movements', async fault => {
+    const t = await setup(); await t.receive();
+    if (fault === 'location') t.sqlite.exec('UPDATE stock_location_qty SET quantity=3-0.0000000005 WHERE location_id=2 AND product_id=7');
+    else t.sqlite.exec('UPDATE products SET stock_quantity=5-0.0000000005 WHERE id=7');
+    const beforeGlobal = Number((t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get() as any).stock_quantity);
+    const before = t.sqlite.prepare('SELECT location_id, quantity FROM stock_location_qty WHERE product_id=7 ORDER BY location_id').all() as any[];
+    await t.cancelOrDelete();
+    const moves = t.sqlite.prepare("SELECT location_id, quantity FROM stock_movements WHERE type='out' ORDER BY location_id").all() as any[];
+    const after = t.sqlite.prepare('SELECT location_id, quantity FROM stock_location_qty WHERE product_id=7 ORDER BY location_id').all() as any[];
+    for (let n=0; n < before.length; n++) {
+      expect(Number(before[n].quantity) - Number(after[n].quantity)).toBeCloseTo(Number(moves[n].quantity), 12);
+      expect(Number(after[n].quantity)).toBeGreaterThanOrEqual(0);
+    }
+    const afterGlobal = Number((t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get() as any).stock_quantity);
+    expect(beforeGlobal - afterGlobal).toBeCloseTo(moves.reduce((sum, move) => sum + Number(move.quantity), 0), 12);
+    expect(afterGlobal).toBeGreaterThanOrEqual(0);
+    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_reversal_allocations').get()).toMatchObject({ n: 0 });
+  });
+  it.each(['location', 'global'] as const)('still rejects a %s shortage beyond the tolerance', async fault => {
+    const t = await setup(); await t.receive();
+    if (fault === 'location') t.sqlite.exec('UPDATE stock_location_qty SET quantity=3-0.000001 WHERE location_id=2 AND product_id=7');
+    else t.sqlite.exec('UPDATE products SET stock_quantity=5-0.000001 WHERE id=7');
+    await expect(t.cancelOrDelete()).rejects.toThrow();
+    expect(t.sqlite.prepare('SELECT count(*) AS n FROM stock_movements WHERE type=\'out\'').get()).toMatchObject({ n: 0 });
+    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_reversal_allocations').get()).toMatchObject({ n: 0 });
+  });
+
 });
