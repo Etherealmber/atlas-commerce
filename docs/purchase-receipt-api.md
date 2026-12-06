@@ -55,19 +55,16 @@ missing stock are refused. The allocations are transaction-local scratch rows;
 they are removed before commit. This tolerance does not make floating-point
 inventory generally exact.
 
-For fallback merge restores containing receipt history, the receipt, bill and
-stock tables must be present together, and the corresponding destination tables
-must be empty. At most 5,000 rows are restored as one checked D1 batch; missing
-schemas, conflicting data, inconsistent receipt/stock totals or incomplete
-provenance cause the group to fail and roll back. Reversed legacy lines without
-a linked reversal are not accepted. RestoreHub replacement uses one bounded D1 batch for selected tables and
-validates a complete receipt group; larger snapshots are refused. The fallback
-merge outside that group and the snapshot capture itself are not globally
-atomic; use the pre-restore recovery copy and verify the result.
+The admin restore endpoint requires RestoreHub; it returns
+`RESTORE_HUB_REQUIRED` when the binding is unavailable rather than attempting
+the legacy non-atomic merge. RestoreHub uses one bounded D1 batch for selected
+tables and validates a complete receipt group; larger snapshots are refused.
+The pre-restore recovery copy and snapshot capture are not globally atomic.
 
 RestoreHub replacement is deliberately bounded to 5,000 rows and 8 MiB per
-snapshot. It rejects selected tables with SQLite triggers and selected parents
-with cascading actions into unselected tables, rather than risking collateral
+snapshot. It rejects selected tables with SQLite triggers other than the exact Atlas
+product-search triggers (all three must be present when the index exists), and
+selected parents with cascading actions into unselected tables, rather than risking collateral
 data loss. Some normal Atlas databases have such triggers, so those restores
 require further design and cannot currently use this replacement path. A D1
 commit marker prevents retries from reapplying a successful replacement; an

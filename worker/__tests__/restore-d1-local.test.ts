@@ -29,6 +29,8 @@ it('allows exact Atlas product-search triggers but rejects modified triggers', a
     expect((await db.prepare("SELECT rowid FROM products_fts WHERE products_fts MATCH 'newname'").all()).results).toEqual([{ rowid: 2 }]);
     expect((await db.prepare("SELECT rowid FROM products_fts WHERE products_fts MATCH 'oldname'").all()).results).toEqual([]);
     await db.prepare('DROP TRIGGER products_fts_ad').run();
+    await expect(restoreAtomicReplacement(db as unknown as D1Database, 'fts-missing', ['products'], { products: [{ id: 3, name: 'other' }] }, new Set(['products']))).rejects.toThrow('RESTORE_BATCH_FAILED');
+    expect((await db.prepare("SELECT rowid FROM products_fts WHERE products_fts MATCH 'newname'").all()).results).toEqual([{ rowid: 2 }]);
     await db.prepare('CREATE TRIGGER products_fts_ad AFTER DELETE ON products BEGIN DELETE FROM products WHERE id = 2; END').run();
     await expect(restoreAtomicReplacement(db as unknown as D1Database, 'fts-bad', ['products'], { products: [{ id: 3, name: 'other' }] }, new Set(['products']))).rejects.toThrow('RESTORE_BATCH_FAILED');
     expect((await db.prepare('SELECT id FROM products').all()).results).toEqual([{ id: 2 }]);

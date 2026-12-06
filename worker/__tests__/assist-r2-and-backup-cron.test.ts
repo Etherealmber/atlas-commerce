@@ -480,7 +480,7 @@ it('reads the selected latest snapshot before creating the pre-restore backup', 
 
 });
 
-it('rejects a wholly empty snapshot only for the merge fallback', async () => {
+it('refuses unsafe fallback without touching data and still accepts empty replacement via RestoreHub', async () => {
   const { registerBackupRoutes } = await import('../routes/backups');
   const app = new Hono<{ Bindings: any }>();
   registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
@@ -491,8 +491,15 @@ it('rejects a wholly empty snapshot only for the merge fallback', async () => {
     list: async () => ({ objects: [], truncated: false }),
   } };
   const request = () => app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload: { app: 'atlas-commerce', tables: { products: [] } } }) }, env);
-  const fallback = await request(); const id = (await fallback.json() as any).data.job_id;
-  expect(JSON.parse(cache.get(`restore_job:${id}`)!)).toMatchObject({ status: 'failed', error: 'BACKUP_EMPTY' });
+  const fallback = await request();
+  expect(fallback.status).toBe(503);
+  expect(await fallback.json()).toMatchObject({ success: false, code: 'RESTORE_HUB_REQUIRED' });
+  expect(cache.size).toBe(0);
+  expect(r2.size).toBe(0);
+  const nonempty = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload: { app: 'atlas-commerce', tables: { products: [{ id: 1 }] } } }) }, env);
+  expect(nonempty.status).toBe(503);
+  expect(cache.size).toBe(0);
+  expect(r2.size).toBe(0);
   let started = false;
   env.RESTORE_HUB = { idFromName: () => 'id', get: () => ({ fetch: async (url: string) => { if (url.endsWith('/start')) started = true; return Response.json({ success: true }); } }) };
   await request(); expect(started).toBe(true);

@@ -42,10 +42,14 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
       NOT EXISTS (SELECT 1 FROM sqlite_master trig WHERE trig.type='trigger' AND trig.tbl_name IN (SELECT value FROM json_each(?))
         AND NOT (trig.tbl_name='products' AND trig.sql IN (SELECT value FROM json_each(?))
           AND EXISTS (SELECT 1 FROM sqlite_master fts WHERE fts.type='table' AND fts.name='products_fts' AND fts.sql = ?)))
+      AND (NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value='products')
+        OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE name='products_fts')
+        OR (EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='products_fts' AND sql=?)
+          AND (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='products' AND sql IN (SELECT value FROM json_each(?))) = 3))
       AND NOT EXISTS (SELECT 1 FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
         WHERE m.type='table' AND m.name NOT GLOB '_cf_*' AND m.name NOT GLOB 'sqlite_*' AND f."table" IN (SELECT value FROM json_each(?))
           AND m.name NOT IN (SELECT value FROM json_each(?)) AND upper(f.on_delete) IN ('CASCADE','SET NULL','SET DEFAULT'))
-      THEN 1 ELSE 0 END`).bind(jobId, JSON.stringify(order), JSON.stringify(fts), ftsTable, JSON.stringify(order), JSON.stringify(order)),
+      THEN 1 ELSE 0 END`).bind(jobId, JSON.stringify(order), JSON.stringify(fts), ftsTable, JSON.stringify(order), ftsTable, JSON.stringify(fts), JSON.stringify(order), JSON.stringify(order)),
   ];
   const guard = `restore:${jobId}`;
   if (touchedReceiptGroup && !completeReceiptGroup) {

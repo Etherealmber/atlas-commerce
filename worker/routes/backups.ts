@@ -1529,6 +1529,12 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       return c.json({ success: false, error: 'Clé R2 invalide ou payload manquant', code: 'BAD_KEY' }, 400);
     }
   
+    // The legacy merge fallback can partially apply rows while reporting
+    // success. Refuse before creating a job or touching backup data instead.
+    if (!env.RESTORE_HUB) {
+      return c.json({ success: false, code: 'RESTORE_HUB_REQUIRED', error: 'Le service de restauration atomique est indisponible.' }, 503);
+    }
+
     const reserved = await setRestoreJob(env, {
       id: jobId, status: 'running', message: 'Vérification des droits et du jeton…', progress: 5,
       source_key: key || 'upload', started_at: started,
@@ -1655,7 +1661,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0,
         });
   
-        // Hand off to RestoreHub DO — each alarm processes ONE table then schedules the next
+        // Hand off to RestoreHub for a bounded atomic replacement
         if (env.RESTORE_HUB) {
           try {
             const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
@@ -1694,28 +1700,6 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
             }
             return;
           }
-        } else {
-          // The merge fallback must not claim success for a wholly empty snapshot.
-          if (!tableOrder.some(t => payload.tables[t].length > 0)) {
-            await setRestoreJob(env, { id: jobId, status: 'failed', message: 'Aucune table exploitable dans le snapshot', error: 'BACKUP_EMPTY', progress: 100, started_at: started, finished_at: new Date().toISOString(), source_key: key || 'upload', safety_key: safetyKey });
-            return;
-          }
-          // Fallback: single-shot (may hit CPU limits on large DBs)
-          const result = await restoreFromBackupPayload(env.DB, payload, async (info) => {
-            await setRestoreJob(env, {
-              id: jobId, status: 'running', message: info.message, progress: info.progress,
-              table: info.table, index: info.index, total: info.total, rows: info.rows,
-              source_key: key || 'upload', safety_key: safetyKey, started_at: started,
-            });
-          });
-          try { await afterBusinessMutation(env.CACHE); } catch { /* */ }
-          await setRestoreJob(env, {
-            id: jobId, status: 'ok',
-            message: `Terminé — ${result.tables.length} tables, ${result.rows} lignes`,
-            progress: 100, tables: result.tables, rows: result.rows,
-            source_key: key || 'upload', safety_key: safetyKey,
-            started_at: started, finished_at: new Date().toISOString(),
-          });
         }
   
         try {
