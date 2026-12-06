@@ -1,3 +1,4 @@
+import './page-skeleton-refined.css';
 /** Shared route-level and page-level shimmer skeletons matching each desktop page layout. */
 
 const TABLE_WIDTHS = ['18%', '15%', '22%', '16%', '13%', '16%'];
@@ -6,6 +7,7 @@ export type PageSkeletonVariant =
   | 'list'
   | 'dashboard'
   | 'products'
+  | 'receipts'
   | 'kpis3-list'
   | 'kpis4-list'
   | 'table-only'
@@ -33,7 +35,7 @@ export function DesktopTableSkeleton({
   rows?: number;
   cols?: number;
 }) {
-  const colCount = Math.max(2, Math.min(6, cols));
+  const colCount = Math.max(2, Math.min(7, cols));
   const colsArr = Array.from({ length: colCount }, (_, idx) => idx);
   const rowsArr = Array.from({ length: rows }, (_, idx) => idx);
 
@@ -296,8 +298,10 @@ export function AtlasAgentShimmerBody({ rows = 2 }: { rows?: number }) {
 
 export default function PageSkeleton({
   variant = 'list',
+  productView = 'list',
 }: {
   variant?: PageSkeletonVariant;
+  productView?: 'list' | 'grid';
 }) {
   if (variant === 'phone') {
     return (
@@ -334,14 +338,6 @@ export default function PageSkeleton({
           </div>
         </div>
         <KpiSkeletonGrid count={4} />
-        <div className="ac-skeleton-bento-card ac-skeleton-next-actions">
-          <div className="skeleton" style={{ height: 13, width: 150, marginBottom: 14 }} />
-          <div className="ac-skeleton-grid-3">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="skeleton" style={{ height: 52, borderRadius: 12 }} />
-            ))}
-          </div>
-        </div>
         <div className="page-skeleton-grid" style={{ marginBottom: 14 }}>
           <ChartSkeletonCard height={270} />
           <ChartSkeletonCard height={270} />
@@ -371,7 +367,8 @@ export default function PageSkeleton({
       <div className="page-skeleton" aria-busy="true" aria-label="Chargement des produits">
         <KpiSkeletonGrid count={6} />
         <FilterBarSkeletonCard pills={4} />
-        <DesktopTableSkeleton rows={7} cols={6} />
+        <div className="ac-skeleton-pager"><span className="skeleton" /><span className="skeleton" /></div>
+        {productView === 'grid' ? <div className="ac-skeleton-product-grid">{[0,1,2,3].map(i => <div key={i} className="ac-skeleton-bento-card ac-skeleton-product-card"><div className="skeleton ac-skeleton-product-image"/><div className="skeleton" style={{width:'70%',height:13,margin:'14px 0 8px'}}/><div className="skeleton" style={{width:'45%',height:10}}/></div>)}</div> : <DesktopTableSkeleton rows={7} cols={6} />}
       </div>
     );
   }
@@ -394,6 +391,10 @@ export default function PageSkeleton({
         <DesktopTableSkeleton rows={6} cols={6} />
       </div>
     );
+  }
+
+  if (variant === 'receipts') {
+    return <div className="page-skeleton" aria-busy="true" aria-label="Chargement des reçus"><FilterBarSkeletonCard pills={0} /><div className="ac-skeleton-pager"><span className="skeleton"/><span className="skeleton"/></div><DesktopTableSkeleton rows={6} cols={7}/></div>;
   }
 
   if (variant === 'table-only') {
@@ -536,9 +537,8 @@ export default function PageSkeleton({
 
   if (variant === 'settings') {
     return (
-      <div className="page-skeleton ac-settings-bento" aria-busy="true" aria-label="Chargement des paramètres">
-        <KpiSkeletonGrid count={4} />
-        <SettingsRowsSkeleton />
+      <div className="page-skeleton ac-settings-bento" role="status" aria-busy="true" aria-label="Chargement des paramètres">
+        <div aria-hidden="true"><KpiSkeletonGrid count={4} /><SettingsRowsSkeleton /></div>
       </div>
     );
   }
@@ -546,7 +546,8 @@ export default function PageSkeleton({
   if (variant === 'about') {
     return (
       <div className="page-skeleton ac-about-bento" aria-busy="true" aria-label="Chargement de À propos">
-        <KpiSkeletonGrid count={4} />
+        <div className="ac-skeleton-about-hero"><div className="skeleton" style={{height:12,width:120,marginBottom:12}}/><div className="skeleton" style={{height:28,width:210,marginBottom:10}}/><div className="skeleton" style={{height:12,width:'55%'}}/></div>
+        <KpiSkeletonGrid count={3} />
         <div className="page-skeleton-grid" style={{ marginBottom: 14 }}>
           <PanelSkeletonCard rows={2} />
           <PanelSkeletonCard rows={2} />

@@ -341,8 +341,10 @@ function WelcomeGate() {
 function skeletonVariantForPath(pathname: string): PageSkeletonVariant {
   if (pathname === '/' || pathname === '/dashboard') return 'dashboard';
   if (pathname === '/products' || pathname === '/scan') return 'products';
+  if (pathname === '/receipts') return 'receipts';
   if (pathname === '/clients' || pathname === '/employees') return 'kpis3-list';
   if (
+    pathname === '/bills' ||
     pathname === '/vendors' ||
     pathname === '/invoices' ||
     pathname === '/quotes' ||
@@ -350,11 +352,7 @@ function skeletonVariantForPath(pathname: string): PageSkeletonVariant {
   ) {
     return 'kpis4-list';
   }
-  if (
-    pathname === '/bills' ||
-    pathname === '/receipts' ||
-    pathname === '/reimbursements'
-  ) {
+  if (pathname === '/reimbursements') {
     return 'table-only';
   }
   if (pathname === '/balance') return 'balance';
@@ -371,7 +369,7 @@ function skeletonVariantForPath(pathname: string): PageSkeletonVariant {
   ) {
     return 'form';
   }
-  if (pathname === '/settings') return 'settings';
+  if (pathname === '/settings' || pathname.startsWith('/settings/')) return 'settings';
   if (pathname === '/about') return 'about';
   if (
     pathname === '/whats-new' ||
@@ -382,6 +380,16 @@ function skeletonVariantForPath(pathname: string): PageSkeletonVariant {
     return 'changelog';
   }
   return 'table-only';
+}
+
+// Avoid flashing a full page placeholder for route chunks that resolve quickly.
+function DelayedRouteSkeleton({ variant }: { variant: PageSkeletonVariant }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setVisible(true), 180);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return visible ? <PageSkeleton variant={variant} /> : <span className="sr-only" role="status" aria-label="Chargement" />;
 }
 
 function AtlasAgentDesktopFallback() {
@@ -1450,7 +1458,7 @@ function DesktopShell() {
 
       <main className="content">
         <ErrorBoundary label="desktop">
-          <Suspense fallback={<PageSkeleton variant={skeletonVariantForPath(location.pathname)} />}>
+          <Suspense fallback={<DelayedRouteSkeleton variant={skeletonVariantForPath(location.pathname)} />}>
             {isFocusRoute ? (
               <div className={`atlas-focus-layout${location.pathname === '/whats-new' ? ' atlas-focus-layout--centered' : ''}`}>
                 <FocusSidebar

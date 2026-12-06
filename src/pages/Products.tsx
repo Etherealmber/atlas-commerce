@@ -577,7 +577,7 @@ export default function Products() {
   if (loading) {
     return (
       <div className="atlas-page ac-dash products-page">
-        <PageSkeleton variant="products" />
+        <PageSkeleton variant="products" productView={catalogView} />
       </div>
     );
   }

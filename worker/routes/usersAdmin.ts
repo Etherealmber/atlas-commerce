@@ -820,7 +820,7 @@ app.get('/api/me/avatar', async (c) => {
       bytes = new TextEncoder().encode(decodeURIComponent(payload));
     }
     return new Response(bytes as unknown as BodyInit, {
-      headers: { 'Content-Type': meta.split(';')[0] || 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' },
+      headers: { 'Content-Type': meta.split(';')[0] || 'image/svg+xml', 'Cache-Control': 'private, no-store' },
     });
   }
   // v243 — Durable-Object blob cache first (warm DO = sub-ms), then edge-cached
@@ -870,7 +870,7 @@ app.get('/api/me/avatar', async (c) => {
   return new Response(bytes as unknown as BodyInit, {
     headers: {
       'Content-Type': ctype,
-      'Cache-Control': 'public, max-age=86400, stale-while-revalidate=86400',
+      'Cache-Control': 'private, no-store',
     },
   });
 });

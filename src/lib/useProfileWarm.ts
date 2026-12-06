@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { setProfileCache } from '../auth';
+import { getToken, setProfileCache } from '../auth';
 import { prefetchAvatar } from './avatarCache';
 
 /**
@@ -11,11 +11,12 @@ import { prefetchAvatar } from './avatarCache';
 export function useProfileWarm(): void {
   useEffect(() => {
     let cancelled = false;
+    const token = getToken();
     (async () => {
       try {
         const r = await api.getMe();
         const m = (r as any)?.data || r || {};
-        if (cancelled) return;
+        if (cancelled || getToken() !== token) return;
         setProfileCache({
           display_name: m.display_name,
           avatar_url: m.avatar_url,

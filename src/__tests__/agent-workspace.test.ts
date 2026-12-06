@@ -17,6 +17,8 @@ beforeEach(() => {
   sessionStorage.setItem('atlas_agent_open', '1');
   Element.prototype.scrollIntoView = vi.fn();
   vi.spyOn(api, 'assistStatus').mockResolvedValue({ data: { configured: true, agent_history: { storage: 'supabase-preview', image_api: 'experimental' } } } as any);
+  vi.spyOn(api, 'getAgentPreferences').mockResolvedValue({ data: { effort: 'Normal', reasoning: true, showReasoning: true, memory: true, webSearch: false } });
+  vi.spyOn(api, 'setAgentPreferences').mockImplementation(async preferences => ({ data: preferences }));
   vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: null } as any);
   vi.spyOn(api, 'getAgentPermissions').mockResolvedValue({ data: { mode: 'full' } } as any);
   vi.spyOn(api, 'getAgentThread').mockResolvedValue({ data: null } as any);

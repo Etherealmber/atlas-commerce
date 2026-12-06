@@ -2466,7 +2466,7 @@ if (needsCompanySettings && loading && !settings) return (
                 </span>
               </div>
             </div>
-            <div className="grid grid-2" style={{ gap: 12, marginBottom: 16 }}>
+            <div className="atlas-settings-switches" style={{ marginBottom: 16 }}>
               {[
                 { key: 'pdf_show_logo', label: 'Afficher le logo', def: true },
                 { key: 'pdf_show_qr', label: 'Afficher les QR de vérification', def: true },
@@ -2477,13 +2477,15 @@ if (needsCompanySettings && loading && !settings) return (
                 { key: 'pdf_show_stamp', label: 'Afficher signature & cachet', def: true },
                 { key: 'pdf_show_promo', label: 'Afficher la ligne Promo / remise', def: true },
               ].map((opt) => (
-                <label key={opt.key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
+                <label key={opt.key} className="atlas-settings-switch-row">
+                  <span className="atlas-settings-switch-copy"><strong>{opt.label}</strong></span>
                   <input
+                    className="atlas-switch"
                     type="checkbox"
+                    role="switch"
                     checked={s[opt.key] === undefined || s[opt.key] === null || s[opt.key] === '' ? opt.def : !!Number(s[opt.key])}
                     onChange={(e) => update(opt.key, e.target.checked ? 1 : 0)}
                   />
-                  {opt.label}
                 </label>
               ))}
             </div>
@@ -3999,10 +4001,9 @@ if (needsCompanySettings && loading && !settings) return (
             <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
               Export propriétaire : factures, paiements, mouvements de stock et dépenses du mois (JSON ou CSV multi-sections).
             </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'end' }}>
+            <div className="settings-month-pack-actions">
               <div className="form-row" style={{ margin: 0 }}>
-                <label>Mois</label>
-                <MonthPicker id="atlas-month-pack" value={monthPack} onChange={(v) => setMonthPack(v || new Date().toISOString().slice(0, 7))} />
+                <MonthPicker aria-label="Mois du pack mensuel" id="atlas-month-pack" value={monthPack} onChange={(v) => setMonthPack(v || new Date().toISOString().slice(0, 7))} />
               </div>
               <button
                 type="button"

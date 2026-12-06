@@ -832,9 +832,9 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     for (const v of ['products', 'kpis3-list', 'kpis4-list', 'table-only', 'balance', 'reports', 'inventory-ops', 'payroll', 'cash-shifts', 'attendance', 'actions', 'landing', 'welcome']) {
       expect(skeletonSrc).toContain(`variant === '${v}'`);
     }
-    expect(productsSrc).toContain('<PageSkeleton variant="products" />');
+    expect(productsSrc).toContain('<PageSkeleton variant="products" productView={catalogView} />');
     expect(clientsSrc).toContain('<PageSkeleton variant="kpis3-list" />');
-    expect(billsSrc).toContain('<PageSkeleton variant="table-only" />');
+    expect(billsSrc).toContain('<PageSkeleton variant="kpis4-list" />');
     expect(actionsSrc).toContain('<ActionListRowsSkeleton rows={5} />');
     expect(actionsSrc).not.toContain('Chargement des actions…');
 

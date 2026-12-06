@@ -35,7 +35,8 @@ function readActive(): DemoSessionInfo | null {
 
 async function leaveDemo(reason: 'DEMO_EXPIRED' | 'DEMO_LEFT') {
   const token = getToken();
-  if (await returnFromDemo()) return;
+  if (!isDemoToken(token)) return;
+  if (reason === 'DEMO_LEFT' && await returnFromDemo()) return;
   if (getToken() !== token) return;
   clearToken();
   window.location.href = `/login?reason=${reason}`;
