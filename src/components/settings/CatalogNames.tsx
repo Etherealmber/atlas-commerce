@@ -45,7 +45,7 @@ export default function CatalogNames({ value, onChange, kind, disabled }: { valu
     </div>)}
     <button type="button" className="secondary" disabled={disabled || busy} onClick={() => void suggest()}>{busy ? 'Traduction en cours…' : 'Proposer les traductions'}</button>
     {progress && <p role="status" aria-live="polite">{progress}</p>}
-    <small>Le nom saisi est envoyé à MyMemory pour traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.</small>
+    <small>Les noms courants reconnus sont traduits localement. Sinon, le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.</small>
     {error && <p role="alert">{error}</p>}
   </>;
 }
