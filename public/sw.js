@@ -1,11 +1,12 @@
-/* Atlas Commerce — offline shell, API cache, background sync
+/* Atlas Commerce — offline shell, shared UI assets, background sync
  * v9: printable HTML reports / print tabs must never be rewritten as JSON
  */
 /* v10 — shell/navigations bypass the HTTP cache entirely: after a deploy the
  * next activation serves the fresh index.html immediately (stale HTTP-cache
  * copies of index.html used to survive deploys and re-poison the precache). */
-const CACHE_SHELL = 'atlas-shell-v10';
-const CACHE_API = 'atlas-api-v10';
+const CACHE_SHELL = 'atlas-shell-v11';
+const CACHE_ASSETS = 'atlas-assets-v11';
+const MAX_ASSETS = 256;
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-mark.svg'];
 const OUTBOX_TAG = 'atlas-outbox-sync';
 
@@ -20,7 +21,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((k) => ![CACHE_SHELL, CACHE_API].includes(k))
+          .filter((k) => /^atlas-(?:shell|api|assets)-v\d+$/.test(k) && k !== CACHE_SHELL && k !== CACHE_ASSETS)
           .map((k) => caches.delete(k))
       )
     ).then(() => self.clients.claim())
@@ -98,10 +99,7 @@ self.addEventListener('fetch', (event) => {
       (async () => {
         try {
           const res = await fetch(req);
-          if (isJsonResponse(res)) {
-            await putCache(CACHE_API, req, res);
-            return res;
-          }
+          if (isJsonResponse(res)) return res;
           const text = await res.clone().text().catch(() => '');
           if (/<!DOCTYPE|<html/i.test(text)) {
             return new Response(
@@ -116,8 +114,8 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         } catch {
-          const hit = await caches.match(req);
-          if (hit && isJsonResponse(hit)) return hit;
+          // API responses may contain private account data. Never use the
+          // origin-wide Cache Storage as a cross-session offline API cache.
           return new Response(
             JSON.stringify({ success: false, error: 'Hors ligne', offline: true, code: 'OFFLINE' }),
             { status: 503, headers: { 'Content-Type': 'application/json' } }
@@ -128,7 +126,38 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.origin !== self.location.origin) return;
+  // Authentication endpoints bypass the asset cache regardless of their suffix.
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+
+  // Vite's content-hashed JS/CSS bundles are immutable. Reuse them without a
+  // background network request; the next HTML document points at new hashes.
+  // Other resources keep the existing revalidation strategy below.
+  if (/^\/assets\/[^/]+-[A-Za-z0-9_-]{8}\.(?:js|css)$/.test(url.pathname) && !url.search) {
+    const result = (async () => {
+      const cache = await caches.open(CACHE_ASSETS).catch(() => null);
+      if (cache && !['no-store', 'reload', 'no-cache'].includes(req.cache)) {
+        const hit = await cache.match(req).catch(() => undefined);
+        if (hit) return { response: hit };
+      }
+      try {
+        const response = await fetch(req);
+        const type = (response.headers.get('content-type') || '').toLowerCase();
+        const expected = url.pathname.endsWith('.css') ? type.includes('text/css') : /(?:javascript|ecmascript)/.test(type);
+        const policy = (response.headers.get('cache-control') || '').toLowerCase();
+        const write = cache && response.ok && expected && !/\b(?:no-store|private|no-cache)\b/.test(policy) && req.cache !== 'no-store'
+          ? cache.put(req, response.clone()).then(async () => {
+              const keys = await cache.keys();
+              await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_ASSETS)).map((key) => cache.delete(key)));
+            }).catch(() => {}) : undefined;
+        return { response, write };
+      } catch {
+        return { response: new Response('', { status: 504 }) };
+      }
+    })();
+    event.respondWith(result.then((value) => value.response));
+    event.waitUntil(result.then((value) => value.write));
+    return;
+  }
 
   if (url.pathname.startsWith('/assets/') || /\.(js|css|svg|png|woff2?)$/.test(url.pathname)) {
     event.respondWith(
