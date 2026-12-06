@@ -178,3 +178,25 @@ it('uses one bounded transaction for scheduled captures and refuses oversized sn
   expect(batchCount).toBe(2);
   expect(store.get('backups/latest.abk')).toBe(latest);
 });
+
+it.each([null, '', 'null', '[null]', '[1]', '[""]', '["  "]'])('rejects malformed tombstone value %s without publishing a snapshot', async value => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec('CREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nINSERT INTO app_users VALUES (1, "alice");');
+    await db.prepare('INSERT INTO app_config VALUES (?, ?)').bind('deleted_accounts_tombstones', value).run();
+    const latest = new Uint8Array([1, 2, 3]);
+    const store = new Map<string, Uint8Array>([['backups/latest.abk', latest]]);
+    const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'snapshot-test', IMAGES: {
+      put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+      list: async () => ({ objects: [], truncated: false }),
+    } };
+    for (const forceFull of [true, false]) {
+      const result = await runDailyBackup(env, { forceFull, consistent: true });
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain('Backup tombstones invalid');
+      expect(store.size).toBe(1);
+      expect(store.get('backups/latest.abk')).toBe(latest);
+    }
+  } finally { await mf.dispose(); }
+}, 30000);

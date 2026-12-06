@@ -522,11 +522,14 @@ export async function runDailyBackup(
       }
       if (new TextEncoder().encode(JSON.stringify([...receiptSnapshot])).length > maxBytes) throw new Error('Backup snapshot exceeds size limit');
       const tombstoneRow = receiptSnapshot.get('app_config')?.find((row: any) => row?.key === DELETED_ACCOUNTS_CONFIG_KEY);
-      if (tombstoneRow?.value) {
+      if (tombstoneRow) {
         let parsed: unknown;
-        try { parsed = JSON.parse(String(tombstoneRow.value)); } catch { throw new Error('Backup tombstones invalid'); }
-        if (!Array.isArray(parsed)) throw new Error('Backup tombstones invalid');
-        tombstones = [...new Set(parsed.map((u: unknown) => String(u || '').trim().toLowerCase()).filter(Boolean))];
+        try {
+          if (typeof tombstoneRow.value !== 'string') throw new Error('Invalid tombstone value');
+          parsed = JSON.parse(tombstoneRow.value);
+        } catch { throw new Error('Backup tombstones invalid'); }
+        if (!Array.isArray(parsed) || parsed.some((u: unknown) => typeof u !== 'string' || !u.trim())) throw new Error('Backup tombstones invalid');
+        tombstones = [...new Set(parsed.map((u: string) => u.trim().toLowerCase()))];
       }
       if (['bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals'].some(t => (receiptSnapshot.get(t)?.length || 0) > 0) &&
           ['bills', 'bill_items', 'products', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !receiptSnapshot.has(t))) throw new Error('Receipt snapshot tables missing');
