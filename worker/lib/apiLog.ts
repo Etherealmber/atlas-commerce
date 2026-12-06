@@ -169,7 +169,7 @@ export function normalizeApiPath(path: string): string {
     .slice(0, 160)
     .replace(/(\/api\/auth\/qr\/session\/)[^/]+/i, '$1:token')
     .replace(/(\/api\/public\/invoices\/)[^/]+/i, '$1:token')
-    .replace(/(\/api\/auth\/webauthn\/credentials\/)[^/]+/i, '$1:credential')
+    .replace(/(\/api\/auth\/webauthn\/credentials\/)(?!delete(?:\/|$))[^/]+/i, '$1:credential')
     .replace(/(\/api\/scan\/barcode\/)[^/]+/i, '$1:code')
     .replace(/(\/api\/admin\/agent\/threads\/)[^/]+/i, '$1:thread')
     .replace(/\/\d+(?=\/|$)/g, '/:id')

@@ -171,6 +171,14 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(second.ok).toBe(true);
     expect(second.skipped).toBe(true);
     expect(second.changed_tables).toBe(0);
+    expect(r2Store.has('backups/v5/checked')).toBe(true);
+    const { lastBackupRunAt } = await import('../routes/backups');
+    const indexTime = r2Store.get('backups/v5/index.abk')!.uploaded;
+    r2Store.get('backups/v5/checked')!.uploaded = new Date(indexTime.getTime() + 1000);
+    const originalHead = env.IMAGES.head;
+    env.IMAGES.head = async (k: string) => r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length, uploaded: r2Store.get(k)!.uploaded } : null;
+    expect(await lastBackupRunAt(env)).toBe(indexTime.getTime() + 1000);
+    env.IMAGES.head = originalHead;
     // Append-only table probed via MAX(id) instead of scanning all rows
     expect(queries.some((q) => q.includes('SELECT COALESCE(MAX(id), 0) AS max_id FROM stock_movements'))).toBe(true);
     expect(queries.some((q) => q.includes('SELECT * FROM stock_movements LIMIT'))).toBe(false);

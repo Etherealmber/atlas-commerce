@@ -17,7 +17,7 @@ export default function BankStatementPreview({ expenses, currency }: { expenses:
   const [error, setError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
-  const inFlight = useRef(false);
+  const inFlight = useRef<number | null>(null);
   const identity = useRef({ token: getToken(), base: getBase() });
   const clear = () => { generation.current++; setRows([]); setHash(''); setMatches(null); setSelection(null); setError(''); setBusy(false); if (fileRef.current) fileRef.current.value = ''; };
   useEffect(() => {
@@ -32,11 +32,11 @@ export default function BankStatementPreview({ expenses, currency }: { expenses:
     return () => { generation.current++; window.removeEventListener('atlas-profile-changed', onProfile); window.removeEventListener('storage', onProfile); window.removeEventListener('focus', onProfile); };
   }, []);
   const entries = useMemo<LedgerCandidate[]>(() => expenses.flatMap(entry => {
-    const method = String(entry.payment_method || '').toLowerCase();
+    const method = String(entry.payment_method || '').trim().toLowerCase();
     const type = String(entry.entry_type || 'expense');
-    if ((method !== 'bank' && method !== 'virement') || !['income', 'owner_contrib', 'expense', 'owner_draw'].includes(type)) return [];
+    if (!['bank', 'virement', 'transfer'].includes(method) || !['income', 'owner_contrib', 'expense', 'owner_draw'].includes(type)) return [];
     const amount = Number(entry.amount), id = Number(entry.id), date = String(entry.expense_date || '').slice(0, 10);
-    if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6 || !Number.isSafeInteger(id) || id <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    if (!Number.isFinite(amount) || amount <= 0 || amount !== Math.round(amount * 100) / 100 || !Number.isSafeInteger(id) || id <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
     const sign = type === 'income' || type === 'owner_contrib' ? 1 : -1;
     const cents = sign * Math.round(amount * 100);
     if (!Number.isSafeInteger(cents)) return [];
@@ -57,12 +57,12 @@ export default function BankStatementPreview({ expenses, currency }: { expenses:
     }
   };
   const run = async (action: () => Promise<void>) => {
-    if (inFlight.current || !hash) return;
+    if (inFlight.current === generation.current || !hash) return;
     const current = generation.current, session = getToken(), base = getBase();
-    inFlight.current = true; setBusy(true); setError('');
+    inFlight.current = current; setBusy(true); setError('');
     const active = () => generation.current === current && session === getToken() && base === getBase();
     try { await action(); } catch (e) { if (active()) setError(`${e instanceof Error ? e.message : 'Opération impossible.'} Vérifiez avant de réessayer.`); }
-    finally { inFlight.current = false; if (active()) setBusy(false); }
+    finally { if (inFlight.current === current) inFlight.current = null; if (active()) setBusy(false); }
   };
   const refreshMatches = async () => {
     const current = generation.current, session = getToken(), base = getBase();
@@ -86,7 +86,7 @@ export default function BankStatementPreview({ expenses, currency }: { expenses:
   return (
     <section className="ac-panel bank-statement-preview" aria-labelledby="bank-preview-title">
       <h2 id="bank-preview-title">Relevé bancaire</h2>
-      <p>Comparez le relevé aux écritures bancaires chargées, dans la devise {currency}. Le fichier reste dans cet onglet. Vous pouvez enregistrer manuellement des associations : aucune écriture n’est modifiée.</p>
+      <p>Comparez le relevé aux écritures chargées réglées par banque ou virement (cartes et chèques exclus), dans la devise {currency}. Le fichier reste dans cet onglet. Vous pouvez enregistrer manuellement des associations : aucune écriture n’est modifiée.</p>
       <p>CSV UTF-8 séparé par des points-virgules : <code>date;description;montant</code> (débit négatif) ou <code>date;description;débit;crédit</code> (montants positifs). Date AAAA-MM-JJ ou JJ/MM/AAAA. Maximum 500 lignes.</p>
       <label htmlFor="bank-preview-file">Choisir un relevé CSV</label>{' '}
       <input id="bank-preview-file" ref={fileRef} type="file" accept=".csv,text/csv" disabled={busy} onChange={event => void readFile(event.currentTarget.files?.[0])} />{' '}

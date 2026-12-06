@@ -55,6 +55,8 @@ describe('API journal', () => {
     expect(normalizeApiPath('/api/invoices/62/pdf?x=1')).toBe('/api/invoices/:id/pdf');
     expect(normalizeApiPath('/api/public/invoices/short-secret/sign?x=private')).toBe('/api/public/invoices/:token/sign');
     expect(normalizeApiPath('/api/auth/webauthn/credentials/short-secret')).toBe('/api/auth/webauthn/credentials/:credential');
+    expect(normalizeApiPath('/api/auth/webauthn/credentials/delete')).toBe('/api/auth/webauthn/credentials/delete');
+    expect(normalizeApiPath('/api/auth/webauthn/credentials/delete-secret')).toBe('/api/auth/webauthn/credentials/:credential');
     expect(normalizeApiPath('/api/scan/barcode/ABC-123')).toBe('/api/scan/barcode/:code');
     expect(normalizeApiPath('/api/admin/agent/threads/short/images/1')).toBe('/api/admin/agent/threads/:thread/images/:id');
     expect(shouldLogApiCall('/api/health', '')).toBe(false);

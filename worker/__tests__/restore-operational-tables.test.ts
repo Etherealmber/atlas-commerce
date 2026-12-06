@@ -46,3 +46,17 @@ it('fails the job and rolls back the first table batch rather than reporting suc
   expect(sqlite.prepare('SELECT * FROM clients').all()).toEqual([expect.objectContaining({ id: 2, name: 'untouched' })]);
   sqlite.close();
 });
+
+it('clears explicitly empty tables while leaving absent tables alone', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec("CREATE TABLE products(id INTEGER PRIMARY KEY); INSERT INTO products VALUES(1); CREATE TABLE clients(id INTEGER PRIMARY KEY); INSERT INTO clients VALUES(2);");
+  const db = { prepare(sql: string) { return { async run() { return sqlite.prepare(sql).run(); } }; } };
+  const store = new Map<string, any>([['job', { id: 'empty', status: 'running', work_key: 'work', table_order: ['products'], table_index: 0 }]]);
+  const state = { storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async () => {} } };
+  const hub = new RestoreHub(state as any, { DB: db, IMAGES: { get: async () => ({ json: async () => ({ tables: { products: [] } }) }), delete: async () => {} } } as any);
+  await hub.alarm(); await hub.alarm();
+  expect(store.get('job').status).toBe('ok');
+  expect(sqlite.prepare('SELECT COUNT(*) AS n FROM products').get()).toMatchObject({ n: 0 });
+  expect(sqlite.prepare('SELECT COUNT(*) AS n FROM clients').get()).toMatchObject({ n: 1 });
+  sqlite.close();
+});

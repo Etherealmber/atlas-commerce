@@ -12,6 +12,9 @@ describe('local bank statement preview', () => {
       { date: '2026-10-03', description: 'Virement', cents: 2310 },
     ]);
   });
+  it('accepts a BOM before a quoted first header', () => {
+    expect(parseStatementCsv('\ufeff"date";description;montant\n2026-01-02;x;-12.50')[0].cents).toBe(-1250);
+  });
   it('supports explicit debit and credit columns and French dates without guessing signs', () => {
     expect(parseStatementCsv('date;description;débit;crédit\n02/10/2026;Achat;15,20;\n2026-10-03;Virement;;42.50')).toEqual([
       { date: '2026-10-02', description: 'Achat', cents: -1520 },

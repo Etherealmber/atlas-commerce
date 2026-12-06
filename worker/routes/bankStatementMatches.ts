@@ -56,7 +56,7 @@ export function registerBankStatementMatchRoutes(app: AtlasApp, deps: Deps) {
       CASE WHEN e.id IS NOT NULL AND COALESCE(e.created_at, '') = m.ledger_created_at
         AND substr(e.expense_date, 1, 10) = m.statement_date
         AND e.amount > 0 AND e.amount = round(e.amount, 2)
-        AND lower(COALESCE(e.payment_method, '')) IN ('bank', 'virement')
+        AND lower(trim(COALESCE(e.payment_method, ''))) IN ('bank', 'virement', 'transfer')
         AND COALESCE(e.entry_type, 'expense') IN ('income', 'owner_contrib', 'expense', 'owner_draw')
         AND CAST(round(e.amount * 100) AS INTEGER) * CASE WHEN e.entry_type IN ('income', 'owner_contrib') THEN 1 ELSE -1 END = m.cents
         AND upper(COALESCE((SELECT currency FROM company_settings WHERE id = 1), 'MAD')) = m.currency
@@ -95,7 +95,7 @@ export function registerBankStatementMatchRoutes(app: AtlasApp, deps: Deps) {
           WHERE e.id = ? AND substr(e.expense_date, 1, 10) = ? AND e.amount > 0 AND e.amount = round(e.amount, 2)
             AND NOT EXISTS (SELECT 1 FROM bank_statement_match_events WHERE operation_id = ?)
             AND COALESCE(e.description, '') = ?
-            AND lower(COALESCE(e.payment_method, '')) IN ('bank', 'virement')
+            AND lower(trim(COALESCE(e.payment_method, ''))) IN ('bank', 'virement', 'transfer')
             AND COALESCE(e.entry_type, 'expense') IN ('income', 'owner_contrib', 'expense', 'owner_draw')
             AND CAST(round(e.amount * 100) AS INTEGER) * CASE WHEN e.entry_type IN ('income', 'owner_contrib') THEN 1 ELSE -1 END = ?
             AND upper(COALESCE((SELECT currency FROM company_settings WHERE id = 1), 'MAD')) = ?`)

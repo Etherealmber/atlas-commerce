@@ -4,6 +4,7 @@ export type LedgerCandidate = { id: number; date: string; description: string; c
 /** Strict semicolon CSV: either a signed amount or separate debit/credit columns. */
 export function parseStatementCsv(text: string): StatementRow[] {
   if (text.length > 1_000_000) throw new Error('Fichier trop volumineux (1 Mo maximum).');
+  text = text.replace(/^\uFEFF/, '');
   const rows: string[][] = [];
   let row: string[] = [], field = '', quoted = false, closed = false;
   for (let i = 0; i < text.length; i++) {

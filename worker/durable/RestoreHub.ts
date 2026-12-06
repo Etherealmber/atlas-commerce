@@ -266,14 +266,18 @@ export class RestoreHub {
       return;
     }
 
-    const table = order[index];
-    try {
-      if (table === 'bank_statement_matches' || table === 'bank_statement_match_events') await ensureBankStatementMatchSchema(db);
-      if (table === 'bill_receipt_operations' || table === 'bill_receipt_lines' || table === 'bill_receipt_reversals') await ensureBillReceiptOperations(db);
-    } catch {
-      await this.putJob({ ...job, status: 'failed', error: 'RESTORE_SCHEMA_UNAVAILABLE', message: 'Initialisation des tables de restauration impossible.', progress: 100, finished_at: new Date().toISOString() });
-      return;
+    // Initialize every requested lazy operational schema before the first write,
+    // so an unavailable schema cannot be discovered after other tables changed.
+    if (index === 0) {
+      try {
+        if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
+        if (Array.isArray(tables.bill_receipt_operations) || Array.isArray(tables.bill_receipt_lines) || Array.isArray(tables.bill_receipt_reversals)) await ensureBillReceiptOperations(db);
+      } catch {
+        await this.putJob({ ...job, status: 'failed', error: 'RESTORE_SCHEMA_UNAVAILABLE', message: 'Initialisation des tables de restauration impossible.', progress: 100, finished_at: new Date().toISOString() });
+        return;
+      }
     }
+    const table = order[index];
     const data = Array.isArray(tables[table]) ? (tables[table] as any[]) : [];
     const label = tableLabelFr(table);
     const basePct = Math.min(92, Math.round(18 + ((index + 1) / total) * 74));
@@ -289,15 +293,16 @@ export class RestoreHub {
     });
 
     if (!data.length) {
-      // skip empty
+      // An explicitly present empty array replaces the table with no rows.
+      try {
+        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) throw new Error('Invalid table');
+        await db.prepare(`DELETE FROM ${table}`).run();
+      } catch {
+        await this.putJob({ ...job, status: 'failed', table_index: index, rows, error: 'RESTORE_TABLE_FAILED', message: `Échec de « ${label} » ; restauration potentiellement partielle.`, progress: 100, finished_at: new Date().toISOString() });
+        return;
+      }
       index += 1;
-      await this.putJob({
-        ...job,
-        table_index: index,
-        message: `« ${label} » vide — suivant…`,
-        progress: basePct,
-        rows,
-      });
+      await this.putJob({ ...job, status: 'running', table_index: index, tables: [...restoredTables, table], message: `« ${label} » vidé — suivant…`, progress: basePct, rows });
       await this.state.storage.setAlarm(Date.now() + 30);
       return;
     }

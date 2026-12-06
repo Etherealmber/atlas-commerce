@@ -86,4 +86,12 @@ describe('saved bank statement matches', () => {
     expect((await result.json() as any).data[0].stale).toBe(0);
   });
 
+  it('accepts normalized transfer methods and still rejects cash', async () => {
+    const t = setup(); t.sqlite.exec("UPDATE expenses SET payment_method=' Transfer ' WHERE id=2");
+    const body = { statement_hash: 'd'.repeat(64), row_index: 0, expense_id: 2, date: '2026-01-02', cents: -1250, currency: 'MAD', operation_id: crypto.randomUUID() };
+    expect((await t.call('/api/bank/statement-matches', 'POST', body)).status).toBe(200);
+    expect((await (await t.call(`/api/bank/statement-matches?statement=${body.statement_hash}`)).json() as any).data[0].stale).toBe(0);
+    expect((await t.call('/api/bank/statement-matches', 'POST', { ...body, expense_id: 3, operation_id: crypto.randomUUID(), row_index: 1 })).status).toBe(409);
+  });
+
 });

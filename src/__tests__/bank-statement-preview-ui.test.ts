@@ -51,3 +51,25 @@ it('discards an in-flight file read if the session changes', async () => {
     expect(host.textContent).not.toContain('Donnée privée');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+it('matches exact cents and supported transfers, but excludes sub-cent, cash, cards and cheques', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  try {
+    const entries = [
+      { id: 1, payment_method: ' TRANSFER ', amount: 143436297.48 },
+      { id: 2, payment_method: 'virement', amount: 12.5 },
+      { id: 3, payment_method: 'bank', amount: 12.501 },
+      { id: 4, payment_method: 'cash', amount: 12.5 },
+      { id: 5, payment_method: 'card', amount: 12.5 },
+      { id: 6, payment_method: 'check', amount: 12.5 },
+    ].map(e => ({ ...e, entry_type: 'expense', expense_date: '2026-01-02', description: `entry${e.id}` }));
+    await act(async () => root.render(createElement(BankStatementPreview, { currency: 'MAD', expenses: entries })));
+    const input = host.querySelector('input[type=file]') as HTMLInputElement;
+    const file = new File([''], 'test.csv'); Object.defineProperty(file, 'text', { value: async () => 'date;description;montant\n2026-01-02;Big;-143436297.48\n2026-01-02;Small;-12.50' });
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+    expect(host.textContent).toContain('#1 entry1'); expect(host.textContent).toContain('#2 entry2');
+    for (const id of [3, 4, 5, 6]) expect(host.textContent).not.toContain(`#${id} entry${id}`);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});

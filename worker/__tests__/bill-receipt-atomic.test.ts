@@ -50,13 +50,19 @@ describe('atomic bill receipts', () => {
   });
   it('rolls back every write on a mid-batch failure or stale line', async () => {
     const t = setup(); await ensureBillReceiptOperations(t.db);
+    const tables = ['bills', 'bill_items', 'products', 'stock_location_qty', 'stock_location_revisions', 'stock_movements', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_assertions'];
+    const snapshot = () => Object.fromEntries(tables.map(table => [table, t.sqlite.prepare(`SELECT * FROM ${table}`).all()]));
+    const before = snapshot();
     t.setFailure(8); await expect(commitBillReceipt(t.db, t.input)).rejects.toThrow();
+    expect(snapshot()).toEqual(before);
     expect(t.sqlite.prepare('SELECT qty_received FROM bill_items WHERE id=1').get()).toMatchObject({ qty_received: 0 });
     expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 10 });
     expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM stock_movements').get()).toMatchObject({ n: 0 });
     expect(await findBillReceiptOperation(t.db, 'op-1')).toBeNull();
     t.setFailure(-1); t.sqlite.exec('UPDATE bill_items SET qty_received=1 WHERE id=2');
+    const beforeStale = snapshot();
     await expect(commitBillReceipt(t.db, t.input)).rejects.toThrow();
+    expect(snapshot()).toEqual(beforeStale);
     expect(t.sqlite.prepare('SELECT qty_received FROM bill_items WHERE id=1').get()).toMatchObject({ qty_received: 0 });
     expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 10 });
     expect(await findBillReceiptOperation(t.db, 'op-1')).toBeNull();

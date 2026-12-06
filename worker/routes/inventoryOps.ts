@@ -1080,6 +1080,8 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
       return c.json({ success: true, replayed: true, data: { id: existing.bill_id }, message: 'Réception déjà enregistrée ; vérifiez le statut actuel de la facture.' });
     };
     if (validKey && actor) {
+      await ensureStockLocations(c.env.DB);
+      await ensureOfflineOpsSchema(c.env.DB);
       await ensureBillReceiptOperations(c.env.DB);
       const hash = await billReceiptHash(id, body, actor);
       const existing = await findBillReceiptOperation(c.env.DB, operationId);

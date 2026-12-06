@@ -172,16 +172,18 @@ async function decryptBackupBody(env: any, raw: string): Promise<any | null> {
 
 const DELETED_ACCOUNTS_CONFIG_KEY = 'deleted_accounts_tombstones';
 const V5_INDEX_KEY = 'backups/v5/index.abk';
+const V5_CHECKED_KEY = 'backups/v5/checked';
 
 /** Upload time (ms) of the v5 index — written by every backup run — or 0 when unknown. */
 export async function lastBackupRunAt(env: any): Promise<number> {
-  try {
-    const head = await env?.IMAGES?.head?.(V5_INDEX_KEY);
-    const at = head?.uploaded instanceof Date ? head.uploaded.getTime() : Date.parse(String(head?.uploaded || ''));
-    return Number.isFinite(at) && at > 0 ? at : 0;
-  } catch {
-    return 0;
-  }
+  const uploaded = async (key: string) => {
+    try {
+      const head = await env?.IMAGES?.head?.(key);
+      const at = head?.uploaded instanceof Date ? head.uploaded.getTime() : Date.parse(String(head?.uploaded || ''));
+      return Number.isFinite(at) && at > 0 ? at : 0;
+    } catch { return 0; }
+  };
+  return Math.max(await uploaded(V5_INDEX_KEY), await uploaded(V5_CHECKED_KEY));
 }
 const V5_TABLE_PREFIX = 'backups/v5/tables/';
 const APPEND_ONLY_BACKUP_TABLES = new Set([
@@ -510,13 +512,16 @@ export async function runDailyBackup(
     const receiptSnapshot = new Map<string, any[]>();
     if (existingTables.has('bill_receipt_operations')) {
       const names = receiptGroup.filter(t => existingTables.has(t));
-      if (['bills', 'bill_items', 'products', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !existingTables.has(t))) throw new Error('Receipt snapshot tables missing');
       const results = await env.DB.batch(names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 200001`)));
       if (results.length !== names.length) throw new Error('Receipt snapshot incomplete');
       for (let i = 0; i < names.length; i++) {
         if (results[i]?.success === false || !Array.isArray(results[i]?.results) || results[i].results.length > 200000) throw new Error('Receipt snapshot incomplete or exceeds row limit');
         receiptSnapshot.set(names[i], results[i].results);
       }
+      // Lazy initialization may have created empty history before the remaining
+      // inventory tables. Only a nonempty history requires the full group.
+      if (['bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals'].some(t => (receiptSnapshot.get(t)?.length || 0) > 0) &&
+          ['bills', 'bill_items', 'products', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !existingTables.has(t))) throw new Error('Receipt snapshot tables missing');
     }
 
     const nextIndex: V5BackupIndex = {
@@ -639,6 +644,8 @@ export async function runDailyBackup(
     if (!opts?.forceFull && prevIndex && changedTables === 0 && !r2Changed) {
       const latestHead = await env.IMAGES.head('backups/latest.abk').catch(() => null);
       if (latestHead) {
+        // A successful unchanged check also advances the cron cooldown.
+        await env.IMAGES.put(V5_CHECKED_KEY, '', { httpMetadata: { cacheControl: 'private, no-store' } });
         return {
           ok: true,
           skipped: true,
@@ -1587,8 +1594,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           (tn) =>
             ALLOWED_RESTORE_TABLES.has(tn) &&
             SAFE_SQL_IDENT_RE.test(tn) &&
-            Array.isArray(payload.tables[tn]) &&
-            (payload.tables[tn] as any[]).length > 0,
+            Array.isArray(payload.tables[tn]),
         );
         const tableOrder: string[] = [];
         for (const t of preferred) if (allNames.includes(t)) tableOrder.push(t);

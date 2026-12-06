@@ -77,5 +77,6 @@ describe('purchase receipt reversal', () => {
     expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE location_id=2').get()).toMatchObject({ quantity: 3 });
     expect(t.sqlite.prepare('SELECT status FROM bills').get()).toMatchObject({ status: 'draft' });
     expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_reversals').get()).toMatchObject({ n: 0 });
+    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_lines WHERE reversed_at IS NOT NULL').get()).toMatchObject({ n: 0 });
   });
 });

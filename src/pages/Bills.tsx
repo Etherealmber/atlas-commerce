@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import DatePicker from '../components/DatePicker';
 import { api, BASE, getBase } from '../api';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
-import { getToken } from '../auth';
+import { getRefreshedTokenFor, getToken } from '../auth';
 import SaveFeedback from '../components/SaveFeedback';
 import EmptyState from '../components/EmptyState';
 import { openReport } from '../lib/reports';
@@ -194,6 +194,7 @@ export default function Bills() {
   const [receiveLines, setReceiveLines] = useState<{ id: number; product_name: string; ordered: number; received: number; add: number }[]>([]);
   const [receiveBusy, setReceiveBusy] = useState(false);
   const receiveInFlight = useRef(false);
+  const receiveOpenGeneration = useRef(0);
   const pendingReceipt = useRef<null | { billId: number; token: string | null; base: string; payload: { operation_id: string; items: { bill_item_id: number; qty_received: number }[] } }>(null);
   const [receiveNeedsReview, setReceiveNeedsReview] = useState(false);
   // Split payments (like invoices)
@@ -374,8 +375,11 @@ export default function Bills() {
   };
 
   const openReceive = async (b: any) => {
+    if (receiveInFlight.current || pendingReceipt.current) return;
+    const generation = ++receiveOpenGeneration.current;
     try {
       const r: any = await api.getBillMatch(b.id);
+      if (generation !== receiveOpenGeneration.current || receiveInFlight.current || pendingReceipt.current) return;
       const lines = (r.data?.lines || []).map((l: any) => ({
         id: l.id,
         product_name: l.product_name || '—',
@@ -389,14 +393,14 @@ export default function Bills() {
       setReceiveNeedsReview(false);
       setReceiveLines(lines);
     } catch (e: any) {
-      toast(friendlyError(e, e.message), 'error');
+      if (generation === receiveOpenGeneration.current && !receiveInFlight.current && !pendingReceipt.current) toast(friendlyError(e, e.message), 'error');
     }
   };
 
   const submitReceive = async (retry = false) => {
     if (!receiveBill || receiveInFlight.current || (receiveNeedsReview && !retry)) return;
     const pending = retry ? pendingReceipt.current : null;
-    if (retry && (!pending || pending.billId !== receiveBill.id || pending.token !== getToken() || pending.base !== getBase())) {
+    if (retry && (!pending || pending.billId !== receiveBill.id || (pending.token !== getToken() && (!pending.token || getRefreshedTokenFor(pending.token) !== getToken())) || pending.base !== getBase())) {
       setModalError('La session ou le serveur a changé. Vérifiez la facture et le stock avant de continuer.');
       return;
     }
@@ -409,6 +413,7 @@ export default function Bills() {
       return;
     }
     if (!retry) pendingReceipt.current = { billId: receiveBill.id, token: getToken(), base: getBase(), payload };
+    receiveOpenGeneration.current++;
     receiveInFlight.current = true;
     setReceiveBusy(true);
     setModalError('');
@@ -440,7 +445,7 @@ export default function Bills() {
     if (targetIds.length > 50) { flash('Sélectionnez au maximum 50 factures à la fois.', 'error'); return; }
     setSelected(new Set(targetIds));
     setPwTitle(targetIds.length === 1 ? 'Supprimer la facture' : `Supprimer ${targetIds.length} factures`);
-    setPwDesc(targetIds.length === 1 ? 'Action définitive. Les réceptions traçables seront retirées de leurs emplacements d’origine. Les paiements ou un historique incomplet bloquent la suppression.' : 'Action définitive. Les factures avec des réceptions ou des paiements ne peuvent pas être supprimées en groupe.');
+    setPwDesc(targetIds.length === 1 ? 'Action définitive. Les réceptions traçables seront retirées de leurs emplacements d’origine. Les paiements ou un historique incomplet bloquent la suppression.' : 'Action définitive. Les réceptions actives ou paiements bloquent la suppression groupée ; les factures annulées dont toutes les réceptions ont été annulées peuvent être supprimées.');
     setPendingAction(() => async (password: string) => {
       const res = targetIds.length === 1
         ? await api.deleteBill(targetIds[0], password)
@@ -1053,7 +1058,7 @@ export default function Bills() {
       )}
 
       {receiveBill && (
-        <FloatingPortal><div className="modal-overlay" onClick={() => { if (!receiveBusy) { setModalError(''); setReceiveBill(null); } }}>
+        <FloatingPortal><div className="modal-overlay" onClick={() => { if (!receiveBusy) { receiveOpenGeneration.current++; pendingReceipt.current = null; setReceiveNeedsReview(false); setModalError(''); setReceiveBill(null); } }}>
           <div className="modal" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
             <h2 style={{ marginTop: 0 }}>Réception — {receiveBill.number}</h2>
             <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
@@ -1102,7 +1107,7 @@ export default function Bills() {
                 {receiveBusy ? 'Enregistrement…' : 'Valider la réception'}
               </button>
               {receiveNeedsReview && <button type="button" className="secondary" disabled={receiveBusy} onClick={() => void submitReceive(true)}>Vérifier avec le même identifiant</button>}
-              <button type="button" className="secondary" disabled={receiveBusy} onClick={() => { pendingReceipt.current = null; setModalError(''); setReceiveBill(null); }}>Fermer</button>
+              <button type="button" className="secondary" disabled={receiveBusy} onClick={() => { receiveOpenGeneration.current++; pendingReceipt.current = null; setReceiveNeedsReview(false); setModalError(''); setReceiveBill(null); }}>Fermer</button>
             </div>
           </div>
         </div></FloatingPortal>

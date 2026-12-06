@@ -11,7 +11,10 @@ type AuditRequestContext = { journal_trace_id?: string; ip?: string | null; ua?:
 const scope = new AsyncLocalStorage<{ env: Env; root: object | null; request?: AuditRequestContext }>();
 export function withBufferedJournal<T>(env: Env, fn: () => T, request?: AuditRequestContext): T {
   if (env.JOURNAL_ARCHIVE_MODE !== 'buffered' && env.JOURNAL_ARCHIVE_MODE !== 'supabase' || env.ATLAS_DEMO === '1' || inDemoScope()) return fn();
-  return scope.run({ env, root: resolveRootDb(env.DB), request }, fn);
+  const root = resolveRootDb(env.DB);
+  const parent = scope.getStore();
+  const inherited = parent && parent.root === root && parent.env === env ? parent.request : undefined;
+  return scope.run({ env, root, request: request ?? inherited }, fn);
 }
 
 export async function enqueueBufferedJournal(env: Env, kind: 'api' | 'audit', data: unknown): Promise<void> {

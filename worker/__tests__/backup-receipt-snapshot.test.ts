@@ -35,3 +35,21 @@ it('captures receipt-related tables in one batch and fails rather than publishin
   expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(false);
   expect(store.get('backups/latest.abk')).toBe(first);
 });
+
+it('permits an empty lazily-created receipt schema without inventory tables but rejects incomplete nonempty history', async () => {
+  const store = new Map<string, Uint8Array>(); let active = false;
+  const names = ['bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals'];
+  const db = {
+    prepare(sql: string) { return { sql, bind() { return this; }, async first() { return null; }, async all() { return { results: sql.includes('sqlite_master') ? names.map(name => ({ name })) : [] }; } }; },
+    async batch(stmts: { sql: string }[]) { return stmts.map(s => ({ success: true, results: active && s.sql.includes('bill_receipt_operations') ? [{ operation_id: 'x' }] : [] })); },
+  };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'test-key', IMAGES: {
+    async get(key: string) { const data = store.get(key); return data ? { arrayBuffer: async () => data.slice().buffer } : null; },
+    async put(key: string, value: Uint8Array) { store.set(key, new Uint8Array(value)); },
+    async list() { return { objects: [], truncated: false }; },
+  } };
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(true);
+  const prior = store.get('backups/latest.abk'); active = true;
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(false);
+  expect(store.get('backups/latest.abk')).toBe(prior);
+});

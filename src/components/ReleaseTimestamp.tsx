@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
 
 type Props = { publishedAt?: string; preparedAt?: string; noteDate: string; lang: string; now: Date };
 
 /** Show a relative age; the hover/focus title never invents a publication time. */
 export default function ReleaseTimestamp({ publishedAt, preparedAt, noteDate, lang, now }: Props) {
+  const [expanded, setExpanded] = useState(false);
   const locale = lang === 'ar' ? 'ar' : lang === 'en' ? 'en' : 'fr';
   const validInstant = (value?: string) => value && Number.isFinite(Date.parse(value)) ? value : undefined;
   const published = validInstant(publishedAt);
@@ -23,5 +25,8 @@ export default function ReleaseTimestamp({ publishedAt, preparedAt, noteDate, la
   const dayDelta = Math.round((Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) / 86400000);
   const relative = published || prepared ? releaseAge(value, lang, now)?.label : new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(dayDelta, 'day');
   const title = `${dateLabel}${timeLabel} — ${source}`;
-  return <time tabIndex={0} dateTime={published || prepared || value.slice(0, 10)} title={title} aria-label={`${relative} — ${title}`}>{relative}</time>;
+  return <span>
+    <button type="button" className="release-timestamp-toggle" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} aria-label={`${relative} — ${title}`} style={{ font: 'inherit', color: 'inherit', background: 'none', border: 0, padding: 0, cursor: 'pointer' }}><time dateTime={published || prepared || value.slice(0, 10)} title={title}>{relative}</time></button>
+    {expanded && <span> · {title}</span>}
+  </span>;
 }

@@ -139,7 +139,7 @@ describe('release page and popup content', () => {
     expect(dialog?.textContent).not.toContain('build-only-test');
     expect(dialog?.textContent).not.toContain('API de suivi');
     expect(dialog?.querySelectorAll('li')).toHaveLength(3);
-    const dismissButton = dialog?.querySelector('button');
+    const dismissButton = dialog?.querySelector<HTMLButtonElement>('button.secondary');
     if (!dismissButton) throw new Error('Missing release popup dismiss button');
     await act(async () => dismissButton.click());
     expect(host.querySelector('[role="dialog"]')).toBeNull();
@@ -182,7 +182,11 @@ describe('release dates when GitHub is unavailable', () => {
     expect(date?.getAttribute('title')).toContain('publication GitHub');
     expect(date?.getAttribute('title')).toContain('1 décembre 2026 · 09:20 UTC');
     expect(date?.textContent).not.toContain('2026');
-    expect(date?.getAttribute('tabindex')).toBe('0');
+    const toggle = date?.closest('button');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle?.click());
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle?.parentElement?.textContent).toContain('1 décembre 2026 · 09:20 UTC');
   });
   it('shows absolute dates for older entries without inventing a publication time', async () => {
     await render(createElement(WhatsNew), '/whats-new');

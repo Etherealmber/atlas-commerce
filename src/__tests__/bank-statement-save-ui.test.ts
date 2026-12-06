@@ -54,3 +54,26 @@ it('discards a late saved-match response after the session changes', async () =>
     expect(host.textContent).not.toContain('Privé'); expect(host.textContent).not.toContain('Associé : #7');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+it('allows a new generation to load without letting an older completion unlock it', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  let first!: (v: any) => void; let second!: (v: any) => void;
+  state.get.mockReturnValueOnce(new Promise(r => { first = r; })).mockReturnValueOnce(new Promise(r => { second = r; }));
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const file = () => { const f = new File([''], 'test.csv'); Object.defineProperty(f, 'text', { value: async () => 'date;description;montant\n2026-01-02;x;-12.50' }); return f; };
+  const load = async () => { const input = host.querySelector('input')!; Object.defineProperty(input, 'files', { configurable: true, value: [file()] }); await act(async () => input.dispatchEvent(new Event('change', { bubbles: true }))); };
+  try {
+    await act(async () => root.render(createElement(BankStatementPreview, { currency: 'MAD', expenses: [] })));
+    await load();
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Charger les associations'))!.click());
+    state.token = 'b'; await act(async () => window.dispatchEvent(new Event('atlas-profile-changed')));
+    await load();
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Charger les associations'))!.click());
+    expect(state.get).toHaveBeenCalledTimes(2);
+    await act(async () => first({ data: [{ id: 1, row_index: 0, expense_id: 99, stale: 0 }] }));
+    expect(host.textContent).not.toContain('#99');
+    expect([...host.querySelectorAll('button')].find(b => b.textContent?.includes('Charger les associations'))?.disabled).toBe(true);
+    await act(async () => second({ data: [] }));
+    expect([...host.querySelectorAll('button')].find(b => b.textContent?.includes('Actualiser les associations'))?.disabled).toBe(false);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});

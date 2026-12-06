@@ -105,3 +105,12 @@ it('correlates encrypted API and audit records with a server trace without reque
   expect(JSON.stringify(records)).not.toContain('token=private');
   expect(records.find((row: any) => row.method === 'PATCH')).toMatchObject({ path: '/api/products/:id' });
 });
+
+
+it('preserves request context in a nested journal scope for the same database', async () => {
+  const f = setup();
+  await withBufferedJournal(f.env, () => withBufferedJournal(f.env, () => writeAudit(f.env.DB, { action: 'backup.restore' })), { journal_trace_id: 'restore-trace' });
+  await f.buffer.alarm();
+  const records = await Promise.all([...f.objects.keys()].map(path => readArchivedJournal(f.env, path, 'audit')));
+  expect(records[0]).toMatchObject({ action: 'backup.restore', journal_trace_id: 'restore-trace' });
+});
