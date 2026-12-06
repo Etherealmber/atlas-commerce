@@ -21,3 +21,14 @@ it('uses the newest non-draft stable release and retries failed lookups', async 
   expect((await fetchPublicDesktopAssets()).windows).toBe('stable');
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it('follows full pages of prereleases to find a stable release and handles exhaustion', async () => {
+  const prereleases = Array.from({ length: 100 }, () => ({ draft: false, prerelease: true }));
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(prereleases)).mockResolvedValueOnce(Response.json([{ draft: false, prerelease: false, assets: [{ name: 'Atlas.dmg', browser_download_url: 'stable' }] }]));
+  vi.stubGlobal('fetch', fetcher);
+  expect((await fetchPublicDesktopAssets()).macos).toBe('stable');
+  expect(fetcher.mock.calls[1][0]).toContain('page=2');
+  invalidateGetCache('public:github:desktop-release-assets');
+  fetcher.mockResolvedValueOnce(Response.json(prereleases)).mockResolvedValueOnce(Response.json([]));
+  expect(await fetchPublicDesktopAssets()).toEqual({ windows: '', macos: '', linux: '' });
+});

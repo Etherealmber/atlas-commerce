@@ -2929,5 +2929,14 @@
   "Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.": "Loading: shared interface files are reused, and sign-in loads on demand.",
   "Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.": "Cache: recent data is kept in memory per session, and identical requests are combined.",
   "Nouveautés : les informations publiques de versions et de contributeurs sont réutilisées pendant cinq minutes.": "What’s new: public release and contributor information is reused for five minutes.",
-  "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.": "Offline safety: old API responses are no longer shared between accounts; API data requires a connection."
+  "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.": "Offline safety: old API responses are no longer shared between accounts; API data requires a connection.",
+  "Saisissez d’abord un nom.": "Enter a name first.",
+  "Tous les noms sont déjà remplis.": "All names are already filled in.",
+  "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.": "Translation limit reached. Try again later or enter the names manually.",
+  "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.": "Translation service unavailable. Try again later or enter the names manually.",
+  "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "The name entered is sent to MyMemory and, when needed and configured, to Google Translate. Check suggestions before saving. Existing entries are not replaced.",
+  "Traductions proposées. Vérifiez-les avant d’enregistrer.": "Translations suggested. Check them before saving.",
+  "Au moins un nom est obligatoire.": "At least one name is required.",
+  "Proposer les traductions": "Suggest translations",
+  "Traduction en cours…": "Translating…"
 }

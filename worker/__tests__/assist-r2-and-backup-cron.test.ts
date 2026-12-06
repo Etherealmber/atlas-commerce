@@ -460,5 +460,50 @@ it('reads the selected latest snapshot before creating the pre-restore backup', 
   env.RESTORE_HUB.get = () => ({ fetch: async (url: string) => { if (url.endsWith('/start')) throw new Error('connection lost'); return Response.json({ success: true }); } });
   const again = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
   const id = (await again.json() as any).data.job_id;
-  expect(JSON.parse(cache.get(`restore_job:${id}`)!)).toMatchObject({ status: 'failed', error: 'RESTORE_START_UNCERTAIN' });
+  expect(JSON.parse(cache.get(`restore_job:${id}`)!)).toMatchObject({ status: 'running' });
+  expect(cache.get(`restore_handoff_uncertain:${id}`)).toBe('1');
+  const status = await app.request(`/api/admin/backups/restore-status?id=${id}`, {}, env);
+  expect((await status.json() as any).data).toMatchObject({ status: 'running', handoff_uncertain: true });
+
+  // Simulate a real DO accepting /start and advancing one table before the
+  // response is lost; its scheduled alarm must remain able to finish.
+  const { RestoreHub } = await import('../durable/RestoreHub');
+  const stateStore = new Map<string, any>(); let alarms = 0;
+  const state = { storage: { get: async (k: string) => stateStore.get(k), put: async (k: string, v: any) => { stateStore.set(k, v); }, setAlarm: async () => { alarms++; } } };
+  const oldPrepare = env.DB.prepare;
+  env.DB.prepare = (sql: string) => ({ ...oldPrepare(sql), bind() { return this; }, run: async () => ({ meta: { changes: 1 } }) });
+  env.DB.batch = async (stmts: any[]) => Promise.all(stmts.map(s => s.run()));
+  env.IMAGES.get = async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer, json: async () => JSON.parse(new TextDecoder().decode(r2.get(k)!)) } : null;
+  env.IMAGES.delete = async (k: string) => { r2.delete(k); };
+  const hub = new RestoreHub(state as any, env);
+  env.RESTORE_HUB.get = () => ({ fetch: async (url: string, init?: RequestInit) => {
+    const hubResponse = await hub.fetch(new Request(url, init));
+    if (url.endsWith('/start')) throw new Error('response lost after acceptance');
+    return hubResponse;
+  } });
+  const accepted = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
+  const acceptedId = (await accepted.json() as any).data.job_id;
+  expect(stateStore.get('job')).toMatchObject({ id: acceptedId, status: 'running', start: true, table_index: 1 });
+  expect(alarms).toBeGreaterThan(0);
+  expect(cache.has(`restore_handoff_uncertain:${acceptedId}`)).toBe(false);
+  await hub.alarm();
+  expect(stateStore.get('job')).toMatchObject({ id: acceptedId, status: 'ok' });
+});
+
+it('rejects a wholly empty snapshot only for the merge fallback', async () => {
+  const { registerBackupRoutes } = await import('../routes/backups');
+  const app = new Hono<{ Bindings: any }>();
+  registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const r2 = new Map<string, Uint8Array>(), cache = new Map<string, string>();
+  const env: any = { BACKUP_ENCRYPTION_KEY: 'empty-restore-test', DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }) }) }, CACHE: { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null }, IMAGES: {
+    get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
+    put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
+    list: async () => ({ objects: [], truncated: false }),
+  } };
+  const request = () => app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload: { app: 'atlas-commerce', tables: { products: [] } } }) }, env);
+  const fallback = await request(); const id = (await fallback.json() as any).data.job_id;
+  expect(JSON.parse(cache.get(`restore_job:${id}`)!)).toMatchObject({ status: 'failed', error: 'BACKUP_EMPTY' });
+  let started = false;
+  env.RESTORE_HUB = { idFromName: () => 'id', get: () => ({ fetch: async (url: string) => { if (url.endsWith('/start')) started = true; return Response.json({ success: true }); } }) };
+  await request(); expect(started).toBe(true);
 });

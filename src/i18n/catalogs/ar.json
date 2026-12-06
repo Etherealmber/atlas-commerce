@@ -2929,5 +2929,14 @@
   "Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.": "التحميل: تُعاد الاستفادة من ملفات الواجهة المشتركة، وتُحمّل صفحة تسجيل الدخول عند الحاجة.",
   "Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.": "التخزين المؤقت: تُحفظ البيانات الحديثة في الذاكرة لكل جلسة وتُجمع الطلبات المتطابقة.",
   "Nouveautés : les informations publiques de versions et de contributeurs sont réutilisées pendant cinq minutes.": "المستجدات: يُعاد استخدام معلومات الإصدارات والمساهمين العامة لمدة خمس دقائق.",
-  "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.": "الأمان دون اتصال: لم تعد استجابات الواجهة القديمة مشتركة بين الحسابات؛ تتطلب بيانات الواجهة اتصالاً."
+  "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.": "الأمان دون اتصال: لم تعد استجابات الواجهة القديمة مشتركة بين الحسابات؛ تتطلب بيانات الواجهة اتصالاً.",
+  "Saisissez d’abord un nom.": "أدخل اسماً أولاً.",
+  "Tous les noms sont déjà remplis.": "جميع الأسماء مُدخلة بالفعل.",
+  "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.": "تم بلوغ حد الترجمة. حاول لاحقاً أو أدخل الأسماء يدوياً.",
+  "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.": "خدمة الترجمة غير متاحة. حاول لاحقاً أو أدخل الأسماء يدوياً.",
+  "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "يُرسل الاسم المُدخل إلى MyMemory وإلى ترجمة Google عند الحاجة وإذا كانت مُهيّأة. تحقق من الاقتراحات قبل الحفظ. لا تُستبدل الحقول المُدخلة.",
+  "Traductions proposées. Vérifiez-les avant d’enregistrer.": "اقتُرحت الترجمات. تحقق منها قبل الحفظ.",
+  "Au moins un nom est obligatoire.": "يجب إدخال اسم واحد على الأقل.",
+  "Proposer les traductions": "اقتراح الترجمات",
+  "Traduction en cours…": "جارٍ الترجمة…"
 }

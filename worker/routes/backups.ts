@@ -1399,13 +1399,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       if (!jid && env.CACHE) {
         jid = (await env.CACHE.get('restore_job:latest')) || '';
       }
-      if (env.CACHE && jid) {
-        const raw = await env.CACHE.get(`restore_job:${jid}`);
-        if (raw) {
-          try { return JSON.parse(raw); } catch { /* */ }
-        }
-      }
-      // Fallback Durable Object
+      // The DO owns execution state; KV may lag behind an accepted start.
       if (env.RESTORE_HUB) {
         try {
           const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
@@ -1413,9 +1407,22 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           if (res.ok) {
             const j = await res.json() as any;
             const job = j?.data;
-            if (job && (!id || job.id === id)) return job;
+            if (job && (!id || job.id === id)) {
+              const uncertain = env.CACHE && !job.start && await env.CACHE.get(`restore_handoff_uncertain:${job.id}`);
+              return uncertain ? { ...job, handoff_uncertain: true, message: 'Démarrage incertain : vérifiez le job et les données avant de réessayer.' } : job;
+            }
           }
-        } catch { /* */ }
+        } catch { /* use cached status below */ }
+      }
+      if (env.CACHE && jid) {
+        const raw = await env.CACHE.get(`restore_job:${jid}`);
+        if (raw) {
+          try {
+            const job = JSON.parse(raw);
+            const uncertain = !job.start && await env.CACHE.get(`restore_handoff_uncertain:${jid}`);
+            return uncertain ? { ...job, handoff_uncertain: true, message: 'Démarrage incertain : vérifiez le job et les données avant de réessayer.' } : job;
+          } catch { /* */ }
+        }
       }
       return null;
     } catch {
@@ -1430,7 +1437,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const id = String(c.req.query('id') || '').trim();
     let job = await getRestoreJob(c.env, id || undefined);
     // Auto-fail zombie jobs (Worker isolate recycled / R2 source deleted mid-run)
-    if (job && (job.status === 'running' || job.status === 'pending')) {
+    if (job && !job.handoff_uncertain && (job.status === 'running' || job.status === 'pending')) {
       const started = job.started_at ? Date.parse(job.started_at) : 0;
       const ageMs = started ? Date.now() - started : 0;
       if (ageMs > 25 * 60 * 1000) { // > 25 minutes
@@ -1662,11 +1669,26 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
             });
             if (!startResponse.ok) throw new Error('restore start rejected');
           } catch {
-            // A lost response does not prove the Durable Object failed to start.
-            // Never run a second restore concurrently; inspect/cancel the job.
-            throw new Error('RESTORE_START_UNCERTAIN');
+            // A response may be lost after acceptance. Inspect the DO directly,
+            // never overwrite its state or launch a competing fallback restore.
+            let accepted = false;
+            try {
+              const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
+              const status = await stub.fetch('https://restore-hub/status');
+              const data = status.ok ? (await status.json() as any)?.data : null;
+              accepted = data?.id === jobId && data?.start === true;
+            } catch { /* still uncertain */ }
+            if (!accepted && env.CACHE) {
+              try { await env.CACHE.put(`restore_handoff_uncertain:${jobId}`, '1', { expirationTtl: 3600 * 6 }); } catch { /* best effort */ }
+            }
+            return;
           }
         } else {
+          // The merge fallback must not claim success for a wholly empty snapshot.
+          if (!tableOrder.some(t => payload.tables[t].length > 0)) {
+            await setRestoreJob(env, { id: jobId, status: 'failed', message: 'Aucune table exploitable dans le snapshot', error: 'BACKUP_EMPTY', progress: 100, started_at: started, finished_at: new Date().toISOString(), source_key: key || 'upload', safety_key: safetyKey });
+            return;
+          }
           // Fallback: single-shot (may hit CPU limits on large DBs)
           const result = await restoreFromBackupPayload(env.DB, payload, async (info) => {
             await setRestoreJob(env, {

@@ -122,7 +122,7 @@ export class RestoreHub {
         return Response.json({ success: false, error: 'id required' }, { status: 400 });
       }
       const prev = (await this.getJob()) || ({} as RestoreJobState);
-      const next: RestoreJobState = { ...prev, ...body, cancel: false };
+      const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...body, cancel: false };
       await this.putJob(next);
       if (body.start || path === '/start') {
         // Process first table inline so UI leaves 20% immediately, then alarm for the rest

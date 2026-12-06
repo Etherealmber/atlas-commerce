@@ -87,11 +87,37 @@ describe('saved bank statement matches', () => {
   });
 
   it('accepts normalized transfer methods and still rejects cash', async () => {
-    const t = setup(); t.sqlite.exec("UPDATE expenses SET payment_method=' Transfer ' WHERE id=2");
+    const t = setup(); t.sqlite.exec("UPDATE expenses SET payment_method=char(9)||' Transfer '||char(9) WHERE id=2");
     const body = { statement_hash: 'd'.repeat(64), row_index: 0, expense_id: 2, date: '2026-01-02', cents: -1250, currency: 'MAD', operation_id: crypto.randomUUID() };
     expect((await t.call('/api/bank/statement-matches', 'POST', body)).status).toBe(200);
     expect((await (await t.call(`/api/bank/statement-matches?statement=${body.statement_hash}`)).json() as any).data[0].stale).toBe(0);
     expect((await t.call('/api/bank/statement-matches', 'POST', { ...body, expense_id: 3, operation_id: crypto.randomUUID(), row_index: 1 })).status).toBe(409);
+  });
+
+  it('marks a match stale when its recorded payment method changes to another eligible method', async () => {
+    const t = setup(); const base = '/api/bank/statement-matches';
+    const body = { statement_hash: 'e'.repeat(64), row_index: 0, expense_id: 1, date: '2026-01-02', cents: -1250, currency: 'MAD', operation_id: crypto.randomUUID() };
+    expect((await t.call(base, 'POST', body)).status).toBe(200);
+    t.sqlite.exec("UPDATE expenses SET payment_method='transfer' WHERE id=1");
+    expect((await (await t.call(`${base}?statement=${body.statement_hash}`)).json() as any).data[0].stale).toBe(1);
+    t.sqlite.exec('UPDATE bank_statement_matches SET ledger_payment_method=NULL');
+    expect((await (await t.call(`${base}?statement=${body.statement_hash}`)).json() as any).data[0].stale).toBe(1);
+  });
+
+  it('marks legacy matches stale rather than fabricating a saved method during migration', async () => {
+    const t = setup();
+    t.sqlite.exec(`CREATE TABLE bank_statement_matches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, statement_hash TEXT NOT NULL, row_index INTEGER NOT NULL,
+      expense_id INTEGER NOT NULL UNIQUE, statement_date TEXT NOT NULL, cents INTEGER NOT NULL,
+      currency TEXT NOT NULL, description_hash TEXT NOT NULL, ledger_created_at TEXT NOT NULL,
+      created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      operation_id TEXT NOT NULL UNIQUE, UNIQUE(statement_hash, row_index));
+      INSERT INTO bank_statement_matches(statement_hash,row_index,expense_id,statement_date,cents,currency,description_hash,ledger_created_at,created_by,operation_id)
+      VALUES('${'f'.repeat(64)}',0,1,'2026-01-02',-1250,'MAD','old','2026-01-01','x','op');`);
+    const result = await t.call(`/api/bank/statement-matches?statement=${'f'.repeat(64)}`);
+    expect(result.status).toBe(200);
+    expect((await result.json() as any).data[0].stale).toBe(1);
+    expect(t.sqlite.prepare('SELECT ledger_payment_method FROM bank_statement_matches').get()).toMatchObject({ ledger_payment_method: null });
   });
 
 });

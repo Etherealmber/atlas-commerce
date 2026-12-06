@@ -80,4 +80,15 @@ describe('MyMemory catalog translation', () => {
     expect(await response.json()).toEqual({ success: false, code: 'TRANSLATION_UNAVAILABLE' });
   });
 
+  it('cancels failed provider response before starting fallback', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({ cancel });
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(body, { status: 503 })).mockImplementationOnce(async () => {
+      expect(cancel).toHaveBeenCalledOnce();
+      return Response.json({ data: { translations: [{ translatedText: 'Tile' }] } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await call({ language: 'fr', target: 'en', name: 'Art' }, { GOOGLE_TRANSLATE_API_KEY: 'test' })).status).toBe(200);
+  });
+
 });

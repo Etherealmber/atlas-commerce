@@ -96,3 +96,16 @@ it('reports only the known translation outage without including catalog names or
     expect(report).toHaveBeenCalledOnce();
   } finally { await act(async () => root.unmount()); host.remove(); spy.mockRestore(); report.mockRestore(); }
 });
+
+it('provides English and Arabic catalog recovery and provider disclosures', async () => {
+  const { MESSAGES } = await import('../i18n/messages');
+  for (const key of [
+    'Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.',
+    'Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.',
+    'Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.',
+  ]) {
+    const row = MESSAGES.find(([source]) => source === key);
+    expect(row?.[1]).toBeTruthy(); expect(row?.[2]).toBeTruthy();
+    expect(row?.[1]).not.toBe(key); expect(row?.[2]).not.toBe(key);
+  }
+});

@@ -73,7 +73,7 @@ describe('purchase receipt reversal', () => {
     }
   });
   it('rolls back every reversal write on an injected failure', async () => {
-    const t = await setup(); await t.receive(); t.setFailure(4); await expect(t.cancelOrDelete()).rejects.toThrow('injected failure');
+    const t = await setup(); await t.receive(); t.setFailure(8); await expect(t.cancelOrDelete()).rejects.toThrow('injected failure');
     expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 15 });
     expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE location_id=2').get()).toMatchObject({ quantity: 3 });
     expect(t.sqlite.prepare('SELECT status FROM bills').get()).toMatchObject({ status: 'draft' });
@@ -97,6 +97,14 @@ describe('purchase receipt reversal', () => {
     expect(await verifyReceiptReplay(t.db, 'legacy', '1', [{ bill_item_id: 1, qty_received: 2 }])).toBe(true);
     await expect(t.cancelOrDelete()).rejects.toThrow();
     expect(t.sqlite.prepare('SELECT status FROM bills').get()).toMatchObject({ status: 'draft' });
+  });
+
+  it('reverses previously tracked receipt stock even after tracking is disabled', async () => {
+    const t = await setup(); await t.receive();
+    t.sqlite.exec('UPDATE products SET track_inventory=0 WHERE id=7');
+    await t.cancelOrDelete();
+    expect(t.sqlite.prepare('SELECT track_inventory, stock_quantity FROM products WHERE id=7').get()).toMatchObject({ track_inventory: 0, stock_quantity: 10 });
+    expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE location_id=2 AND product_id=7').get()).toMatchObject({ quantity: 0 });
   });
 
 });

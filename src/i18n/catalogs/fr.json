@@ -2982,5 +2982,12 @@
   "Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.": "Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.",
   "Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.": "Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.",
   "Nouveautés : les informations publiques de versions et de contributeurs sont réutilisées pendant cinq minutes.": "Nouveautés : les informations publiques de versions et de contributeurs sont réutilisées pendant cinq minutes.",
-  "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.": "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion."
+  "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.": "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.",
+  "Tous les noms sont déjà remplis.": "Tous les noms sont déjà remplis.",
+  "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.": "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.",
+  "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.": "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.",
+  "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.",
+  "Traductions proposées. Vérifiez-les avant d’enregistrer.": "Traductions proposées. Vérifiez-les avant d’enregistrer.",
+  "Proposer les traductions": "Proposer les traductions",
+  "Traduction en cours…": "Traduction en cours…"
 }

@@ -12,7 +12,7 @@ type Deps = {
 };
 
 export async function ensureBankStatementMatchSchema(db: D1Database) {
-  await schemaOnceForDb(db, 'bank_statement_matches_v1', async () => {
+  await schemaOnceForDb(db, 'bank_statement_matches_v2', async () => {
     await db.prepare(`CREATE TABLE IF NOT EXISTS bank_statement_matches (
       id INTEGER PRIMARY KEY AUTOINCREMENT, statement_hash TEXT NOT NULL, row_index INTEGER NOT NULL,
       expense_id INTEGER NOT NULL UNIQUE, statement_date TEXT NOT NULL, cents INTEGER NOT NULL,
@@ -20,6 +20,11 @@ export async function ensureBankStatementMatchSchema(db: D1Database) {
       created_by TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')),
       operation_id TEXT NOT NULL UNIQUE, UNIQUE(statement_hash, row_index)
     )`).run();
+    const columns = await db.prepare(`PRAGMA table_info(bank_statement_matches)`).all();
+    if (!(columns.results || []).some((column: any) => column.name === 'ledger_payment_method')) {
+      try { await db.prepare(`ALTER TABLE bank_statement_matches ADD COLUMN ledger_payment_method TEXT`).run(); }
+      catch (error) { if (!/duplicate column name/i.test(String((error as Error)?.message || error))) throw error; }
+    }
     await db.prepare(`CREATE TABLE IF NOT EXISTS bank_statement_match_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL UNIQUE,
       action TEXT NOT NULL, match_id INTEGER NOT NULL, expense_id INTEGER NOT NULL,
@@ -54,9 +59,10 @@ export function registerBankStatementMatchRoutes(app: AtlasApp, deps: Deps) {
     const { results } = await c.env.DB.prepare(`SELECT m.id, m.row_index, m.expense_id, m.statement_date, m.cents, m.currency, m.created_at,
       COALESCE(e.description, '') AS current_description, m.description_hash AS description_hash,
       CASE WHEN e.id IS NOT NULL AND COALESCE(e.created_at, '') = m.ledger_created_at
+        AND m.ledger_payment_method IS NOT NULL AND COALESCE(e.payment_method, '') = m.ledger_payment_method
         AND substr(e.expense_date, 1, 10) = m.statement_date
         AND e.amount > 0 AND e.amount = round(e.amount, 2)
-        AND lower(trim(COALESCE(e.payment_method, ''))) IN ('bank', 'virement', 'transfer')
+        AND lower(trim(COALESCE(e.payment_method, ''), char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) IN ('bank', 'virement', 'transfer')
         AND COALESCE(e.entry_type, 'expense') IN ('income', 'owner_contrib', 'expense', 'owner_draw')
         AND CAST(round(e.amount * 100) AS INTEGER) * CASE WHEN e.entry_type IN ('income', 'owner_contrib') THEN 1 ELSE -1 END = m.cents
         AND upper(COALESCE((SELECT currency FROM company_settings WHERE id = 1), 'MAD')) = m.currency
@@ -90,12 +96,12 @@ export function registerBankStatementMatchRoutes(app: AtlasApp, deps: Deps) {
     try {
       await c.env.DB.batch([
         c.env.DB.prepare(`INSERT OR IGNORE INTO bank_statement_matches
-          (statement_hash, row_index, expense_id, statement_date, cents, currency, description_hash, ledger_created_at, created_by, operation_id)
-          SELECT ?, ?, e.id, ?, ?, ?, ?, COALESCE(e.created_at, ''), ?, ? FROM expenses e
+          (statement_hash, row_index, expense_id, statement_date, cents, currency, description_hash, ledger_created_at, ledger_payment_method, created_by, operation_id)
+          SELECT ?, ?, e.id, ?, ?, ?, ?, COALESCE(e.created_at, ''), COALESCE(e.payment_method, ''), ?, ? FROM expenses e
           WHERE e.id = ? AND substr(e.expense_date, 1, 10) = ? AND e.amount > 0 AND e.amount = round(e.amount, 2)
             AND NOT EXISTS (SELECT 1 FROM bank_statement_match_events WHERE operation_id = ?)
             AND COALESCE(e.description, '') = ?
-            AND lower(trim(COALESCE(e.payment_method, ''))) IN ('bank', 'virement', 'transfer')
+            AND lower(trim(COALESCE(e.payment_method, ''), char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) IN ('bank', 'virement', 'transfer')
             AND COALESCE(e.entry_type, 'expense') IN ('income', 'owner_contrib', 'expense', 'owner_draw')
             AND CAST(round(e.amount * 100) AS INTEGER) * CASE WHEN e.entry_type IN ('income', 'owner_contrib') THEN 1 ELSE -1 END = ?
             AND upper(COALESCE((SELECT currency FROM company_settings WHERE id = 1), 'MAD')) = ?`)

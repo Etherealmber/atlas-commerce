@@ -42,3 +42,7 @@ and rejects bills with receipts or payments.
 The web UI retains a retry key only while its receipt dialog stays open; after
 closing or reloading, verify the bill and stock before starting a new receipt.
 Existing external clients must add `operation_id` before using this endpoint.
+
+Reversing a receipt that originally changed stock deducts the recorded stock even
+if inventory tracking was subsequently disabled. The product and sufficient
+global and original-location stock must still exist; otherwise it fails closed.

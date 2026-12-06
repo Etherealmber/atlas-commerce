@@ -22,7 +22,7 @@ export async function reverseBillReceipts(db: D1Database, input: {
       AND NOT EXISTS (
         SELECT 1 FROM bill_receipt_lines l LEFT JOIN products p ON p.id = l.product_id
         WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1
-        GROUP BY l.product_id HAVING p.id IS NULL OR p.track_inventory <> 1 OR p.track_inventory IS NULL
+        GROUP BY l.product_id HAVING p.id IS NULL
           OR COALESCE(p.stock_quantity, 0) < SUM(l.quantity)
       )
       AND NOT EXISTS (
@@ -31,6 +31,8 @@ export async function reverseBillReceipts(db: D1Database, input: {
         WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1
         GROUP BY l.product_id, l.location_id HAVING q.product_id IS NULL OR COALESCE(q.quantity, 0) < SUM(l.quantity)
       ) THEN 1 ELSE 0 END`).bind(marker, billId, billNumber, previousStatus, billId, billId, billId, billId, billId),
+    // A previously tracked receipt is reversed against its recorded stock even
+    // if tracking was later disabled. Both global and location stock must exist.
     // Each location receives its own movement; cumulative totals make the
     // before/after trail coherent even when one product has multiple locations.
     db.prepare(`WITH grouped AS (
