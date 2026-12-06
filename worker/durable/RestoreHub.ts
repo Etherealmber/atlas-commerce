@@ -278,7 +278,11 @@ export class RestoreHub {
       }
     }
     const table = order[index];
-    const data = Array.isArray(tables[table]) ? (tables[table] as any[]) : [];
+    if (!Array.isArray(tables[table])) {
+      await this.putJob({ ...job, status: 'failed', table_index: index, error: 'RESTORE_TABLE_MISSING', message: 'Table absente du snapshot ; restauration potentiellement partielle.', progress: 100, finished_at: new Date().toISOString() });
+      return;
+    }
+    const data = tables[table] as any[];
     const label = tableLabelFr(table);
     const basePct = Math.min(92, Math.round(18 + ((index + 1) / total) * 74));
     let rows = Number(job.rows || 0);

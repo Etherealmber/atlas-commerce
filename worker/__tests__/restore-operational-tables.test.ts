@@ -60,3 +60,15 @@ it('clears explicitly empty tables while leaving absent tables alone', async () 
   expect(sqlite.prepare('SELECT COUNT(*) AS n FROM clients').get()).toMatchObject({ n: 1 });
   sqlite.close();
 });
+
+it('does not treat an absent table as an explicitly empty snapshot', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec('CREATE TABLE products(id INTEGER PRIMARY KEY); INSERT INTO products VALUES(1);');
+  const db = { prepare(sql: string) { return { async run() { return sqlite.prepare(sql).run(); } }; } };
+  const store = new Map<string, any>([['job', { id: 'missing', status: 'running', work_key: 'work', table_order: ['products'], table_index: 0 }]]);
+  const state = { storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async () => {} } };
+  const hub = new RestoreHub(state as any, { DB: db, IMAGES: { get: async () => ({ json: async () => ({ tables: {} }) }) } } as any);
+  await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'failed', error: 'RESTORE_TABLE_MISSING' });
+  expect(sqlite.prepare('SELECT count(*) AS n FROM products').get()).toMatchObject({ n: 1 });
+  sqlite.close();
+});
