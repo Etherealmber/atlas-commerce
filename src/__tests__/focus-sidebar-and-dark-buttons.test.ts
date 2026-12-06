@@ -491,8 +491,12 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
         ),
       );
     });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
+    // The API log panel is lazy-loaded; wait for both its chunk and data,
+    // rather than assuming the import completes within a fixed delay.
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector('.ac-apilog-panel')).not.toBeNull();
+      expect(host.querySelector('#journal-api')?.textContent).toContain('/api/test');
     });
 
     expect(host.querySelector('.ac-dash-hero')).toBeNull();
