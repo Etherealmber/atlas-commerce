@@ -1436,6 +1436,8 @@ export const KIND_META: Record<
 export default function WhatsNew() {
   const [params] = useSearchParams();
   const lang = useLang();
+  const [clock, setClock] = useState(() => new Date());
+  useEffect(() => { const timer = window.setInterval(() => setClock(new Date()), 60_000); return () => window.clearInterval(timer); }, []);
   const [releaseTimes, setReleaseTimes] = useState<Record<string, string>>({});
   useEffect(() => {
     let alive = true;
@@ -1541,7 +1543,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version} <span className="wn-ver-date">— <ReleaseTimestamp publishedAt={githubTime} preparedAt={rel.preparedAt} noteDate={rel.date} lang={lang} /></span>
+              {rel.version} <span className="wn-ver-date">— <ReleaseTimestamp publishedAt={githubTime} preparedAt={rel.preparedAt} noteDate={rel.date} lang={lang} now={clock} /></span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];

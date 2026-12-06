@@ -459,7 +459,7 @@ export async function runDailyBackup(
       'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
       'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
       'company_settings', 'app_config', 'app_users', 'document_counters', 'audit_log',
-      'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty',
+      'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_location_revisions',
       'stock_cost_layers', 'warehouse_stock', 'warehouses',
       'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
       'assist_audit', 'assist_approval', 'assist_prop',
@@ -502,6 +502,23 @@ export async function runDailyBackup(
       }
     } catch { /* fallback to checking each table */ }
 
+    // Receipt batches change all of these together. Read the existing subset in
+    // one D1 transaction, rather than letting a receipt land between table reads.
+    // A missing/incomplete table, concurrent restore, other legacy writers and
+    // table-by-table restore can still make a backup unsuitable for recovery.
+    const receiptGroup = ['bills', 'bill_items', 'bill_payments', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals', 'products', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'];
+    const receiptSnapshot = new Map<string, any[]>();
+    if (existingTables.has('bill_receipt_operations')) {
+      const names = receiptGroup.filter(t => existingTables.has(t));
+      if (['bills', 'bill_items', 'products', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !existingTables.has(t))) throw new Error('Receipt snapshot tables missing');
+      const results = await env.DB.batch(names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 200001`)));
+      if (results.length !== names.length) throw new Error('Receipt snapshot incomplete');
+      for (let i = 0; i < names.length; i++) {
+        if (results[i]?.success === false || !Array.isArray(results[i]?.results) || results[i].results.length > 200000) throw new Error('Receipt snapshot incomplete or exceeds row limit');
+        receiptSnapshot.set(names[i], results[i].results);
+      }
+    }
+
     const nextIndex: V5BackupIndex = {
       version: 5,
       lastFullAt: prevIndex && !opts?.forceFull ? prevIndex.lastFullAt : Date.now(),
@@ -519,10 +536,10 @@ export async function runDailyBackup(
         const prevMeta = prevIndex?.tables?.[t];
         const logCapped = LOG_CAPPED_BACKUP_TABLES.has(t);
         const isAppendOnly = APPEND_ONLY_BACKUP_TABLES.has(t);
-        let rows: any[] | null = null;
+        let rows: any[] | null = receiptSnapshot.get(t) ?? null;
         let maxId = 0;
 
-        if (!opts?.forceFull && isAppendOnly && prevMeta) {
+        if (rows === null && !opts?.forceFull && isAppendOnly && prevMeta) {
           // 1-row O(1) B-tree check: skip full table read when no new rows were appended
           try {
             const probe = (await env.DB.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM ${t}`).first()) as {
@@ -565,6 +582,9 @@ export async function runDailyBackup(
           }
         }
 
+        if (receiptSnapshot.has(t)) {
+          for (const r of rows ?? []) maxId = Math.max(maxId, Number(r?.id || 0));
+        }
         let finalRows: any[] = rows ?? [];
         // Apply deleted-account tombstones before hashing or storing
         if (tombstones.length && ACCOUNT_SCRUB_TABLES.has(t) && finalRows.length) {
@@ -585,7 +605,8 @@ export async function runDailyBackup(
             });
           }
         }
-      } catch {
+      } catch (error) {
+        if (receiptSnapshot.has(t)) throw error;
         payload.tables[t] = { error: 'table_missing_or_skip' };
       }
     }
@@ -895,7 +916,7 @@ const ALLOWED_RESTORE_TABLES = new Set([
   'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
   'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
   'company_settings', 'app_config', 'app_users', 'document_counters', 'audit_log',
-  'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty',
+  'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_location_revisions',
   'stock_cost_layers', 'warehouse_stock', 'warehouses',
   'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
   'assist_audit', 'assist_approval', 'assist_prop',
@@ -930,7 +951,7 @@ export async function restoreFromBackupPayload(
     'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
     'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
     'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
-    'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_cost_layers', 'warehouse_stock',
+    'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_location_revisions', 'stock_cost_layers', 'warehouse_stock',
     'company_settings', 'app_config', 'app_users', 'document_counters',
     'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
     'assist_audit', 'assist_approval', 'assist_prop',
@@ -1543,7 +1564,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
           'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
           'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
-          'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_cost_layers', 'warehouse_stock',
+          'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_location_revisions', 'stock_cost_layers', 'warehouse_stock',
           'company_settings', 'app_config', 'app_users', 'document_counters',
           'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
           'assist_audit', 'assist_approval', 'assist_prop',
