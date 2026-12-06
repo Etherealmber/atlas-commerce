@@ -18,3 +18,11 @@ has an eight-second timeout; if none is available, manual entry remains possible
 The reported production failure has not been reproduced against the live provider.
 
 Provider failures emit a sanitized diagnostic (provider, reason, and HTTP status where available), without the entered name, provider response body, or credentials. This identifies failure categories but cannot establish the cause of a past 502.
+
+When the API returns `TRANSLATION_UNAVAILABLE`, the settings form sends a
+fixed, sanitized failure report through the existing crash-reporting pipeline.
+It does not send the catalog name or upstream error body. Quota failures are
+not reported as crashes. Reporting is best-effort, subject to the reporter's
+logged-in/session limits and server rate limits; GitHub delivery requires the
+owner's configured reporting token and may be queued for retry. This does not
+itself diagnose or repair a provider outage.
