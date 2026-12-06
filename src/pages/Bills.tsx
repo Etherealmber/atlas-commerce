@@ -9,7 +9,7 @@ import { DeltaChip } from '../components/DeltaChip';
 import { MetricSpark } from '../components/MetricSpark';
 import { useEffect, useRef, useState } from 'react';
 import DatePicker from '../components/DatePicker';
-import { api, BASE } from '../api';
+import { api, BASE, getBase } from '../api';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
 import { getToken } from '../auth';
 import SaveFeedback from '../components/SaveFeedback';
@@ -194,6 +194,7 @@ export default function Bills() {
   const [receiveLines, setReceiveLines] = useState<{ id: number; product_name: string; ordered: number; received: number; add: number }[]>([]);
   const [receiveBusy, setReceiveBusy] = useState(false);
   const receiveInFlight = useRef(false);
+  const pendingReceipt = useRef<null | { billId: number; token: string | null; base: string; payload: { operation_id: string; items: { bill_item_id: number; qty_received: number }[] } }>(null);
   const [receiveNeedsReview, setReceiveNeedsReview] = useState(false);
   // Split payments (like invoices)
   const [payTarget, setPayTarget] = useState<any>(null);
@@ -384,6 +385,7 @@ export default function Bills() {
       }));
       setModalError('');
       setReceiveBill(b);
+      pendingReceipt.current = null;
       setReceiveNeedsReview(false);
       setReceiveLines(lines);
     } catch (e: any) {
@@ -391,30 +393,34 @@ export default function Bills() {
     }
   };
 
-  const submitReceive = async () => {
-    if (!receiveBill || receiveInFlight.current || receiveNeedsReview) return;
+  const submitReceive = async (retry = false) => {
+    if (!receiveBill || receiveInFlight.current || (receiveNeedsReview && !retry)) return;
+    const pending = retry ? pendingReceipt.current : null;
+    if (retry && (!pending || pending.billId !== receiveBill.id || pending.token !== getToken() || pending.base !== getBase())) {
+      setModalError('La session ou le serveur a changé. Vérifiez la facture et le stock avant de continuer.');
+      return;
+    }
+    const payload = pending?.payload ?? {
+      operation_id: crypto.randomUUID(),
+      items: receiveLines.filter((l) => l.add > 0).map((l) => ({ bill_item_id: l.id, qty_received: l.add })),
+    };
+    if (!payload.items.length || payload.items.length > 50) {
+      setModalError('Sélectionnez entre 1 et 50 lignes à recevoir.');
+      return;
+    }
+    if (!retry) pendingReceipt.current = { billId: receiveBill.id, token: getToken(), base: getBase(), payload };
     receiveInFlight.current = true;
     setReceiveBusy(true);
     setModalError('');
     try {
-      const payload = {
-        items: receiveLines
-          .filter((l) => l.add > 0)
-          .map((l) => ({ bill_item_id: l.id, qty_received: l.add })),
-      };
-      if (!payload.items.length) {
-        setModalError('Aucune quantité à recevoir.');
-        return;
-      }
       const r: any = await api.receiveBill(receiveBill.id, payload);
       toast(r.message || 'Réception enregistrée', 'success');
+      pendingReceipt.current = null;
       setReceiveBill(null);
       load(true);
     } catch (e: any) {
-      // A lost response or server failure can leave an uncertain or partial
-      // result. Do not invite a blind retry without reloading the receipt.
       setReceiveNeedsReview(true);
-      setModalError(`${friendlyError(e, e.message) || 'Réception impossible.'} Vérifiez la facture et le stock avant de rouvrir la réception.`);
+      setModalError(`${friendlyError(e, e.message) || 'Réception impossible.'} Vous pouvez vérifier avec le même identifiant, ou vérifier la facture et le stock avant de fermer.`);
     } finally {
       receiveInFlight.current = false;
       setReceiveBusy(false);
@@ -1051,7 +1057,7 @@ export default function Bills() {
             <h2 style={{ marginTop: 0 }}>Réception — {receiveBill.number}</h2>
             <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
               Indiquez la quantité reçue maintenant. Le stock augmente pour les produits liés.
-              La comparaison porte sur la facture et la réception uniquement ; elle ne vérifie pas un bon de commande indépendant.
+              La comparaison porte sur la facture et la réception uniquement ; elle ne vérifie pas un bon de commande indépendant. Maximum 50 lignes par réception.
             </p>
             <table>
               <thead>
@@ -1070,6 +1076,7 @@ export default function Bills() {
                     <td>{l.received}</td>
                     <td style={{ maxWidth: 100 }}>
                       <NumberField
+                        disabled={receiveBusy || receiveNeedsReview}
                         min={0}
                         max={Math.max(0, l.ordered - l.received)}
                         step="0.01"
@@ -1090,10 +1097,11 @@ export default function Bills() {
             </table>
             <ModalFormError message={modalError} />
             <div className="form-actions" style={{ marginTop: 16 }}>
-              <button type="button" disabled={receiveBusy || receiveNeedsReview} onClick={submitReceive}>
+              <button type="button" disabled={receiveBusy || receiveNeedsReview} onClick={() => void submitReceive()}>
                 {receiveBusy ? 'Enregistrement…' : 'Valider la réception'}
               </button>
-              <button type="button" className="secondary" disabled={receiveBusy} onClick={() => { setModalError(''); setReceiveBill(null); }}>Fermer</button>
+              {receiveNeedsReview && <button type="button" className="secondary" disabled={receiveBusy} onClick={() => void submitReceive(true)}>Vérifier avec le même identifiant</button>}
+              <button type="button" className="secondary" disabled={receiveBusy} onClick={() => { pendingReceipt.current = null; setModalError(''); setReceiveBill(null); }}>Fermer</button>
             </div>
           </div>
         </div></FloatingPortal>

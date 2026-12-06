@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import { schemaOnce, addColumnIfMissing } from '../lib/schema';
+import { billReceiptHash, commitBillReceipt, ensureBillReceiptOperations, findBillReceiptOperation } from '../lib/billReceiptAtomic';
 import { bumpPlacementRevision, ensureOfflineOpsSchema } from '../lib/idempotency';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
@@ -1067,15 +1068,29 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     await ensureBillReceive(c.env.DB);
     const id = c.req.param('id');
     const body = await c.req.json().catch(() => ({}));
+    const actor = String(gate.username || '').trim();
+    const operationId = typeof body?.operation_id === 'string' ? body.operation_id : '';
+    const validKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId);
+    if (validKey && actor) {
+      await ensureBillReceiptOperations(c.env.DB);
+      const hash = await billReceiptHash(id, body, actor);
+      const existing = await findBillReceiptOperation(c.env.DB, operationId);
+      if (existing) {
+        if (existing.request_hash !== hash) return c.json({ success: false, code: 'IDEMPOTENCY_KEY_REUSED', error: 'Identifiant de réception déjà utilisé avec des données différentes.' }, 409);
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        return c.json({ success: true, replayed: true, data: { id: existing.bill_id }, message: 'Réception déjà enregistrée.' });
+      }
+    }
     const bill = await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first() as any;
     if (!bill) return c.json({ success: false, error: 'Facture d’achat introuvable' }, 404);
     if (bill.status === 'cancelled') {
       return c.json({ success: false, error: 'Facture d’achat annulée — réception refusée.', code: 'BILL_CANCELLED' }, 400);
     }
+    if (!validKey || !actor) return c.json({ success: false, code: 'MISSING_RECEIPT_OPERATION', error: 'Identifiant unique de réception requis.' }, 400);
     // Validate the entire request before any stock or receipt write. Silently
     // skipping invalid or duplicate lines could otherwise create partial receipts.
-    if (!body || !Array.isArray(body.items) || body.items.length === 0 || body.items.length > 500) {
-      return c.json({ success: false, code: 'INVALID_RECEIPT', error: 'Indiquez entre 1 et 500 lignes à recevoir.' }, 400);
+    if (!body || !Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) {
+      return c.json({ success: false, code: 'INVALID_RECEIPT', error: 'Indiquez entre 1 et 50 lignes à recevoir.' }, 400);
     }
     const { results: items } = await c.env.DB.prepare(`SELECT * FROM bill_items WHERE bill_id = ?`).bind(id).all();
     const byId = new Map<number, Record<string, any>>((items || []).map((it: any) => [Number(it.id), it as Record<string, any>]));
@@ -1090,8 +1105,17 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
         return c.json({ success: false, code: 'INVALID_RECEIPT', error: 'Ligne de réception invalide ou en double.' }, 400);
       }
       const ordered = Number(src.quantity), received = Number(src.qty_received ?? 0);
-      if (!Number.isFinite(ordered) || !Number.isFinite(received) || ordered < 0 || received < 0 || add > ordered - received + 1e-9) {
-        return c.json({ success: false, code: 'RECEIPT_QUANTITY_CONFLICT', error: 'Quantité supérieure au reste à recevoir. Actualisez la facture avant de continuer.' }, 409);
+      if (!Number.isFinite(ordered) || !Number.isFinite(received) || ordered < 0 || received < 0 || ordered - received <= 0 || add > ordered - received + 1e-9 ||
+          (src.product_id != null && (!Number.isSafeInteger(Number(src.product_id)) || Number(src.product_id) <= 0))) {
+        // Another request with this key may have committed after the first
+        // replay lookup but before we read these quantities.
+        const replay = await findBillReceiptOperation(c.env.DB, operationId);
+        if (replay) {
+          if (replay.request_hash !== await billReceiptHash(id, body, actor)) return c.json({ success: false, code: 'IDEMPOTENCY_KEY_REUSED', error: 'Identifiant de réception déjà utilisé avec des données différentes.' }, 409);
+          await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+          return c.json({ success: true, replayed: true, data: { id: replay.bill_id }, message: 'Réception déjà enregistrée.' });
+        }
+        return c.json({ success: false, code: 'RECEIPT_QUANTITY_CONFLICT', error: 'Quantité supérieure au reste à recevoir ou produit invalide. Actualisez la facture avant de continuer.' }, 409);
       }
       seen.add(itemId);
       requested.push({ src, add });
@@ -1100,49 +1124,40 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     if (body.location_id != null && (!Number.isSafeInteger(locationId) || !locationId || locationId < 1)) {
       return c.json({ success: false, code: 'INVALID_LOCATION', error: 'Emplacement invalide.' }, 400);
     }
-    if (locationId) {
-      await ensureStockLocations(c.env.DB);
-      const location = await c.env.DB.prepare(`SELECT id FROM stock_locations WHERE id = ? AND COALESCE(is_active, 1) = 1`).bind(locationId).first();
-      if (!location) return c.json({ success: false, code: 'INVALID_LOCATION', error: 'Emplacement introuvable ou inactif.' }, 400);
-    } else {
-      try { locationId = await getDefaultLocationId(c.env.DB); } catch { locationId = null; }
-    }
-    for (const { src, add } of requested) {
-      const prevRecv = Number(src.qty_received ?? 0);
-      const nextRecv = Math.min(Number(src.quantity), prevRecv + add);
-      const delta = nextRecv - prevRecv;
-      const changed = await c.env.DB.prepare(`UPDATE bill_items SET qty_received = ?
-        WHERE id = ? AND bill_id = ? AND COALESCE(qty_received, 0) = ?
-        AND EXISTS (SELECT 1 FROM bills WHERE id = ? AND COALESCE(status, '') <> 'cancelled')`)
-        .bind(nextRecv, src.id, id, prevRecv, id).run();
-      if (!changed.meta?.changes) {
+    await ensureStockLocations(c.env.DB);
+    if (!locationId) locationId = await getDefaultLocationId(c.env.DB);
+    const location = locationId && await c.env.DB.prepare(`SELECT id FROM stock_locations WHERE id = ? AND COALESCE(is_active, 1) = 1`).bind(locationId).first();
+    if (!location || !locationId) return c.json({ success: false, code: 'INVALID_LOCATION', error: 'Emplacement introuvable ou inactif.' }, 400);
+    await ensureOfflineOpsSchema(c.env.DB);
+    await addColumnIfMissing(c.env.DB, 'stock_movements', 'created_by', `TEXT DEFAULT ''`);
+    await addColumnIfMissing(c.env.DB, 'stock_movements', 'reference', `TEXT DEFAULT ''`);
+    const hash = await billReceiptHash(id, body, actor);
+    try {
+      await commitBillReceipt(c.env.DB, {
+        billId: id, billNumber: String(bill.number), actor, operationId, hash, locationId,
+        lines: requested.map(({ src, add }) => ({
+          id: Number(src.id), productId: src.product_id == null ? null : Number(src.product_id),
+          quantity: Number(src.quantity), received: Number(src.qty_received ?? 0),
+          delta: Math.min(add, Number(src.quantity) - Number(src.qty_received ?? 0)),
+        })),
+      });
+    } catch (error) {
+      const existing = await findBillReceiptOperation(c.env.DB, operationId);
+      if (existing) {
+        if (existing.request_hash !== hash) return c.json({ success: false, code: 'IDEMPOTENCY_KEY_REUSED', error: 'Identifiant de réception déjà utilisé avec des données différentes.' }, 409);
         await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
-        return c.json({ success: false, code: 'RECEIPT_QUANTITY_CONFLICT', error: 'La facture a changé pendant la réception. Certaines lignes ont pu être traitées : vérifiez la facture et le stock avant de continuer.' }, 409);
+        return c.json({ success: true, replayed: true, data: { id: existing.bill_id }, message: 'Réception déjà enregistrée.' });
       }
-      if (src.product_id && delta > 0) {
-        await applyStockDelta(c.env.DB, src.product_id, delta, `Réception ${bill.number}`, bill.number, {
-          type: 'purchase',
-          createdBy: sessionUserFromHeader(c.req.header('Authorization')).username || undefined,
-          locationId: locationId || undefined,
-        });
+      if (String((error as Error)?.message || error).includes('CHECK constraint failed')) {
+        return c.json({ success: false, code: 'RECEIPT_QUANTITY_CONFLICT', error: 'La facture ou l’emplacement a changé. Actualisez avant de continuer.' }, 409);
       }
+      console.error('bill_receipt_transaction_failed');
+      return c.json({ success: false, code: 'RECEIPT_FAILED', error: 'Résultat indéterminé. Vérifiez la facture et le stock ; réutilisez le même identifiant pour vérifier la réception.' }, 500);
     }
-    const { results: after } = await c.env.DB.prepare(`SELECT quantity, qty_received FROM bill_items WHERE bill_id = ?`).bind(id).all();
-    let all = true, any = false;
-    for (const it of (after || []) as any[]) {
-      if (Number(it.qty_received || 0) > 0) any = true;
-      if (Number(it.qty_received || 0) + 1e-9 < Number(it.quantity || 0)) all = false;
-    }
-    const receive_status = all ? 'matched' : any ? 'partial' : 'pending';
-    try { await c.env.DB.prepare(`UPDATE bills SET receive_status = ? WHERE id = ?`).bind(receive_status, id).run(); } catch { /* */ }
     await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
-    return c.json({
-      success: true,
-      data: await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first(),
-      message: receive_status === 'matched' ? 'Réception complète pour les quantités facturées.' : `Réception ${receive_status}.`,
-    });
+    return c.json({ success: true, data: { id: Number(id) }, message: 'Réception enregistrée.' });
   });
-  
+
   app.get('/api/bills/:id/match', async (c) => {
     await ensureBillReceive(c.env.DB);
     const id = c.req.param('id');

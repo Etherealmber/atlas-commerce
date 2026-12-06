@@ -1,0 +1,27 @@
+# Purchase-bill receipt API
+
+`POST /api/bills/:id/receive` requires the existing business-mutation permission
+and a UUID v4 `operation_id` in its JSON body, plus 1–50 unique bill lines:
+
+```json
+{"operation_id":"d9b08164-7bb6-4c29-a9eb-594956c985f4","items":[{"bill_item_id":42,"qty_received":2}]}
+```
+
+`location_id` is optional; otherwise the existing default-location selection is
+used. A selected location must be active. Clients must keep the operation ID and
+identical request body until the outcome is known: retrying the same request as
+the same authenticated user returns a replay without adding stock. Reusing the
+ID with a different user, bill or body returns a conflict. Records do not expire
+and are included in snapshots. A backup restored to an earlier point cannot
+retain operations created after that snapshot.
+
+The receipt quantity, tracked-product stock total, location quantity, stock
+movement, placement revision and replay record are written in one D1 batch.
+Stale bill lines and inactive locations cause the batch to roll back. Untracked
+or unlinked products do not create stock movements. This endpoint does not
+implement a purchase order, three-way match, lot/serial traceability or an
+accounting entry. Legacy bill cancellation and single deletion still use their
+own stock-reversal paths and are not covered by this transaction guarantee.
+The web UI retains a retry key only while its receipt dialog stays open; after
+closing or reloading, verify the bill and stock before starting a new receipt.
+Existing external clients must add `operation_id` before using this endpoint.
