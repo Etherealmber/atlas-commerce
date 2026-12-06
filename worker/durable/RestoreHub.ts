@@ -97,8 +97,8 @@ export class RestoreHub {
         return Response.json({ success: false, error: 'id required' }, { status: 400 });
       }
       const prev = (await this.getJob()) || ({} as RestoreJobState);
-      if ((prev.id && prev.id !== body.id && (prev.status === 'running' || prev.status === 'pending')) ||
-          (prev.id === body.id && (prev.cancel || prev.status === 'ok' || prev.status === 'failed'))) {
+      if ((prev.id && prev.id !== body.id && (prev.status === 'running' || prev.status === 'pending' || prev.error === 'RESTORE_COMMIT_UNCERTAIN')) ||
+          (prev.id === body.id && (prev.start || prev.commit_started || prev.cancel || prev.status === 'ok' || prev.status === 'failed'))) {
         return Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 });
       }
       const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...body, cancel: false };
@@ -141,6 +141,10 @@ export class RestoreHub {
     }
 
     if (request.method === 'DELETE') {
+      const job = await this.getJob();
+      if (job && (job.status === 'running' || job.status === 'pending' || job.error === 'RESTORE_COMMIT_UNCERTAIN')) {
+        return Response.json({ success: false, error: 'RESTORE_BUSY_OR_UNCERTAIN' }, { status: 409 });
+      }
       try { await this.state.storage.deleteAlarm(); } catch { /* */ }
       await this.state.storage.delete('job');
       return Response.json({ success: true });

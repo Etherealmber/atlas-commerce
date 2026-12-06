@@ -107,7 +107,18 @@ it('prevents a competing job and refuses cancellation when a commit is uncertain
   expect(competing.status).toBe(409);
   const cancel = await hub.fetch(new Request('https://hub/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'restore-test' }) }));
   expect(cancel.status).toBe(409);
-  expect(store.get('job')).toMatchObject({ id: 'restore-test', status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN' });
+  for (const [path, method, body] of [
+    ['/job', 'PUT', { id: 'restore-test', status: 'failed', start: false, commit_started: false }],
+    ['/start', 'POST', { id: 'restore-test', status: 'running', start: true, work_key: 'other' }],
+    ['/', 'DELETE', undefined],
+  ] as const) {
+    const response = await hub.fetch(new Request(`https://hub${path}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }));
+    expect(response.status).toBe(409);
+  }
+  expect(store.get('job')).toMatchObject({ id: 'restore-test', status: 'running', start: true, work_key: 'work', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN' });
+  store.set('job', { ...store.get('job'), status: 'failed' });
+  expect((await hub.fetch(new Request('https://hub/job', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'other', status: 'running' }) }))).status).toBe(409);
+  expect((await hub.fetch(new Request('https://hub/', { method: 'DELETE' }))).status).toBe(409);
 });
 
 it('keeps an unreadable commit outcome uncertain, then checks its marker without replaying', async () => {
@@ -146,4 +157,15 @@ it('rejects triggers and cascades that could alter unselected tables', async () 
     expect(sqlite.prepare('SELECT id FROM clients').get()).toMatchObject({ id: 1 });
     expect(sqlite.prepare('SELECT id FROM private_data').get()).toMatchObject({ id: 1 });
   }
+});
+
+
+it('does not let stale bootstrap updates rewrite an accepted restore before commit', async () => {
+  const sqlite = new DatabaseSync(':memory:'); const { hub, store } = hubFor(dbFor(sqlite), {}, []);
+  const stale = await hub.fetch(new Request('https://hub/job', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'restore-test', status: 'failed', start: false }) }));
+  expect(stale.status).toBe(409);
+  expect(store.get('job')).toMatchObject({ status: 'running', start: true, work_key: 'work' });
+  const remove = await hub.fetch(new Request('https://hub/', { method: 'DELETE' }));
+  expect(remove.status).toBe(409);
+  expect(store.get('job')).toMatchObject({ status: 'running', start: true });
 });
