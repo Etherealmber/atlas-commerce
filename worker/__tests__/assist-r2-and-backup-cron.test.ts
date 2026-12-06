@@ -99,11 +99,12 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(d1Queries).toBeGreaterThan(queriesOnFirstRun);
   });
 
-  it('runDailyBackup uses incremental delta queries for append-only tables and skips unchanged R2 writes', async () => {
+  it('runDailyBackup detects edits and deletes even when the maximum ID is unchanged', async () => {
     const { runDailyBackup, decryptBackupBytes } = await import('../routes/backups');
     const r2Store = new Map<string, { bytes: Uint8Array; uploaded: Date }>();
     let movementRows = [
       { id: 1, product_id: 10, type: 'in', quantity: 5, created_at: '2026-10-01T00:00:00Z' },
+      { id: 2, product_id: 10, type: 'in', quantity: 7, created_at: '2026-10-01T00:00:00Z' },
     ];
     const queries: string[] = [];
     let failLatest = false;
@@ -179,22 +180,20 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     env.IMAGES.head = async (k: string) => r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length, uploaded: r2Store.get(k)!.uploaded } : null;
     expect(await lastBackupRunAt(env)).toBe(indexTime.getTime() + 1000);
     env.IMAGES.head = originalHead;
-    // Append-only table probed via MAX(id) instead of scanning all rows
-    expect(queries.some((q) => q.includes('SELECT COALESCE(MAX(id), 0) AS max_id FROM stock_movements'))).toBe(true);
-    expect(queries.some((q) => q.includes('SELECT * FROM stock_movements LIMIT'))).toBe(false);
-
-    // Append 1 new stock movement -> only id > 1 is read from D1 and merged
-    movementRows.push({ id: 2, product_id: 10, type: 'out', quantity: 2, created_at: '2026-10-02T00:00:00Z' });
+    // Older rows can be edited or removed while the maximum ID stays the
+    // same. Both changes must appear in the next snapshot.
+    expect(queries.some((q) => q.includes('SELECT * FROM stock_movements LIMIT'))).toBe(true);
+    expect(queries.some((q) => q.includes('SELECT COALESCE(MAX(id)'))).toBe(false);
+    movementRows = [{ ...movementRows[1], quantity: 9 }];
     queries.length = 0;
     const third = await runDailyBackup(env);
     expect(third.ok).toBe(true);
     expect(third.skipped).toBe(false);
     expect(third.changed_tables).toBe(1);
-    expect(queries.some((q) => q.includes('SELECT * FROM stock_movements WHERE id > ?'))).toBe(true);
-
+    expect(queries.some((q) => q.includes('SELECT * FROM stock_movements LIMIT'))).toBe(true);
     const latestObj = r2Store.get('backups/latest.abk')!;
     const decrypted = await decryptBackupBytes(env, latestObj.bytes);
-    expect(decrypted.tables.stock_movements.map((r: any) => r.id)).toEqual([1, 2]);
+    expect(decrypted.tables.stock_movements).toEqual(movementRows);
 
     // A failed latest upload must not make the next run treat the failed
     // snapshot as current, even though its per-table chunk was already written.
@@ -206,7 +205,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(retry.ok).toBe(true);
     expect(retry.skipped).toBe(false);
     const restored = await decryptBackupBytes(env, r2Store.get('backups/latest.abk')!.bytes);
-    expect(restored.tables.stock_movements.map((r: any) => r.id)).toEqual([1, 2, 3]);
+    expect(restored.tables.stock_movements.map((r: any) => r.id)).toEqual([2, 3]);
   });
 
   it('purgeDeletedAccountFromBackups scrubs deleted users from existing backups and blocks restore resurrection', async () => {

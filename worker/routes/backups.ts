@@ -187,15 +187,6 @@ export async function lastBackupRunAt(env: any): Promise<number> {
   return Math.max(await uploaded(V5_INDEX_KEY), await uploaded(V5_CHECKED_KEY));
 }
 const V5_TABLE_PREFIX = 'backups/v5/tables/';
-const APPEND_ONLY_BACKUP_TABLES = new Set([
-  'stock_movements',
-  'audit_log',
-  'assist_audit',
-  'invoice_payments',
-  'bill_payments',
-  'idempotency_keys',
-  'login_attempts',
-]);
 const LOG_CAPPED_BACKUP_TABLES = new Set([
   'login_attempts',
   'ip_reputation',
@@ -569,40 +560,11 @@ export async function runDailyBackup(
       }
       const prevMeta = prevIndex?.tables?.[t];
       const logCapped = LOG_CAPPED_BACKUP_TABLES.has(t);
-      const isAppendOnly = APPEND_ONLY_BACKUP_TABLES.has(t);
       let rows: any[] | null = receiptSnapshot.get(t) ?? null;
       let maxId = 0;
 
-      if (rows === null && !opts?.forceFull && isAppendOnly && prevMeta) {
-        // 1-row O(1) B-tree check: skip full table read when no new rows were appended
-        try {
-          const probe = (await env.DB.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM ${t}`).first()) as {
-            max_id?: number;
-          } | null;
-          maxId = Number(probe?.max_id || 0);
-          const chunkObj = await env.IMAGES.get(`${V5_TABLE_PREFIX}${t}.abk`);
-          const chunkDec = chunkObj ? await decryptBackupBytes(env, await chunkObj.arrayBuffer()) : null;
-          // Chunks may have been written by an interrupted backup before the
-          // index was committed. Never use one unless it matches that index.
-          if (Array.isArray(chunkDec?.rows) && await sha256TextHex(JSON.stringify(chunkDec.rows)) === prevMeta.hash) {
-            if (maxId === prevMeta.maxId) {
-              rows = chunkDec.rows;
-            } else if (maxId > prevMeta.maxId) {
-              const { results: delta } = await env.DB.prepare(
-                `SELECT * FROM ${t} WHERE id > ? ORDER BY id ASC LIMIT 50001`,
-              )
-                .bind(prevMeta.maxId)
-                .all();
-              if (!Array.isArray(delta) || delta.length > 50000) throw new Error('Backup delta incomplete');
-              rows = [...chunkDec.rows, ...delta];
-              if (logCapped && rows.length > 5000) rows = rows.slice(-5000);
-            }
-          }
-        } catch {
-          rows = null;
-        }
-      }
-
+      // MAX(id) cannot detect edits or deletion of older rows. Read the
+      // current table even when the previous encrypted chunk is available.
       if (rows === null) {
         const sql = logCapped
           ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
