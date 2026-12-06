@@ -1107,7 +1107,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     return c.json({
       success: true,
       data: await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first(),
-      message: receive_status === 'matched' ? 'Réception complète — 3 voies OK.' : `Réception ${receive_status}.`,
+      message: receive_status === 'matched' ? 'Réception complète pour les quantités facturées.' : `Réception ${receive_status}.`,
     });
   });
   
@@ -1119,7 +1119,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     const { results: items } = await c.env.DB.prepare(
       `SELECT bi.*, p.sku as product_sku, p.barcode as product_barcode, p.id as resolved_product_id
        FROM bill_items bi
-       LEFT JOIN products p ON p.id = bi.product_id OR (bi.product_id IS NULL AND lower(p.name) = lower(bi.product_name))
+       LEFT JOIN products p ON p.id = bi.product_id
        WHERE bi.bill_id = ?`
     ).bind(id).all();
     const lines = (items || []).map((it: any) => {
@@ -1137,7 +1137,14 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
         match: Math.abs(ordered - received) < 1e-6,
       };
     });
-    return c.json({ success: true, data: { bill, lines, three_way_ok: lines.every((l: any) => l.match) } });
+    // A bill and its recorded receipts are only two sources. No independent
+    // purchase order is linked here, so this endpoint cannot certify a 3-way match.
+    return c.json({ success: true, data: {
+      bill, lines,
+      receipt_complete: lines.length > 0 && lines.every((l: any) => l.match),
+      three_way_ok: false,
+      three_way_status: 'unavailable',
+    } });
   });
   
   app.post('/api/bank/reconcile-csv', async (c) => {

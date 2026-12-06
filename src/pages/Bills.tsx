@@ -569,7 +569,7 @@ export default function Bills() {
                   <td className="row-actions-cell"><div className="row-actions ac-row-actions-compact">
                     {b.receive_status && (
                       <span className={`receive-status-${b.receive_status || 'pending'}`}>
-                        {b.receive_status === 'matched' ? '3-voies OK' : b.receive_status === 'partial' ? 'Récep. partielle' : ''}
+                        {b.receive_status === 'matched' ? 'Réception complète' : b.receive_status === 'partial' ? 'Récep. partielle' : ''}
                       </span>
                     )}
                     {b.status !== 'paid' && b.status !== 'cancelled' ? (
@@ -622,7 +622,7 @@ export default function Bills() {
                   <td colSpan={8}>
                     <EmptyState
                       title="Aucune facture d'achat"
-                      description="Enregistrez les factures fournisseurs, puis validez la réception pour alimenter le stock (rapprochement 3 voies)."
+                      description="Enregistrez les factures fournisseurs, puis validez la réception pour alimenter le stock."
                       actionLabel="Créer ma première facture d'achat"
                       onAction={() => { setModalError(''); setShowModal(true); }}
                       icon="package"
@@ -1043,13 +1043,13 @@ export default function Bills() {
             <h2 style={{ marginTop: 0 }}>Réception — {receiveBill.number}</h2>
             <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
               Indiquez la quantité reçue maintenant. Le stock augmente pour les produits liés.
-              Quand commandé = reçu = facturé → rapprochement 3 voies OK.
+              La comparaison porte sur la facture et la réception uniquement ; elle ne vérifie pas un bon de commande indépendant.
             </p>
             <table>
               <thead>
                 <tr>
                   <th>Article</th>
-                  <th>Commandé</th>
+                  <th>Facturé</th>
                   <th>Déjà reçu</th>
                   <th>À recevoir</th>
                 </tr>
