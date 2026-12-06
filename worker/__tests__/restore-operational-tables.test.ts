@@ -1,0 +1,30 @@
+/// <reference types="node" />
+import { DatabaseSync } from 'node:sqlite';
+import { expect, it } from 'vitest';
+import { RestoreHub } from '../durable/RestoreHub';
+
+it('creates the lazy bank and receipt tables before the restore hub writes them', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  const db = {
+    prepare(sql: string) { return { args: [] as any[], bind(...args: any[]) { this.args = args; return this; },
+      async run() { const r = sqlite.prepare(sql).run(...this.args); return { meta: { changes: Number(r.changes) } }; },
+    }; },
+    async batch(stmts: any[]) { sqlite.exec('BEGIN'); try { for (const stmt of stmts) await stmt.run(); sqlite.exec('COMMIT'); } catch (e) { sqlite.exec('ROLLBACK'); throw e; } },
+  };
+  const order = ['bank_statement_matches', 'bank_statement_match_events', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals'];
+  const payload = { tables: {
+    bank_statement_matches: [{ id: 1, statement_hash: 'a', row_index: 0, expense_id: 1, statement_date: '2026-01-01', cents: -100, currency: 'MAD', description_hash: 'x', ledger_created_at: '', created_by: 'x', operation_id: 'a' }],
+    bank_statement_match_events: [{ id: 1, operation_id: 'a', action: 'match', match_id: 1, expense_id: 1, statement_hash: 'a', row_index: 0, actor: 'x' }],
+    bill_receipt_operations: [{ operation_id: 'b', request_hash: 'x', bill_id: 1 }],
+    bill_receipt_lines: [{ id: 1, operation_id: 'b', bill_id: 1, bill_item_id: 1, product_id: 1, location_id: 1, quantity: 1, stock_applied: 1 }],
+    bill_receipt_reversals: [{ id: 1, bill_id: 1, bill_number: 'B1', action: 'cancel', actor: 'x' }],
+  } };
+  const store = new Map<string, any>([['job', { id: 'restore-test', status: 'running', work_key: 'work', table_order: order, table_index: 0 }]]);
+  const state = { storage: { get: async (key: string) => store.get(key), put: async (key: string, value: any) => { store.set(key, value); }, setAlarm: async () => {} } };
+  const env = { DB: db, IMAGES: { get: async () => ({ json: async () => payload }), delete: async () => {} } };
+  const hub = new RestoreHub(state as any, env as any);
+  for (let i = 0; i <= order.length; i++) await hub.alarm();
+  expect(store.get('job').status).toBe('ok');
+  for (const table of order) expect(sqlite.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toMatchObject({ n: 1 });
+  sqlite.close();
+});

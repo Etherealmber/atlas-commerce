@@ -1,5 +1,7 @@
 import type { Env } from '../env';
 import type { CronBackupJob } from '../routes/backups';
+import { ensureBankStatementMatchSchema } from '../routes/bankStatementMatches';
+import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 
 /** A running cron backup older than this is considered dead and may be restarted. */
 const CRON_STALE_MS = 20 * 60 * 1000;
@@ -265,6 +267,13 @@ export class RestoreHub {
     }
 
     const table = order[index];
+    try {
+      if (table === 'bank_statement_matches' || table === 'bank_statement_match_events') await ensureBankStatementMatchSchema(db);
+      if (table === 'bill_receipt_operations' || table === 'bill_receipt_lines' || table === 'bill_receipt_reversals') await ensureBillReceiptOperations(db);
+    } catch {
+      await this.putJob({ ...job, status: 'failed', error: 'RESTORE_SCHEMA_UNAVAILABLE', message: 'Initialisation des tables de restauration impossible.', progress: 100, finished_at: new Date().toISOString() });
+      return;
+    }
     const data = Array.isArray(tables[table]) ? (tables[table] as any[]) : [];
     const label = tableLabelFr(table);
     const basePct = Math.min(92, Math.round(18 + ((index + 1) / total) * 74));

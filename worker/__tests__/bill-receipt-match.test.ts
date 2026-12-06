@@ -135,6 +135,11 @@ describe('purchase bill receipt comparison', () => {
     expect(conflict.status).toBe(409);
     expect((await conflict.json() as any).code).toBe('IDEMPOTENCY_KEY_REUSED');
     expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM stock_movements').get()).toMatchObject({ n: 1 });
+    t.sqlite.exec('DELETE FROM bill_receipt_lines');
+    const unverified = await post(1);
+    expect(unverified.status).toBe(409);
+    expect((await unverified.json() as any).code).toBe('RECEIPT_REPLAY_UNVERIFIED');
+    expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM stock_movements').get()).toMatchObject({ n: 1 });
   });
 
 });

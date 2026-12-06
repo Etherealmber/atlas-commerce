@@ -1,0 +1,81 @@
+/// <reference types="node" />
+import { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
+import { commitBillReceipt, ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
+import { reverseBillReceipts } from '../lib/billReceiptReversal';
+
+async function setup() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(`CREATE TABLE bills(id INTEGER PRIMARY KEY, number TEXT, status TEXT, receive_status TEXT, amount_paid REAL, updated_at TEXT);
+    CREATE TABLE bill_items(id INTEGER PRIMARY KEY, bill_id INTEGER, product_id INTEGER, quantity REAL, qty_received REAL);
+    CREATE TABLE bill_payments(id INTEGER PRIMARY KEY, bill_id INTEGER, amount REAL);
+    CREATE TABLE products(id INTEGER PRIMARY KEY, track_inventory INTEGER, stock_quantity REAL, updated_at TEXT);
+    CREATE TABLE stock_locations(id INTEGER PRIMARY KEY, is_active INTEGER);
+    CREATE TABLE stock_location_qty(location_id INTEGER, product_id INTEGER, quantity REAL, PRIMARY KEY(location_id, product_id));
+    CREATE TABLE stock_location_revisions(location_id INTEGER, product_id INTEGER, revision INTEGER, updated_at TEXT, PRIMARY KEY(product_id, location_id));
+    CREATE TABLE stock_movements(id INTEGER PRIMARY KEY, product_id INTEGER, type TEXT, quantity REAL, previous_quantity REAL, new_quantity REAL, reason TEXT, reference TEXT, created_by TEXT, location_id INTEGER);
+    INSERT INTO bills VALUES(1, 'B1', 'draft', 'pending', 0, NULL);
+    INSERT INTO bill_items VALUES(1, 1, 7, 5, 0), (2, 1, 8, 1, 0);
+    INSERT INTO products VALUES(7, 1, 10, NULL), (8, 0, 0, NULL);
+    INSERT INTO stock_locations VALUES(1, 1), (2, 1);`);
+  let failAt = -1;
+  const db = {
+    prepare(sql: string) { return { args: [] as any[], bind(...args: any[]) { this.args = args; return this; },
+      async first() { return sqlite.prepare(sql).get(...this.args) ?? null; },
+      async run() { return sqlite.prepare(sql).run(...this.args); },
+    }; },
+    async batch(stmts: any[]) { sqlite.exec('BEGIN'); try { for (let i = 0; i < stmts.length; i++) { if (i === failAt) throw new Error('injected failure'); await stmts[i].run(); } sqlite.exec('COMMIT'); } catch (e) { sqlite.exec('ROLLBACK'); throw e; } },
+  } as unknown as D1Database;
+  await ensureBillReceiptOperations(db);
+  const receive = async () => {
+    await commitBillReceipt(db, { billId: '1', billNumber: 'B1', actor: 'alice', operationId: 'a', hash: 'a', locationId: 1,
+      lines: [{ id: 1, productId: 7, quantity: 5, received: 0, delta: 2 }, { id: 2, productId: 8, quantity: 1, received: 0, delta: 1 }] });
+    await commitBillReceipt(db, { billId: '1', billNumber: 'B1', actor: 'alice', operationId: 'b', hash: 'b', locationId: 2,
+      lines: [{ id: 1, productId: 7, quantity: 5, received: 2, delta: 3 }] });
+  };
+  const cancelOrDelete = (action: 'cancel' | 'delete' = 'cancel', previousStatus: string | null = 'draft') => reverseBillReceipts(db, {
+    billId: '1', billNumber: 'B1', previousStatus, action, actor: 'alice', amountPaid: null,
+  });
+  return { sqlite, db, receive, cancelOrDelete, setFailure: (i: number) => { failAt = i; } };
+}
+
+describe('purchase receipt reversal', () => {
+  it('cancels tracked receipts at their original locations atomically and only once', async () => {
+    const t = await setup(); await t.receive(); await t.cancelOrDelete();
+    expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 10 });
+    expect(t.sqlite.prepare('SELECT location_id,quantity FROM stock_location_qty ORDER BY location_id').all()).toEqual([expect.objectContaining({ location_id: 1, quantity: 10 }), expect.objectContaining({ location_id: 2, quantity: 0 })]);
+    expect(t.sqlite.prepare("SELECT location_id,previous_quantity,new_quantity FROM stock_movements WHERE type='out' ORDER BY location_id").all()).toEqual([expect.objectContaining({ location_id: 1, previous_quantity: 15, new_quantity: 13 }), expect.objectContaining({ location_id: 2, previous_quantity: 13, new_quantity: 10 })]);
+    expect(t.sqlite.prepare('SELECT status,receive_status FROM bills').get()).toMatchObject({ status: 'cancelled', receive_status: 'pending' });
+    expect(t.sqlite.prepare('SELECT SUM(qty_received) AS n FROM bill_items').get()).toMatchObject({ n: 0 });
+    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_lines WHERE reversed_at IS NULL').get()).toMatchObject({ n: 0 });
+    await expect(t.cancelOrDelete()).rejects.toThrow();
+    expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 10 });
+  });
+  it('deletes a received bill without deleting the receipt and reversal history', async () => {
+    const t = await setup(); await t.receive(); await t.cancelOrDelete('delete');
+    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bills').get()).toMatchObject({ n: 0 });
+    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_lines').get()).toMatchObject({ n: 3 });
+    expect(t.sqlite.prepare('SELECT action FROM bill_receipt_reversals').get()).toMatchObject({ action: 'delete' });
+    expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 10 });
+  });
+  it('refuses incomplete legacy history, paid bills and insufficient original-location stock', async () => {
+    for (const fault of ['legacy', 'payment', 'location', 'global', 'missing_product']) {
+      const t = await setup(); await t.receive();
+      if (fault === 'legacy') t.sqlite.exec('DELETE FROM bill_receipt_lines WHERE id = 1');
+      if (fault === 'payment') t.sqlite.exec('INSERT INTO bill_payments VALUES(1,1,5)');
+      if (fault === 'location') t.sqlite.exec('UPDATE stock_location_qty SET quantity = 2 WHERE location_id = 2');
+      if (fault === 'global') t.sqlite.exec('UPDATE products SET stock_quantity = 4 WHERE id = 7');
+      if (fault === 'missing_product') t.sqlite.exec('DELETE FROM products WHERE id = 7');
+      await expect(t.cancelOrDelete()).rejects.toThrow();
+      expect(t.sqlite.prepare('SELECT status FROM bills').get()).toMatchObject({ status: 'draft' });
+      expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM stock_movements WHERE type = \'out\'').get()).toMatchObject({ n: 0 });
+    }
+  });
+  it('rolls back every reversal write on an injected failure', async () => {
+    const t = await setup(); await t.receive(); t.setFailure(4); await expect(t.cancelOrDelete()).rejects.toThrow('injected failure');
+    expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 15 });
+    expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE location_id=2').get()).toMatchObject({ quantity: 3 });
+    expect(t.sqlite.prepare('SELECT status FROM bills').get()).toMatchObject({ status: 'draft' });
+    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_reversals').get()).toMatchObject({ n: 0 });
+  });
+});

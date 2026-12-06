@@ -17,7 +17,10 @@ import { apiFail } from '../lib/api-response';
 import { validateReceiptWrite, validateBillWrite } from '../lib/validate';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
-import { ensureBillReceive } from './inventoryOps';
+import { ensureBillReceive, ensureStockLocations } from './inventoryOps';
+import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
+import { reverseBillReceipts } from '../lib/billReceiptReversal';
+import { ensureOfflineOpsSchema } from '../lib/idempotency';
 import { ensureReceiptPublicToken } from './publicSigned';
 import {
   aggregateDocumentTotals,
@@ -127,7 +130,6 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     extractIdempotencyKey,
     idempotencyGet,
     idempotencyPut,
-    applyStockDelta,
     applyMovingAverageCost,
     assertPeriodOpen,
     moroccoTodayStr,
@@ -832,42 +834,38 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       const prev = await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first() as any;
       if (!prev) return c.json({ success: false, error: 'Facture d\'achat introuvable' }, 404);
   
-      // Cancelling reverses only what was actually received (not ordered qty)
+      const safePaid = amount_paid === undefined ? null : sanitizeNonNegativeAmount(amount_paid, { max: 1e12, decimals: 2 });
+      if (amount_paid !== undefined && safePaid == null) return c.json({ success: false, error: 'Montant payé invalide' }, 400);
+      if (status === 'cancelled' && safePaid !== null && safePaid !== 0) return c.json({ success: false, error: 'Une facture annulée ne peut pas recevoir de paiement.' }, 400);
       if (status === 'cancelled' && prev.status !== 'cancelled') {
         await ensureBillReceive(c.env.DB);
-        const { results: items } = await c.env.DB.prepare(
-          `SELECT product_id, COALESCE(qty_received, 0) as qty_received FROM bill_items WHERE bill_id = ?`
-        ).bind(id).all();
-        for (const it of (items || []) as any[]) {
-          const recv = Number(it.qty_received || 0);
-          if (it.product_id && recv > 0) {
-            await applyStockDelta(
-              c.env.DB,
-              it.product_id,
-              -recv,
-              'Achat annulé (retrait stock reçu)',
-              prev.number,
-              { type: 'purchase_cancel', createdBy: sessionUserFromHeader(c.req.header('Authorization')).username || undefined }
-            );
-          }
-        }
+        await ensureBillPaymentsTable(c.env.DB);
+        await ensureBillReceiptOperations(c.env.DB);
+        await ensureStockLocations(c.env.DB);
+        await ensureOfflineOpsSchema(c.env.DB);
+        await addColumnIfMissing(c.env.DB, 'stock_movements', 'created_by', `TEXT DEFAULT ''`);
+        await addColumnIfMissing(c.env.DB, 'stock_movements', 'reference', `TEXT DEFAULT ''`);
         try {
-          await c.env.DB.prepare(`UPDATE bill_items SET qty_received = 0 WHERE bill_id = ?`).bind(id).run();
-          await c.env.DB.prepare(`UPDATE bills SET receive_status = 'pending' WHERE id = ?`).bind(id).run();
-        } catch { /* */ }
+          await reverseBillReceipts(c.env.DB, { billId: id, billNumber: String(prev.number), previousStatus: prev.status ?? null, action: 'cancel', actor: gate.username, amountPaid: safePaid });
+        } catch (error) {
+          if (String((error as Error)?.message || error).includes('CHECK constraint failed')) return c.json({ success: false, code: 'BILL_REVERSAL_CONFLICT', error: 'Annulation refusée : paiements, historique de réception incomplet ou stock insuffisant à l’emplacement d’origine. Vérifiez la facture et le stock.' }, 409);
+          console.error('bill_cancel_transaction_failed');
+          return c.json({ success: false, code: 'BILL_REVERSAL_FAILED', error: 'Résultat indéterminé. Actualisez la facture et le stock avant de continuer.' }, 500);
+        }
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        return c.json({ success: true, data: await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first(), message: 'Facture annulée et réceptions réversées.' });
       }
       // Re-activating a cancelled bill does NOT re-add stock — réception again if needed
   
       const updates = [`status = ?`, `updated_at = datetime('now')`];
       const values: any[] = [status];
       if (amount_paid !== undefined) {
-        const safePaid = sanitizeNonNegativeAmount(amount_paid, { max: 1e12, decimals: 2 });
-        if (safePaid == null) return c.json({ success: false, error: 'Montant payé invalide' }, 400);
         updates.push(`amount_paid = ?`);
         values.push(safePaid);
       }
-      values.push(id);
-      await c.env.DB.prepare(`UPDATE bills SET ${updates.join(', ')} WHERE id = ?`).bind(...values).run();
+      values.push(id, prev.status ?? null, prev.amount_paid ?? 0);
+      const changed = await c.env.DB.prepare(`UPDATE bills SET ${updates.join(', ')} WHERE id = ? AND status IS ? AND COALESCE(amount_paid, 0) IS ?`).bind(...values).run();
+      if (!changed.meta?.changes) return c.json({ success: false, code: 'BILL_STATUS_CONFLICT', error: 'La facture a changé. Actualisez avant de continuer.' }, 409);
       await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
       const bill = await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first();
       return c.json({
@@ -1070,34 +1068,26 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       if (!pw.ok) return c.json({ success: false, error: pw.error, code: pw.code }, pw.status);
       const bill = await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first() as any;
       if (!bill) return c.json({ success: false, error: 'Facture fournisseur introuvable' }, 404);
-      // Reverse only received qty (stock is applied on réception, not on create)
-      if (bill.status !== 'cancelled') {
-        await ensureBillReceive(c.env.DB);
-        const { results: items } = await c.env.DB.prepare(
-          `SELECT product_id, COALESCE(qty_received, 0) as qty_received FROM bill_items WHERE bill_id = ?`
-        ).bind(id).all();
-        for (const it of (items || []) as any[]) {
-          const recv = Number(it.qty_received || 0);
-          if (it.product_id && recv > 0) {
-            await applyStockDelta(
-              c.env.DB,
-              it.product_id,
-              -recv,
-              'Achat supprimé (retrait stock reçu)',
-              bill.number,
-              { type: 'purchase_delete', createdBy: sessionUserFromHeader(c.req.header('Authorization')).username || undefined }
-            );
-          }
-        }
+      await ensureBillReceive(c.env.DB);
+      await ensureBillPaymentsTable(c.env.DB);
+      await ensureBillReceiptOperations(c.env.DB);
+      await ensureStockLocations(c.env.DB);
+      await ensureOfflineOpsSchema(c.env.DB);
+      await addColumnIfMissing(c.env.DB, 'stock_movements', 'created_by', `TEXT DEFAULT ''`);
+      await addColumnIfMissing(c.env.DB, 'stock_movements', 'reference', `TEXT DEFAULT ''`);
+      try {
+        await reverseBillReceipts(c.env.DB, { billId: id, billNumber: String(bill.number), previousStatus: bill.status ?? null, action: 'delete', actor: gate.username, amountPaid: null });
+      } catch (error) {
+        if (String((error as Error)?.message || error).includes('CHECK constraint failed')) return c.json({ success: false, code: 'BILL_REVERSAL_CONFLICT', error: 'Suppression refusée : paiements, historique de réception incomplet ou stock insuffisant à l’emplacement d’origine. Vérifiez la facture et le stock.' }, 409);
+        console.error('bill_delete_transaction_failed');
+        return c.json({ success: false, code: 'BILL_REVERSAL_FAILED', error: 'Résultat indéterminé. Actualisez la facture et le stock avant de continuer.' }, 500);
       }
-      await c.env.DB.prepare(`DELETE FROM bill_items WHERE bill_id = ?`).bind(id).run();
-      await c.env.DB.prepare(`DELETE FROM bills WHERE id = ?`).bind(id).run();
       await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
-      await writeAudit(c.env.DB, {
+      try { await writeAudit(c.env.DB, {
         username: gate.username, role: gate.role, action: 'bill.delete',
         entity: 'bills', entity_id: id, detail: bill.number || '',
         ip: c.req.header('cf-connecting-ip') || '',
-      });
+      }); } catch { console.error('audit_enqueue_failed_after_mutation'); c.header('X-Atlas-Audit-Warning', 'enqueue-failed'); }
       return c.json({ success: true, message: `Facture fournisseur ${bill.number} supprimée.` });
     } catch (e: any) {
       console.error('bill delete', e);
@@ -1125,14 +1115,16 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     if (!gate.ok) return gate.response;
     const body = await c.req.json().catch(() => ({}));
     const rawIds = body?.ids;
-    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 200 ||
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 50 ||
         rawIds.some((id: unknown) => !Number.isSafeInteger(id) || Number(id) <= 0)) {
-      return c.json({ success: false, code: 'INVALID_BILL_IDS', error: 'Sélectionnez entre 1 et 200 factures valides.' }, 400);
+      return c.json({ success: false, code: 'INVALID_BILL_IDS', error: 'Sélectionnez entre 1 et 50 factures valides.' }, 400);
     }
     const ids = [...new Set(rawIds as number[])];
     const pw = await checkConfirmPassword(c.env, c.env.DB, c.req.header('Authorization'), body);
     if (!pw.ok) return c.json({ success: false, error: pw.error, code: pw.code }, pw.status);
     await ensureBillReceive(c.env.DB);
+    await ensureBillPaymentsTable(c.env.DB);
+    await ensureBillReceiptOperations(c.env.DB);
     // The assertion and deletes share one D1 transaction. Checking before the
     // batch alone would allow a receipt to race the deletion and orphan stock.
     await c.env.DB.prepare(`CREATE TABLE IF NOT EXISTS bill_delete_assertions (
@@ -1142,10 +1134,14 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     const marker = crypto.randomUUID();
     try {
       await c.env.DB.batch([
-        c.env.DB.prepare(`INSERT INTO bill_delete_assertions (marker, ok)
+        c.env.DB.prepare(`WITH target(id) AS (VALUES ${ids.map(() => '(?)').join(',')})
+          INSERT INTO bill_delete_assertions (marker, ok)
           SELECT ?, CASE WHEN EXISTS (
-            SELECT 1 FROM bill_items WHERE bill_id IN (${placeholders}) AND COALESCE(qty_received, 0) <> 0
-          ) THEN 0 ELSE 1 END`).bind(marker, ...ids),
+            SELECT 1 FROM bill_items WHERE bill_id IN (SELECT id FROM target) AND COALESCE(qty_received, 0) <> 0
+          ) OR EXISTS (SELECT 1 FROM bill_receipt_lines WHERE bill_id IN (SELECT id FROM target) AND reversed_at IS NULL)
+            OR EXISTS (SELECT 1 FROM bills WHERE id IN (SELECT id FROM target) AND COALESCE(amount_paid, 0) <> 0)
+            OR EXISTS (SELECT 1 FROM bill_payments WHERE bill_id IN (SELECT id FROM target))
+          THEN 0 ELSE 1 END`).bind(...ids, marker),
         c.env.DB.prepare(`DELETE FROM bill_items WHERE bill_id IN (${placeholders})`).bind(...ids),
         c.env.DB.prepare(`DELETE FROM bills WHERE id IN (${placeholders})`).bind(...ids),
         c.env.DB.prepare(`DELETE FROM bill_delete_assertions WHERE marker = ?`).bind(marker),
@@ -1154,8 +1150,12 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       // Recheck only to give an actionable conflict. Unknown failures are not
       // reported as a successful deletion or as a stock conflict.
       const received = await c.env.DB.prepare(`SELECT 1 AS found FROM bill_items
-        WHERE bill_id IN (${placeholders}) AND COALESCE(qty_received, 0) <> 0 LIMIT 1`).bind(...ids).first();
+        WHERE bill_id IN (${placeholders}) AND COALESCE(qty_received, 0) <> 0
+        UNION ALL SELECT 1 FROM bill_receipt_lines WHERE bill_id IN (${placeholders}) AND reversed_at IS NULL LIMIT 1`).bind(...ids, ...ids).first();
       if (received) return c.json({ success: false, code: 'BILL_HAS_RECEIPTS', error: 'Suppression groupée impossible : une facture contient des réceptions. Vérifiez les mouvements de stock.' }, 409);
+      const paid = await c.env.DB.prepare(`SELECT 1 AS found FROM bills WHERE id IN (${placeholders}) AND COALESCE(amount_paid, 0) <> 0
+        UNION ALL SELECT 1 FROM bill_payments WHERE bill_id IN (${placeholders}) LIMIT 1`).bind(...ids, ...ids).first();
+      if (paid) return c.json({ success: false, code: 'BILL_HAS_PAYMENTS', error: 'Suppression groupée impossible : une facture contient des paiements. Vérifiez la comptabilité.' }, 409);
       console.error('bill bulk delete transaction failed', error);
       return c.json({ success: false, code: 'BILL_DELETE_FAILED', error: 'Suppression groupée impossible.' }, 500);
     }

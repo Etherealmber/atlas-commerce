@@ -13,15 +13,25 @@ identical request body until the outcome is known: retrying the same request as
 the same authenticated user returns a replay without adding stock. Reusing the
 ID with a different user, bill or body returns a conflict. Records do not expire
 and are included in snapshots. A backup restored to an earlier point cannot
-retain operations created after that snapshot.
+retain operations created after that snapshot. The current backup implementation
+reads and restores tables separately, and merge restore can produce inconsistent
+receipt, replay and stock state. Do not rely on it to recover receipt idempotency
+or stock accurately without manual reconciliation; a coherent backup/restore
+protocol remains a release blocker.
 
 The receipt quantity, tracked-product stock total, location quantity, stock
 movement, placement revision and replay record are written in one D1 batch.
 Stale bill lines and inactive locations cause the batch to roll back. Untracked
 or unlinked products do not create stock movements. This endpoint does not
 implement a purchase order, three-way match, lot/serial traceability or an
-accounting entry. Legacy bill cancellation and single deletion still use their
-own stock-reversal paths and are not covered by this transaction guarantee.
+accounting entry. For newly recorded receipts, cancellation and single deletion reverse tracked
+stock at each original location in one transaction, recording reversal history.
+They fail closed if stock is insufficient, payments exist, or the received
+quantities cannot be fully accounted for by location-aware receipt records.
+Older receipts without this history require manual investigation; there is no
+automatic migration or unsafe guess of the original location. No supplier
+payment or ledger reversal is performed. Bulk deletion is limited to 50 bills
+and rejects bills with receipts or payments.
 The web UI retains a retry key only while its receipt dialog stays open; after
 closing or reloading, verify the bill and stock before starting a new receipt.
 Existing external clients must add `operation_id` before using this endpoint.

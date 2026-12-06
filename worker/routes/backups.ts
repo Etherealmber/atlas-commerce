@@ -456,7 +456,7 @@ export async function runDailyBackup(
       'categories', 'units', 'catalog_settings',
       'clients', 'vendors',
       'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
-      'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations',
+      'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
       'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
       'company_settings', 'app_config', 'app_users', 'document_counters', 'audit_log',
       'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty',
@@ -891,7 +891,7 @@ const ALLOWED_RESTORE_TABLES = new Set([
   'categories', 'units', 'catalog_settings',
   'clients', 'vendors',
   'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
-  'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations',
+  'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
   'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
   'company_settings', 'app_config', 'app_users', 'document_counters', 'audit_log',
   'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty',
@@ -919,7 +919,7 @@ export async function restoreFromBackupPayload(
   const tables = effectivePayload?.tables && typeof effectivePayload.tables === 'object' ? effectivePayload.tables : {};
   // Lazy-created operational tables must exist before restoring their rows.
   if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
-  if (Array.isArray(tables.bill_receipt_operations)) await ensureBillReceiptOperations(db);
+  if (Array.isArray(tables.bill_receipt_operations) || Array.isArray(tables.bill_receipt_lines) || Array.isArray(tables.bill_receipt_reversals)) await ensureBillReceiptOperations(db);
   // Prefer a stable order so progress is predictable; only allowlisted table names are permitted.
   const preferred = [
     'product_units', 'units', 'categories', 'product_categories', 'product_catalog', 'catalog_settings',
@@ -927,7 +927,7 @@ export async function restoreFromBackupPayload(
     'products', 'product_images',
     'clients', 'vendors',
     'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
-    'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations',
+    'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
     'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
     'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_cost_layers', 'warehouse_stock',
     'company_settings', 'app_config', 'app_users', 'document_counters',
@@ -1540,7 +1540,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           'products', 'product_images',
           'clients', 'vendors',
           'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
-          'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations',
+          'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
           'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
           'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_cost_layers', 'warehouse_stock',
           'company_settings', 'app_config', 'app_users', 'document_counters',

@@ -535,6 +535,41 @@ describe('Financial security, concurrency, multi-currency & reconciliation certi
     }
   });
 
+  it('reverses tracked receipts on cancellation and deletion and blocks untraceable historical receipts', async () => {
+    const tok = await ownerToken();
+    const makeBill = async () => {
+      const res = await call('/api/bills', tok, 'POST', { vendor_name: 'Réception contrôlée', items: [{ product_id: 1, product_name: 'Produit Alpha', quantity: 2, unit_cost: 60 }] });
+      expect(res.status).toBe(201);
+      const bill = (await res.json() as any).data;
+      return { id: Number(bill.id), item: Number(bill.items[0].id) };
+    };
+    const bill = await makeBill();
+    const before = Number(sqlite.prepare('SELECT stock_quantity FROM products WHERE id=1').get().stock_quantity);
+    const receipt = { operation_id: crypto.randomUUID(), items: [{ bill_item_id: bill.item, qty_received: 2 }] };
+    expect((await call(`/api/bills/${bill.id}/receive`, tok, 'POST', receipt)).status).toBe(200);
+    expect(Number(sqlite.prepare('SELECT stock_quantity FROM products WHERE id=1').get().stock_quantity)).toBe(before + 2);
+    expect((await call(`/api/bills/${bill.id}/status`, tok, 'PATCH', { status: 'cancelled', amount_paid: 5 })).status).toBe(400);
+    expect(Number(sqlite.prepare('SELECT stock_quantity FROM products WHERE id=1').get().stock_quantity)).toBe(before + 2);
+    expect((await call(`/api/bills/${bill.id}/status`, tok, 'PATCH', { status: 'cancelled' })).status).toBe(200);
+    expect(Number(sqlite.prepare('SELECT stock_quantity FROM products WHERE id=1').get().stock_quantity)).toBe(before);
+    const replay = await call(`/api/bills/${bill.id}/receive`, tok, 'POST', receipt);
+    expect(replay.status).toBe(200); expect((await replay.json() as any).replayed).toBe(true);
+    expect(Number(sqlite.prepare('SELECT stock_quantity FROM products WHERE id=1').get().stock_quantity)).toBe(before);
+    expect((await call(`/api/bills/${bill.id}/status`, tok, 'PATCH', { status: 'cancelled' })).status).toBe(200);
+    expect(Number(sqlite.prepare('SELECT stock_quantity FROM products WHERE id=1').get().stock_quantity)).toBe(before);
+    expect((await call(`/api/bills/${bill.id}/status`, tok, 'PATCH', { status: 'draft' })).status).toBe(200);
+    expect((await call(`/api/bills/${bill.id}/receive`, tok, 'POST', { operation_id: crypto.randomUUID(), items: [{ bill_item_id: bill.item, qty_received: 2 }] })).status).toBe(200);
+    expect((await call(`/api/bills/${bill.id}`, tok, 'DELETE', { confirm_password: 'OwnerPass123!' })).status).toBe(200);
+    expect(Number(sqlite.prepare('SELECT stock_quantity FROM products WHERE id=1').get().stock_quantity)).toBe(before);
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM bill_receipt_reversals WHERE bill_id=?').get(bill.id).n).toBe(2);
+    const legacy = await makeBill();
+    sqlite.prepare('UPDATE bill_items SET qty_received=1 WHERE id=?').run(legacy.item);
+    const blocked = await call(`/api/bills/${legacy.id}/status`, tok, 'PATCH', { status: 'cancelled' });
+    expect(blocked.status).toBe(409);
+    expect((await blocked.json() as any).code).toBe('BILL_REVERSAL_CONFLICT');
+    expect((await call(`/api/bills/${legacy.id}`, tok, 'DELETE', { confirm_password: 'OwnerPass123!' })).status).toBe(409);
+  });
+
   it('enforces RBAC on invoices, clients, categories/units, product pricing, client bulk-delete blockers, and backup restore SQL allowlisting', async () => {
     const ownerTok = await ownerToken();
     const stockTok = await userToken('magasinier1', 'stock', 'hash-stock-1');

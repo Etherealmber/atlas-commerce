@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { schemaOnce, addColumnIfMissing } from '../lib/schema';
-import { billReceiptHash, commitBillReceipt, ensureBillReceiptOperations, findBillReceiptOperation } from '../lib/billReceiptAtomic';
+import { billReceiptHash, commitBillReceipt, ensureBillReceiptOperations, findBillReceiptOperation, verifyReceiptReplay } from '../lib/billReceiptAtomic';
 import { bumpPlacementRevision, ensureOfflineOpsSchema } from '../lib/idempotency';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
@@ -1071,14 +1071,20 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     const actor = String(gate.username || '').trim();
     const operationId = typeof body?.operation_id === 'string' ? body.operation_id : '';
     const validKey = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationId);
+    const replayResult = async (existing: { request_hash: string; bill_id: number }, hash: string) => {
+      if (existing.request_hash !== hash) return c.json({ success: false, code: 'IDEMPOTENCY_KEY_REUSED', error: 'Identifiant de réception déjà utilisé avec des données différentes.' }, 409);
+      if (Number(existing.bill_id) !== Number(id) || !await verifyReceiptReplay(c.env.DB, operationId, id, body?.items)) {
+        return c.json({ success: false, code: 'RECEIPT_REPLAY_UNVERIFIED', error: 'Historique de réception incomplet ou incohérent. Vérifiez la facture et le stock avant de continuer.' }, 409);
+      }
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      return c.json({ success: true, replayed: true, data: { id: existing.bill_id }, message: 'Réception déjà enregistrée ; vérifiez le statut actuel de la facture.' });
+    };
     if (validKey && actor) {
       await ensureBillReceiptOperations(c.env.DB);
       const hash = await billReceiptHash(id, body, actor);
       const existing = await findBillReceiptOperation(c.env.DB, operationId);
       if (existing) {
-        if (existing.request_hash !== hash) return c.json({ success: false, code: 'IDEMPOTENCY_KEY_REUSED', error: 'Identifiant de réception déjà utilisé avec des données différentes.' }, 409);
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
-        return c.json({ success: true, replayed: true, data: { id: existing.bill_id }, message: 'Réception déjà enregistrée.' });
+        return replayResult(existing, hash);
       }
     }
     const bill = await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first() as any;
@@ -1111,9 +1117,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
         // replay lookup but before we read these quantities.
         const replay = await findBillReceiptOperation(c.env.DB, operationId);
         if (replay) {
-          if (replay.request_hash !== await billReceiptHash(id, body, actor)) return c.json({ success: false, code: 'IDEMPOTENCY_KEY_REUSED', error: 'Identifiant de réception déjà utilisé avec des données différentes.' }, 409);
-          await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
-          return c.json({ success: true, replayed: true, data: { id: replay.bill_id }, message: 'Réception déjà enregistrée.' });
+          return replayResult(replay, await billReceiptHash(id, body, actor));
         }
         return c.json({ success: false, code: 'RECEIPT_QUANTITY_CONFLICT', error: 'Quantité supérieure au reste à recevoir ou produit invalide. Actualisez la facture avant de continuer.' }, 409);
       }
@@ -1144,9 +1148,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     } catch (error) {
       const existing = await findBillReceiptOperation(c.env.DB, operationId);
       if (existing) {
-        if (existing.request_hash !== hash) return c.json({ success: false, code: 'IDEMPOTENCY_KEY_REUSED', error: 'Identifiant de réception déjà utilisé avec des données différentes.' }, 409);
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
-        return c.json({ success: true, replayed: true, data: { id: existing.bill_id }, message: 'Réception déjà enregistrée.' });
+        return replayResult(existing, hash);
       }
       if (String((error as Error)?.message || error).includes('CHECK constraint failed')) {
         return c.json({ success: false, code: 'RECEIPT_QUANTITY_CONFLICT', error: 'La facture ou l’emplacement a changé. Actualisez avant de continuer.' }, 409);

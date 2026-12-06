@@ -428,7 +428,7 @@ export default function Bills() {
   };
 
   const cancelBill = async (id: number) => {
-    const ok = await confirm({ message: 'Annuler cette facture d\'achat ?', title: 'Annulation', danger: true });
+    const ok = await confirm({ message: 'Annuler cette facture ? Les réceptions traçables seront retirées de leurs emplacements d’origine. Les paiements, un stock insuffisant ou un historique incomplet bloquent l’annulation.', title: 'Annulation', danger: true });
     if (!ok) return;
     try { await api.updateBillStatus(id, { status: 'cancelled' }); flash('Facture d\'achat annulée.'); load(true); }
     catch (e: any) { flash(e.message, 'error'); }
@@ -437,9 +437,10 @@ export default function Bills() {
   const openDelete = (ids?: number[]) => {
     const targetIds = ids && ids.length ? ids : Array.from(selected);
     if (!targetIds.length) { flash('Sélectionnez au moins une facture.', 'error'); return; }
+    if (targetIds.length > 50) { flash('Sélectionnez au maximum 50 factures à la fois.', 'error'); return; }
     setSelected(new Set(targetIds));
     setPwTitle(targetIds.length === 1 ? 'Supprimer la facture' : `Supprimer ${targetIds.length} factures`);
-    setPwDesc('Cette action est définitive. Confirmez pour continuer.');
+    setPwDesc(targetIds.length === 1 ? 'Action définitive. Les réceptions traçables seront retirées de leurs emplacements d’origine. Les paiements ou un historique incomplet bloquent la suppression.' : 'Action définitive. Les factures avec des réceptions ou des paiements ne peuvent pas être supprimées en groupe.');
     setPendingAction(() => async (password: string) => {
       const res = targetIds.length === 1
         ? await api.deleteBill(targetIds[0], password)
