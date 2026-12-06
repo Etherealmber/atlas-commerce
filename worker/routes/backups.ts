@@ -229,23 +229,31 @@ async function loadDeletedAccountTombstones(db: D1Database | undefined): Promise
   }
 }
 
-async function recordDeletedAccountTombstone(db: D1Database | undefined, username: string): Promise<void> {
+/** Prepare an atomic, idempotent tombstone append. Include this statement in the
+ * same D1 batch as account deletion so neither can commit alone. */
+export function prepareDeletedAccountTombstone(db: D1Database, username: string): D1PreparedStatement {
   const clean = String(username || '').trim().toLowerCase();
-  if (!db || !clean) return;
-  try {
-    const existing = await loadDeletedAccountTombstones(db);
-    if (existing.includes(clean)) return;
-    const next = [...existing, clean].slice(-500);
-    await db
-      .prepare(
-        `INSERT INTO app_config (key, value) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      )
-      .bind(DELETED_ACCOUNTS_CONFIG_KEY, JSON.stringify(next))
-      .run();
-  } catch {
-    /* best effort if app_config absent in minimal test schemas */
-  }
+  if (!clean) throw new Error('Invalid deleted account username');
+  return db.prepare(`INSERT INTO app_config (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = CASE
+      WHEN app_config.value IS NULL OR NOT json_valid(app_config.value) THEN json('invalid tombstones')
+      WHEN json_type(app_config.value) <> 'array' THEN json('invalid tombstones')
+      WHEN EXISTS (SELECT 1 FROM json_each(app_config.value)
+                   WHERE type <> 'text' OR length(trim(value,
+                     char(9)||char(10)||char(11)||char(12)||char(13)||char(32)||char(160)||char(5760)||
+                     char(8192)||char(8193)||char(8194)||char(8195)||char(8196)||char(8197)||char(8198)||
+                     char(8199)||char(8200)||char(8201)||char(8202)||char(8232)||char(8233)||char(8239)||
+                     char(8287)||char(12288)||char(65279))) = 0) THEN json('invalid tombstones')
+      WHEN EXISTS (SELECT 1 FROM json_each(app_config.value)
+                   WHERE lower(trim(value)) = ?) THEN app_config.value
+      ELSE json_insert(app_config.value, '$[#]', ?)
+    END`).bind(DELETED_ACCOUNTS_CONFIG_KEY, JSON.stringify([clean]), clean, clean);
+}
+
+async function recordDeletedAccountTombstone(db: D1Database | undefined, username: string): Promise<void> {
+  if (!db) throw new Error('D1 unavailable for account tombstone');
+  const result = await prepareDeletedAccountTombstone(db, username).run();
+  if ((result as { success: boolean }).success === false) throw new Error('Account tombstone write failed');
 }
 
 function scrubAccountFromBackupPayload(

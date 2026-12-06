@@ -14,7 +14,7 @@ import {
   DEFAULT_CACHE_TTL,
 } from '../lib/cache';
 import { uploadDataUrlImage } from '../lib/r2';
-import { purgeDeletedAccountFromBackups } from './backups';
+import { prepareDeletedAccountTombstone, purgeDeletedAccountFromBackups } from './backups';
 import { listAllToolNames } from '../lib/agent';
 import { useAgentQuotaOnboarding, ensureQuotaOnboardingTable, completeAgentQuotaOnboarding } from '../lib/agentQuotaOnboarding';
 import {
@@ -186,6 +186,7 @@ app.delete('/api/admin/users/:id', async (c) => {
   // Never remove the recovery marker unless account deletion also commits.
   try {
     await c.env.DB.batch([
+      prepareDeletedAccountTombstone(c.env.DB, uname),
       c.env.DB.prepare(`DELETE FROM app_config WHERE key = ?`).bind(`agent_ui_preferences_v1:${uname}`),
       c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id),
       c.env.DB.prepare(`DELETE FROM agent_quota_onboarding WHERE user_id=?`).bind(id),

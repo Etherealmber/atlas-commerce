@@ -200,3 +200,38 @@ it.each([null, '', 'null', '[null]', '[1]', '[""]', '["  "]'])('rejects malforme
     }
   } finally { await mf.dispose(); }
 }, 30000);
+
+it('atomically preserves concurrent account tombstones beyond 500 and rolls back invalid deletion batches', async () => {
+  const { prepareDeletedAccountTombstone } = await import('../routes/backups');
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec('CREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nINSERT INTO app_users VALUES (1, "alice"), (2, "bob");');
+    const old = Array.from({ length: 500 }, (_, i) => `old${i}`);
+    await db.prepare('INSERT INTO app_config VALUES (?, ?)').bind('deleted_accounts_tombstones', JSON.stringify(old)).run();
+    await Promise.all(['Alice', 'bob'].map((name, i) => db.batch([
+      prepareDeletedAccountTombstone(db, name),
+      db.prepare('DELETE FROM app_users WHERE id = ?').bind(i + 1),
+    ])));
+    await prepareDeletedAccountTombstone(db, 'ALICE').run();
+    let row: any = await db.prepare('SELECT value FROM app_config WHERE key = ?').bind('deleted_accounts_tombstones').first();
+    const names = JSON.parse(row.value);
+    expect(names).toHaveLength(502);
+    expect(names).toEqual(expect.arrayContaining([...old, 'alice', 'bob']));
+    expect((await db.prepare('SELECT * FROM app_users').all()).results).toEqual([]);
+
+    for (const invalid of [null, 'bad', '{}', '[null]', '[""]', JSON.stringify(['\t'])]) {
+      await db.prepare('UPDATE app_config SET value = ?').bind(invalid).run();
+      await db.prepare('INSERT INTO app_users VALUES (1, ?)').bind('charlie').run();
+      await expect(db.batch([prepareDeletedAccountTombstone(db, 'charlie'), db.prepare('DELETE FROM app_users WHERE id = 1')])).rejects.toThrow();
+      expect(await db.prepare('SELECT username FROM app_users WHERE id = 1').first()).toEqual({ username: 'charlie' });
+      row = await db.prepare('SELECT value FROM app_config').first();
+      expect(row.value).toBe(invalid);
+      await db.prepare('DELETE FROM app_users WHERE id = 1').run();
+    }
+    await db.prepare('UPDATE app_config SET value = ?').bind('[]').run();
+    await db.prepare('INSERT INTO app_users VALUES (1, ?)').bind('existing').run();
+    await expect(db.batch([prepareDeletedAccountTombstone(db, 'delta'), db.prepare('INSERT INTO app_users VALUES (1, ?)').bind('duplicate')])).rejects.toThrow();
+    expect((await db.prepare('SELECT value FROM app_config').first() as any).value).toBe('[]');
+  } finally { await mf.dispose(); }
+}, 30000);

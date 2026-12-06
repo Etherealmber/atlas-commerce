@@ -9,7 +9,7 @@ import { nextDocumentNumber } from '../lib/numbering';
 import { normalizeProductImageReference } from '../lib/product-images';
 import { proactiveFtsHealth } from '../lib/reliability';
 import { afterBusinessMutation, listR2Prefix } from '../lib/delete-coord';
-import { purgeDeletedAccountFromBackups } from './backups';
+import { prepareDeletedAccountTombstone, purgeDeletedAccountFromBackups } from './backups';
 import { cascadeDeleteInvoice, ensurePaymentHistoryTable, ensureReceiptsTable } from '../lib/ledgerHelpers';
 
 interface LedgerMiscDeps {
@@ -203,10 +203,13 @@ app.post('/api/settings/account/delete', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const check = await verifyDeleteOtp(c.env.DB, 'account-delete', username, String(body.otp || ''));
   if (!check.ok) return c.json({ success: false, error: check.error }, check.status as any);
-  await c.env.DB.batch([
-    c.env.DB.prepare(`DELETE FROM app_config WHERE key = ?`).bind(`agent_ui_preferences_v1:${username}`),
-    c.env.DB.prepare(`DELETE FROM app_users WHERE lower(username) = ?`).bind(username),
-  ]);
+  try {
+    await c.env.DB.batch([
+      prepareDeletedAccountTombstone(c.env.DB, username),
+      c.env.DB.prepare(`DELETE FROM app_config WHERE key = ?`).bind(`agent_ui_preferences_v1:${username}`),
+      c.env.DB.prepare(`DELETE FROM app_users WHERE lower(username) = ?`).bind(username),
+    ]);
+  } catch { return c.json({ success: false, code: 'USER_DELETE_UNAVAILABLE' }, 503); }
   await c.env.DB.prepare(`DELETE FROM trusted_devices WHERE lower(username) = ?`).bind(username).run();
   await c.env.DB.prepare(`DELETE FROM webauthn_credentials WHERE lower(username) = ?`).bind(username).run();
   try { await c.env.DB.prepare(`DELETE FROM push_tokens WHERE lower(username) = ?`).bind(username).run(); } catch { /* */ }

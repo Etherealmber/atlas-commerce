@@ -97,3 +97,11 @@ empty. A snapshot containing any of them fails as a whole rather than silently
 skipping security data. As a result ordinary full backups containing these
 tables cannot currently be restored. A reviewed recovery flow must preserve
 revocations and idempotency and require appropriate reauthentication.
+
+Account deletion records the username tombstone in the same D1 batch as the
+user row deletion. Concurrent tombstone appends do not overwrite each other,
+and the previous 500-entry truncation is no longer applied. Invalid stored
+lists stop the deletion batch. This cannot recover tombstones previously lost,
+and tombstones are still username-based: account recreation and lifetime
+retention need a reviewed policy. R2 scrubbing remains best-effort and is not
+atomic with D1 or concurrent backup publication.
