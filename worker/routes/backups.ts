@@ -505,7 +505,7 @@ export async function runDailyBackup(
     // Receipt batches change all of these together. Read the existing subset in
     // one D1 transaction, rather than letting a receipt land between table reads.
     // A missing/incomplete table, concurrent restore, other legacy writers and
-    // table-by-table restore can still make a backup unsuitable for recovery.
+    // fallback merge restores can still make a backup unsuitable for recovery.
     const receiptGroup = ['bills', 'bill_items', 'bill_payments', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals', 'products', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'];
     const receiptSnapshot = new Map<string, any[]>();
     if (existingTables.has('bill_receipt_operations')) {
@@ -945,7 +945,7 @@ async function loadBackupJson(env: any, key: string): Promise<any | null> {
 
 const SAFE_SQL_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
-const ALLOWED_RESTORE_TABLES = new Set([
+export const ALLOWED_RESTORE_TABLES = new Set([
   'products', 'product_images', 'product_categories', 'product_units', 'product_catalog',
   'categories', 'units', 'catalog_settings',
   'clients', 'vendors',
@@ -1376,24 +1376,25 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     table?: string; index?: number; total?: number;
     work_key?: string | null; table_index?: number; table_order?: string[]; cancel?: boolean;
   }) {
+    // Reserve/update the Durable Object before publishing cached progress. A
+    // rejected or uncertain reservation must not start a competing restore.
+    if (env.RESTORE_HUB) {
+      try {
+        const id = env.RESTORE_HUB.idFromName('restore:global');
+        const stub = env.RESTORE_HUB.get(id);
+        const response = await stub.fetch('https://restore-hub/job', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job),
+        });
+        if (!response.ok) return false;
+      } catch { return false; }
+    }
     try {
       if (env.CACHE) {
         await env.CACHE.put(`restore_job:${job.id}`, JSON.stringify(job), { expirationTtl: 3600 * 6 });
         await env.CACHE.put('restore_job:latest', job.id, { expirationTtl: 3600 * 6 });
       }
     } catch { /* */ }
-    // Durable Object progress (survives isolate recycling during long restores)
-    try {
-      if (env.RESTORE_HUB) {
-        const id = env.RESTORE_HUB.idFromName('restore:global');
-        const stub = env.RESTORE_HUB.get(id);
-        await stub.fetch('https://restore-hub/job', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(job),
-        });
-      }
-    } catch { /* */ }
+    return true;
   }
   
   async function getRestoreJob(env: any, id?: string): Promise<any | null> {
@@ -1440,7 +1441,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const id = String(c.req.query('id') || '').trim();
     let job = await getRestoreJob(c.env, id || undefined);
     // Auto-fail zombie jobs (Worker isolate recycled / R2 source deleted mid-run)
-    if (job && !job.handoff_uncertain && (job.status === 'running' || job.status === 'pending')) {
+    if (job && !c.env.RESTORE_HUB && !job.handoff_uncertain && (job.status === 'running' || job.status === 'pending')) {
       const started = job.started_at ? Date.parse(job.started_at) : 0;
       const ageMs = started ? Date.now() - started : 0;
       if (ageMs > 25 * 60 * 1000) { // > 25 minutes
@@ -1467,6 +1468,14 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const existing = await getRestoreJob(c.env, id || undefined);
     const jobId = id || existing?.id || 'unknown';
     const finished = new Date().toISOString();
+    if (c.env.RESTORE_HUB) {
+      try {
+        const stub = c.env.RESTORE_HUB.get(c.env.RESTORE_HUB.idFromName('restore:global'));
+        const response = await stub.fetch('https://restore-hub/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: jobId }) });
+        if (!response.ok) return c.json({ success: false, code: 'RESTORE_NOT_CANCELLABLE', error: 'La restauration est terminée ou ne peut pas être annulée.' }, 409);
+        return c.json({ success: true, message: 'Restauration annulée.', data: { id: jobId, status: 'failed' } });
+      } catch { return c.json({ success: false, code: 'RESTORE_CANCEL_UNCERTAIN', error: 'Annulation incertaine. Vérifiez le statut.' }, 503); }
+    }
     await setRestoreJob(c.env, {
       id: jobId,
       status: 'failed',
@@ -1522,10 +1531,11 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       return c.json({ success: false, error: 'Clé R2 invalide ou payload manquant', code: 'BAD_KEY' }, 400);
     }
   
-    await setRestoreJob(env, {
+    const reserved = await setRestoreJob(env, {
       id: jobId, status: 'running', message: 'Vérification des droits et du jeton…', progress: 5,
       source_key: key || 'upload', started_at: started,
     });
+    if (!reserved) return c.json({ success: false, code: 'RESTORE_BUSY_OR_UNCERTAIN', error: 'Une restauration est déjà active ou son état est incertain.' }, 409);
   
     const runRestore = async () => {
       let safetyKey: string | null = null;
@@ -1625,7 +1635,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           return;
         }
   
-        // Persist decrypted work payload on R2 so the Durable Object can process table-by-table
+        // Persist decrypted work payload on R2 so the Durable Object can process the selected tables
         const workKey = `backups/restore-work/${jobId}.json`;
         if (!env.IMAGES) {
           await setRestoreJob(env, {
@@ -1641,7 +1651,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   
         await setRestoreJob(env, {
           id: jobId, status: 'running',
-          message: `Démarrage — ${tableOrder.length} tables (une par une)…`,
+          message: `Démarrage — ${tableOrder.length} tables en transaction…`,
           progress: 20,
           source_key: key || 'upload', safety_key: safetyKey, started_at: started,
           work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0,
@@ -1657,7 +1667,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
               body: JSON.stringify({
                 id: jobId,
                 status: 'running',
-                message: `Table 1/${tableOrder.length}…`,
+                message: 'Préparation de la restauration atomique…',
                 progress: 22,
                 source_key: key || 'upload',
                 safety_key: safetyKey,
@@ -1727,7 +1737,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       }
     };
   
-    // Bootstrap only (decrypt + hand off to DO). DO alarms do the heavy lifting table by table.
+    // Bootstrap only (decrypt + hand off to DO). the DO runs a bounded atomic replacement.
     try {
       const ctx = (c as any).executionCtx;
       if (ctx && typeof ctx.waitUntil === 'function') {
@@ -1741,7 +1751,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   
     return c.json({
       success: true,
-      message: 'Restauration démarrée — tables traitées une par une',
+      message: 'Restauration démarrée',
       data: { job_id: jobId, status: 'running' },
     });
   });

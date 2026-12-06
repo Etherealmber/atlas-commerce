@@ -60,6 +60,17 @@ stock tables must be present together, and the corresponding destination tables
 must be empty. At most 5,000 rows are restored as one checked D1 batch; missing
 schemas, conflicting data, inconsistent receipt/stock totals or incomplete
 provenance cause the group to fail and roll back. Reversed legacy lines without
-a linked reversal are not accepted. This conservative fallback does not solve
-RestoreHub's table-by-table replacement or make the rest of a restore globally
+a linked reversal are not accepted. RestoreHub replacement uses one bounded D1 batch for selected tables and
+validates a complete receipt group; larger snapshots are refused. The fallback
+merge outside that group and the snapshot capture itself are not globally
 atomic; use the pre-restore recovery copy and verify the result.
+
+RestoreHub replacement is deliberately bounded to 5,000 rows and 8 MiB per
+snapshot. It rejects selected tables with SQLite triggers and selected parents
+with cascading actions into unselected tables, rather than risking collateral
+data loss. Some normal Atlas databases have such triggers, so those restores
+require further design and cannot currently use this replacement path. A D1
+commit marker prevents retries from reapplying a successful replacement; an
+unreadable outcome remains uncertain and cannot be cancelled as if it failed.
+Local SQLite and Miniflare D1 tests do not certify remote production D1 behavior
+or snapshot integrity.

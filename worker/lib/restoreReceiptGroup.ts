@@ -4,24 +4,24 @@
  * Restore this bounded group into an empty destination in one D1 transaction;
  * reject ambiguous merges and inconsistent/incomplete snapshots instead.
  */
-const GROUP = [
+export const RECEIPT_RESTORE_GROUP = [
   'stock_locations', 'products', 'bills', 'bill_items', 'bill_payments',
   'stock_location_qty', 'stock_location_revisions', 'stock_movements',
   'bill_receipt_operations', 'bill_receipt_reversals', 'bill_receipt_lines',
 ] as const;
-const HISTORY = ['bill_receipt_operations', 'bill_receipt_reversals', 'bill_receipt_lines'] as const;
+export const RECEIPT_HISTORY_TABLES = ['bill_receipt_operations', 'bill_receipt_reversals', 'bill_receipt_lines'] as const;
 const IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
 export async function restoreReceiptGroupIfNeeded(db: D1Database, tables: Record<string, unknown>): Promise<{ tables: string[]; rows: number } | null> {
-  if (!HISTORY.some(name => Array.isArray(tables[name]) && (tables[name] as unknown[]).length > 0)) return null;
-  if (GROUP.some(name => !Array.isArray(tables[name]))) throw new Error('RESTORE_RECEIPT_GROUP_INCOMPLETE');
-  const total = GROUP.reduce((n, name) => n + (tables[name] as unknown[]).length, 0);
+  if (!RECEIPT_HISTORY_TABLES.some(name => Array.isArray(tables[name]) && (tables[name] as unknown[]).length > 0)) return null;
+  if (RECEIPT_RESTORE_GROUP.some(name => !Array.isArray(tables[name]))) throw new Error('RESTORE_RECEIPT_GROUP_INCOMPLETE');
+  const total = RECEIPT_RESTORE_GROUP.reduce((n, name) => n + (tables[name] as unknown[]).length, 0);
   // Fail closed instead of risking an oversized transaction or silent chunking.
   if (total > 5000) throw new Error('RESTORE_RECEIPT_GROUP_TOO_LARGE');
   const statements: D1PreparedStatement[] = [];
   const marker = crypto.randomUUID();
-  statements.push(db.prepare(`INSERT INTO bill_receipt_assertions(marker, ok) SELECT ?, CASE WHEN ${GROUP.map(t => `NOT EXISTS (SELECT 1 FROM ${t})`).join(' AND ')} THEN 1 ELSE 0 END`).bind(marker));
-  for (const name of GROUP) {
+  statements.push(db.prepare(`INSERT INTO bill_receipt_assertions(marker, ok) SELECT ?, CASE WHEN ${RECEIPT_RESTORE_GROUP.map(t => `NOT EXISTS (SELECT 1 FROM ${t})`).join(' AND ')} THEN 1 ELSE 0 END`).bind(marker));
+  for (const name of RECEIPT_RESTORE_GROUP) {
     const rows = tables[name] as unknown[];
     if (!rows.length) continue;
     const info = await db.prepare(`PRAGMA table_info(${name})`).all();
@@ -36,10 +36,17 @@ export async function restoreReceiptGroupIfNeeded(db: D1Database, tables: Record
       statements.push(db.prepare(`INSERT INTO ${name} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...values));
     }
   }
+  statements.push(receiptConsistencyAssertion(db, `${marker}:validated`));
+  statements.push(db.prepare(`DELETE FROM bill_receipt_assertions WHERE marker IN (?, ?)`).bind(marker, `${marker}:validated`));
+  await db.batch(statements);
+  return { tables: [...RECEIPT_RESTORE_GROUP], rows: total };
+}
+
+export function receiptConsistencyAssertion(db: D1Database, marker: string): D1PreparedStatement {
   // Validate after insertion but inside the same transaction, so failure rolls
   // back every group row. Stock may legitimately have been sold since receipt,
   // so compare global stock with locations, not current stock with receipts.
-  statements.push(db.prepare(`INSERT INTO bill_receipt_assertions(marker, ok) SELECT ?, CASE WHEN
+  return db.prepare(`INSERT INTO bill_receipt_assertions(marker, ok) SELECT ?, CASE WHEN
     NOT EXISTS (SELECT 1 FROM bill_receipt_operations o WHERE NOT EXISTS (SELECT 1 FROM bill_receipt_lines l WHERE l.operation_id = o.operation_id AND l.bill_id = o.bill_id))
     AND NOT EXISTS (SELECT 1 FROM bill_receipt_lines l LEFT JOIN bill_receipt_operations o ON o.operation_id = l.operation_id AND o.bill_id = l.bill_id
       LEFT JOIN bill_items i ON i.id = l.bill_item_id AND i.bill_id = l.bill_id
@@ -64,8 +71,5 @@ export async function restoreReceiptGroupIfNeeded(db: D1Database, tables: Record
     AND NOT EXISTS (SELECT 1 FROM products p WHERE EXISTS (SELECT 1 FROM bill_receipt_lines l WHERE l.product_id=p.id AND l.reversed_at IS NULL AND l.stock_applied=1)
       AND (typeof(p.stock_quantity) NOT IN ('integer','real') OR p.stock_quantity < 0 OR ABS(p.stock_quantity - COALESCE((SELECT SUM(q.quantity) FROM stock_location_qty q WHERE q.product_id=p.id),0)) > 0.000000001
         OR EXISTS (SELECT 1 FROM stock_location_qty q WHERE q.product_id=p.id AND (typeof(q.quantity) NOT IN ('integer','real') OR q.quantity < 0))))
-    THEN 1 ELSE 0 END`).bind(`${marker}:validated`));
-  statements.push(db.prepare(`DELETE FROM bill_receipt_assertions WHERE marker IN (?, ?)`).bind(marker, `${marker}:validated`));
-  await db.batch(statements);
-  return { tables: [...GROUP], rows: total };
+    THEN 1 ELSE 0 END`).bind(marker);
 }
