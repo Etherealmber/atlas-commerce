@@ -108,3 +108,12 @@ is a conservative safety restriction, not a complete lifetime-retention policy.
 Creation fails closed if the tombstone list is malformed or contains a
 non-ASCII name, because SQLite cannot match JavaScript Unicode case folding. R2 scrubbing remains best-effort and is not
 atomic with D1 or concurrent backup publication.
+
+The GitHub Actions **Backup and restore simulation (local workerd)** check
+runs synthetic fixtures using ephemeral Miniflare D1, R2 and a real workerd
+RestoreHub instance. Its green result means the listed simulated cases passed;
+it does not certify remote Cloudflare behavior, production backups, write
+fencing or atomicity across D1 and R2. It uses no Cloudflare credentials and
+does not deploy or connect to production resources.
+The integration harness uses compatibility date `2026-01-01`; the currently
+pinned workerd binary does not support the later date in `wrangler.jsonc`.
