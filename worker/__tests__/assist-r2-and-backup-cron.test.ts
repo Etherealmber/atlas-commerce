@@ -418,7 +418,7 @@ it('does not start restore without a fresh readable and saved pre-restore backup
   const { createPreRestoreBackup, runDailyBackup } = await import('../routes/backups');
   const r2 = new Map<string, Uint8Array>();
   let failCopy = false;
-  const env = { BACKUP_ENCRYPTION_KEY: 'safety-test', DB: { prepare: () => ({ all: async () => ({ results: [] }), first: async () => null, bind() { return this; } }) }, IMAGES: {
+  const env = { BACKUP_ENCRYPTION_KEY: 'safety-test', DB: { prepare: () => ({ all: async () => ({ results: [] }), first: async () => null, bind() { return this; } }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) }, IMAGES: {
     get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
     put: async (k: string, bytes: Uint8Array | ArrayBuffer) => { if (failCopy && k.startsWith('backups/pre-revert/')) throw new Error('unavailable'); r2.set(k, new Uint8Array(bytes)); },
     list: async () => ({ objects: [], truncated: false }),
@@ -440,7 +440,7 @@ it('reads the selected latest snapshot before creating the pre-restore backup', 
   registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
   const r2 = new Map<string, Uint8Array>();
   let value = 'old';
-  const env: any = { BACKUP_ENCRYPTION_KEY: 'restore-latest-test', DB: { prepare: (sql: string) => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: sql.includes('sqlite_master') ? [{ name: 'products' }] : sql.includes('FROM products') ? [{ id: 1, name: value }] : [] }) }) }, IMAGES: {
+  const env: any = { BACKUP_ENCRYPTION_KEY: 'restore-latest-test', DB: { prepare: (sql: string) => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: sql.includes('sqlite_master') ? [{ name: 'products' }] : sql.includes('FROM products') ? [{ id: 1, name: value }] : [] }) }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) }, IMAGES: {
     get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
     put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
     list: async () => ({ objects: [], truncated: false }),
@@ -485,7 +485,7 @@ it('refuses unsafe fallback without touching data and still accepts empty replac
   const app = new Hono<{ Bindings: any }>();
   registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
   const r2 = new Map<string, Uint8Array>(), cache = new Map<string, string>();
-  const env: any = { BACKUP_ENCRYPTION_KEY: 'empty-restore-test', DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }) }) }, CACHE: { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null }, IMAGES: {
+  const env: any = { BACKUP_ENCRYPTION_KEY: 'empty-restore-test', DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }) }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) }, CACHE: { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null }, IMAGES: {
     get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
     put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
     list: async () => ({ objects: [], truncated: false }),

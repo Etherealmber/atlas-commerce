@@ -441,7 +441,7 @@ interface V5BackupIndex {
 
 export async function runDailyBackup(
   env: any,
-  opts?: { forceFull?: boolean },
+  opts?: { forceFull?: boolean; consistent?: boolean },
 ): Promise<{
   ok: boolean;
   key?: string;
@@ -453,6 +453,7 @@ export async function runDailyBackup(
 }> {
   try {
     if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing' };
+    if (opts?.consistent && !opts.forceFull) throw new Error('Consistent backup requires full capture');
     // Full snapshot — every business + Atlas table we know about (missing tables are skipped)
     const tables = [
       'products', 'product_images', 'product_categories', 'product_units', 'product_catalog',
@@ -471,7 +472,7 @@ export async function runDailyBackup(
       // security noise optional but kept for full restore
       'login_attempts', 'ip_reputation',
     ];
-    const tombstones = await loadDeletedAccountTombstones(env.DB);
+    let tombstones = opts?.consistent ? [] : await loadDeletedAccountTombstones(env.DB);
     let prevIndex: V5BackupIndex | null = null;
     if (!opts?.forceFull) {
       try {
@@ -497,29 +498,58 @@ export async function runDailyBackup(
     // Query existing tables dynamically so absent legacy tables don't spam D1 error logs
     const existingTables = new Set<string>();
     const tableScan = await env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all();
-    if (!Array.isArray(tableScan.results)) throw new Error('Backup schema scan unavailable');
+    if (tableScan.success === false || !Array.isArray(tableScan.results)) throw new Error('Backup schema scan unavailable');
     for (const r of tableScan.results as any[]) {
       if (r?.name) existingTables.add(String(r.name));
     }
 
-    // Receipt batches change all of these together. Read the existing subset in
-    // one D1 transaction, rather than letting a receipt land between table reads.
-    // A missing/incomplete table, concurrent restore, other legacy writers and
-    // fallback merge restores can still make a backup unsuitable for recovery.
-    const receiptGroup = ['bills', 'bill_items', 'bill_payments', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals', 'products', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'];
     const receiptSnapshot = new Map<string, any[]>();
-    if (existingTables.has('bill_receipt_operations')) {
-      const names = receiptGroup.filter(t => existingTables.has(t));
-      const results = await env.DB.batch(names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 200001`)));
-      if (results.length !== names.length) throw new Error('Receipt snapshot incomplete');
+    if (opts?.consistent) {
+      // Schema is discovered first, then rechecked in the same transaction as
+      // all table reads. Missing/dropped or newly created tables fail closed.
+      const names = tables.filter(t => existingTables.has(t));
+      const stmts = names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 5001`));
+      stmts.push(env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`));
+      const results = await env.DB.batch(stmts);
+      if (!Array.isArray(results) || results.length !== stmts.length || results.some((r: any) => r?.success === false || !Array.isArray(r?.results))) throw new Error('Backup snapshot incomplete');
+      const schema = new Set(results[results.length - 1].results.map((r: any) => String(r?.name || '')));
+      if (tables.some(t => existingTables.has(t) !== schema.has(t))) throw new Error('Backup schema changed during snapshot');
+      let total = 0;
       for (let i = 0; i < names.length; i++) {
-        if (results[i]?.success === false || !Array.isArray(results[i]?.results) || results[i].results.length > 200000) throw new Error('Receipt snapshot incomplete or exceeds row limit');
-        receiptSnapshot.set(names[i], results[i].results);
+        const rows = results[i].results;
+        total += rows.length;
+        if (total > 5000) throw new Error('Backup snapshot exceeds row limit');
+        receiptSnapshot.set(names[i], rows);
       }
-      // Lazy initialization may have created empty history before the remaining
-      // inventory tables. Only a nonempty history requires the full group.
+      if (new TextEncoder().encode(JSON.stringify([...receiptSnapshot])).length > 8 * 1024 * 1024) throw new Error('Backup snapshot exceeds size limit');
+      const tombstoneRow = receiptSnapshot.get('app_config')?.find((row: any) => row?.key === DELETED_ACCOUNTS_CONFIG_KEY);
+      if (tombstoneRow?.value) {
+        let parsed: unknown;
+        try { parsed = JSON.parse(String(tombstoneRow.value)); } catch { throw new Error('Backup tombstones invalid'); }
+        if (!Array.isArray(parsed)) throw new Error('Backup tombstones invalid');
+        tombstones = [...new Set(parsed.map((u: unknown) => String(u || '').trim().toLowerCase()).filter(Boolean))];
+      }
       if (['bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals'].some(t => (receiptSnapshot.get(t)?.length || 0) > 0) &&
-          ['bills', 'bill_items', 'products', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !existingTables.has(t))) throw new Error('Receipt snapshot tables missing');
+          ['bills', 'bill_items', 'products', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !receiptSnapshot.has(t))) throw new Error('Receipt snapshot tables missing');
+    } else {
+      // Receipt batches change all of these together. Read the existing subset in
+      // one D1 transaction, rather than letting a receipt land between table reads.
+      // A missing/incomplete table, concurrent restore, other legacy writers and
+      // fallback merge restores can still make a backup unsuitable for recovery.
+      const receiptGroup = ['bills', 'bill_items', 'bill_payments', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals', 'products', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'];
+      if (existingTables.has('bill_receipt_operations')) {
+        const names = receiptGroup.filter(t => existingTables.has(t));
+        const results = await env.DB.batch(names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 200001`)));
+        if (results.length !== names.length) throw new Error('Receipt snapshot incomplete');
+        for (let i = 0; i < names.length; i++) {
+          if (results[i]?.success === false || !Array.isArray(results[i]?.results) || results[i].results.length > 200000) throw new Error('Receipt snapshot incomplete or exceeds row limit');
+          receiptSnapshot.set(names[i], results[i].results);
+        }
+        // Lazy initialization may have created empty history before the remaining
+        // inventory tables. Only a nonempty history requires the full group.
+        if (['bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals'].some(t => (receiptSnapshot.get(t)?.length || 0) > 0) &&
+            ['bills', 'bill_items', 'products', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !existingTables.has(t))) throw new Error('Receipt snapshot tables missing');
+      }
     }
 
     const nextIndex: V5BackupIndex = {
@@ -531,7 +561,7 @@ export async function runDailyBackup(
     let changedTables = 0;
 
     for (const t of tables) {
-      if (existingTables.size > 0 && !existingTables.has(t)) {
+      if ((opts?.consistent || existingTables.size > 0) && !existingTables.has(t)) {
         payload.tables[t] = { error: 'table_missing_or_skip' };
         continue;
       }
@@ -615,7 +645,7 @@ export async function runDailyBackup(
     // If receipt tables were first created during the separate reads, a
     // receipt may have landed between them. Reject rather than publish a mixed
     // snapshot. Once the schema existed at the start, the group read is batched.
-    if (!existingTables.has('bill_receipt_operations')) {
+    if (!opts?.consistent && !existingTables.has('bill_receipt_operations')) {
       const schemaCheck = await env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bill_receipt_operations'`).all();
       if (!Array.isArray(schemaCheck.results)) throw new Error('Backup schema scan unavailable');
       if (schemaCheck.results.some((r: any) => r?.name === 'bill_receipt_operations')) throw new Error('Receipt schema changed during backup');
@@ -721,7 +751,7 @@ export async function runDailyBackup(
 export async function createPreRestoreBackup(env: any, username: string, backup = runDailyBackup): Promise<string> {
   try {
     if (!env.IMAGES) throw new Error();
-    const result = await backup(env, { forceFull: true });
+    const result = await backup(env, { forceFull: true, consistent: true });
     if (!result.ok || !result.key || result.skipped) throw new Error();
     const object = await env.IMAGES.get(result.key);
     if (!object) throw new Error();
@@ -1596,8 +1626,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           id: jobId, status: 'running', message: 'Création du point de sécurité…', progress: 15,
           source_key: key || 'upload', started_at: started,
         });
-        // This does not establish a consistent snapshot, but failure to create
-        // the recovery copy must never be silently ignored.
+        // Capture a bounded D1 recovery copy; writes after capture are not fenced.
         safetyKey = await createPreRestoreBackup(env, username);
         const tombstones = await loadDeletedAccountTombstones(env.DB);
         if (tombstones.length) {
