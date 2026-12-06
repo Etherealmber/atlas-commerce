@@ -179,6 +179,21 @@ describe('release dates when GitHub is unavailable', () => {
     await render(createElement(WhatsNew), '/whats-new');
     const date = host.querySelector('.wn-release .wn-ver-date time');
     expect(date?.getAttribute('datetime')).toBe('2026-12-01T09:20:00Z');
-    expect(date?.getAttribute('title')).not.toContain('approximative');
+    expect(date?.getAttribute('title')).toContain('publication GitHub');
+    expect(date?.textContent).toBe('1 décembre 2026 · 09:20 UTC');
   });
+  it('shows absolute dates for older entries without inventing a publication time', async () => {
+    await render(createElement(WhatsNew), '/whats-new');
+    const date = host.querySelector('#v-0\\.9\\.5 time');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-01');
+    expect(date?.textContent).toBe('1 décembre 2026');
+    expect(date?.getAttribute('title')).toContain('heure de publication inconnue');
+  });
+  it('shows the same absolute dates on mobile', async () => {
+    await render(createElement(PhoneWhatsNew));
+    const times = host.querySelectorAll('.ph-release-card time');
+    expect(times[1]?.textContent).toBe('1 décembre 2026');
+    expect(times[1]?.getAttribute('datetime')).toBe('2026-12-01');
+  });
+
 });
