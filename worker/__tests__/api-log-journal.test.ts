@@ -53,6 +53,10 @@ describe('API journal', () => {
     expect(geoFromCf({ country: 'MA', city: 'Rabat', asn: 6713, asOrganization: 'IAM' })).toEqual({ country: 'MA', city: 'Rabat', region: null, asn: 6713, as_org: 'IAM' });
     expect(geoFromCf(undefined)).toEqual({ country: null, city: null, region: null, asn: null, as_org: null });
     expect(normalizeApiPath('/api/invoices/62/pdf?x=1')).toBe('/api/invoices/:id/pdf');
+    expect(normalizeApiPath('/api/public/invoices/short-secret/sign?x=private')).toBe('/api/public/invoices/:token/sign');
+    expect(normalizeApiPath('/api/auth/webauthn/credentials/short-secret')).toBe('/api/auth/webauthn/credentials/:credential');
+    expect(normalizeApiPath('/api/scan/barcode/ABC-123')).toBe('/api/scan/barcode/:code');
+    expect(normalizeApiPath('/api/admin/agent/threads/short/images/1')).toBe('/api/admin/agent/threads/:thread/images/:id');
     expect(shouldLogApiCall('/api/health', '')).toBe(false);
     expect(shouldLogApiCall('/api/products', 'Bearer atlasdemo.x.y')).toBe(false);
     expect(shouldLogApiCall('/api/products', 'Bearer abc')).toBe(true);

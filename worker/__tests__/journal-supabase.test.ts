@@ -18,15 +18,18 @@ function setup() {
 }
 it('queues encrypted API and audit events and delivers to Supabase without R2 or D1', async () => {
   const f = setup(); const events = new Map<string, any>();
+  const trace = 'a3dc008a-7cb5-4c34-aa8f-bfa8a82d7ca7';
   const fetch = vi.fn(async (_url: string, init: any) => { const body = JSON.parse(init.body); expect(init.headers.apikey).toBe('sb_secret_test'); expect(init.headers.Authorization).toBeUndefined(); for (const event of body.p_items) events.set(event.p_key, event); return Response.json({ accepted: true, count: body.p_items.length }); });
   vi.stubGlobal('fetch', fetch);
-  await enqueueBufferedApi(f.env, { method: 'GET', path: '/api/products?token=private', status: 200, ms: 3, username: 'alice', role: 'owner', ip: null, ua: null, request_id: null, surface: null, country: null, city: null, region: null, asn: null, as_org: null, device_context: { language: 'fr-FR', timezone: 'Africa/Casablanca' } });
-  await withBufferedJournal(f.env, () => writeAudit(f.env.DB, { username: 'alice', action: 'product.create', entity: 'products', entity_id: 42 }));
+  await enqueueBufferedApi(f.env, { method: 'GET', path: '/api/products?token=private', status: 200, ms: 3, username: 'alice', role: 'owner', ip: null, ua: null, request_id: null, journal_trace_id: trace, surface: null, country: null, city: null, region: null, asn: null, as_org: null, device_context: { language: 'fr-FR', timezone: 'Africa/Casablanca' } });
+  await withBufferedJournal(f.env, () => writeAudit(f.env.DB, { username: 'alice', action: 'product.create', entity: 'products', entity_id: 42 }), { journal_trace_id: trace });
   expect(f.pending.size).toBe(2);
   for (const item of f.pending.values()) expect(new TextDecoder().decode(item.bytes)).not.toContain('alice');
   await f.buffer.alarm();
   expect(f.pending.size).toBe(0); expect(fetch).toHaveBeenCalledTimes(1); expect(events.size).toBe(2); expect(f.db.prepare).not.toHaveBeenCalled();
   const rows = [...events.values()];
+  expect(rows.every(r => r.p_data.journal_trace_id === trace)).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain('token=private');
   expect(rows.find(r => r.p_kind === 'api').p_data.path).toBe('/api/products');
   expect(rows.find(r => r.p_kind === 'api').p_data.device_context).toEqual({ language: 'fr-FR', timezone: 'Africa/Casablanca' });
   expect(rows.find(r => r.p_kind === 'audit').p_data).toMatchObject({ action: 'product.create', entity_id: '42' });

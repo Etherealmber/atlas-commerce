@@ -39,6 +39,8 @@ export type ApiLogRow = ApiLogGeo & {
   ip: string | null;
   ua: string | null;
   request_id: string | null;
+  /** Server-generated request correlation ID in buffered journals only. */
+  journal_trace_id?: string;
   surface: string | null;
   device_context?: Record<string, unknown>;
 };
@@ -166,6 +168,10 @@ export function normalizeApiPath(path: string): string {
     .split('?')[0]
     .slice(0, 160)
     .replace(/(\/api\/auth\/qr\/session\/)[^/]+/i, '$1:token')
+    .replace(/(\/api\/public\/invoices\/)[^/]+/i, '$1:token')
+    .replace(/(\/api\/auth\/webauthn\/credentials\/)[^/]+/i, '$1:credential')
+    .replace(/(\/api\/scan\/barcode\/)[^/]+/i, '$1:code')
+    .replace(/(\/api\/admin\/agent\/threads\/)[^/]+/i, '$1:thread')
     .replace(/\/\d+(?=\/|$)/g, '/:id')
     .replace(/\/[0-9a-f]{8}-[0-9a-f-]{27,}(?=\/|$)/gi, '/:uuid')
     .replace(/\/[A-Za-z0-9_-]{24,}(?=\/|$)/g, '/:token');

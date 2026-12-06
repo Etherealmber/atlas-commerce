@@ -10,7 +10,7 @@ export function AuditRequestDetails({ row, kind }: { row: Row; kind: 'audit' | '
   }
   const geo = kind === 'audit' ? (row.country || row.city || row.asn || row.as_org ? row : row.geo || {}) : row;
   const fields: [string, unknown][] = [
-    ['Date / heure (UTC)', row.created_at], ['Adresse IP', row.ip],
+    ['Date / heure (UTC)', row.created_at], ['ID de corrélation interne', row.journal_trace_id], ['Adresse IP', row.ip],
     ['Pays', countryName(geo.country)], ['Ville', cityName(geo.city)], ['Région', geo.region],
     ['Fournisseur réseau', geo.as_org], ['ASN', geo.asn],
     ['Orientation', device.orientation], ['Fuseau horaire', device.timezone], ['Heure locale de l’utilisateur', localTime],

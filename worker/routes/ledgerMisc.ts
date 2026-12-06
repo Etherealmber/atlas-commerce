@@ -3,6 +3,7 @@ import { APP_BUILD_DATE, APP_CHANNEL, APP_VERSION } from '../../src/version';
 import { getWorkerFinanceHealthStats } from '../lib/financeCore';
 import { addColumnIfMissing, schemaOnceForDb } from '../lib/schema';
 import { normalizeRole } from '../lib/rbac';
+import { findOrphanInvoiceLedgerRows } from '../lib/ledgerReconcile';
 import { normalizeInventoryRole, roleCanSeeFinancial } from '../lib/inventory-policy';
 import { nextDocumentNumber } from '../lib/numbering';
 import { normalizeProductImageReference } from '../lib/product-images';
@@ -426,14 +427,7 @@ app.get('/api/ledger/reconcile', async (c) => {
     if (!found) unmatchedPayments.push(p);
   }
 
-  const orphanLedger: any[] = [];
-  for (const e of (ledger || [])) {
-    const m = String(e.notes || '').match(/invoice_id:(\d+)/);
-    if (m) {
-      const inv = await c.env.DB.prepare(`SELECT id FROM invoices WHERE id = ?`).bind(m[1]).first();
-      if (!inv) orphanLedger.push(e);
-    }
-  }
+  const orphanLedger = await findOrphanInvoiceLedgerRows(c.env.DB, (ledger || []) as any[]);
 
   // Paid invoices without receipt
   const { results: paidNoReceipt } = await c.env.DB.prepare(

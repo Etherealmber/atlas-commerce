@@ -91,3 +91,17 @@ it('captures the same request’s bounded context in the encrypted audit event w
   expect(rows.find((r: any) => r.username === 'alice')).toMatchObject({ ip: '192.0.2.1', country: 'MA', ua: 'Browser A', device_context: { language: 'fr-FR' } });
   expect(rows.find((r: any) => r.username === 'bob')).toMatchObject({ ip: '192.0.2.2', country: 'JP', ua: 'Browser B', device_context: { language: 'ja' } });
 });
+
+
+it('correlates encrypted API and audit records with a server trace without request payloads', async () => {
+  const f = setup();
+  const trace = 'a3dc008a-7cb5-4c34-aa8f-bfa8a82d7ca7';
+  await withBufferedJournal(f.env, () => writeAudit(f.env.DB, { username: 'alice', action: 'product.update' }), { journal_trace_id: trace });
+  await enqueueBufferedApi(f.env, { method: 'PATCH', path: '/api/products/123?token=private', status: 200, ms: 5, username: 'alice', role: 'owner', ip: null, ua: null, request_id: null, journal_trace_id: trace, surface: null, country: null, city: null, region: null, asn: null, as_org: null });
+  await f.buffer.alarm();
+  const records = await Promise.all([...f.objects.keys()].map(path => readArchivedJournal(f.env, path, path.startsWith('api-') ? 'api' : 'audit')));
+  expect(records).toHaveLength(2);
+  expect(records.every((row: any) => row.journal_trace_id === trace)).toBe(true);
+  expect(JSON.stringify(records)).not.toContain('token=private');
+  expect(records.find((row: any) => row.method === 'PATCH')).toMatchObject({ path: '/api/products/:id' });
+});
