@@ -87,3 +87,63 @@ it('isolates each verified recovery copy from latest and incremental backup obje
   await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
   for (const [key, bytes] of original) expect(store.get(key)).toBe(bytes);
 });
+
+it('uses bounded consistent capture for manual backups and refuses oversized data without publishing', async () => {
+  const { Hono } = await import('hono');
+  const { registerBackupRoutes } = await import('../routes/backups');
+  const app = new Hono<{ Bindings: any }>();
+  registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const store = new Map<string, Uint8Array>(); let oversized = false, batchCalls = 0;
+  const db = { prepare(sql: string) { return { sql, bind() { return this; }, async all() {
+    return { results: sql.includes('sqlite_master') ? [{ name: 'clients' }] : oversized ? Array.from({ length: 5001 }, (_, id) => ({ id })) : [{ id: 1 }] };
+  } }; }, async batch(stmts: { all(): Promise<any> }[]) { batchCalls++; return Promise.all(stmts.map(s => s.all())); } };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'manual-test', IMAGES: {
+    put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+    list: async () => ({ objects: [], truncated: false }),
+  } };
+  const call = () => app.request('/api/admin/backup-now', { method: 'POST' }, env);
+  expect((await call()).status).toBe(200);
+  const latest = store.get('backups/latest.abk')!;
+  expect((await decryptBackupBytes(env, latest)).tables.clients).toEqual([{ id: 1 }]);
+  oversized = true;
+  expect((await call()).status).toBe(500);
+  expect(batchCalls).toBe(2);
+  expect(store.get('backups/latest.abk')).toBe(latest);
+});
+
+it('does not mix a concurrent D1 transaction across captured tables in local D1', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, version INTEGER);\nCREATE TABLE invoices(id INTEGER PRIMARY KEY, version INTEGER);\nINSERT INTO clients VALUES(1, 0);\nINSERT INTO invoices VALUES(1, 0);');
+    const store = new Map<string, Uint8Array>();
+    const env = { BACKUP_ENCRYPTION_KEY: 'race-test', DB: db, IMAGES: {
+      put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+      list: async () => ({ objects: [], truncated: false }),
+    } };
+    for (let version = 1; version <= 12; version++) {
+      const [backup] = await Promise.all([
+        runDailyBackup(env, { forceFull: true, consistent: true }),
+        db.batch([db.prepare('UPDATE clients SET version = ? WHERE id = 1').bind(version), db.prepare('UPDATE invoices SET version = ? WHERE id = 1').bind(version)]),
+      ]);
+      expect(backup.ok).toBe(true);
+      const data = await decryptBackupBytes(env, store.get('backups/latest.abk')!);
+      expect(data.tables.clients[0].version).toBe(data.tables.invoices[0].version);
+    }
+  } finally { await mf.dispose(); }
+}, 30000);
+
+
+it('uses distinct archive keys for overlapping backup captures', async () => {
+  const keys = new Set<string>();
+  const db = { prepare(sql: string) { return { sql, bind() { return this; }, async all() { return { results: sql.includes('sqlite_master') ? [{ name: 'clients' }] : [{ id: 1 }] }; } }; },
+    async batch(stmts: { all(): Promise<any> }[]) { return Promise.all(stmts.map(s => s.all())); } };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'overlap-test', IMAGES: {
+    put: async (key: string) => { keys.add(key); }, list: async () => ({ objects: [], truncated: false }),
+  } };
+  const [a, b] = await Promise.all([runDailyBackup(env, { forceFull: true, consistent: true }), runDailyBackup(env, { forceFull: true, consistent: true })]);
+  expect(a.ok && b.ok).toBe(true);
+  expect(a.key).not.toBe(b.key);
+  expect(keys.has(a.key!)).toBe(true);
+  expect(keys.has(b.key!)).toBe(true);
+});

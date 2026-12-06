@@ -62,9 +62,10 @@ tables and validates a complete receipt group; larger snapshots are refused.
 The pre-restore recovery copy reads existing allowlisted D1 tables, schema and
 account tombstones in one bounded batch (maximum 5,000 total rows and 8 MiB
 of table data); schema changes or incomplete results fail the restore. This
-limit includes log tables and can block restores on larger databases. Ordinary
-scheduled/manual backups still use separate reads, and R2 content is outside the
-D1 snapshot. Writes after the recovery copy are not fenced; it is not a complete
+limit includes log tables and can block restores on larger databases. Manual
+backups use the same bounded D1 capture and can fail on larger databases.
+Scheduled backups still use separate reads, and R2 content is outside the D1
+snapshot. Writes after the recovery copy are not fenced; it is not a complete
 or proven disaster-recovery mechanism. The recovery copy is written under a
 unique pre-revert key and does not change latest or incremental backup files.
 Before restore starts, the copy must be retrievable, encrypted and match the

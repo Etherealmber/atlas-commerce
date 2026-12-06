@@ -710,7 +710,7 @@ export async function runDailyBackup(
     const stamp = now.toISOString().replace(/[:.]/g, '-');
     const totalRows = Object.values(nextIndex.tables).reduce((acc, m) => acc + (m?.rowCount || 0), 0);
     const tablesCount = Object.keys(nextIndex.tables).length;
-    const key = `backups/30m/atlas-${stamp}.abk`;
+    const key = `backups/30m/atlas-${stamp}-${crypto.randomUUID()}.abk`;
     await env.IMAGES.put(key, enc.bytes, {
       httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
       customMetadata: {
@@ -1306,7 +1306,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   app.post('/api/admin/backup-now', async (c) => {
     const gate = await verifyBackupAccess(c, { requireBackupToken: false });
     if (!gate.ok) return gate.response;
-    const result = await runDailyBackup(c.env, { forceFull: true });
+    const result = await runDailyBackup(c.env, { forceFull: true, consistent: true });
     if (!result.ok) return c.json({ success: false, error: result.error }, 500);
     // Background: purge old backups without blocking the response
     try {
