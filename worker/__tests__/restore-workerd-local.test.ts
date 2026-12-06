@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { decryptBackupBytes } from '../routes/backups';
 
 it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async () => {
@@ -40,5 +40,59 @@ it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async (
       INSERT INTO clients(id, name) SELECT x, 'synthetic' FROM seq`).run();
     expect(await backup()).toMatchObject({ ok: false, error: 'Backup snapshot exceeds row limit' });
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(before);
+  } finally { await mf.dispose(); }
+}, 60000);
+
+it('backs up and restores synthetic data through the worker API and RestoreHub', async () => {
+  const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'],
+    d1Databases: ['DB'], r2Buckets: ['IMAGES'], durableObjects: { RESTORE_HUB: 'RestoreHub' }, bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' },
+  }));
+  try {
+    const db = await mf.getD1Database('DB');
+    const r2 = await mf.getR2Bucket('IMAGES');
+    await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id));\nINSERT INTO clients VALUES (1, "backup version");\nINSERT INTO invoices VALUES (1, 1);');
+    const backup = await mf.dispatchFetch('https://local.test/api/admin/backup-now', { method: 'POST' });
+    expect(backup.status).toBe(200);
+    const latest = new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer());
+    await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('current version').run();
+    const response = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }),
+    });
+    expect(response.status).toBe(200);
+    const id = (await response.json() as any).data.job_id;
+    let job: any;
+    await vi.waitFor(async () => {
+      const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${id}`);
+      job = (await status.json() as any).data;
+      expect(job?.status).toBe('ok');
+    }, { timeout: 15000, interval: 100 });
+    expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 1, name: 'backup version' }]);
+    expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual([{ id: 1, client_id: 1 }]);
+    expect(job.safety_key).toMatch(/^backups\/pre-revert\//);
+    const safety = await r2.get(job.safety_key);
+    expect(safety).not.toBeNull();
+    const recovered = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, await safety!.arrayBuffer());
+    expect(recovered.tables.clients).toEqual([{ id: 1, name: 'current version' }]);
+    expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
+
+    // A safety copy that cannot fit the configured row limit must prevent the
+    // restore from starting and leave both the live rows and latest backup intact.
+    await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('must not be overwritten').run();
+    await db.prepare(`WITH RECURSIVE seq(x) AS (SELECT 2 UNION ALL SELECT x + 1 FROM seq WHERE x < 5002)
+      INSERT INTO clients(id, name) SELECT x, 'synthetic' FROM seq`).run();
+    const rejected = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }),
+    });
+    expect(rejected.status).toBe(200);
+    const rejectedId = (await rejected.json() as any).data.job_id;
+    await vi.waitFor(async () => {
+      const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${rejectedId}`);
+      expect((await status.json() as any).data).toMatchObject({ status: 'failed', error: 'PRE_RESTORE_BACKUP_FAILED' });
+    }, { timeout: 15000, interval: 100 });
+    expect(await db.prepare('SELECT name FROM clients WHERE id = 1').first()).toEqual({ name: 'must not be overwritten' });
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM clients').first()).toEqual({ count: 5002 });
+    expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
   } finally { await mf.dispose(); }
 }, 60000);

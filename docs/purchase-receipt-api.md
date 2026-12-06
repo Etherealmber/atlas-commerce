@@ -111,7 +111,10 @@ atomic with D1 or concurrent backup publication.
 
 The GitHub Actions **Backup and restore simulation (local workerd)** check
 runs synthetic fixtures using ephemeral Miniflare D1, R2 and a real workerd
-RestoreHub instance. Its green result means the listed simulated cases passed;
+RestoreHub instance. The synthetic API round trip uses stubbed authorization
+and auditing; it also verifies that an oversized pre-restore copy blocks the
+restore and preserves the latest backup. Its green result means the listed
+simulated cases passed;
 it does not certify remote Cloudflare behavior, production backups, write
 fencing or atomicity across D1 and R2. It uses no Cloudflare credentials and
 does not deploy or connect to production resources.
