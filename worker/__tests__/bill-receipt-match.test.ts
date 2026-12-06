@@ -49,4 +49,24 @@ describe('purchase bill receipt comparison', () => {
     expect(empty.receipt_complete).toBe(false);
     expect(empty.three_way_ok).toBe(false);
   });
+  it('rejects invalid, duplicate, foreign and excessive lines before changing any receipt', async () => {
+    const { app, db, sqlite } = setup();
+    const post = (items: unknown) => app.request('/api/bills/1/receive', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }),
+    }, { DB: db });
+    const valid = { bill_item_id: 2, qty_received: 1 };
+    for (const invalid of [
+      [], [valid, valid], [valid, { bill_item_id: 999, qty_received: 1 }],
+      [valid, { bill_item_id: 1, qty_received: 1 }],
+      [valid, { bill_item_id: 1, qty_received: 'NaN' }],
+      [valid, { bill_item_id: 1, qty_received: true }],
+      [valid, { bill_item_id: 1, qty_received: -1 }],
+      Array.from({ length: 501 }, () => ({ ...valid })),
+    ]) {
+      const response = await post(invalid);
+      expect([400, 409]).toContain(response.status);
+      expect(sqlite.prepare('SELECT qty_received FROM bill_items WHERE id = 2').get()).toMatchObject({ qty_received: 0 });
+    }
+  });
+
 });

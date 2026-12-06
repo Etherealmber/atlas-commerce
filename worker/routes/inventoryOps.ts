@@ -1072,19 +1072,44 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     if (bill.status === 'cancelled') {
       return c.json({ success: false, error: 'Facture d’achat annulée — réception refusée.', code: 'BILL_CANCELLED' }, 400);
     }
-    let locationId = body.location_id ? Number(body.location_id) : null;
-    if (!locationId) {
-      try { locationId = await getDefaultLocationId(c.env.DB); } catch { locationId = null; }
+    // Validate the entire request before any stock or receipt write. Silently
+    // skipping invalid or duplicate lines could otherwise create partial receipts.
+    if (!body || !Array.isArray(body.items) || body.items.length === 0 || body.items.length > 500) {
+      return c.json({ success: false, code: 'INVALID_RECEIPT', error: 'Indiquez entre 1 et 500 lignes à recevoir.' }, 400);
     }
     const { results: items } = await c.env.DB.prepare(`SELECT * FROM bill_items WHERE bill_id = ?`).bind(id).all();
     const byId = new Map<number, Record<string, any>>((items || []).map((it: any) => [Number(it.id), it as Record<string, any>]));
-    for (const raw of (Array.isArray(body.items) ? body.items : [])) {
-      const src = byId.get(Number(raw.bill_item_id || raw.id));
-      if (!src) continue;
-      const add = Number(raw.qty_received || raw.quantity || 0);
-      if (add <= 0) continue;
-      const prevRecv = Number(src.qty_received || 0);
-      const nextRecv = Math.min(Number(src.quantity || 0), prevRecv + add);
+    const seen = new Set<number>();
+    const requested: { src: Record<string, any>; add: number }[] = [];
+    for (const raw of body.items) {
+      const itemId = Number(raw?.bill_item_id ?? raw?.id);
+      const rawAdd = raw?.qty_received ?? raw?.quantity;
+      const add = typeof rawAdd === 'number' || (typeof rawAdd === 'string' && rawAdd.trim()) ? Number(rawAdd) : NaN;
+      const src = byId.get(itemId);
+      if (!Number.isSafeInteger(itemId) || itemId <= 0 || !src || seen.has(itemId) || !Number.isFinite(add) || add <= 0) {
+        return c.json({ success: false, code: 'INVALID_RECEIPT', error: 'Ligne de réception invalide ou en double.' }, 400);
+      }
+      const ordered = Number(src.quantity), received = Number(src.qty_received ?? 0);
+      if (!Number.isFinite(ordered) || !Number.isFinite(received) || ordered < 0 || received < 0 || add > ordered - received + 1e-9) {
+        return c.json({ success: false, code: 'RECEIPT_QUANTITY_CONFLICT', error: 'Quantité supérieure au reste à recevoir. Actualisez la facture avant de continuer.' }, 409);
+      }
+      seen.add(itemId);
+      requested.push({ src, add });
+    }
+    let locationId = body.location_id ? Number(body.location_id) : null;
+    if (body.location_id != null && (!Number.isSafeInteger(locationId) || !locationId || locationId < 1)) {
+      return c.json({ success: false, code: 'INVALID_LOCATION', error: 'Emplacement invalide.' }, 400);
+    }
+    if (locationId) {
+      await ensureStockLocations(c.env.DB);
+      const location = await c.env.DB.prepare(`SELECT id FROM stock_locations WHERE id = ? AND COALESCE(is_active, 1) = 1`).bind(locationId).first();
+      if (!location) return c.json({ success: false, code: 'INVALID_LOCATION', error: 'Emplacement introuvable ou inactif.' }, 400);
+    } else {
+      try { locationId = await getDefaultLocationId(c.env.DB); } catch { locationId = null; }
+    }
+    for (const { src, add } of requested) {
+      const prevRecv = Number(src.qty_received ?? 0);
+      const nextRecv = Math.min(Number(src.quantity), prevRecv + add);
       const delta = nextRecv - prevRecv;
       await c.env.DB.prepare(`UPDATE bill_items SET qty_received = ? WHERE id = ?`).bind(nextRecv, src.id).run();
       if (src.product_id && delta > 0) {

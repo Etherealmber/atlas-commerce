@@ -193,6 +193,8 @@ export default function Bills() {
   const [receiveBill, setReceiveBill] = useState<any>(null);
   const [receiveLines, setReceiveLines] = useState<{ id: number; product_name: string; ordered: number; received: number; add: number }[]>([]);
   const [receiveBusy, setReceiveBusy] = useState(false);
+  const receiveInFlight = useRef(false);
+  const [receiveNeedsReview, setReceiveNeedsReview] = useState(false);
   // Split payments (like invoices)
   const [payTarget, setPayTarget] = useState<any>(null);
   const [payAmount, setPayAmount] = useState(0);
@@ -382,6 +384,7 @@ export default function Bills() {
       }));
       setModalError('');
       setReceiveBill(b);
+      setReceiveNeedsReview(false);
       setReceiveLines(lines);
     } catch (e: any) {
       toast(friendlyError(e, e.message), 'error');
@@ -389,7 +392,8 @@ export default function Bills() {
   };
 
   const submitReceive = async () => {
-    if (!receiveBill) return;
+    if (!receiveBill || receiveInFlight.current || receiveNeedsReview) return;
+    receiveInFlight.current = true;
     setReceiveBusy(true);
     setModalError('');
     try {
@@ -407,8 +411,12 @@ export default function Bills() {
       setReceiveBill(null);
       load(true);
     } catch (e: any) {
-      setModalError(friendlyError(e, e.message) || 'Réception impossible — réessayez.');
+      // A lost response or server failure can leave an uncertain or partial
+      // result. Do not invite a blind retry without reloading the receipt.
+      setReceiveNeedsReview(true);
+      setModalError(`${friendlyError(e, e.message) || 'Réception impossible.'} Vérifiez la facture et le stock avant de rouvrir la réception.`);
     } finally {
+      receiveInFlight.current = false;
       setReceiveBusy(false);
     }
   };
@@ -1038,7 +1046,7 @@ export default function Bills() {
       )}
 
       {receiveBill && (
-        <FloatingPortal><div className="modal-overlay" onClick={() => { setModalError(''); setReceiveBill(null); }}>
+        <FloatingPortal><div className="modal-overlay" onClick={() => { if (!receiveBusy) { setModalError(''); setReceiveBill(null); } }}>
           <div className="modal" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
             <h2 style={{ marginTop: 0 }}>Réception — {receiveBill.number}</h2>
             <p style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.45 }}>
@@ -1082,10 +1090,10 @@ export default function Bills() {
             </table>
             <ModalFormError message={modalError} />
             <div className="form-actions" style={{ marginTop: 16 }}>
-              <button type="button" disabled={receiveBusy} onClick={submitReceive}>
+              <button type="button" disabled={receiveBusy || receiveNeedsReview} onClick={submitReceive}>
                 {receiveBusy ? 'Enregistrement…' : 'Valider la réception'}
               </button>
-              <button type="button" className="secondary" onClick={() => { setModalError(''); setReceiveBill(null); }}>Fermer</button>
+              <button type="button" className="secondary" disabled={receiveBusy} onClick={() => { setModalError(''); setReceiveBill(null); }}>Fermer</button>
             </div>
           </div>
         </div></FloatingPortal>
