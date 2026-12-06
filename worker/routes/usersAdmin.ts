@@ -14,7 +14,7 @@ import {
   DEFAULT_CACHE_TTL,
 } from '../lib/cache';
 import { uploadDataUrlImage } from '../lib/r2';
-import { prepareDeletedAccountTombstone, purgeDeletedAccountFromBackups } from './backups';
+import { DELETED_USERNAME_AVAILABLE_SQL, prepareDeletedAccountTombstone, purgeDeletedAccountFromBackups } from './backups';
 import { listAllToolNames } from '../lib/agent';
 import { useAgentQuotaOnboarding, ensureQuotaOnboardingTable, completeAgentQuotaOnboarding } from '../lib/agentQuotaOnboarding';
 import {
@@ -130,25 +130,37 @@ app.post('/api/admin/users', async (c) => {
 
   const salt = randomChallenge().slice(0, 16);
   const password_hash = await hashUserPassword(password, salt);
-  if (useAgentQuotaOnboarding(c.env) && role !== 'admin') {
-    // Persist the inactive user and recovery marker together before contacting
-    // Supabase; a lost response never makes an unprovisioned account active.
-    await ensureQuotaOnboardingTable(c.env.DB);
-    await c.env.DB.batch([
-      c.env.DB.prepare(`INSERT INTO app_users (username,password_hash,password_salt,role,display_name,created_by,email,active) VALUES (?,?,?,?,?,?,?,0)`).bind(username,password_hash,salt,role,displayName,gate.username,email),
-      c.env.DB.prepare(`INSERT INTO agent_quota_onboarding(user_id,namespace) SELECT id,? FROM app_users WHERE username=?`).bind(c.env.AGENT_QUOTA_NAMESPACE,username),
-    ]);
+  const provision = useAgentQuotaOnboarding(c.env) && role !== 'admin';
+  let createdRows: number;
+  try {
+    if (provision) {
+      // The guard, insert and recovery marker share a D1 transaction, so a
+      // concurrent deletion cannot introduce a tombstone between them.
+      await ensureQuotaOnboardingTable(c.env.DB);
+      const results = await c.env.DB.batch([
+        c.env.DB.prepare(`INSERT INTO app_users (username,password_hash,password_salt,role,display_name,created_by,email,active)
+          SELECT ?,?,?,?,?,?,?,0 WHERE ${DELETED_USERNAME_AVAILABLE_SQL}`).bind(username,password_hash,salt,role,displayName,gate.username,email,username),
+        c.env.DB.prepare(`INSERT INTO agent_quota_onboarding(user_id,namespace)
+          SELECT id,? FROM app_users WHERE username=? AND ${DELETED_USERNAME_AVAILABLE_SQL}`).bind(c.env.AGENT_QUOTA_NAMESPACE,username,username),
+      ]);
+      createdRows = results[0]?.meta?.changes;
+    } else {
+      const result = await c.env.DB.prepare(
+        `INSERT INTO app_users (username, password_hash, password_salt, role, display_name, created_by, email)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${DELETED_USERNAME_AVAILABLE_SQL}`
+      ).bind(username, password_hash, salt, role, displayName, gate.username, email, username).run();
+      createdRows = result.meta?.changes;
+    }
+  } catch { return c.json({ success: false, code: 'USER_CREATE_UNAVAILABLE' }, 503); }
+  if (createdRows === 0) return c.json({ success: false, code: 'USERNAME_DELETED', error: 'Ce nom appartient à un compte supprimé et ne peut pas être réutilisé.' }, 409);
+  if (createdRows !== 1) return c.json({ success: false, code: 'USER_CREATE_UNAVAILABLE' }, 503);
+  if (provision) {
     const created=await c.env.DB.prepare(`SELECT id FROM app_users WHERE username=?`).bind(username).first() as any;
     try {
       if (!created || !await completeAgentQuotaOnboarding(c.env,created.id)) throw new Error('Quota onboarding unavailable');
     } catch {
       return c.json({success:false,code:'AGENT_QUOTA_PROVISION_PENDING',error:'Compte créé mais inactif : initialisation du quota à réessayer.',userId:created?.id ?? null},503);
     }
-  } else {
-    await c.env.DB.prepare(
-      `INSERT INTO app_users (username, password_hash, password_salt, role, display_name, created_by, email)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).bind(username, password_hash, salt, role, displayName, gate.username, email).run();
   }
 
   await writeAudit(c.env.DB, {

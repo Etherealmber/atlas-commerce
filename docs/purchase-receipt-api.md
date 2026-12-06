@@ -102,6 +102,9 @@ Account deletion records the username tombstone in the same D1 batch as the
 user row deletion. Concurrent tombstone appends do not overwrite each other,
 and the previous 500-entry truncation is no longer applied. Invalid stored
 lists stop the deletion batch. This cannot recover tombstones previously lost,
-and tombstones are still username-based: account recreation and lifetime
-retention need a reviewed policy. R2 scrubbing remains best-effort and is not
+and tombstones are still username-based. Normal account creation refuses reuse
+of any recorded deleted username, including on the quota-onboarding path; this
+is a conservative safety restriction, not a complete lifetime-retention policy.
+Creation fails closed if the tombstone list is malformed or contains a
+non-ASCII name, because SQLite cannot match JavaScript Unicode case folding. R2 scrubbing remains best-effort and is not
 atomic with D1 or concurrent backup publication.

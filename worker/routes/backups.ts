@@ -229,6 +229,26 @@ async function loadDeletedAccountTombstones(db: D1Database | undefined): Promise
   }
 }
 
+// Match the whitespace removed by JavaScript String.trim when checking old
+// tombstones. The account-creation guard must use the same normalization as
+// snapshot scrubbing, including for legacy entries. SQLite lower() only folds
+// ASCII, so creation fails closed on non-ASCII tombstone names.
+const TOMBSTONE_WHITESPACE_SQL = "'\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'";
+
+/** SQL predicate with one username bind. Use inside the same statement or D1
+ * transaction as creation; a malformed existing list causes the statement to fail. */
+export const DELETED_USERNAME_AVAILABLE_SQL = `NOT EXISTS (
+  SELECT 1 FROM app_config WHERE key = 'deleted_accounts_tombstones' AND CASE
+    WHEN app_config.value IS NULL OR NOT json_valid(app_config.value) THEN json('invalid tombstones')
+    WHEN json_type(app_config.value) <> 'array' THEN json('invalid tombstones')
+    WHEN EXISTS (SELECT 1 FROM json_each(app_config.value)
+      WHERE type <> 'text' OR length(trim(value, ${TOMBSTONE_WHITESPACE_SQL})) = 0
+        OR trim(value, ${TOMBSTONE_WHITESPACE_SQL}) GLOB '*[^ -~]*') THEN json('invalid tombstones')
+    ELSE EXISTS (SELECT 1 FROM json_each(app_config.value)
+      WHERE lower(trim(value, ${TOMBSTONE_WHITESPACE_SQL})) = ?)
+  END
+)`;
+
 /** Prepare an atomic, idempotent tombstone append. Include this statement in the
  * same D1 batch as account deletion so neither can commit alone. */
 export function prepareDeletedAccountTombstone(db: D1Database, username: string): D1PreparedStatement {
@@ -239,13 +259,9 @@ export function prepareDeletedAccountTombstone(db: D1Database, username: string)
       WHEN app_config.value IS NULL OR NOT json_valid(app_config.value) THEN json('invalid tombstones')
       WHEN json_type(app_config.value) <> 'array' THEN json('invalid tombstones')
       WHEN EXISTS (SELECT 1 FROM json_each(app_config.value)
-                   WHERE type <> 'text' OR length(trim(value,
-                     char(9)||char(10)||char(11)||char(12)||char(13)||char(32)||char(160)||char(5760)||
-                     char(8192)||char(8193)||char(8194)||char(8195)||char(8196)||char(8197)||char(8198)||
-                     char(8199)||char(8200)||char(8201)||char(8202)||char(8232)||char(8233)||char(8239)||
-                     char(8287)||char(12288)||char(65279))) = 0) THEN json('invalid tombstones')
+                   WHERE type <> 'text' OR length(trim(value, ${TOMBSTONE_WHITESPACE_SQL})) = 0) THEN json('invalid tombstones')
       WHEN EXISTS (SELECT 1 FROM json_each(app_config.value)
-                   WHERE lower(trim(value)) = ?) THEN app_config.value
+                   WHERE lower(trim(value, ${TOMBSTONE_WHITESPACE_SQL})) = ?) THEN app_config.value
       ELSE json_insert(app_config.value, '$[#]', ?)
     END`).bind(DELETED_ACCOUNTS_CONFIG_KEY, JSON.stringify([clean]), clean, clean);
 }
