@@ -1,3 +1,4 @@
+import { DELIVERY_NOTE_CLEANUP_TRIGGER_SQL, DELIVERY_NOTE_CLEANUP_MIGRATION_SQL } from './deliveryNoteTrigger';
 import { hashCanonicalPayload } from './idempotency';
 import { PRODUCTS_FTS_TABLE_SQL, PRODUCTS_FTS_INSERT_SQL, PRODUCTS_FTS_DELETE_SQL, PRODUCTS_FTS_UPDATE_SQL } from './productSearchSchema';
 import { RECEIPT_HISTORY_TABLES, RECEIPT_RESTORE_GROUP, receiptConsistencyAssertion } from './restoreReceiptGroup';
@@ -32,6 +33,8 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
   // names: a spoofed or modified trigger must never gain an exemption.
   const fts = [PRODUCTS_FTS_INSERT_SQL, PRODUCTS_FTS_DELETE_SQL, PRODUCTS_FTS_UPDATE_SQL].map(sql => sql.replace(' IF NOT EXISTS', ''));
   const ftsTable = PRODUCTS_FTS_TABLE_SQL.replace(' IF NOT EXISTS', '');
+  const deliveryTriggers = [DELIVERY_NOTE_CLEANUP_TRIGGER_SQL, DELIVERY_NOTE_CLEANUP_MIGRATION_SQL].map(sql => sql.replace(' IF NOT EXISTS', ''));
+  const deliveryGroup = ['invoices', 'delivery_notes', 'delivery_note_items'].every(t => order.includes(t));
   const stmts: D1PreparedStatement[] = [
     db.prepare(`PRAGMA defer_foreign_keys = ON`),
     db.prepare(`INSERT INTO restore_atomic_commits(job_id, payload_hash) VALUES (?, ?)`).bind(jobId, hash),
@@ -41,7 +44,8 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
     db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN
       NOT EXISTS (SELECT 1 FROM sqlite_master trig WHERE trig.type='trigger' AND trig.tbl_name IN (SELECT value FROM json_each(?))
         AND NOT (trig.tbl_name='products' AND trig.sql IN (SELECT value FROM json_each(?))
-          AND EXISTS (SELECT 1 FROM sqlite_master fts WHERE fts.type='table' AND fts.name='products_fts' AND fts.sql = ?)))
+          AND EXISTS (SELECT 1 FROM sqlite_master fts WHERE fts.type='table' AND fts.name='products_fts' AND fts.sql = ?))
+        AND NOT (trig.tbl_name='invoices' AND ? = 1 AND trig.sql IN (SELECT value FROM json_each(?))))
       AND (NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value='products')
         OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE name='products_fts')
         OR (EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='products_fts' AND sql=?)
@@ -49,7 +53,7 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
       AND NOT EXISTS (SELECT 1 FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
         WHERE m.type='table' AND m.name NOT GLOB '_cf_*' AND m.name NOT GLOB 'sqlite_*' AND f."table" IN (SELECT value FROM json_each(?))
           AND m.name NOT IN (SELECT value FROM json_each(?)) AND upper(f.on_delete) IN ('CASCADE','SET NULL','SET DEFAULT'))
-      THEN 1 ELSE 0 END`).bind(jobId, JSON.stringify(order), JSON.stringify(fts), ftsTable, JSON.stringify(order), ftsTable, JSON.stringify(fts), JSON.stringify(order), JSON.stringify(order)),
+      THEN 1 ELSE 0 END`).bind(jobId, JSON.stringify(order), JSON.stringify(fts), ftsTable, deliveryGroup ? 1 : 0, JSON.stringify(deliveryTriggers), JSON.stringify(order), ftsTable, JSON.stringify(fts), JSON.stringify(order), JSON.stringify(order)),
   ];
   const guard = `restore:${jobId}`;
   if (touchedReceiptGroup && !completeReceiptGroup) {
@@ -70,6 +74,15 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
       if (values.some(v => v !== null && (typeof v !== 'string' && (typeof v !== 'number' || !Number.isFinite(v))))) throw new Error('RESTORE_INVALID_TABLE');
       stmts.push(db.prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...values));
     }
+  }
+  if (deliveryGroup) {
+    // This historical schema does not declare foreign keys. Do not publish a
+    // replacement containing dangling delivery-note relationships.
+    stmts.push(db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN
+      NOT EXISTS (SELECT 1 FROM delivery_notes d WHERE d.invoice_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id=d.invoice_id))
+      AND NOT EXISTS (SELECT 1 FROM delivery_note_items di WHERE NOT EXISTS (SELECT 1 FROM delivery_notes d WHERE d.id=di.delivery_note_id))
+      THEN 1 ELSE 0 END`).bind(`${jobId}:delivery`));
+    stmts.push(db.prepare(`DELETE FROM restore_atomic_assertions WHERE marker = ?`).bind(`${jobId}:delivery`));
   }
   if (touchedReceiptGroup && completeReceiptGroup) stmts.push(receiptConsistencyAssertion(db, guard));
   if (touchedReceiptGroup) stmts.push(db.prepare(`DELETE FROM bill_receipt_assertions WHERE marker = ?`).bind(guard));

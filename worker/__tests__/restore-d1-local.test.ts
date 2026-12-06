@@ -36,3 +36,27 @@ it('allows exact Atlas product-search triggers but rejects modified triggers', a
     expect((await db.prepare('SELECT id FROM products').all()).results).toEqual([{ id: 2 }]);
   } finally { await mf.dispose(); }
 }, 30000);
+
+it('only permits the delivery cleanup trigger with its complete, consistent group', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    const { DELIVERY_NOTE_CLEANUP_TRIGGER_SQL, DELIVERY_NOTE_CLEANUP_MIGRATION_SQL } = await import('../lib/deliveryNoteTrigger');
+    await db.exec('CREATE TABLE invoices(id INTEGER PRIMARY KEY);\nCREATE TABLE delivery_notes(id INTEGER PRIMARY KEY, invoice_id INTEGER);\nCREATE TABLE delivery_note_items(id INTEGER PRIMARY KEY, delivery_note_id INTEGER);\nINSERT INTO invoices VALUES(1);\nINSERT INTO delivery_notes VALUES(1,1);\nINSERT INTO delivery_note_items VALUES(1,1);');
+    const allow = new Set(['invoices', 'delivery_notes', 'delivery_note_items']);
+    const order = [...allow];
+    const payload = { invoices: [{ id: 2 }], delivery_notes: [{ id: 2, invoice_id: 2 }, { id: 3, invoice_id: null }], delivery_note_items: [{ id: 2, delivery_note_id: 2 }] };
+    for (const [i, sql] of [DELIVERY_NOTE_CLEANUP_TRIGGER_SQL, DELIVERY_NOTE_CLEANUP_MIGRATION_SQL].entries()) {
+      await db.prepare(sql).run();
+      await expect(restoreAtomicReplacement(db as unknown as D1Database, `partial-${i}`, ['invoices'], { invoices: [] }, allow)).rejects.toThrow('RESTORE_BATCH_FAILED');
+      await restoreAtomicReplacement(db as unknown as D1Database, `complete-${i}`, order, payload, allow);
+      expect((await db.prepare('SELECT id, invoice_id FROM delivery_notes ORDER BY id').all()).results).toEqual(payload.delivery_notes);
+      await expect(restoreAtomicReplacement(db as unknown as D1Database, `orphan-${i}`, order, { ...payload, delivery_note_items: [{ id: 7, delivery_note_id: 99 }] }, allow)).rejects.toThrow('RESTORE_BATCH_FAILED');
+      expect((await db.prepare('SELECT * FROM delivery_note_items').all()).results).toEqual(payload.delivery_note_items);
+      await db.prepare('DROP TRIGGER delivery_notes_invoice_delete').run();
+    }
+    await db.prepare('CREATE TRIGGER delivery_notes_invoice_delete AFTER DELETE ON invoices BEGIN DELETE FROM delivery_notes; END').run();
+    await expect(restoreAtomicReplacement(db as unknown as D1Database, 'spoof', order, payload, allow)).rejects.toThrow('RESTORE_BATCH_FAILED');
+    expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual(payload.invoices);
+  } finally { await mf.dispose(); }
+}, 30000);

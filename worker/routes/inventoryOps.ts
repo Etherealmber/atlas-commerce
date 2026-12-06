@@ -1,3 +1,4 @@
+import { DELIVERY_NOTE_CLEANUP_TRIGGER_SQL } from '../lib/deliveryNoteTrigger';
 import type { Hono } from 'hono';
 import { schemaOnce, addColumnIfMissing } from '../lib/schema';
 import { billReceiptHash, commitBillReceipt, ensureBillReceiptOperations, findBillReceiptOperation, verifyReceiptReplay } from '../lib/billReceiptAtomic';
@@ -209,10 +210,7 @@ async function ensureDeliveryNotes(db: D1Database) {
     id INTEGER PRIMARY KEY AUTOINCREMENT, delivery_note_id INTEGER NOT NULL, product_id INTEGER,
     product_name TEXT, quantity REAL NOT NULL, unit TEXT DEFAULT 'u')`).run();
   await db.prepare(`CREATE INDEX IF NOT EXISTS idx_delivery_notes_invoice ON delivery_notes(invoice_id)`).run().catch(() => {});
-  await db.prepare(`CREATE TRIGGER IF NOT EXISTS delivery_notes_invoice_delete AFTER DELETE ON invoices BEGIN
-    DELETE FROM delivery_note_items WHERE delivery_note_id IN (SELECT id FROM delivery_notes WHERE invoice_id = OLD.id);
-    DELETE FROM delivery_notes WHERE invoice_id = OLD.id;
-  END`).run();
+  await db.prepare(DELIVERY_NOTE_CLEANUP_TRIGGER_SQL).run();
 
   });
 }

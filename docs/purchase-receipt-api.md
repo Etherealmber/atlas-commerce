@@ -63,7 +63,9 @@ The pre-restore recovery copy and snapshot capture are not globally atomic.
 
 RestoreHub replacement is deliberately bounded to 5,000 rows and 8 MiB per
 snapshot. It rejects selected tables with SQLite triggers other than the exact Atlas
-product-search triggers (all three must be present when the index exists), and
+product-search triggers (all three must be present when the index exists) and
+the exact invoice delivery-note cleanup trigger when invoices and both delivery
+tables are selected. Delivery-note links are checked before commit. It rejects
 selected parents with cascading actions into unselected tables, rather than risking collateral
 data loss. Some normal Atlas databases have such triggers, so those restores
 require further design and cannot currently use this replacement path. A D1
