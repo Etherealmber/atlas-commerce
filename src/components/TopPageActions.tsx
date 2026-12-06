@@ -46,12 +46,12 @@ export default function TopPageActions({ children, enabled = true }: { children:
       }
       // Never let docked actions run under the centred title pill: when the labelled
       // bar is too wide, the slot switches to its icon-only (hover-to-reveal) mode.
+      if (actions.contains(document.activeElement) && (next !== target || (slot?.getAttribute('data-tpa-fit') === 'icons') !== (next === slot && fit === 'icons'))) return;
       if (slot) {
         if (next && fit === 'icons') slot.setAttribute('data-tpa-fit', 'icons');
         else slot.removeAttribute('data-tpa-fit');
       }
       // Do not move a focused control out from under the keyboard user.
-      if (next !== target && actions.contains(document.activeElement)) return;
       setTarget(previous => previous === next ? previous : next);
     };
     update();

@@ -11,6 +11,7 @@ it('provisions new non-admin accounts before activation and recovers ambiguous f
   await pg.exec('create role anon;create role authenticated;create role service_role');
   for(const file of ['agent-quota-reservations-draft.sql','agent-quota-cutover-draft.sql','agent-quota-provisioning-draft.sql']) await pg.exec(readFileSync(`supabase/${file}`,'utf8'));
   sqlite.exec("create table app_users(id integer primary key autoincrement,username text unique,password_hash text,password_salt text,role text,display_name text,created_by text,email text,active integer default 1)");
+  sqlite.exec('create table app_config(key text primary key, value text)');
   let failBatch=false;
   const db:any={prepare(sql:string){let args:any[]=[];return {bind(...v:any[]){args=v;return this;},async run(){const r=sqlite.prepare(sql).run(...args);return {success:true,meta:{changes:Number(r.changes)}};},async first(){return sqlite.prepare(sql).get(...args)||null;}};},async batch(stmts:any[]){if(failBatch) throw Error('D1 unavailable');sqlite.exec('begin');try{const results=[];for(const s of stmts)results.push(await s.run());sqlite.exec('commit');return results;}catch(e){sqlite.exec('rollback');throw e;}}};
   let offline=false,lost=false,calls=0;
@@ -41,9 +42,12 @@ it('provisions new non-admin accounts before activation and recovers ambiguous f
   offline=true;expect((await req('/api/admin/users',{username:'carol',password:'123456',role:'user'})).status).toBe(503);
   const carol:any=sqlite.prepare('select id,active from app_users where username=?').get('carol');expect(carol.active).toBe(0);
   expect((await req(`/api/admin/users/${carol.id}/agent-quota-retry`,{})).status).toBe(503);
+  sqlite.prepare('insert into app_config values (?, ?)').run('agent_ui_preferences_v1:carol', '{}');
   failBatch=true;expect((await req(`/api/admin/users/${carol.id}`,{},'DELETE')).status).toBe(503);failBatch=false;
   expect((sqlite.prepare('select count(*) n from agent_quota_onboarding where user_id=?').get(carol.id) as any).n).toBe(1);
+  expect((sqlite.prepare('select count(*) n from app_config where key = ?').get('agent_ui_preferences_v1:carol') as any).n).toBe(1);
   expect((await req(`/api/admin/users/${carol.id}`,{},'DELETE')).status).toBe(200);
+  expect((sqlite.prepare('select count(*) n from app_config where key = ?').get('agent_ui_preferences_v1:carol') as any).n).toBe(0);
   expect((sqlite.prepare('select count(*) n from agent_quota_onboarding where user_id=?').get(carol.id) as any).n).toBe(0);
  } finally {vi.unstubAllGlobals();sqlite.close();await pg.close();}
 });

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WhatsNew from '../pages/WhatsNew';
 import WhatsNewModal from '../components/WhatsNewModal';
 import PhoneWhatsNew from '../mobile/PhoneWhatsNew';
+import { invalidateGetCache } from '../lib/perf';
 import {
   getSeenWhatsNewVersion, hasUnreadWhatsNew, markWhatsNewModalSeen,
   markWhatsNewSeen, shouldShowWhatsNewModal,
@@ -33,6 +34,9 @@ let host: HTMLDivElement;
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
+  // The public release cache is shared across components and tests.
+  invalidateGetCache('public:github:release-times');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('unavailable', { status: 503 })));
   vi.useFakeTimers();
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -41,6 +45,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  invalidateGetCache('public:github:release-times');
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();

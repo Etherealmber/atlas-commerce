@@ -591,7 +591,7 @@ export default function Login() {
   const formLocked = !passwordConfigured && !demoConfig?.enabled;
 
   useEffect(() => {
-    if (!turnstileSiteKey || !usernameConfirmed || step !== 'password' || offerBioSetup) return;
+    if (!turnstileSiteKey || !usernameConfirmed || step !== 'password' || offerBioSetup || chooseAfterDemo) return;
     let cancelled = false;
     let widgetId: string | undefined;
     let rendered = false;
@@ -685,7 +685,7 @@ export default function Login() {
       if (turnstileWidgetId.current === widgetId) turnstileWidgetId.current = undefined;
       turnstileTokenRef.current = '';
     };
-  }, [turnstileSiteKey, turnstileNonce, turnstileTheme, step, offerBioSetup, usernameConfirmed]);
+  }, [turnstileSiteKey, turnstileNonce, turnstileTheme, step, offerBioSetup, usernameConfirmed, chooseAfterDemo]);
 
   const afterToken = (data: any, justTrusted?: boolean) => {
     setToken(data.token, data.ip, (data.username || username).trim().toLowerCase(), data.role || 'user');

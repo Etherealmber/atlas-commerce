@@ -1,7 +1,4 @@
-import AgentModelSettings from '../components/settings/AgentModelSettings';
 import { DefaultAvatar } from '../components/ui/DefaultAvatar';
-import DatabaseHealth from '../components/settings/DatabaseHealth';
-import AgentDataExport from '../components/settings/AgentDataExport';
 import CatalogNames, { emptyCatalogNames } from '../components/settings/CatalogNames';
 import { langMeta, t as translateText, translate, useLang } from '../i18n/core';
 import { DEFAULT_CATEGORIES, DEFAULT_UNITS } from '../../worker/lib/product-defaults';
@@ -16,7 +13,7 @@ import { ListPager } from '../components/ui/ListPager';
 import { TimedUndoDelete, SaveToggle } from '../components/ui';
 import TopPageActions from '../components/TopPageActions';
 import { bounce, setPageGuard } from '../lib/unsavedGuard';
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import { MonthPicker } from '../components/DatePicker';
 import {
   Activity,
@@ -55,7 +52,6 @@ import { VALUATION_METHOD_OPTIONS } from '../lib/labels';
 import IntegrationsPanel from '../components/IntegrationsPanel';
 import PageSkeleton, { DesktopTableSkeleton } from '../components/PageSkeleton';
 import GithubReportsPanel from '../components/settings/GithubReportsPanel';
-import ApiLogPanel from '../components/audit/ApiLogPanel';
 import AuditIpCell from '../components/audit/AuditIpCell';
 import { AuditRequestDetails } from '../components/audit/AuditRequestDetails';
 import { AuditAgentExplanation } from '../components/audit/AuditAgentExplanation';
@@ -66,9 +62,17 @@ import AppUpdatePanel from '../components/settings/AppUpdatePanel';
 import AgentSecurityPanel from '../components/AgentSecurityPanel';
 import AccountSecurityPanel from '../components/AccountSecurityPanel';
 import { resetWelcome } from '../lib/welcome';
-import AgentKnowledgePanel from '../components/settings/AgentKnowledgePanel';
 import { DeltaChip } from '../components/DeltaChip';
 import Select from '../components/ui/Select';
+// Load specialized panels only when the user visits their section. Each
+// boundary resolves independently so a slow panel cannot hide other settings.
+const AgentModelSettings = lazy(() => import('../components/settings/AgentModelSettings'));
+const DatabaseHealth = lazy(() => import('../components/settings/DatabaseHealth'));
+const AgentDataExport = lazy(() => import('../components/settings/AgentDataExport'));
+const ApiLogPanel = lazy(() => import('../components/audit/ApiLogPanel'));
+const AgentKnowledgePanel = lazy(() => import('../components/settings/AgentKnowledgePanel'));
+const panelLoading = <p role="status">Chargement de la section…</p>;
+
 export default function Settings() {
   const navigate = useNavigate();
   // v0.7.6 — préférence « page d'ouverture » (localStorage, par appareil)
@@ -1093,6 +1097,7 @@ if (needsCompanySettings && loading && !settings) return (
             // refuses, the error is shown in the dialog and nothing is faked locally.
             setProfileSaving(true);
             try {
+              const requestToken = getToken();
               const r: any = await api.updateMe({
                 display_name: data.fullName,
                 email: data.email,
@@ -1103,6 +1108,7 @@ if (needsCompanySettings && loading && !settings) return (
                 working_hours: data.workingHours,
                 job_title: data.title,
               });
+              if (getToken() !== requestToken) return;
               const saved = r?.data || {};
               setProfileData((prev) => profileDataFromServer({ ...saved, display_name: saved.display_name ?? data.fullName, email: saved.email ?? data.email }, prev));
               setProfileForm((prev) => ({
@@ -1125,7 +1131,7 @@ if (needsCompanySettings && loading && !settings) return (
         )}
 
 
-      {activeTab === 'database' && adminSettings && <DatabaseHealth />}
+      {activeTab === 'database' && adminSettings && <Suspense fallback={panelLoading}><DatabaseHealth /></Suspense>}
 
       {activeTab === 'profile' && (
         <div>
@@ -1241,6 +1247,7 @@ if (needsCompanySettings && loading && !settings) return (
               onClick={async () => {
                 setProfileSaving(true);
                 try {
+                  const requestToken = getToken();
                   const res: any = await api.updateMe({
                     display_name: profileForm.display_name,
                     email: profileForm.email,
@@ -1248,6 +1255,7 @@ if (needsCompanySettings && loading && !settings) return (
                     avatar_url: profileForm.avatar_url,
                     notes: profileForm.notes,
                   });
+                  if (getToken() !== requestToken) return;
                   const d = res?.data || {};
                   setProfileForm((prev) => ({
                     ...prev,
@@ -1264,6 +1272,7 @@ if (needsCompanySettings && loading && !settings) return (
                   // Refresh from server
                   try {
                     const me = await api.getMe();
+                    if (getToken() !== requestToken) return;
                     const m = me.data || {};
                     setProfileForm((prev) => ({
                       ...prev,
@@ -2857,7 +2866,7 @@ if (needsCompanySettings && loading && !settings) return (
 
       {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && journalMode === 'pending' && <div role="status" aria-label="Chargement du journal"><DesktopTableSkeleton rows={3} cols={4} /></div>}
       {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && journalMode === 'error' && <div role="alert"><p>Impossible de charger le journal. Réessayez.</p><button type="button" onClick={() => setJournalModeRetry((n) => n + 1)}>Réessayer</button></div>}
-      {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && journalMode === 'r2' && <ApiLogPanel range={auditRange} forceR2 />}
+      {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && journalMode === 'r2' && <Suspense fallback={panelLoading}><ApiLogPanel range={auditRange} forceR2 /></Suspense>}
       {activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && (journalMode === 'legacy' || journalMode === 'supabase') && (() => {
         const rangeLabels: Record<'24h' | '7d' | '30d' | 'all', string> = {
           '24h': '24 dernières heures',
@@ -3250,7 +3259,7 @@ if (needsCompanySettings && loading && !settings) return (
               </div>
 
             </section>}
-            {journalView !== 'audit' && <ApiLogPanel key={`${journalView}:${journalReset}`} range={auditRange} dockActions={journalView === 'api'} supabase={journalMode === 'supabase'} />}
+            {journalView !== 'audit' && <Suspense fallback={panelLoading}><ApiLogPanel key={`${journalView}:${journalReset}`} range={auditRange} dockActions={journalView === 'api'} supabase={journalMode === 'supabase'} /></Suspense>}
             </div>
           </div>
         );
@@ -3260,8 +3269,8 @@ if (needsCompanySettings && loading && !settings) return (
       {/* v0.7.7 — onglet dédié : TOUT ce qui concerne l'Atlas Agent au même endroit */}
       {activeTab === 'agent' && (
         <div>
-          <div className="ac-panel"><AgentDataExport /></div>
-          <AgentKnowledgePanel />
+          <div className="ac-panel"><Suspense fallback={panelLoading}><AgentDataExport /></Suspense></div>
+          <Suspense fallback={panelLoading}><AgentKnowledgePanel /></Suspense>
           <AgentSecurityPanel
             isOwner={(typeof getRole === 'function' ? getRole() : '') === 'owner'}
             role={typeof getRole === 'function' ? String(getRole() || '') : ''}
@@ -3278,7 +3287,7 @@ if (needsCompanySettings && loading && !settings) return (
             {/* v0.7.7 — carte résumé + popup façon « Appareils connectés » */}
             <AgentPermissionsPanel asTrigger />
           </div>
-          {adminSettings && <AgentModelSettings />}
+          {adminSettings && <Suspense fallback={panelLoading}><AgentModelSettings /></Suspense>}
         </div>
       )}
 

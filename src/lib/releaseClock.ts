@@ -30,12 +30,15 @@ export function legacyReleaseInstant(date: string): string | null {
   return new Date(Date.UTC(Number(match[3]), month, Number(match[1]), 12)).toISOString();
 }
 
+class PartialReleasesError extends Error {
+  constructor(readonly times: Record<string, string>) { super('Releases unavailable'); }
+}
+
 export async function fetchGithubReleaseTimes(): Promise<Record<string, string>> {
-  let partial: Record<string, string> = {};
   try {
     return await dedupedGet('public:github:release-times', async () => {
       const times: Record<string, string> = {};
-      partial = times;
+      try {
       for (let page = 1; page <= 3; page++) {
         const response = await fetch(`https://api.github.com/repos/Etherealmber/atlas-commerce/releases?per_page=100&page=${page}`, { headers: { Accept: 'application/vnd.github+json' } });
         if (!response.ok) throw new Error('Releases unavailable');
@@ -49,6 +52,7 @@ export async function fetchGithubReleaseTimes(): Promise<Record<string, string>>
         if (releases.length < 100) break;
       }
       return times;
+      } catch { throw new PartialReleasesError(times); }
     }, 300_000);
-  } catch { return partial; /* failures are not cached; a later visit can retry */ }
+  } catch (error) { return error instanceof PartialReleasesError ? error.times : {}; /* failures are not cached; a later visit can retry */ }
 }

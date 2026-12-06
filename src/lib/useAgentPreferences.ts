@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_AGENT_PREFERENCES, validAgentPreferences, type AgentPreferences } from '../../shared/agentPreferences';
-import { getToken } from '../auth';
+import { getRefreshedTokenFor, getToken } from '../auth';
+
+const sameSession = (token: string | null) => getToken() === token || (!!token && getRefreshedTokenFor(token) === getToken());
 import { getApiBase } from '../config';
 import { api } from '../api';
 import { uiToast } from '../components/AppDialogs';
@@ -17,7 +19,7 @@ export function useAgentPreferences(enabled = true) {
     if (!enabled) return;
     setReady(false); setFailed(false);
     const token = getToken(), base = getApiBase(), current = ++epoch.current;
-    const active = () => epoch.current === current && getToken() === token && getApiBase() === base;
+    const active = () => epoch.current === current && sameSession(token) && getApiBase() === base;
     // A reopen must not read before an earlier queued change has reached the server.
     void queue.current.catch(() => {}).then(() => {
       if (!active()) throw new Error('Session changed');
@@ -32,12 +34,12 @@ export function useAgentPreferences(enabled = true) {
     if (!ready) return;
     const next = { ...latest.current, ...patch };
     latest.current = next; setPreferences(next);
-    const token = getToken(), base = getApiBase(), current = epoch.current;
+    const token = getToken(), base = getApiBase();
     queue.current = queue.current.catch(() => {}).then(async () => {
       // Closing the panel must not discard an already selected change.
-      if (getToken() !== token || getApiBase() !== base) return;
+      if (!sameSession(token) || getApiBase() !== base) return;
       try { await api.setAgentPreferences(next); }
-      catch { if (epoch.current === current && getToken() === token && getApiBase() === base) uiToast('Impossible d’enregistrer les préférences Agent. Réessayez.', 'error'); }
+      catch { if (sameSession(token) && getApiBase() === base) uiToast('Impossible d’enregistrer les préférences Agent. Réessayez.', 'error'); }
     });
   };
   return { preferences, ready, failed, retry: () => setAttempt(n => n + 1), update };

@@ -21702,5 +21702,6 @@ html[data-theme="dark"] body .balance-page .bal-tx-amount.is-in { color: #d4d4d8
    higher-specificity dark and page skeleton overrides above. */
 @media (prefers-reduced-motion: reduce) {
   html body .skeleton, html body .page-skeleton .skeleton,
+  html[data-theme="dark"] body .page-skeleton .skeleton,
   html body .ac-skeleton-bento-card .skeleton { animation: none !important; }
 }

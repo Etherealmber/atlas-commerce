@@ -1365,6 +1365,7 @@ export default function AtlasAgent() {
 
   const send = useCallback(
     async (raw?: string, isRetry = false, retryAtIndex?: number) => {
+      if (!preferencesReady) return;
       const q = (raw ?? input).trim();
       const original = isRetry && typeof retryAtIndex === 'number' ? msgs[retryAtIndex - 1] : undefined;
       const retryImages: DraftAttachment[] = original?.role === 'user' ? (original.images || []).map((data_url, index) => ({ name: `image-${index + 1}`, type: data_url.match(/^data:(image\/(?:jpeg|png|webp));/i)?.[1] || 'image/jpeg', data_url })) : [];
@@ -1611,7 +1612,7 @@ export default function AtlasAgent() {
         abortRef.current = null;
       }
     },
-    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo, reasoningEffort, memoryEnabled, webSearchEnabled, showProviderReasoning],
+    [preferencesReady, busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo, reasoningEffort, memoryEnabled, webSearchEnabled, showProviderReasoning],
   );
 
   const stopSpeaking = useCallback(() => {

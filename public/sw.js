@@ -162,7 +162,10 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/assets/') || /\.(js|css|svg|png|woff2?)$/.test(url.pathname)) {
     event.respondWith(
       (async () => {
-        const hit = await caches.match(req);
+        // Match the same cache used for revalidation writes; other apps on
+        // this origin must not supply our static assets.
+        const cache = await caches.open(CACHE_SHELL).catch(() => null);
+        const hit = cache ? await cache.match(req).catch(() => undefined) : undefined;
         const netPromise = fetch(req)
           .then(async (res) => {
             if (res.ok) await putCache(CACHE_SHELL, req, res);

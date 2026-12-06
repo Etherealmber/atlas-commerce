@@ -10,7 +10,7 @@ function harness() {
     const store = stores.get(name)!;
     return { match: async (request: Request) => store.get(request.url)?.clone(), put: async (request: Request, response: Response) => { store.set(request.url, response.clone()); }, keys: async () => [...store.keys()].map(url => new Request(url)), delete: async (request: Request) => store.delete(request.url) };
   });
-  const caches = { open, keys: async () => [...stores.keys()], delete: vi.fn(async (key: string) => stores.delete(key)), match: vi.fn(async () => undefined) };
+  const caches = { open, keys: async () => [...stores.keys()], delete: vi.fn(async (key: string) => stores.delete(key)), match: vi.fn(async (): Promise<Response | undefined> => undefined) };
   const network = vi.fn(async (_request: Request): Promise<Response> => new Response('bundle', { headers: { 'content-type': 'application/javascript', 'cache-control': 'public, max-age=31536000, immutable' } }));
   const self = { location: { origin: 'https://atlas.test' }, clients: { claim: async () => {} }, addEventListener(type: string, fn: (event: any) => void) { listeners[type] = fn; } };
   runInNewContext(readFileSync('public/sw.js', 'utf8'), { self, URL, Response, Request, caches, fetch: network });
@@ -52,6 +52,26 @@ describe('service worker shared assets and private data', () => {
     expect(h.network).toHaveBeenCalledTimes(2);
     for (let i = 0; i < 260; i++) await h.send(`/assets/chunk-${String(i).padStart(8, '0')}.js`);
     expect(h.stores.get('atlas-assets-v11')?.size).toBe(256);
+  });
+  it('only reads unversioned static assets from the shell cache while revalidating', async () => {
+    const h = harness();
+    const url = 'https://atlas.test/logo.svg';
+    h.stores.set('another-app', new Map([[url, new Response('wrong')]]));
+    h.caches.match.mockResolvedValue(new Response('wrong'));
+    expect(await (await h.send('/logo.svg')).text()).toBe('bundle');
+    expect(h.caches.match).not.toHaveBeenCalled();
+    h.stores.set('atlas-shell-v11', new Map([[url, new Response('shell')]]));
+    expect(await (await h.send('/logo.svg')).text()).toBe('shell');
+    expect(h.network).toHaveBeenCalledTimes(2);
+  });
+  it('still uses the network or 504 if the shell cache cannot be opened or read', async () => {
+    const h = harness();
+    h.caches.open.mockRejectedValue(new Error('cache unavailable'));
+    expect(await (await h.send('/logo.svg')).text()).toBe('bundle');
+    h.network.mockRejectedValueOnce(new Error('offline'));
+    expect((await h.send('/logo.svg')).status).toBe(504);
+    h.caches.open.mockResolvedValue({ match: async () => { throw new Error('read failed'); }, put: async () => {}, keys: async () => [], delete: async () => false });
+    expect(await (await h.send('/logo.svg')).text()).toBe('bundle');
   });
   it('never stores or serves cached private API responses when offline', async () => {
     const h = harness();

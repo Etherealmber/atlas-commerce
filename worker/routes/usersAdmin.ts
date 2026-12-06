@@ -186,6 +186,7 @@ app.delete('/api/admin/users/:id', async (c) => {
   // Never remove the recovery marker unless account deletion also commits.
   try {
     await c.env.DB.batch([
+      c.env.DB.prepare(`DELETE FROM app_config WHERE key = ?`).bind(`agent_ui_preferences_v1:${uname}`),
       c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id),
       c.env.DB.prepare(`DELETE FROM agent_quota_onboarding WHERE user_id=?`).bind(id),
     ]);
