@@ -1124,16 +1124,51 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     const gate = requireBizMutator(c);
     if (!gate.ok) return gate.response;
     const body = await c.req.json().catch(() => ({}));
-    const ids: number[] = Array.isArray(body.ids) ? body.ids.map((x: any) => Number(x)).filter((n: number) => n > 0) : [];
-      if (!ids.length) return c.json({ success: false, error: 'Aucune facture d\'achat sélectionnée' }, 400);
+    const rawIds = body?.ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0 || rawIds.length > 200 ||
+        rawIds.some((id: unknown) => !Number.isSafeInteger(id) || Number(id) <= 0)) {
+      return c.json({ success: false, code: 'INVALID_BILL_IDS', error: 'Sélectionnez entre 1 et 200 factures valides.' }, 400);
+    }
+    const ids = [...new Set(rawIds as number[])];
     const pw = await checkConfirmPassword(c.env, c.env.DB, c.req.header('Authorization'), body);
     if (!pw.ok) return c.json({ success: false, error: pw.error, code: pw.code }, pw.status);
+    await ensureBillReceive(c.env.DB);
+    // The assertion and deletes share one D1 transaction. Checking before the
+    // batch alone would allow a receipt to race the deletion and orphan stock.
+    await c.env.DB.prepare(`CREATE TABLE IF NOT EXISTS bill_delete_assertions (
+      marker TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK(ok = 1)
+    )`).run();
     const placeholders = ids.map(() => '?').join(',');
-    await c.env.DB.prepare(`DELETE FROM bill_items WHERE bill_id IN (${placeholders})`).bind(...ids).run();
-    await c.env.DB.prepare(`DELETE FROM bills WHERE id IN (${placeholders})`).bind(...ids).run();
-    return c.json({ success: true, message: `${ids.length} facture(s) d'achat supprimée(s) de la base de données.` });
+    const marker = crypto.randomUUID();
+    try {
+      await c.env.DB.batch([
+        c.env.DB.prepare(`INSERT INTO bill_delete_assertions (marker, ok)
+          SELECT ?, CASE WHEN EXISTS (
+            SELECT 1 FROM bill_items WHERE bill_id IN (${placeholders}) AND COALESCE(qty_received, 0) <> 0
+          ) THEN 0 ELSE 1 END`).bind(marker, ...ids),
+        c.env.DB.prepare(`DELETE FROM bill_items WHERE bill_id IN (${placeholders})`).bind(...ids),
+        c.env.DB.prepare(`DELETE FROM bills WHERE id IN (${placeholders})`).bind(...ids),
+        c.env.DB.prepare(`DELETE FROM bill_delete_assertions WHERE marker = ?`).bind(marker),
+      ]);
+    } catch (error) {
+      // Recheck only to give an actionable conflict. Unknown failures are not
+      // reported as a successful deletion or as a stock conflict.
+      const received = await c.env.DB.prepare(`SELECT 1 AS found FROM bill_items
+        WHERE bill_id IN (${placeholders}) AND COALESCE(qty_received, 0) <> 0 LIMIT 1`).bind(...ids).first();
+      if (received) return c.json({ success: false, code: 'BILL_HAS_RECEIPTS', error: 'Suppression groupée impossible : une facture contient des réceptions. Vérifiez les mouvements de stock.' }, 409);
+      console.error('bill bulk delete transaction failed', error);
+      return c.json({ success: false, code: 'BILL_DELETE_FAILED', error: 'Suppression groupée impossible.' }, 500);
+    }
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    try {
+      await writeAudit(c.env.DB, { username: gate.username, role: gate.role, action: 'bill.bulk_delete', entity: 'bills', detail: `count=${ids.length}`, ip: c.req.header('cf-connecting-ip') || '' });
+    } catch {
+      console.error('audit_enqueue_failed_after_mutation');
+      c.header('X-Atlas-Audit-Warning', 'enqueue-failed');
+    }
+    return c.json({ success: true, message: 'Factures sélectionnées supprimées.' });
   });
-  
+
   app.get('/api/receipts', async (c) => {
     const role = normalizeRole(sessionUserFromHeader(c.req.header('Authorization')).role);
     if (!canMutateBusiness(role)) {

@@ -1111,7 +1111,14 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
       const prevRecv = Number(src.qty_received ?? 0);
       const nextRecv = Math.min(Number(src.quantity), prevRecv + add);
       const delta = nextRecv - prevRecv;
-      await c.env.DB.prepare(`UPDATE bill_items SET qty_received = ? WHERE id = ?`).bind(nextRecv, src.id).run();
+      const changed = await c.env.DB.prepare(`UPDATE bill_items SET qty_received = ?
+        WHERE id = ? AND bill_id = ? AND COALESCE(qty_received, 0) = ?
+        AND EXISTS (SELECT 1 FROM bills WHERE id = ? AND COALESCE(status, '') <> 'cancelled')`)
+        .bind(nextRecv, src.id, id, prevRecv, id).run();
+      if (!changed.meta?.changes) {
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        return c.json({ success: false, code: 'RECEIPT_QUANTITY_CONFLICT', error: 'La facture a changé pendant la réception. Certaines lignes ont pu être traitées : vérifiez la facture et le stock avant de continuer.' }, 409);
+      }
       if (src.product_id && delta > 0) {
         await applyStockDelta(c.env.DB, src.product_id, delta, `Réception ${bill.number}`, bill.number, {
           type: 'purchase',
