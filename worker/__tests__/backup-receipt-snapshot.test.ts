@@ -53,3 +53,20 @@ it('permits an empty lazily-created receipt schema without inventory tables but 
   expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(false);
   expect(store.get('backups/latest.abk')).toBe(prior);
 });
+
+it('does not publish a snapshot when the receipt schema appears during unbatched reads', async () => {
+  const store = new Map<string, Uint8Array>();
+  const db = { prepare(sql: string) { return { bind() { return this; }, async first() { return null; }, async all() {
+    if (sql.includes("name = 'bill_receipt_operations'")) return { results: [{ name: 'bill_receipt_operations' }] };
+    if (sql.includes('sqlite_master')) return { results: [{ name: 'bills' }, { name: 'bill_items' }] };
+    return { results: [] };
+  } }; } };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'test-key', IMAGES: {
+    async put(key: string, value: Uint8Array) { store.set(key, new Uint8Array(value)); },
+    async list() { return { objects: [], truncated: false }; },
+  } };
+  const result = await runDailyBackup(env, { forceFull: true });
+  expect(result.ok).toBe(false);
+  expect(result.error).toBe('Receipt schema changed during backup');
+  expect(store.has('backups/latest.abk')).toBe(false);
+});

@@ -21,6 +21,7 @@ function setup() {
     prepare(sql: string) {
       return { args: [] as any[], bind(...args: any[]) { this.args = args; return this; },
         async first() { return sqlite.prepare(sql).get(...this.args) ?? null; },
+        async all() { return { results: sqlite.prepare(sql).all(...this.args) }; },
         async run() { return sqlite.prepare(sql).run(...this.args); },
       };
     },
@@ -67,4 +68,12 @@ describe('atomic bill receipts', () => {
     expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 10 });
     expect(await findBillReceiptOperation(t.db, 'op-1')).toBeNull();
   });
+  it('upgrades pre-existing receipt-line schema without fabricating old provenance', async () => {
+    const t = setup();
+    t.sqlite.exec(`CREATE TABLE bill_receipt_lines(id INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL, bill_id INTEGER NOT NULL, bill_item_id INTEGER NOT NULL, product_id INTEGER, location_id INTEGER NOT NULL, quantity REAL NOT NULL, stock_applied INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), reversed_at TEXT, UNIQUE(operation_id,bill_item_id));
+      INSERT INTO bill_receipt_lines(operation_id,bill_id,bill_item_id,product_id,location_id,quantity,stock_applied,reversed_at) VALUES('old',1,1,7,1,1,1,'2026-01-01');`);
+    await ensureBillReceiptOperations(t.db);
+    expect(t.sqlite.prepare("SELECT opening_received,reversal_id,reversed_at FROM bill_receipt_lines WHERE operation_id='old'").get()).toMatchObject({ opening_received: null, reversal_id: null, reversed_at: '2026-01-01' });
+  });
+
 });

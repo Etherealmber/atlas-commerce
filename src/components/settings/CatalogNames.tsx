@@ -33,7 +33,7 @@ export default function CatalogNames({ value, onChange, kind, disabled }: { valu
     } catch (err: any) {
       if (mounted.current) {
         setProgress('');
-        setError(err?.code === 'TRANSLATION_QUOTA' ? 'Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.' : 'Suggestion indisponible. Vous pouvez saisir les noms manuellement.');
+        setError(err?.code === 'TRANSLATION_QUOTA' ? 'Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.' : 'Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.');
       }
     } finally { if (mounted.current) setBusy(false); }
   };
@@ -45,7 +45,7 @@ export default function CatalogNames({ value, onChange, kind, disabled }: { valu
     </div>)}
     <button type="button" className="secondary" disabled={disabled || busy} onClick={() => void suggest()}>{busy ? 'Traduction en cours…' : 'Proposer les traductions'}</button>
     {progress && <p role="status" aria-live="polite">{progress}</p>}
-    <small>Les noms courants reconnus sont traduits localement. Sinon, le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.</small>
+    <small>Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.</small>
     {error && <p role="alert">{error}</p>}
   </>;
 }

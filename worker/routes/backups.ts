@@ -495,14 +495,11 @@ export async function runDailyBackup(
     };
     // Query existing tables dynamically so absent legacy tables don't spam D1 error logs
     const existingTables = new Set<string>();
-    try {
-      const { results: tblResults } = await env.DB.prepare(
-        `SELECT name FROM sqlite_master WHERE type = 'table'`,
-      ).all();
-      for (const r of (tblResults || []) as any[]) {
-        if (r?.name) existingTables.add(String(r.name));
-      }
-    } catch { /* fallback to checking each table */ }
+    const tableScan = await env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all();
+    if (!Array.isArray(tableScan.results)) throw new Error('Backup schema scan unavailable');
+    for (const r of tableScan.results as any[]) {
+      if (r?.name) existingTables.add(String(r.name));
+    }
 
     // Receipt batches change all of these together. Read the existing subset in
     // one D1 transaction, rather than letting a receipt land between table reads.
@@ -614,6 +611,15 @@ export async function runDailyBackup(
         if (receiptSnapshot.has(t)) throw error;
         payload.tables[t] = { error: 'table_missing_or_skip' };
       }
+    }
+
+    // If receipt tables were first created during the separate reads, a
+    // receipt may have landed between them. Reject rather than publish a mixed
+    // snapshot. Once the schema existed at the start, the group read is batched.
+    if (!existingTables.has('bill_receipt_operations')) {
+      const schemaCheck = await env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bill_receipt_operations'`).all();
+      if (!Array.isArray(schemaCheck.results)) throw new Error('Backup schema scan unavailable');
+      if (schemaCheck.results.some((r: any) => r?.name === 'bill_receipt_operations')) throw new Error('Receipt schema changed during backup');
     }
 
     // Index of R2 objects (images + prior backups) — not full binary re-copy

@@ -7,6 +7,7 @@ it('creates the lazy bank and receipt tables before the restore hub writes them'
   const sqlite = new DatabaseSync(':memory:');
   const db = {
     prepare(sql: string) { return { args: [] as any[], bind(...args: any[]) { this.args = args; return this; },
+      async all() { return { results: sqlite.prepare(sql).all(...this.args) }; },
       async run() { const r = sqlite.prepare(sql).run(...this.args); return { meta: { changes: Number(r.changes) } }; },
     }; },
     async batch(stmts: any[]) { sqlite.exec('BEGIN'); try { for (const stmt of stmts) await stmt.run(); sqlite.exec('COMMIT'); } catch (e) { sqlite.exec('ROLLBACK'); throw e; } },

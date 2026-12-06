@@ -12,11 +12,6 @@ interface CategoriesUnitsRouteDeps {
 }
 
 const catalogLanguages = ['fr', 'en', 'ar'] as const;
-// Exact, reviewed phrases only; arbitrary names still require a provider.
-const localCatalogNames = [
-  { fr: 'Fournitures de bureau', en: 'Office supplies', ar: 'اللوازم المكتبية' },
-] as const;
-
 function localizedNames(body: any, existing: any = {}) {
   return catalogLanguages.map(lang => {
     const value = body[`name_${lang}`];
@@ -83,8 +78,6 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       return c.json({ success: false, code: 'INVALID_INPUT' }, 400);
     }
     const name = body.name.trim();
-    const local = localCatalogNames.find(entry => entry[body.language as typeof catalogLanguages[number]].normalize('NFC').toLocaleLowerCase() === name.normalize('NFC').toLocaleLowerCase());
-    if (local) return c.json({ success: true, data: { target: body.target, name: local[body.target as typeof catalogLanguages[number]], provider: 'local' } });
     const url = new URL('https://api.mymemory.translated.net/get');
     url.searchParams.set('q', name);
     url.searchParams.set('langpair', `${body.language}|${body.target}`);
@@ -101,15 +94,16 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
             headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': String(c.env.GOOGLE_TRANSLATE_API_KEY).trim() },
             body: JSON.stringify({ q: name, source: body.language, target: body.target, format: 'text' }),
           });
-        if (response.status === 429) { quota = true; return null; }
-        if (!response.ok || !response.body) return null;
+        if (response.status === 429) { quota = true; console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
+        if (!response.ok || !response.body) { console.warn('catalog_translation_provider_failed', { provider, reason: 'http', status: response.status }); return null; }
         const result = JSON.parse(await readBounded(response.body, 32768));
-        if (provider === 'mymemory' && (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || '')))) { quota = true; return null; }
-        if (provider === 'mymemory' && Number(result?.responseStatus) !== 200) return null;
+        if (provider === 'mymemory' && (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || '')))) { quota = true; console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
+        if (provider === 'mymemory' && Number(result?.responseStatus) !== 200) { console.warn('catalog_translation_provider_failed', { provider, reason: 'provider_status', status: Number(result?.responseStatus) || 0 }); return null; }
         const translated = provider === 'mymemory' ? result?.responseData?.translatedText : result?.data?.translations?.[0]?.translatedText;
-        if (typeof translated !== 'string' || !translated.trim() || !validLocalizedNames([translated])) return null;
+        if (typeof translated !== 'string' || !translated.trim() || !validLocalizedNames([translated])) { console.warn('catalog_translation_provider_failed', { provider, reason: 'invalid_response' }); return null; }
         return translated.trim();
       } catch {
+        console.warn('catalog_translation_provider_failed', { provider, reason: controller.signal.aborted ? 'timeout' : 'network_or_invalid_response' });
         return null;
       } finally { clearTimeout(timer); }
     };

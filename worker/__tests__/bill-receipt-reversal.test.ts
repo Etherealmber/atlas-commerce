@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { commitBillReceipt, ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
+import { commitBillReceipt, ensureBillReceiptOperations, verifyReceiptReplay } from '../lib/billReceiptAtomic';
 import { reverseBillReceipts } from '../lib/billReceiptReversal';
 
 async function setup() {
@@ -22,6 +22,7 @@ async function setup() {
   const db = {
     prepare(sql: string) { return { args: [] as any[], bind(...args: any[]) { this.args = args; return this; },
       async first() { return sqlite.prepare(sql).get(...this.args) ?? null; },
+      async all() { return { results: sqlite.prepare(sql).all(...this.args) }; },
       async run() { return sqlite.prepare(sql).run(...this.args); },
     }; },
     async batch(stmts: any[]) { sqlite.exec('BEGIN'); try { for (let i = 0; i < stmts.length; i++) { if (i === failAt) throw new Error('injected failure'); await stmts[i].run(); } sqlite.exec('COMMIT'); } catch (e) { sqlite.exec('ROLLBACK'); throw e; } },
@@ -79,4 +80,23 @@ describe('purchase receipt reversal', () => {
     expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_reversals').get()).toMatchObject({ n: 0 });
     expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_lines WHERE reversed_at IS NOT NULL').get()).toMatchObject({ n: 0 });
   });
+  it.each(['cancel', 'delete'] as const)('links each reversed line to its own reversal for safe replay after %s', async action => {
+    const t = await setup(); await t.receive(); await t.cancelOrDelete(action);
+    const items = [{ bill_item_id: 1, qty_received: 2 }, { bill_item_id: 2, qty_received: 1 }];
+    expect(await verifyReceiptReplay(t.db, 'a', '1', items)).toBe(true);
+    const linked: any = t.sqlite.prepare("SELECT reversal_id FROM bill_receipt_lines WHERE operation_id='a' LIMIT 1").get();
+    expect(linked.reversal_id).toBeTruthy();
+    t.sqlite.prepare('DELETE FROM bill_receipt_reversals WHERE id=?').run(linked.reversal_id);
+    t.sqlite.exec("INSERT INTO bill_receipt_reversals(bill_id,bill_number,action,actor) VALUES(1,'B1','cancel','other')");
+    expect(await verifyReceiptReplay(t.db, 'a', '1', items)).toBe(false);
+  });
+  it('refuses to reverse a new receipt when its opening legacy quantity lacks location history', async () => {
+    const t = await setup(); t.sqlite.exec('UPDATE bill_items SET qty_received=1 WHERE id=1');
+    await commitBillReceipt(t.db, { billId: '1', billNumber: 'B1', actor: 'alice', operationId: 'legacy', hash: 'x', locationId: 1,
+      lines: [{ id: 1, productId: 7, quantity: 5, received: 1, delta: 2 }] });
+    expect(await verifyReceiptReplay(t.db, 'legacy', '1', [{ bill_item_id: 1, qty_received: 2 }])).toBe(true);
+    await expect(t.cancelOrDelete()).rejects.toThrow();
+    expect(t.sqlite.prepare('SELECT status FROM bills').get()).toMatchObject({ status: 'draft' });
+  });
+
 });

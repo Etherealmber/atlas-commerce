@@ -142,4 +142,14 @@ describe('purchase bill receipt comparison', () => {
     expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM stock_movements').get()).toMatchObject({ n: 1 });
   });
 
+  it('replays a new receipt on a partially received legacy line without treating the opening quantity as traceable', async () => {
+    const t = setup(); t.sqlite.exec('UPDATE bill_items SET qty_received=1 WHERE id=1');
+    const body = { operation_id: crypto.randomUUID(), items: [{ bill_item_id: 1, qty_received: 1 }] };
+    const post = () => t.app.request('/api/bills/1/receive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, { DB: t.db });
+    expect((await post()).status).toBe(200);
+    const replay = await post(); expect(replay.status).toBe(200); expect((await replay.json() as any).replayed).toBe(true);
+    expect(t.sqlite.prepare('SELECT opening_received FROM bill_receipt_lines').get()).toMatchObject({ opening_received: 1 });
+    expect(t.sqlite.prepare('SELECT qty_received FROM bill_items WHERE id=1').get()).toMatchObject({ qty_received: 2 });
+  });
+
 });

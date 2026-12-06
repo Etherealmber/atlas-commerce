@@ -32,7 +32,11 @@ stock at each original location in one transaction, recording reversal history.
 They fail closed if stock is insufficient, payments exist, or the received
 quantities cannot be fully accounted for by location-aware receipt records.
 Older receipts without this history require manual investigation; there is no
-automatic migration or unsafe guess of the original location. No supplier
+automatic migration or unsafe guess of the original location. A new receipt on
+a partially received legacy line records the opening quantity for retry checks,
+but cancellation and deletion remain blocked while that opening quantity lacks
+location history. New reversals link each receipt line to its specific reversal;
+older reversed lines without such a link cannot be verified for replay. No supplier
 payment or ledger reversal is performed. Bulk deletion is limited to 50 bills
 and rejects bills with receipts or payments.
 The web UI retains a retry key only while its receipt dialog stays open; after

@@ -47,14 +47,21 @@ describe('MyMemory catalog translation', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ responseStatus: 403, responseData: { translatedText: 'error' } })));
     response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(502);
   });
-  it('suggests the reported office supplies name locally in both languages without contacting a provider', async () => {
-    const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock);
-    for (const [target, name] of [['en', 'Office supplies'], ['ar', 'اللوازم المكتبية']]) {
-      const response = await call({ language: 'fr', target, name: 'Fournitures de bureau' });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ success: true, data: { target, name, provider: 'local' } });
-    }
-    expect(fetchMock).not.toHaveBeenCalled();
+  it('uses the provider for the reported category rather than a hard-coded name', async () => {
+    const fetchMock = vi.fn(async () => good('Office supplies')); vi.stubGlobal('fetch', fetchMock);
+    const response = await call({ language: 'fr', target: 'en', name: 'Fournitures de bureau' });
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+  it('records a sanitized provider failure reason without labels or credentials', async () => {
+    const logger = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('private provider body', { status: 503 })));
+    try {
+      await call({ language: 'fr', target: 'en', name: 'Private label' });
+      expect(logger).toHaveBeenCalledWith('catalog_translation_provider_failed', { provider: 'mymemory', reason: 'http', status: 503 });
+      expect(JSON.stringify(logger.mock.calls)).not.toContain('Private label');
+      expect(JSON.stringify(logger.mock.calls)).not.toContain('private provider body');
+    } finally { logger.mockRestore(); }
   });
   it('uses the configured Google fallback on provider failure without exposing the key in URLs or responses', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response('fail', { status: 503 })).mockResolvedValueOnce(Response.json({ data: { translations: [{ translatedText: 'Tiles' }] } }));

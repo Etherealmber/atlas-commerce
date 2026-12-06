@@ -3,7 +3,7 @@ import { schemaOnceForDb } from './schema';
 
 /** Permanent replay records: do not expire financial stock operations. */
 export async function ensureBillReceiptOperations(db: D1Database) {
-  await schemaOnceForDb(db, 'bill_receipt_operations_v2', async () => {
+  await schemaOnceForDb(db, 'bill_receipt_operations_v3', async () => {
     await db.prepare(`CREATE TABLE IF NOT EXISTS bill_receipt_operations (
       operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL,
       bill_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -15,9 +15,16 @@ export async function ensureBillReceiptOperations(db: D1Database) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, operation_id TEXT NOT NULL, bill_id INTEGER NOT NULL,
       bill_item_id INTEGER NOT NULL, product_id INTEGER, location_id INTEGER NOT NULL,
       quantity REAL NOT NULL CHECK(quantity > 0), stock_applied INTEGER NOT NULL CHECK(stock_applied IN (0, 1)),
-      created_at TEXT NOT NULL DEFAULT (datetime('now')), reversed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')), reversed_at TEXT, opening_received REAL, reversal_id INTEGER,
       UNIQUE(operation_id, bill_item_id)
     )`).run();
+    const columns = await db.prepare(`PRAGMA table_info(bill_receipt_lines)`).all();
+    const existing = new Set((columns.results || []).map((r: any) => String(r.name)));
+    for (const [column, type] of [['opening_received', 'REAL'], ['reversal_id', 'INTEGER']] as const) {
+      if (existing.has(column)) continue;
+      try { await db.prepare(`ALTER TABLE bill_receipt_lines ADD COLUMN ${column} ${type}`).run(); }
+      catch (error) { if (!/duplicate column name/i.test(String((error as Error)?.message || error))) throw error; }
+    }
     await db.prepare(`CREATE INDEX IF NOT EXISTS idx_bill_receipt_lines_bill_active ON bill_receipt_lines(bill_id, reversed_at)`).run();
     await db.prepare(`CREATE TABLE IF NOT EXISTS bill_receipt_reversals (
       id INTEGER PRIMARY KEY AUTOINCREMENT, bill_id INTEGER NOT NULL, bill_number TEXT NOT NULL,
@@ -61,11 +68,14 @@ export async function commitBillReceipt(db: D1Database, input: {
       EXISTS (SELECT 1 FROM bill_items WHERE id = ? AND bill_id = ? AND quantity IS ?
         AND COALESCE(qty_received, 0) IS ? AND product_id IS ?)
       AND (? IS NULL OR EXISTS (SELECT 1 FROM products WHERE id = ?))
-      THEN 1 ELSE 0 END`).bind(rowMarker, line.id, billId, line.quantity, line.received, line.productId, line.productId, line.productId));
+      AND ? + 0.000000001 >= COALESCE((SELECT SUM(quantity) FROM bill_receipt_lines WHERE bill_id = ? AND bill_item_id = ? AND reversed_at IS NULL), 0)
+      THEN 1 ELSE 0 END`).bind(rowMarker, line.id, billId, line.quantity, line.received, line.productId, line.productId, line.productId, line.received, billId, line.id));
     stmts.push(db.prepare(`UPDATE bill_items SET qty_received = ? WHERE id = ? AND bill_id = ?`).bind(line.received + line.delta, line.id, billId));
-    stmts.push(db.prepare(`INSERT INTO bill_receipt_lines (operation_id, bill_id, bill_item_id, product_id, location_id, quantity, stock_applied)
-      VALUES (?, ?, ?, ?, ?, ?, COALESCE((SELECT CASE WHEN track_inventory = 1 THEN 1 ELSE 0 END FROM products WHERE id = ?), 0))`)
-      .bind(operationId, billId, line.id, line.productId, locationId, line.delta, line.productId));
+    stmts.push(db.prepare(`INSERT INTO bill_receipt_lines (operation_id, bill_id, bill_item_id, product_id, location_id, quantity, stock_applied, opening_received)
+      SELECT ?, ?, ?, ?, ?, ?, COALESCE((SELECT CASE WHEN track_inventory = 1 THEN 1 ELSE 0 END FROM products WHERE id = ?), 0),
+        CASE WHEN ABS(? - COALESCE(SUM(quantity), 0)) <= 0.000000001 THEN 0 ELSE ? - COALESCE(SUM(quantity), 0) END
+      FROM bill_receipt_lines WHERE bill_id = ? AND bill_item_id = ? AND reversed_at IS NULL`)
+      .bind(operationId, billId, line.id, line.productId, locationId, line.delta, line.productId, line.received, line.received, billId, line.id));
     if (line.productId) {
       const product = line.productId;
       // Preserve the legacy placement seeding behavior before updating the total.
@@ -101,10 +111,10 @@ export async function commitBillReceipt(db: D1Database, input: {
 /** Fail closed if a restored replay marker has no corresponding receipt history. */
 export async function verifyReceiptReplay(db: D1Database, operationId: string, billId: string, items: unknown): Promise<boolean> {
   if (!Array.isArray(items) || !items.length || items.length > 50) return false;
-  const { results } = await db.prepare(`SELECT l.bill_id, l.bill_item_id, l.product_id, l.quantity, l.reversed_at,
+  const { results } = await db.prepare(`SELECT l.bill_id, l.bill_item_id, l.product_id, l.quantity, l.reversed_at, l.opening_received, l.reversal_id,
     i.id AS current_item_id, i.product_id AS current_product_id, COALESCE(i.qty_received, 0) AS current_received,
     (SELECT COALESCE(SUM(active.quantity), 0) FROM bill_receipt_lines active WHERE active.bill_id = l.bill_id AND active.bill_item_id = l.bill_item_id AND active.reversed_at IS NULL) AS active_total,
-    (SELECT COUNT(*) FROM bill_receipt_reversals r WHERE r.bill_id = l.bill_id) AS reversals
+    (SELECT COUNT(*) FROM bill_receipt_reversals r WHERE r.id = l.reversal_id AND r.bill_id = l.bill_id) AS reversals
     FROM bill_receipt_lines l LEFT JOIN bill_items i ON i.id = l.bill_item_id AND i.bill_id = l.bill_id WHERE l.operation_id = ?`).bind(operationId).all();
   if (!results || results.length !== items.length) return false;
   const expected = new Map<number, number>();
@@ -117,6 +127,6 @@ export async function verifyReceiptReplay(db: D1Database, operationId: string, b
     const id = Number(line.bill_item_id), wanted = expected.get(id);
     if (Number(line.bill_id) !== Number(billId) || wanted == null || Math.abs(Number(line.quantity) - wanted) > 1e-9) return false;
     if (line.reversed_at) return Number(line.reversals) > 0;
-    return line.current_item_id != null && line.current_product_id === line.product_id && Math.abs(Number(line.current_received) - Number(line.active_total)) <= 1e-9;
+    return line.current_item_id != null && line.current_product_id === line.product_id && Number(line.opening_received ?? 0) >= 0 && Math.abs(Number(line.current_received) - Number(line.active_total) - Number(line.opening_received ?? 0)) <= 1e-9;
   });
 }

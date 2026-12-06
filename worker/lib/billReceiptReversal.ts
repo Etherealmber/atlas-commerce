@@ -55,8 +55,8 @@ export async function reverseBillReceipts(db: D1Database, input: {
       SELECT product_id, location_id, 1, datetime('now') FROM bill_receipt_lines
       WHERE bill_id = ? AND reversed_at IS NULL AND stock_applied = 1 GROUP BY product_id, location_id
       ON CONFLICT(product_id, location_id) DO UPDATE SET revision = stock_location_revisions.revision + 1, updated_at = datetime('now')`).bind(billId),
-    db.prepare(`UPDATE bill_receipt_lines SET reversed_at = datetime('now') WHERE bill_id = ? AND reversed_at IS NULL`).bind(billId),
     db.prepare(`INSERT INTO bill_receipt_reversals (bill_id, bill_number, action, actor) VALUES (?, ?, ?, ?)`).bind(billId, billNumber, action, actor),
+    db.prepare(`UPDATE bill_receipt_lines SET reversed_at = datetime('now'), reversal_id = last_insert_rowid() WHERE bill_id = ? AND reversed_at IS NULL`).bind(billId),
   ];
   if (action === 'cancel') {
     stmts.push(db.prepare(`UPDATE bill_items SET qty_received = 0 WHERE bill_id = ?`).bind(billId));
