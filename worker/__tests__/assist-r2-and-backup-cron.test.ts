@@ -106,6 +106,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       { id: 1, product_id: 10, type: 'in', quantity: 5, created_at: '2026-10-01T00:00:00Z' },
     ];
     const queries: string[] = [];
+    let failLatest = false;
 
     const env = {
       BACKUP_ENCRYPTION_KEY: 'bkp-secret-incremental',
@@ -117,6 +118,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         },
         head: async (k: string) => (r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length } : null),
         put: async (k: string, data: Uint8Array) => {
+          if (failLatest && k === 'backups/latest.abk') throw new Error('injected latest failure');
           r2Store.set(k, { bytes: new Uint8Array(data), uploaded: new Date() });
         },
         list: async ({ prefix = '' }: { prefix?: string }) => ({
@@ -185,6 +187,18 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const latestObj = r2Store.get('backups/latest.abk')!;
     const decrypted = await decryptBackupBytes(env, latestObj.bytes);
     expect(decrypted.tables.stock_movements.map((r: any) => r.id)).toEqual([1, 2]);
+
+    // A failed latest upload must not make the next run treat the failed
+    // snapshot as current, even though its per-table chunk was already written.
+    movementRows.push({ id: 3, product_id: 10, type: 'in', quantity: 1, created_at: '2026-10-03T00:00:00Z' });
+    failLatest = true;
+    expect((await runDailyBackup(env)).ok).toBe(false);
+    failLatest = false;
+    const retry = await runDailyBackup(env);
+    expect(retry.ok).toBe(true);
+    expect(retry.skipped).toBe(false);
+    const restored = await decryptBackupBytes(env, r2Store.get('backups/latest.abk')!.bytes);
+    expect(restored.tables.stock_movements.map((r: any) => r.id)).toEqual([1, 2, 3]);
   });
 
   it('purgeDeletedAccountFromBackups scrubs deleted users from existing backups and blocks restore resurrection', async () => {

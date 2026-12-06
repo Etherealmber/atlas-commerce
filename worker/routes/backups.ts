@@ -531,7 +531,9 @@ export async function runDailyBackup(
             maxId = Number(probe?.max_id || 0);
             const chunkObj = await env.IMAGES.get(`${V5_TABLE_PREFIX}${t}.abk`);
             const chunkDec = chunkObj ? await decryptBackupBytes(env, await chunkObj.arrayBuffer()) : null;
-            if (Array.isArray(chunkDec?.rows)) {
+            // Chunks may have been written by an interrupted backup before the
+            // index was committed. Never use one unless it matches that index.
+            if (Array.isArray(chunkDec?.rows) && await sha256TextHex(JSON.stringify(chunkDec.rows)) === prevMeta.hash) {
               if (maxId === prevMeta.maxId) {
                 rows = chunkDec.rows;
               } else if (maxId > prevMeta.maxId) {
@@ -612,15 +614,6 @@ export async function runDailyBackup(
     nextIndex.r2KeysHash = await sha256TextHex(JSON.stringify(payload.r2_object_keys));
     const r2Changed = !prevIndex || prevIndex.r2KeysHash !== nextIndex.r2KeysHash;
 
-    // Persist updated v5 index
-    const idxEnc = await encryptBackupBody(env, JSON.stringify(nextIndex));
-    if (idxEnc.ok) {
-      await env.IMAGES.put(V5_INDEX_KEY, idxEnc.bytes, {
-        httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-        customMetadata: { type: 'backup_v5_index', fmt: 'ABK1' },
-      });
-    }
-
     // Avoid writing duplicate full .abk snapshots to R2 when nothing changed since last snapshot
     if (!opts?.forceFull && prevIndex && changedTables === 0 && !r2Changed) {
       const latestHead = await env.IMAGES.head('backups/latest.abk').catch(() => null);
@@ -668,6 +661,14 @@ export async function runDailyBackup(
         total_rows: String(totalRows),
         source: key,
       },
+    });
+    // Publish the index only after the full snapshot and latest pointer exist.
+    // If publication fails, retaining the old index makes the next run retry.
+    const idxEnc = await encryptBackupBody(env, JSON.stringify(nextIndex));
+    if (!idxEnc.ok) return { ok: false, error: idxEnc.error };
+    await env.IMAGES.put(V5_INDEX_KEY, idxEnc.bytes, {
+      httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+      customMetadata: { type: 'backup_v5_index', fmt: 'ABK1' },
     });
     return {
       ok: true,
