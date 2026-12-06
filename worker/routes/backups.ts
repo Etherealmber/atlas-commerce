@@ -705,6 +705,29 @@ export async function runDailyBackup(
 }
 
 
+/** Require a fresh, retrievable pre-restore copy; this alone does not make restore atomic. */
+export async function createPreRestoreBackup(env: any, username: string, backup = runDailyBackup): Promise<string> {
+  try {
+    if (!env.IMAGES) throw new Error();
+    const result = await backup(env, { forceFull: true });
+    if (!result.ok || !result.key || result.skipped) throw new Error();
+    const object = await env.IMAGES.get(result.key);
+    if (!object) throw new Error();
+    const bytes = await object.arrayBuffer();
+    const payload = await decryptBackupBytes(env, bytes);
+    if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object') throw new Error();
+    const key = `backups/pre-revert/atlas-prerevert-${crypto.randomUUID()}.abk`;
+    await env.IMAGES.put(key, bytes, {
+      httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+      customMetadata: { type: 'pre_revert_enc', by: username, fmt: 'ABK1' },
+    });
+    return key;
+  } catch {
+    throw new Error('PRE_RESTORE_BACKUP_FAILED');
+  }
+}
+
+
 /* ─── Backup / restore HMAC gate + 7-day retention ─── */
 
 function backupTokenFromRequest(c: any): string {
@@ -1482,33 +1505,14 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     });
   
     const runRestore = async () => {
+      let safetyKey: string | null = null;
       try {
+        // Read the source first: a fresh safety backup updates latest.abk.
+        // Otherwise restoring latest would accidentally restore the safety copy.
         await setRestoreJob(env, {
-          id: jobId, status: 'running', message: 'Création du point de sécurité…', progress: 8,
+          id: jobId, status: 'running', message: 'Lecture et déchiffrement du snapshot…', progress: 8,
           source_key: key || 'upload', started_at: started,
         });
-  
-        const safety = await runDailyBackup(env);
-        const safetyKey = safety.ok
-          ? `backups/pre-revert/atlas-prerevert-${new Date().toISOString().replace(/[:.]/g, '-')}.abk`
-          : null;
-        if (safety.ok && safetyKey && env.IMAGES && safety.key) {
-          try {
-            const snap = await env.IMAGES.get(safety.key) || await env.IMAGES.get('backups/latest.abk');
-            if (snap) {
-              await env.IMAGES.put(safetyKey, await snap.arrayBuffer(), {
-                httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-                customMetadata: { type: 'pre_revert_enc', by: username, fmt: 'ABK1' },
-              });
-            }
-          } catch { /* */ }
-        }
-  
-        await setRestoreJob(env, {
-          id: jobId, status: 'running', message: 'Lecture et déchiffrement du snapshot…', progress: 15,
-          source_key: key || 'upload', safety_key: safetyKey, started_at: started,
-        });
-  
         let payload: any = null;
         if (abkB64) {
           try {
@@ -1551,6 +1555,13 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           });
           return;
         }
+        await setRestoreJob(env, {
+          id: jobId, status: 'running', message: 'Création du point de sécurité…', progress: 15,
+          source_key: key || 'upload', started_at: started,
+        });
+        // This does not establish a consistent snapshot, but failure to create
+        // the recovery copy must never be silently ignored.
+        safetyKey = await createPreRestoreBackup(env, username);
         const tombstones = await loadDeletedAccountTombstones(env.DB);
         if (tombstones.length) {
           scrubAccountFromBackupPayload(payload, tombstones);
@@ -1618,7 +1629,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         if (env.RESTORE_HUB) {
           try {
             const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
-            await stub.fetch('https://restore-hub/start', {
+            const startResponse = await stub.fetch('https://restore-hub/start', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -1637,25 +1648,11 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
                 start: true,
               }),
             });
-          } catch (e: any) {
-            console.error('restore_do_start_failed', String(e?.message || e));
-            // Fall through to single-shot batch restore below
-            const result = await restoreFromBackupPayload(env.DB, payload, async (info) => {
-              await setRestoreJob(env, {
-                id: jobId, status: 'running', message: info.message, progress: info.progress,
-                table: info.table, index: info.index, total: info.total, rows: info.rows,
-                source_key: key || 'upload', safety_key: safetyKey, started_at: started,
-              });
-            });
-            try { await afterBusinessMutation(env.CACHE); } catch { /* */ }
-            await setRestoreJob(env, {
-              id: jobId, status: 'ok',
-              message: `Terminé — ${result.tables.length} tables, ${result.rows} lignes`,
-              progress: 100, tables: result.tables, rows: result.rows,
-              source_key: key || 'upload', safety_key: safetyKey,
-              started_at: started, finished_at: new Date().toISOString(),
-            });
-            return;
+            if (!startResponse.ok) throw new Error('restore start rejected');
+          } catch {
+            // A lost response does not prove the Durable Object failed to start.
+            // Never run a second restore concurrently; inspect/cancel the job.
+            throw new Error('RESTORE_START_UNCERTAIN');
           }
         } else {
           // Fallback: single-shot (may hit CPU limits on large DBs)
@@ -1687,8 +1684,8 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       } catch (e: any) {
         const msg = e?.message || 'Erreur restauration';
         await setRestoreJob(env, {
-          id: jobId, status: 'failed', message: msg, error: msg, progress: 100,
-          source_key: key || 'upload', started_at: started, finished_at: new Date().toISOString(),
+          id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg, error: msg, progress: 100,
+          source_key: key || 'upload', safety_key: safetyKey, started_at: started, finished_at: new Date().toISOString(),
         });
       }
     };

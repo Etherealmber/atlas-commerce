@@ -404,3 +404,53 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect((await app.request('/api/cron/backup-status', {}, env)).status).toBe(401);
   });
 });
+
+it('does not start restore without a fresh readable and saved pre-restore backup', async () => {
+  const { createPreRestoreBackup, runDailyBackup } = await import('../routes/backups');
+  const r2 = new Map<string, Uint8Array>();
+  let failCopy = false;
+  const env = { BACKUP_ENCRYPTION_KEY: 'safety-test', DB: { prepare: () => ({ all: async () => ({ results: [] }), first: async () => null, bind() { return this; } }) }, IMAGES: {
+    get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
+    put: async (k: string, bytes: Uint8Array | ArrayBuffer) => { if (failCopy && k.startsWith('backups/pre-revert/')) throw new Error('unavailable'); r2.set(k, new Uint8Array(bytes)); },
+    list: async () => ({ objects: [], truncated: false }),
+  } };
+  await expect(createPreRestoreBackup(env, 'owner', async () => ({ ok: false }))).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  await expect(createPreRestoreBackup(env, 'owner', async () => ({ ok: true, key: 'missing' }))).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(true);
+  failCopy = true;
+  await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  failCopy = false;
+  const key = await createPreRestoreBackup(env, 'owner');
+  expect(key.startsWith('backups/pre-revert/')).toBe(true);
+  expect(r2.has(key)).toBe(true);
+});
+
+it('reads the selected latest snapshot before creating the pre-restore backup', async () => {
+  const { registerBackupRoutes, runDailyBackup } = await import('../routes/backups');
+  const app = new Hono<{ Bindings: any }>();
+  registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const r2 = new Map<string, Uint8Array>();
+  let value = 'old';
+  const env: any = { BACKUP_ENCRYPTION_KEY: 'restore-latest-test', DB: { prepare: (sql: string) => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: sql.includes('sqlite_master') ? [{ name: 'products' }] : sql.includes('FROM products') ? [{ id: 1, name: value }] : [] }) }) }, IMAGES: {
+    get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
+    put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
+    list: async () => ({ objects: [], truncated: false }),
+  }, RESTORE_HUB: { idFromName: () => 'id', get: () => ({ fetch: async () => Response.json({ success: true }) }) } };
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(true);
+  value = 'current';
+  const response = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
+  expect(response.status).toBe(200);
+  const workKey = [...r2.keys()].find(k => k.startsWith('backups/restore-work/'))!;
+  expect(workKey).toBeTruthy();
+  const work = JSON.parse(new TextDecoder().decode(r2.get(workKey)));
+  expect(work.tables.products).toEqual([{ id: 1, name: 'old' }]);
+
+  // A lost start response might mean the DO started: do not execute a second
+  // restore in the Worker. Record an explicitly indeterminate result instead.
+  const cache = new Map<string, string>();
+  env.CACHE = { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null };
+  env.RESTORE_HUB.get = () => ({ fetch: async (url: string) => { if (url.endsWith('/start')) throw new Error('connection lost'); return Response.json({ success: true }); } });
+  const again = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
+  const id = (await again.json() as any).data.job_id;
+  expect(JSON.parse(cache.get(`restore_job:${id}`)!)).toMatchObject({ status: 'failed', error: 'RESTORE_START_UNCERTAIN' });
+});

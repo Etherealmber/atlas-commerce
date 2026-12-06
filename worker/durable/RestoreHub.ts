@@ -303,10 +303,10 @@ export class RestoreHub {
     }
 
     const sample = data[0];
-    if (!sample || typeof sample !== 'object') {
-      index += 1;
-      await this.putJob({ ...job, table_index: index, rows });
-      await this.state.storage.setAlarm(Date.now() + 30);
+    const identifier = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
+    if (!identifier.test(table) || !sample || typeof sample !== 'object' || Array.isArray(sample) ||
+        !Object.keys(sample).length || Object.keys(sample).some(c => !identifier.test(c))) {
+      await this.putJob({ ...job, status: 'failed', error: 'RESTORE_INVALID_TABLE', message: 'Données de restauration invalides ; vérification manuelle requise.', progress: 100, finished_at: new Date().toISOString() });
       return;
     }
 
@@ -314,22 +314,6 @@ export class RestoreHub {
     let tableRows = 0;
 
     try {
-      try {
-        await db.prepare(`DELETE FROM ${table}`).run();
-      } catch {
-        // table missing — skip
-        index += 1;
-        await this.putJob({
-          ...job,
-          table_index: index,
-          message: `« ${label} » ignoré (table absente)`,
-          progress: basePct,
-          rows,
-        });
-        await this.state.storage.setAlarm(Date.now() + 30);
-        return;
-      }
-
       const placeholders = cols.map(() => '?').join(',');
       const colList = cols.join(', ');
       const sql = `INSERT INTO ${table} (${colList}) VALUES (${placeholders})`;
@@ -340,29 +324,19 @@ export class RestoreHub {
         if (live?.cancel) return;
 
         const chunk = data.slice(i, i + BATCH);
-        const stmts: D1PreparedStatement[] = [];
+        // Deletion and the first chunk are one transaction: a bad first row or
+        // a missing table cannot wipe the destination. Later chunks can still
+        // leave a partial table, so any failure must stop the entire job.
+        const stmts: D1PreparedStatement[] = i === 0 ? [db.prepare(`DELETE FROM ${table}`)] : [];
         for (const row of chunk) {
-          try {
-            const vals = cols.map((c) => (row[c] === undefined ? null : row[c]));
-            stmts.push(db.prepare(sql).bind(...vals));
-          } catch { /* skip */ }
+          if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('Invalid restore row');
+          const vals = cols.map((c) => (row[c] === undefined ? null : row[c]));
+          stmts.push(db.prepare(sql).bind(...vals));
         }
-        if (stmts.length) {
-          try {
-            await db.batch(stmts);
-            tableRows += stmts.length;
-            rows += stmts.length;
-          } catch {
-            for (const row of chunk) {
-              try {
-                const vals = cols.map((c) => (row[c] === undefined ? null : row[c]));
-                await db.prepare(sql).bind(...vals).run();
-                tableRows++;
-                rows++;
-              } catch { /* skip bad row */ }
-            }
-          }
-        }
+        const results = await db.batch(stmts);
+        if (Array.isArray(results) && results.some(result => (result as { success?: boolean })?.success === false)) throw new Error('Restore batch failed');
+        tableRows += chunk.length;
+        rows += chunk.length;
 
         // Mid-table progress for large tables
         if (data.length > BATCH * 2 && i + BATCH < data.length) {
@@ -390,15 +364,12 @@ export class RestoreHub {
         progress: Math.min(96, basePct + 2),
       });
     } catch {
-      // Table failed — continue with next
-      index += 1;
       await this.putJob({
-        ...job,
-        table_index: index,
-        rows,
-        message: `« ${label} » erreur partielle — suite…`,
-        progress: basePct,
+        ...job, status: 'failed', table_index: index, rows,
+        message: `Échec de « ${label} » — restauration potentiellement partielle ; vérification manuelle requise.`,
+        error: 'RESTORE_TABLE_FAILED', progress: 100, finished_at: new Date().toISOString(),
       });
+      return;
     }
 
     // Schedule next table (or finalization)

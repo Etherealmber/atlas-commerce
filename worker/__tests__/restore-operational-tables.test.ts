@@ -28,3 +28,21 @@ it('creates the lazy bank and receipt tables before the restore hub writes them'
   for (const table of order) expect(sqlite.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toMatchObject({ n: 1 });
   sqlite.close();
 });
+
+it('fails the job and rolls back the first table batch rather than reporting success on a bad row', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec("CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL); INSERT INTO products VALUES(1, 'original'); CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO clients VALUES(2, 'untouched');");
+  const db = {
+    prepare(sql: string) { return { args: [] as any[], bind(...args: any[]) { this.args = args; return this; }, async run() { return sqlite.prepare(sql).run(...this.args); } }; },
+    async batch(stmts: any[]) { sqlite.exec('BEGIN'); try { for (const stmt of stmts) await stmt.run(); sqlite.exec('COMMIT'); return []; } catch (e) { sqlite.exec('ROLLBACK'); throw e; } },
+  };
+  const tables = { products: [{ id: 3, name: null }], clients: [{ id: 4, name: 'must not be written' }] };
+  const store = new Map<string, any>([['job', { id: 'failure', status: 'running', work_key: 'work', table_order: ['products', 'clients'], table_index: 0 }]]);
+  const state = { storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async () => {} } };
+  const hub = new RestoreHub(state as any, { DB: db, IMAGES: { get: async () => ({ json: async () => ({ tables }) }) } } as any);
+  await hub.alarm(); await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'failed', error: 'RESTORE_TABLE_FAILED', table_index: 0 });
+  expect(sqlite.prepare('SELECT * FROM products').all()).toEqual([expect.objectContaining({ id: 1, name: 'original' })]);
+  expect(sqlite.prepare('SELECT * FROM clients').all()).toEqual([expect.objectContaining({ id: 2, name: 'untouched' })]);
+  sqlite.close();
+});
