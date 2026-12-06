@@ -60,3 +60,21 @@ it('only permits the delivery cleanup trigger with its complete, consistent grou
     expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual(payload.invoices);
   } finally { await mf.dispose(); }
 }, 30000);
+
+it('blocks security tables even without triggers and does not partially restore other tables', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec("CREATE TABLE clients(id INTEGER PRIMARY KEY);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nCREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nCREATE TABLE api_keys(id INTEGER PRIMARY KEY, key_hash TEXT);\nINSERT INTO clients VALUES(1);\nINSERT INTO app_users VALUES(1, 'current');\nINSERT INTO app_config VALUES('twofa_enabled', '1');\nINSERT INTO api_keys VALUES(1, 'current');");
+    const protectedTables = ['app_users', 'app_config', 'trusted_devices', 'webauthn_credentials', 'api_keys', 'webhooks', 'push_tokens', 'idempotency_keys', 'login_attempts', 'ip_reputation'];
+    for (const table of protectedTables) {
+      // Empty arrays also request destructive replacement and must be refused.
+      await expect(restoreAtomicReplacement(db as unknown as D1Database, `security-${table}`, ['clients', table], { clients: [{ id: 2 }], [table]: [] }, new Set(['clients', table]))).rejects.toThrow('RESTORE_SECURITY_TABLE_BLOCKED');
+    }
+    expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 1 }]);
+    expect((await db.prepare('SELECT * FROM app_users').all()).results).toEqual([{ id: 1, username: 'current' }]);
+    expect((await db.prepare('SELECT * FROM app_config').all()).results).toEqual([{ key: 'twofa_enabled', value: '1' }]);
+    expect((await db.prepare('SELECT * FROM api_keys').all()).results).toEqual([{ id: 1, key_hash: 'current' }]);
+    expect((await db.prepare("SELECT name FROM sqlite_master WHERE name='restore_atomic_commits'").all()).results).toEqual([]);
+  } finally { await mf.dispose(); }
+}, 30000);

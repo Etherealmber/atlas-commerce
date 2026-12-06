@@ -79,3 +79,12 @@ commit marker prevents retries from reapplying a successful replacement; an
 unreadable outcome remains uncertain and cannot be cancelled as if it failed.
 Local SQLite and Miniflare D1 tests do not certify remote production D1 behavior
 or snapshot integrity.
+
+Security-sensitive tables (`app_users`, `app_config`, `trusted_devices`,
+`webauthn_credentials`, `api_keys`, `webhooks`, `push_tokens`,
+`idempotency_keys`, `login_attempts`, `ip_reputation`) are explicitly refused,
+even where revocation triggers were never initialized or a supplied array is
+empty. A snapshot containing any of them fails as a whole rather than silently
+skipping security data. As a result ordinary full backups containing these
+tables cannot currently be restored. A reviewed recovery flow must preserve
+revocations and idempotency and require appropriate reauthentication.

@@ -7,10 +7,20 @@ const IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const MAX_ROWS = 5000;
 const MAX_BYTES = 8 * 1024 * 1024;
 
+// A backup can predate revocations or contain old security settings. Triggers
+// are lazy-created and cannot be relied on to reject these tables by accident.
+// Never silently omit them from a requested replacement.
+const SECURITY_SENSITIVE_TABLES = new Set([
+  'app_users', 'app_config', 'trusted_devices', 'webauthn_credentials',
+  'api_keys', 'webhooks', 'push_tokens', 'idempotency_keys',
+  'login_attempts', 'ip_reputation',
+]);
+
 /** A bounded replacement of every selected table in one D1 transaction. */
 export async function restoreAtomicReplacement(db: D1Database, jobId: string, order: string[], tables: Record<string, unknown>, allowed: ReadonlySet<string>): Promise<{ rows: number; alreadyApplied: boolean }> {
   if (!jobId || !order.length || new Set(order).size !== order.length || order.some(t => !IDENT.test(t) || !allowed.has(t))) throw new Error('RESTORE_INVALID_TABLE');
   if (order.some(t => !Array.isArray(tables[t]))) throw new Error('RESTORE_TABLE_MISSING');
+  if (order.some(t => SECURITY_SENSITIVE_TABLES.has(t))) throw new Error('RESTORE_SECURITY_TABLE_BLOCKED');
   const touchedReceiptGroup = RECEIPT_RESTORE_GROUP.some(t => order.includes(t));
   const completeReceiptGroup = RECEIPT_RESTORE_GROUP.every(t => order.includes(t));
   if (touchedReceiptGroup && !completeReceiptGroup && RECEIPT_HISTORY_TABLES.some(t => Array.isArray(tables[t]) && (tables[t] as unknown[]).length > 0)) throw new Error('RESTORE_RECEIPT_GROUP_INCOMPLETE');
