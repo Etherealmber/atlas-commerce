@@ -65,7 +65,10 @@ of table data); schema changes or incomplete results fail the restore. This
 limit includes log tables and can block restores on larger databases. Ordinary
 scheduled/manual backups still use separate reads, and R2 content is outside the
 D1 snapshot. Writes after the recovery copy are not fenced; it is not a complete
-or proven disaster-recovery mechanism.
+or proven disaster-recovery mechanism. The recovery copy is written under a
+unique pre-revert key and does not change latest or incremental backup files.
+Before restore starts, the copy must be retrievable, encrypted and match the
+captured plaintext hash.
 
 RestoreHub replacement is deliberately bounded to 5,000 rows and 8 MiB per
 snapshot. It rejects selected tables with SQLite triggers other than the exact Atlas

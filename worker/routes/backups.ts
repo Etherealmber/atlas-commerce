@@ -441,7 +441,7 @@ interface V5BackupIndex {
 
 export async function runDailyBackup(
   env: any,
-  opts?: { forceFull?: boolean; consistent?: boolean },
+  opts?: { forceFull?: boolean; consistent?: boolean; recoveryKey?: string; recoveryBy?: string },
 ): Promise<{
   ok: boolean;
   key?: string;
@@ -450,10 +450,12 @@ export async function runDailyBackup(
   r2_keys?: number;
   skipped?: boolean;
   changed_tables?: number;
+  snapshot_sha256?: string;
 }> {
   try {
     if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing' };
     if (opts?.consistent && !opts.forceFull) throw new Error('Consistent backup requires full capture');
+    if (opts?.recoveryKey && (!opts.consistent || !opts.forceFull || !/^backups\/pre-revert\/atlas-prerevert-[a-f0-9-]+\.abk$/.test(opts.recoveryKey))) throw new Error('Invalid recovery key');
     // Full snapshot — every business + Atlas table we know about (missing tables are skipped)
     const tables = [
       'products', 'product_images', 'product_categories', 'product_units', 'product_catalog',
@@ -632,6 +634,7 @@ export async function runDailyBackup(
       nextIndex.tables[t] = { maxId, hash, rowCount: finalRows.length };
       if (!prevMeta || prevMeta.hash !== hash) {
         changedTables++;
+        if (opts?.recoveryKey) continue;
         const chunkEnc = await encryptBackupBody(env, JSON.stringify({ table: t, maxId, hash, rows: finalRows }));
         if (chunkEnc.ok) {
           await env.IMAGES.put(`${V5_TABLE_PREFIX}${t}.abk`, chunkEnc.bytes, {
@@ -694,6 +697,15 @@ export async function runDailyBackup(
     const plain = JSON.stringify(payload);
     const enc = await encryptBackupBody(env, plain);
     if (!enc.ok) return { ok: false, error: enc.error };
+    // A safety copy must never overwrite latest or the incremental chunks and
+    // index, which may concurrently belong to a different backup run.
+    if (opts?.recoveryKey) {
+      await env.IMAGES.put(opts.recoveryKey, enc.bytes, {
+        httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+        customMetadata: { type: 'pre_revert_enc', by: opts.recoveryBy || '', fmt: enc.fmt },
+      });
+      return { ok: true, skipped: false, key: opts.recoveryKey, bytes: enc.bytes.length, r2_keys: payload.r2_object_keys.length, snapshot_sha256: enc.sha256 };
+    }
     const now = new Date();
     const stamp = now.toISOString().replace(/[:.]/g, '-');
     const totalRows = Object.values(nextIndex.tables).reduce((acc, m) => acc + (m?.rowCount || 0), 0);
@@ -751,18 +763,16 @@ export async function runDailyBackup(
 export async function createPreRestoreBackup(env: any, username: string, backup = runDailyBackup): Promise<string> {
   try {
     if (!env.IMAGES) throw new Error();
-    const result = await backup(env, { forceFull: true, consistent: true });
-    if (!result.ok || !result.key || result.skipped) throw new Error();
+    const key = `backups/pre-revert/atlas-prerevert-${crypto.randomUUID()}.abk`;
+    const result = await backup(env, { forceFull: true, consistent: true, recoveryKey: key, recoveryBy: username });
+    if (!result.ok || result.key !== key || result.skipped) throw new Error();
     const object = await env.IMAGES.get(result.key);
     if (!object) throw new Error();
     const bytes = await object.arrayBuffer();
+    const header = new Uint8Array(bytes);
+    if (header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32)) throw new Error();
     const payload = await decryptBackupBytes(env, bytes);
-    if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object') throw new Error();
-    const key = `backups/pre-revert/atlas-prerevert-${crypto.randomUUID()}.abk`;
-    await env.IMAGES.put(key, bytes, {
-      httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-      customMetadata: { type: 'pre_revert_enc', by: username, fmt: 'ABK1' },
-    });
+    if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || !result.snapshot_sha256 || await sha256TextHex(JSON.stringify(payload)) !== result.snapshot_sha256) throw new Error();
     return key;
   } catch {
     throw new Error('PRE_RESTORE_BACKUP_FAILED');
@@ -1574,8 +1584,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const runRestore = async () => {
       let safetyKey: string | null = null;
       try {
-        // Read the source first: a fresh safety backup updates latest.abk.
-        // Otherwise restoring latest would accidentally restore the safety copy.
+        // Read the requested source before creating a separate safety copy.
         await setRestoreJob(env, {
           id: jobId, status: 'running', message: 'Lecture et déchiffrement du snapshot…', progress: 8,
           source_key: key || 'upload', started_at: started,

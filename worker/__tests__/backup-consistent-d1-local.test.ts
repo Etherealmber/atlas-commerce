@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
-import { decryptBackupBytes, runDailyBackup } from '../routes/backups';
+import { createPreRestoreBackup, decryptBackupBytes, runDailyBackup } from '../routes/backups';
 
 it('captures selected D1 tables and tombstones together before later writes', async () => {
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
@@ -51,4 +51,39 @@ it.each(['schema', 'oversized', 'bytes', 'tombstones', 'batch-error'] as const)(
   expect((await runDailyBackup(env, { forceFull: true, consistent: true })).ok).toBe(false);
   expect(store.size).toBe(1);
   expect(store.get('backups/latest.abk')).toBe(old);
+});
+
+
+it('isolates each verified recovery copy from latest and incremental backup objects', async () => {
+  const original = new Map<string, Uint8Array>([
+    ['backups/latest.abk', new Uint8Array([1])],
+    ['backups/v5/index.abk', new Uint8Array([2])],
+    ['backups/v5/tables/clients.abk', new Uint8Array([3])],
+  ]);
+  const store = new Map(original); let corrupt = false; let substitute: Uint8Array | null = null; let name = 'current';
+  const db = {
+    prepare(sql: string) { return { sql, bind() { return this; }, async all() { return { results: sql.includes('sqlite_master') ? [{ name: 'clients' }] : [{ id: 1, name }] }; } }; },
+    async batch(stmts: { all(): Promise<any> }[]) { return Promise.all(stmts.map(s => s.all())); },
+  };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'snapshot-test', IMAGES: {
+    put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+    get: async (key: string) => {
+      const data = store.get(key);
+      if (!data) return null;
+      const bytes = corrupt ? new TextEncoder().encode(JSON.stringify({ app: 'atlas-commerce', tables: {} })) : substitute || data;
+      return { arrayBuffer: async () => bytes.slice().buffer };
+    },
+    list: async () => ({ objects: [], truncated: false }),
+  } };
+  const first = await createPreRestoreBackup(env, 'owner');
+  const second = await createPreRestoreBackup(env, 'owner');
+  expect(first).not.toBe(second);
+  for (const [key, bytes] of original) expect(store.get(key)).toBe(bytes);
+  expect([...store.keys()].sort()).toEqual([...original.keys(), first, second].sort());
+  expect((await decryptBackupBytes(env, store.get(first)!)).tables.clients).toEqual([{ id: 1, name: 'current' }]);
+  name = 'newer'; substitute = store.get(first)!;
+  await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  substitute = null; corrupt = true;
+  await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  for (const [key, bytes] of original) expect(store.get(key)).toBe(bytes);
 });
