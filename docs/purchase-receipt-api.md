@@ -14,8 +14,11 @@ the same authenticated user returns a replay without adding stock. Reusing the
 ID with a different user, bill or body returns a conflict. Records do not expire
 and are included in snapshots. A backup restored to an earlier point cannot
 retain operations created after that snapshot. The current backup implementation
-reads and restores tables separately, and merge restore can produce inconsistent
-receipt, replay and stock state. Do not rely on it to recover receipt idempotency
+reads receipt-related tables together when the receipt schema exists, but other
+tables are read separately and restore is not atomic. Merge restore can produce
+inconsistent receipt, replay and stock state. Restore requires a fresh readable
+recovery copy and stops on RestoreHub row errors; a failed or cancelled restore
+can still leave earlier tables or later chunks partially changed. Do not rely on it to recover receipt idempotency
 or stock accurately without manual reconciliation; a coherent backup/restore
 protocol remains a release blocker.
 
