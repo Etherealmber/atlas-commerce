@@ -68,7 +68,7 @@ export default function PhoneWhatsNew() {
         <section className="ph-settings-card ph-release-card" key={release.version}>
           <h2>Atlas Commerce {release.version}</h2>
           <div className="ph-release-badges"><span>{release.version}</span>{index === 0 && <span>Dernière</span>}</div>
-          <small>{age && instant ? <time tabIndex={0} dateTime={instant} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}</small><hr />
+          <small>{release.preparedAt && !githubTime ? <time dateTime={release.preparedAt} title="Date de préparation, non une date de publication">20 octobre 2026 · 06:30 UTC</time> : age && instant ? <time tabIndex={0} dateTime={instant} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}</small><hr />
           {release.sections.map((section, i) => {
             const meta = KIND_META[section.kind];
             const Icon = meta.icon;

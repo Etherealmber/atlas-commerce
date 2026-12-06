@@ -708,11 +708,11 @@ export default function Login() {
       });
     }
     // Warm profile (avatar + display name) for sidebar / phone
-    void fetch(`${getApiBase()}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${data.token}` },
-    })
-      .then((r) => r.json())
+    // Share the profile request with the shell warm-up; never apply it to a
+    // different session if the user switches while it is in flight.
+    void api.getMe()
       .then((j: unknown) => {
+        if (getToken() !== data.token) return;
         const m = ((j as { data?: Record<string, any> } | null)?.data) || {};
         setProfileCache({
           display_name: m.display_name,

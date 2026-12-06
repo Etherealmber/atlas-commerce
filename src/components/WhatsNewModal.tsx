@@ -85,7 +85,7 @@ export default function WhatsNewModal() {
           Atlas Commerce {release.version}
         </h2>
         <p className="muted" style={{ margin: '0 0 16px', lineHeight: 1.45 }}>
-          Canal <strong>{APP_CHANNEL}</strong> · {age ? <time tabIndex={0} dateTime={instant!} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}.
+          Canal <strong>{APP_CHANNEL}</strong> · {release.preparedAt && !githubTime ? <time dateTime={release.preparedAt} title="Date de préparation, non une date de publication">20 octobre 2026 · 06:30 UTC</time> : age ? <time tabIndex={0} dateTime={instant!} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}.
         </p>
         <ul className="whats-new-modal-bullets">
           {release.sections.flatMap((s) => s.items)

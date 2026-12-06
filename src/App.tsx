@@ -7,7 +7,6 @@ import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, Outlet, useNavig
 import { SidebarBrandLogo } from './components/brand/SidebarBrandLogo';
 import { applyPageTitle, titleForPath } from './lib/pageTitle';
 import { getLang, LANG_EVENT } from './i18n/core';
-import Login from './pages/Login';
 import Privacy from './pages/Privacy';
 import Terms from './pages/Terms';
 import Licenses from './pages/Licenses';
@@ -37,6 +36,7 @@ function lazyRetry(fn: () => Promise<any>) {
     }),
   );
 }
+const Login = lazyRetry(() => import('./pages/Login'));
 const AtlasAgent = lazyRetry(() => import('./components/AtlasAgent'));
 const PublicProductLabel = lazyRetry(() => import('./pages/PublicProductLabel'));
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -171,7 +171,7 @@ function LoginGate() {
     // choisie (tableau de bord par défaut), plus jamais vers la vitrine.
     return <Navigate to={desktopLoginReturn() || startDestination()} replace />;
   }
-  return <Login />;
+  return <Suspense fallback={<PageSkeleton variant="landing" />}><Login /></Suspense>;
 }
 
 function Protected({ children }: { children: React.ReactNode }) {

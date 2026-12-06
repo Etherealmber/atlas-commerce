@@ -339,7 +339,7 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
   const method = (options?.method || 'GET').toUpperCase();
   if (method === 'GET') {
     // Explicit refreshes must not reuse a request that started before a mutation.
-    if (options?.cache === 'no-store') return requestRaw<T>(path, options);
+    if (options?.cache === 'no-store' || options?.signal || options?.headers || options?.onAgentEvent) return requestRaw<T>(path, options);
     const ttl = cacheTtlForPath(path);
     // A cached or in-flight response belongs to the exact authenticated session.
     return dedupedGet(cacheKey(path, getToken()), () => requestRaw<T>(path, options), ttl);
@@ -351,6 +351,7 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
   if (path.includes('/categories')) invalidateGetCache('GET:/api/categories');
   if (path.includes('/units')) invalidateGetCache('GET:/api/units');
   if (path.includes('/settings')) invalidateGetCache('GET:/api/settings');
+  if (path === '/api/auth/me') invalidateGetCache('GET:/api/auth/me');
   if (path.includes('/stock-locations')) invalidateGetCache('GET:/api/stock-locations');
   if (path.includes('/invoices')) invalidateGetCache('GET:/api/invoices');
   if (path.includes('/clients')) invalidateGetCache('GET:/api/clients');

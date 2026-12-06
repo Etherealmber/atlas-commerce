@@ -2925,5 +2925,9 @@
   "Paramètres et sécurité : contrôles de santé, QR des reçus et journal améliorés.": "Settings and security: improved health checks, receipt QR codes and audit log.",
   "Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.": "Atlas Agent and maintenance: improved replies and GitHub automations.",
   "Atlas Agent : niveaux d’effort de raisonnement nommés et lecture vocale à la demande, avec Groq en anglais et arabe saoudien et Speechify en français, sous limites de quota.": "Atlas Agent: named reasoning effort and on-demand speech, using Groq for English and Saudi Arabic and Speechify for French, with quota limits.",
-  "Affichage : calendrier au-dessus des fenêtres, meilleure lisibilité en mode sombre et tableau de valorisation entièrement accessible.": "Display: calendar above dialogs, improved dark-mode readability, and an accessible full valuation table."
+  "Affichage : calendrier au-dessus des fenêtres, meilleure lisibilité en mode sombre et tableau de valorisation entièrement accessible.": "Display: calendar above dialogs, improved dark-mode readability, and an accessible full valuation table.",
+  "Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.": "Loading: shared interface files are reused, and sign-in loads on demand.",
+  "Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.": "Cache: recent data is kept in memory per session, and identical requests are combined.",
+  "Nouveautés : les informations publiques de versions et de contributeurs sont réutilisées pendant cinq minutes.": "What’s new: public release and contributor information is reused for five minutes.",
+  "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.": "Offline safety: old API responses are no longer shared between accounts; API data requires a connection."
 }
