@@ -64,11 +64,13 @@ account tombstones in one bounded batch (maximum 5,000 total rows and 8 MiB
 of table data); schema changes or incomplete results fail the restore. This
 limit includes log tables and can block restores on larger databases. Manual
 backups use the same bounded D1 capture and can fail on larger databases.
-Scheduled backups still use separate reads, and R2 content is outside the D1
-snapshot. Scheduled backups read each current table instead of relying on
-maximum-ID shortcuts, which cannot detect edits or deletions of older rows.
-Selected log tables remain capped at their newest 5,000 rows. This increases
-D1 read cost. Writes after the recovery copy are not fenced; it is not a complete
+Scheduled backups also read existing allowlisted D1 tables and schema in one
+batch, with a 50,000-row / 32 MiB table-data limit. Selected log tables remain
+capped at their newest 5,000 rows. Larger scheduled backups fail instead of
+falling back to separate reads; reading all captured rows increases D1 cost.
+These limits are checked after D1 returns results and do not guarantee that a
+remote batch will fit Cloudflare's runtime limits. R2 content is outside the D1
+snapshot. Writes after the recovery copy are not fenced; it is not a complete
 or proven disaster-recovery mechanism. The recovery copy is written under a
 unique pre-revert key and does not change latest or incremental backup files.
 Before restore starts, the copy must be retrievable, encrypted and match the

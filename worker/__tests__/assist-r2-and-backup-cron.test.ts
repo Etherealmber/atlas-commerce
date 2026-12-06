@@ -38,6 +38,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         head: async (k: string) => (uploads.has(k) ? { key: k, uploaded: uploads.get(k) } : null),
       },
       DB: {
+        batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())),
         prepare: () => {
           d1Queries++;
           return {
@@ -382,7 +383,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         head: async (k: string) => (uploads.has(k) ? { key: k, uploaded: uploads.get(k) } : null),
         get: async () => null,
       },
-      DB: { prepare: () => { d1Queries++; return { ...stmt, bind: () => stmt }; } },
+      DB: { prepare: () => { d1Queries++; return { ...stmt, bind: () => stmt }; }, batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) },
     };
     const hub = new RestoreHub(state as any, env);
     env.RESTORE_HUB = {

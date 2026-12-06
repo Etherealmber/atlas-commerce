@@ -111,7 +111,7 @@ it('uses bounded consistent capture for manual backups and refuses oversized dat
   expect(store.get('backups/latest.abk')).toBe(latest);
 });
 
-it('does not mix a concurrent D1 transaction across captured tables in local D1', async () => {
+it.each([true, false])('does not mix concurrent D1 writes in local D1 (full=%s)', async forceFull => {
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
   try {
     const db = await mf.getD1Database('DB');
@@ -123,7 +123,7 @@ it('does not mix a concurrent D1 transaction across captured tables in local D1'
     } };
     for (let version = 1; version <= 12; version++) {
       const [backup] = await Promise.all([
-        runDailyBackup(env, { forceFull: true, consistent: true }),
+        runDailyBackup(env, { forceFull, consistent: true }),
         db.batch([db.prepare('UPDATE clients SET version = ? WHERE id = 1').bind(version), db.prepare('UPDATE invoices SET version = ? WHERE id = 1').bind(version)]),
       ]);
       expect(backup.ok).toBe(true);
@@ -146,4 +146,35 @@ it('uses distinct archive keys for overlapping backup captures', async () => {
   expect(a.key).not.toBe(b.key);
   expect(keys.has(a.key!)).toBe(true);
   expect(keys.has(b.key!)).toBe(true);
+});
+
+it('uses one bounded transaction for scheduled captures and refuses oversized snapshots', async () => {
+  const { executeCronBackup } = await import('../routes/backups');
+  const store = new Map<string, Uint8Array>(); const statements: string[] = [];
+  let size = 5001, batchCount = 0;
+  const db = {
+    prepare(sql: string) { return { sql, bind() { return this; }, async first() { return null; }, async run() { return { success: true, meta: { changes: 0 } }; }, async all() {
+      if (sql.includes('sqlite_master')) return { results: [{ name: 'clients' }, { name: 'audit_log' }] };
+      if (sql.includes('FROM clients')) return { results: Array.from({ length: size }, (_, id) => ({ id })) };
+      return { results: [] };
+    } }; },
+    async batch(stmts: { sql: string; all(): Promise<any> }[]) { batchCount++; statements.push(...stmts.map(s => s.sql)); return Promise.all(stmts.map(s => s.all())); },
+  };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'scheduled-test', IMAGES: {
+    put: async (key: string, bytes: Uint8Array | string) => { store.set(key, typeof bytes === 'string' ? new TextEncoder().encode(bytes) : new Uint8Array(bytes)); },
+    get: async (key: string) => { const bytes = store.get(key); return bytes ? { arrayBuffer: async () => bytes.slice().buffer } : null; },
+    head: async (key: string) => store.has(key) ? {} : null,
+    list: async () => ({ objects: [], truncated: false }),
+    delete: async () => {},
+  } };
+  expect((await executeCronBackup(env)).success).toBe(true);
+  expect(batchCount).toBe(1);
+  expect(statements.some(s => s.includes('FROM clients LIMIT 50001'))).toBe(true);
+  expect(statements.some(s => s.includes('FROM audit_log ORDER BY id DESC LIMIT 5000'))).toBe(true);
+  const latest = store.get('backups/latest.abk')!;
+  expect((await decryptBackupBytes(env, latest)).tables.clients).toHaveLength(5001);
+  size = 50001;
+  expect((await executeCronBackup(env)).success).toBe(false);
+  expect(batchCount).toBe(2);
+  expect(store.get('backups/latest.abk')).toBe(latest);
 });

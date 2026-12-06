@@ -445,7 +445,6 @@ export async function runDailyBackup(
 }> {
   try {
     if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing' };
-    if (opts?.consistent && !opts.forceFull) throw new Error('Consistent backup requires full capture');
     if (opts?.recoveryKey && (!opts.consistent || !opts.forceFull || !/^backups\/pre-revert\/atlas-prerevert-[a-f0-9-]+\.abk$/.test(opts.recoveryKey))) throw new Error('Invalid recovery key');
     // Full snapshot — every business + Atlas table we know about (missing tables are skipped)
     const tables = [
@@ -501,7 +500,14 @@ export async function runDailyBackup(
       // Schema is discovered first, then rechecked in the same transaction as
       // all table reads. Missing/dropped or newly created tables fail closed.
       const names = tables.filter(t => existingTables.has(t));
-      const stmts = names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 5001`));
+      // Scheduled backups retain their existing log caps and support larger
+      // databases than the bounded manual/recovery path, but still fail
+      // rather than fall back to a mixed-time snapshot.
+      const maxRows = opts.forceFull ? 5000 : 50000;
+      const maxBytes = (opts.forceFull ? 8 : 32) * 1024 * 1024;
+      const stmts = names.map(t => env.DB.prepare(!opts.forceFull && LOG_CAPPED_BACKUP_TABLES.has(t)
+        ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
+        : `SELECT * FROM ${t} LIMIT ${maxRows + 1}`));
       stmts.push(env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`));
       const results = await env.DB.batch(stmts);
       if (!Array.isArray(results) || results.length !== stmts.length || results.some((r: any) => r?.success === false || !Array.isArray(r?.results))) throw new Error('Backup snapshot incomplete');
@@ -511,10 +517,10 @@ export async function runDailyBackup(
       for (let i = 0; i < names.length; i++) {
         const rows = results[i].results;
         total += rows.length;
-        if (total > 5000) throw new Error('Backup snapshot exceeds row limit');
+        if (total > maxRows) throw new Error('Backup snapshot exceeds row limit');
         receiptSnapshot.set(names[i], rows);
       }
-      if (new TextEncoder().encode(JSON.stringify([...receiptSnapshot])).length > 8 * 1024 * 1024) throw new Error('Backup snapshot exceeds size limit');
+      if (new TextEncoder().encode(JSON.stringify([...receiptSnapshot])).length > maxBytes) throw new Error('Backup snapshot exceeds size limit');
       const tombstoneRow = receiptSnapshot.get('app_config')?.find((row: any) => row?.key === DELETED_ACCOUNTS_CONFIG_KEY);
       if (tombstoneRow?.value) {
         let parsed: unknown;
@@ -789,7 +795,7 @@ export async function executeCronBackup(
     skipped: true,
   };
   if (!opts.skipBackup) {
-    backup = await runDailyBackup(env, { forceFull: false });
+    backup = await runDailyBackup(env, { forceFull: false, consistent: true });
     if (!backup.ok) {
       console.error('cron_backup_fail', backup.error);
       return { success: false, error: backup.error || 'Backup failed' };
