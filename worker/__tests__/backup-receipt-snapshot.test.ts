@@ -70,3 +70,21 @@ it('does not publish a snapshot when the receipt schema appears during unbatched
   expect(result.error).toBe('Receipt schema changed during backup');
   expect(store.has('backups/latest.abk')).toBe(false);
 });
+
+it.each(['unreadable', 'oversized'] as const)('does not replace latest with a %s existing table', async fault => {
+  const store = new Map<string, Uint8Array>(); const old = new Uint8Array([1, 2, 3]); store.set('backups/latest.abk', old);
+  const db = { prepare(sql: string) { return { bind() { return this; }, async first() { return null; }, async all() {
+    if (sql.includes('sqlite_master')) return { results: [{ name: 'clients' }] };
+    if (sql.includes('FROM clients')) {
+      if (fault === 'unreadable') throw new Error('read unavailable');
+      return { results: Array.from({ length: 200001 }, () => ({ id: 1 })) };
+    }
+    return { results: [] };
+  } }; } };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'test-key', IMAGES: {
+    async put(key: string, value: Uint8Array) { store.set(key, new Uint8Array(value)); },
+    async list() { return { objects: [], truncated: false }; },
+  } };
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(false);
+  expect(store.get('backups/latest.abk')).toBe(old);
+});

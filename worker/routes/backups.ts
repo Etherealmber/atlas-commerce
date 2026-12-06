@@ -535,82 +535,80 @@ export async function runDailyBackup(
         payload.tables[t] = { error: 'table_missing_or_skip' };
         continue;
       }
-      try {
-        const prevMeta = prevIndex?.tables?.[t];
-        const logCapped = LOG_CAPPED_BACKUP_TABLES.has(t);
-        const isAppendOnly = APPEND_ONLY_BACKUP_TABLES.has(t);
-        let rows: any[] | null = receiptSnapshot.get(t) ?? null;
-        let maxId = 0;
+      const prevMeta = prevIndex?.tables?.[t];
+      const logCapped = LOG_CAPPED_BACKUP_TABLES.has(t);
+      const isAppendOnly = APPEND_ONLY_BACKUP_TABLES.has(t);
+      let rows: any[] | null = receiptSnapshot.get(t) ?? null;
+      let maxId = 0;
 
-        if (rows === null && !opts?.forceFull && isAppendOnly && prevMeta) {
-          // 1-row O(1) B-tree check: skip full table read when no new rows were appended
-          try {
-            const probe = (await env.DB.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM ${t}`).first()) as {
-              max_id?: number;
-            } | null;
-            maxId = Number(probe?.max_id || 0);
-            const chunkObj = await env.IMAGES.get(`${V5_TABLE_PREFIX}${t}.abk`);
-            const chunkDec = chunkObj ? await decryptBackupBytes(env, await chunkObj.arrayBuffer()) : null;
-            // Chunks may have been written by an interrupted backup before the
-            // index was committed. Never use one unless it matches that index.
-            if (Array.isArray(chunkDec?.rows) && await sha256TextHex(JSON.stringify(chunkDec.rows)) === prevMeta.hash) {
-              if (maxId === prevMeta.maxId) {
-                rows = chunkDec.rows;
-              } else if (maxId > prevMeta.maxId) {
-                const { results: delta } = await env.DB.prepare(
-                  `SELECT * FROM ${t} WHERE id > ? ORDER BY id ASC LIMIT 50000`,
-                )
-                  .bind(prevMeta.maxId)
-                  .all();
-                rows = [...chunkDec.rows, ...(delta || [])];
-                if (logCapped && rows.length > 5000) rows = rows.slice(-5000);
-              }
+      if (rows === null && !opts?.forceFull && isAppendOnly && prevMeta) {
+        // 1-row O(1) B-tree check: skip full table read when no new rows were appended
+        try {
+          const probe = (await env.DB.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM ${t}`).first()) as {
+            max_id?: number;
+          } | null;
+          maxId = Number(probe?.max_id || 0);
+          const chunkObj = await env.IMAGES.get(`${V5_TABLE_PREFIX}${t}.abk`);
+          const chunkDec = chunkObj ? await decryptBackupBytes(env, await chunkObj.arrayBuffer()) : null;
+          // Chunks may have been written by an interrupted backup before the
+          // index was committed. Never use one unless it matches that index.
+          if (Array.isArray(chunkDec?.rows) && await sha256TextHex(JSON.stringify(chunkDec.rows)) === prevMeta.hash) {
+            if (maxId === prevMeta.maxId) {
+              rows = chunkDec.rows;
+            } else if (maxId > prevMeta.maxId) {
+              const { results: delta } = await env.DB.prepare(
+                `SELECT * FROM ${t} WHERE id > ? ORDER BY id ASC LIMIT 50001`,
+              )
+                .bind(prevMeta.maxId)
+                .all();
+              if (!Array.isArray(delta) || delta.length > 50000) throw new Error('Backup delta incomplete');
+              rows = [...chunkDec.rows, ...delta];
+              if (logCapped && rows.length > 5000) rows = rows.slice(-5000);
             }
-          } catch {
-            rows = null;
           }
+        } catch {
+          rows = null;
         }
+      }
 
-        if (rows === null) {
-          const sql = logCapped
-            ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
-            : `SELECT * FROM ${t} LIMIT 200000`;
-          const { results } = await env.DB.prepare(sql).all();
-          const fetched: any[] = results || [];
-          // Capped logs: newest 5000, returned oldest-first by the outer ORDER BY.
-          rows = fetched;
-          for (const r of rows) {
-            const idNum = Number(r?.id || 0);
-            if (idNum > maxId) maxId = idNum;
-          }
+      if (rows === null) {
+        const sql = logCapped
+          ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
+          : `SELECT * FROM ${t} LIMIT 200001`;
+        const { results } = await env.DB.prepare(sql).all();
+        if (!Array.isArray(results) || (!logCapped && results.length > 200000)) throw new Error('Backup table incomplete or exceeds row limit');
+        const fetched: any[] = results;
+        // Capped logs: newest 5000, returned oldest-first by the outer ORDER BY.
+        rows = fetched;
+        for (const r of rows) {
+          const idNum = Number(r?.id || 0);
+          if (idNum > maxId) maxId = idNum;
         }
+      }
 
-        if (receiptSnapshot.has(t)) {
-          for (const r of rows ?? []) maxId = Math.max(maxId, Number(r?.id || 0));
-        }
-        let finalRows: any[] = rows ?? [];
-        // Apply deleted-account tombstones before hashing or storing
-        if (tombstones.length && ACCOUNT_SCRUB_TABLES.has(t) && finalRows.length) {
-          const scrubbed = scrubAccountFromBackupPayload({ tables: { [t]: finalRows } }, tombstones);
-          finalRows = scrubbed.payload.tables[t];
-        }
+      if (receiptSnapshot.has(t)) {
+        for (const r of rows ?? []) maxId = Math.max(maxId, Number(r?.id || 0));
+      }
+      if (!logCapped && (rows?.length || 0) > 200000) throw new Error('Backup table exceeds row limit');
+      let finalRows: any[] = rows ?? [];
+      // Apply deleted-account tombstones before hashing or storing
+      if (tombstones.length && ACCOUNT_SCRUB_TABLES.has(t) && finalRows.length) {
+        const scrubbed = scrubAccountFromBackupPayload({ tables: { [t]: finalRows } }, tombstones);
+        finalRows = scrubbed.payload.tables[t];
+      }
 
-        payload.tables[t] = finalRows;
-        const hash = await sha256TextHex(JSON.stringify(finalRows));
-        nextIndex.tables[t] = { maxId, hash, rowCount: finalRows.length };
-        if (!prevMeta || prevMeta.hash !== hash) {
-          changedTables++;
-          const chunkEnc = await encryptBackupBody(env, JSON.stringify({ table: t, maxId, hash, rows: finalRows }));
-          if (chunkEnc.ok) {
-            await env.IMAGES.put(`${V5_TABLE_PREFIX}${t}.abk`, chunkEnc.bytes, {
-              httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-              customMetadata: { type: 'backup_v5_table', table: t, fmt: 'ABK1' },
-            });
-          }
+      payload.tables[t] = finalRows;
+      const hash = await sha256TextHex(JSON.stringify(finalRows));
+      nextIndex.tables[t] = { maxId, hash, rowCount: finalRows.length };
+      if (!prevMeta || prevMeta.hash !== hash) {
+        changedTables++;
+        const chunkEnc = await encryptBackupBody(env, JSON.stringify({ table: t, maxId, hash, rows: finalRows }));
+        if (chunkEnc.ok) {
+          await env.IMAGES.put(`${V5_TABLE_PREFIX}${t}.abk`, chunkEnc.bytes, {
+            httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+            customMetadata: { type: 'backup_v5_table', table: t, fmt: 'ABK1' },
+          });
         }
-      } catch (error) {
-        if (receiptSnapshot.has(t)) throw error;
-        payload.tables[t] = { error: 'table_missing_or_skip' };
       }
     }
 

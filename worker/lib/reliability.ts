@@ -19,6 +19,7 @@
 import { currentDataScope } from './dataScope';
 import { addColumnIfMissing } from './schema';
 import type { Env } from '../env';
+import { PRODUCTS_FTS_TABLE_SQL, PRODUCTS_FTS_INSERT_SQL, PRODUCTS_FTS_DELETE_SQL, PRODUCTS_FTS_UPDATE_SQL } from './productSearchSchema';
 
 
 
@@ -51,37 +52,23 @@ export async function ensureProductSearchIndex(db: D1Database): Promise<boolean>
     await addColumnIfMissing(db, 'products', 'variant_label', `TEXT DEFAULT ''`);
     await db
       .prepare(
-        `CREATE VIRTUAL TABLE IF NOT EXISTS products_fts USING fts5(
-          name, sku, barcode, category, variant_label,
-          content='products', content_rowid='id'
-        )`,
+        PRODUCTS_FTS_TABLE_SQL,
       )
       .run();
     // Triggers to keep FTS in sync
     await db
       .prepare(
-        `CREATE TRIGGER IF NOT EXISTS products_fts_ai AFTER INSERT ON products BEGIN
-          INSERT INTO products_fts(rowid, name, sku, barcode, category, variant_label)
-          VALUES (new.id, new.name, new.sku, new.barcode, new.category, new.variant_label);
-        END`,
+        PRODUCTS_FTS_INSERT_SQL,
       )
       .run();
     await db
       .prepare(
-        `CREATE TRIGGER IF NOT EXISTS products_fts_ad AFTER DELETE ON products BEGIN
-          INSERT INTO products_fts(products_fts, rowid, name, sku, barcode, category, variant_label)
-          VALUES ('delete', old.id, old.name, old.sku, old.barcode, old.category, old.variant_label);
-        END`,
+        PRODUCTS_FTS_DELETE_SQL,
       )
       .run();
     await db
       .prepare(
-        `CREATE TRIGGER IF NOT EXISTS products_fts_au AFTER UPDATE ON products BEGIN
-          INSERT INTO products_fts(products_fts, rowid, name, sku, barcode, category, variant_label)
-          VALUES ('delete', old.id, old.name, old.sku, old.barcode, old.category, old.variant_label);
-          INSERT INTO products_fts(rowid, name, sku, barcode, category, variant_label)
-          VALUES (new.id, new.name, new.sku, new.barcode, new.category, new.variant_label);
-        END`,
+        PRODUCTS_FTS_UPDATE_SQL,
       )
       .run();
     // Seed if the INDEX is empty. `count(*) FROM products_fts` cannot tell:
