@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
 import '../styles/login-auth.css';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { setToken, clearToken, getToken, setProfileCache, isLoggedIn, isStockRole, sanitizeAvatarUrl } from '../auth';
+import { setToken, clearToken, getToken, setProfileCache, isLoggedIn, isStockRole, sanitizeAvatarUrl, listSavedAccounts } from '../auth';
 
 import { desktopLoginReturn } from '../lib/desktopApproval';
 
@@ -93,7 +93,7 @@ const REASON_MESSAGES: Record<string, string> = {
   NO_CREDENTIALS: 'Aucune biométrie enregistrée. Utilisez le mot de passe.',
   TURNSTILE_FAILED: 'Vérification anti-bot échouée. Rechargez la page.',
   DEVICE_REVOKED: 'Cet appareil a été révoqué depuis un autre appareil. Reconnectez-vous pour restaurer l’accès.',
-  DEMO_EXPIRED: 'Votre heure de démo est terminée : la base fictive a été réinitialisée. Nouvel essai possible dans 24 h.',
+  DEMO_EXPIRED: 'Votre démo est terminée. Choisissez un compte pour vous connecter.',
   DEMO_LEFT: 'Vous avez quitté le mode démo. La base fictive reste disponible jusqu’à la fin de votre heure d’essai.',
   DEMO_QUOTA: 'Trop d’essais de démo depuis ce réseau aujourd’hui. Réessayez demain.',
   DEMO_UNAVAILABLE: 'Le mode démo est momentanément indisponible. Réessayez plus tard.',
@@ -439,6 +439,8 @@ export default function Login() {
   const [params] = useSearchParams();
   // v0.7 — never prefill an identity: the field starts empty (placeholder only).
   const [username, setUsername] = useState('');
+  const [chooseAfterDemo, setChooseAfterDemo] = useState(() => params.get('reason') === 'DEMO_EXPIRED');
+  const [savedLoginAccounts] = useState(() => listSavedAccounts().filter(account => !isDemoToken(account.token)));
   const [password, setPassword] = useState('');
   const [usernameConfirmed, setUsernameConfirmed] = useState(() => !isMobileLogin() && !isNativeClient());
   const [otp, setOtp] = useState('');
@@ -589,7 +591,7 @@ export default function Login() {
   const formLocked = !passwordConfigured && !demoConfig?.enabled;
 
   useEffect(() => {
-    if (!turnstileSiteKey || !usernameConfirmed || step !== 'password' || offerBioSetup) return;
+    if (!turnstileSiteKey || !usernameConfirmed || step !== 'password' || offerBioSetup || chooseAfterDemo) return;
     let cancelled = false;
     let widgetId: string | undefined;
     let rendered = false;
@@ -683,7 +685,7 @@ export default function Login() {
       if (turnstileWidgetId.current === widgetId) turnstileWidgetId.current = undefined;
       turnstileTokenRef.current = '';
     };
-  }, [turnstileSiteKey, turnstileNonce, turnstileTheme, step, offerBioSetup, usernameConfirmed]);
+  }, [turnstileSiteKey, turnstileNonce, turnstileTheme, step, offerBioSetup, usernameConfirmed, chooseAfterDemo]);
 
   const afterToken = (data: any, justTrusted?: boolean) => {
     setToken(data.token, data.ip, (data.username || username).trim().toLowerCase(), data.role || 'user');
@@ -708,11 +710,11 @@ export default function Login() {
       });
     }
     // Warm profile (avatar + display name) for sidebar / phone
-    void fetch(`${getApiBase()}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${data.token}` },
-    })
-      .then((r) => r.json())
+    // Share the profile request with the shell warm-up; never apply it to a
+    // different session if the user switches while it is in flight.
+    void api.getMe()
       .then((j: unknown) => {
+        if (getToken() !== data.token) return;
         const m = ((j as { data?: Record<string, any> } | null)?.data) || {};
         setProfileCache({
           display_name: m.display_name,
@@ -1063,14 +1065,20 @@ export default function Login() {
             <div className="atlas-login-lockup">
               <AtlasLockup idle label={APP_NAME} className="atlas-login-lockup-svg" />
             </div>
-            <h1>{(isMobileLogin() || isPwaLogin() || isNativeClient()) ? (step === 'password' ? 'Bienvenue' : 'Vérification') : 'Bon retour'}</h1>
+            <h1>{chooseAfterDemo ? 'Démo terminée' : (isMobileLogin() || isPwaLogin() || isNativeClient()) ? (step === 'password' ? 'Bienvenue' : 'Vérification') : 'Bon retour'}</h1>
             <p>{(isMobileLogin() || isPwaLogin() || isNativeClient()) ? 'Connectez-vous à votre espace Atlas Commerce.' : 'Connectez-vous pour gérer stock, caisse et facturation'}</p>
           </motion.div>
 
           {error && !(demoConfig?.enabled && error === REASON_MESSAGES.NO_PASSWORD_CONFIGURED) && <div className="atlas-login-alert" role="alert">{error}</div>}
           {info && !error && <div className="atlas-login-info" role="status">{info}</div>}
 
-          {offerBioSetup ? (
+          {chooseAfterDemo ? (
+            <div className="atlas-login-form atlas-login-auth7-form">
+              <p>Choisissez un compte pour vous connecter ou utilisez un autre compte.</p>
+              {savedLoginAccounts.map(account => <button type="button" className="atlas-login-submit" key={account.username} onClick={() => { setUsername(account.username); setUsernameConfirmed(true); setChooseAfterDemo(false); setError(''); }}>{account.display_name || account.username}</button>)}
+              <button type="button" className="atlas-login-submit" onClick={() => { setUsername(''); setChooseAfterDemo(false); setError(''); }}>Utiliser un autre compte</button>
+            </div>
+          ) : offerBioSetup ? (
             <div className="atlas-login-form atlas-login-auth7-form atlas-login-swap">
               <p className="atlas-login-note">
                 Choisissez une méthode rapide pour les prochaines connexions. Le mot de passe reste disponible.

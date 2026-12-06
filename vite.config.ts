@@ -82,10 +82,6 @@ export default defineConfig({
             }
             return 'vendor';
           }
-          if (id.includes('/pages/Dashboard')) return 'page-dashboard';
-          if (id.includes('/pages/Invoices') || id.includes('/pages/InvoiceDetail')) return 'page-invoices';
-          if (id.includes('/pages/Products') || id.includes('/pages/Scan')) return 'page-products';
-          if (id.includes('/pages/Settings') || id.includes('/pages/Balance')) return 'page-settings';
         },
       },
     },

@@ -29,7 +29,7 @@ it('moves actions to the separate top slot on wide screens, and keeps bulk selec
   await act(async () => selection.click());
   expect(slot.textContent).toContain('Ajouter un produit'); expect(slot.textContent).toContain('Supprimer');
   await act(async () => selection.click()); expect(slot.textContent).toContain('Ajouter un produit');
-  await act(async () => { vi.stubGlobal('innerWidth', 1200); window.dispatchEvent(new Event('resize')); });
+  await act(async () => { vi.stubGlobal('innerWidth', 800); window.dispatchEvent(new Event('resize')); });
   expect(slot.textContent).toBe(''); expect(host.querySelector('.product-page-actions')?.textContent).toContain('Ajouter un produit');
   column.remove();
 });

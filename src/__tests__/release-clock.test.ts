@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { invalidateGetCache } from '../lib/perf';
 import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
 
 describe('release clock', () => {
@@ -18,4 +19,20 @@ describe('release clock', () => {
     expect(await fetchGithubReleaseTimes()).toEqual({ '0.9.5': '2026-06-20T10:00:00Z' });
     fetcher.mockRestore();
   });
+  it('shares partial pages with concurrent callers without caching a failed fetch', async () => {
+    invalidateGetCache('public:github:release-times');
+    const page = Array.from({ length: 100 }, (_, i) => ({ tag_name: `v1.0.${i}`, published_at: '2026-06-20T10:00:00Z' }));
+    const fetcher = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(page)))
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(new Response('[]'));
+    const [first, second] = await Promise.all([fetchGithubReleaseTimes(), fetchGithubReleaseTimes()]);
+    expect(first).toEqual(second);
+    expect(first['1.0.0']).toBe('2026-06-20T10:00:00Z');
+    expect(await fetchGithubReleaseTimes()).toEqual({});
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    fetcher.mockRestore();
+    invalidateGetCache('public:github:release-times');
+  });
+
 });

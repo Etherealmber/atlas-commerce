@@ -21697,3 +21697,11 @@ html body .ac-onboard-card button.ac-onboard-close:not(#ac-ob):hover { backgroun
 html[data-theme="dark"] body .balance-page .bal-tx-name,
 html[data-theme="dark"] body .balance-page .bal-tx-amount.is-out { color: #f4f4f5 !important; -webkit-text-fill-color: #f4f4f5 !important; }
 html[data-theme="dark"] body .balance-page .bal-tx-amount.is-in { color: #d4d4d8 !important; -webkit-text-fill-color: #d4d4d8 !important; }
+
+/* A static placeholder for users who request reduced motion, including the
+   higher-specificity dark and page skeleton overrides above. */
+@media (prefers-reduced-motion: reduce) {
+  html body .skeleton, html body .page-skeleton .skeleton,
+  html[data-theme="dark"] body .page-skeleton .skeleton,
+  html body .ac-skeleton-bento-card .skeleton { animation: none !important; }
+}

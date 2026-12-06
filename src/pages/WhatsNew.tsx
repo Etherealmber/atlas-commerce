@@ -32,9 +32,22 @@ type Section = {
 type Release = {
   version: string;
   date: string;
+  preparedAt?: string;
   sections: Section[];
 };
 
+
+// Prepared build timestamp, not a claim that a GitHub release has been published.
+export const UPCOMING_RELEASE_096: Release = {
+  version: '0.9.6', date: '20 octobre 2026', preparedAt: '2026-10-20T06:30:00Z', sections: [
+    { kind: 'improvements', items: [
+      { id: '096i1', platforms: ['web'], text: 'Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.' },
+      { id: '096i2', platforms: ['web'], text: 'Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.' },
+      { id: '096i3', platforms: ['web'], text: 'Nouveautés : les informations publiques de versions et de contributeurs sont réutilisées pendant cinq minutes.' },
+      { id: '096i4', platforms: ['web'], text: 'Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.' },
+    ] },
+  ],
+};
 
 // Release notes shown as published when this branch is merged.
 export const UPCOMING_RELEASE_095: Release = {
@@ -81,6 +94,7 @@ export const UPCOMING_RELEASE_094: Release = {
 };
 
 export const RELEASES: Release[] = [
+  UPCOMING_RELEASE_096,
   UPCOMING_RELEASE_095,
   UPCOMING_RELEASE_094,
   {
@@ -1532,7 +1546,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version} <span className="wn-ver-date">— {age && instant ? <time tabIndex={0} dateTime={instant} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}</span>
+              {rel.version} <span className="wn-ver-date">— {rel.preparedAt && !githubTime ? <time dateTime={rel.preparedAt} title="Date de préparation, non une date de publication">20 octobre 2026 · 06:30 UTC</time> : age && instant ? <time tabIndex={0} dateTime={instant} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}</span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];

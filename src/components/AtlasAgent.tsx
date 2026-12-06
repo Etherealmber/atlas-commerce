@@ -1,3 +1,4 @@
+import { useAgentPreferences } from '../lib/useAgentPreferences';
 import { exportProgress, exportReasoning, type ProgressEntry, type SavedProgress } from '../lib/agentExportActivity';
 import AgentPageScrollbar from './agent/AgentPageScrollbar';
 import { useLang } from '../i18n/core';
@@ -698,14 +699,12 @@ export default function AtlasAgent() {
   }, [location.pathname, isPhoneShell, open]);
   const [annotator, setAnnotator] = useState<{ index: number; src: string; name: string } | null>(null);
   const [execMode] = useState<ExecMode>('ask');
-  const [effortMode, setEffortMode] = useState<'Très rapide' | 'Rapide' | 'Normal' | 'Moyenne' | 'Hard' | 'Ultra Hard'>('Normal');
-  const [reasoningEnabled, setReasoningEnabled] = useState(true);
-  const [showProviderReasoning, setShowProviderReasoning] = useState(true);
-  const [memoryEnabled, setMemoryEnabled] = useState(true);
-  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const { preferences, ready: preferencesReady, failed: preferencesFailed, retry: retryPreferences, update: updatePreferences } = useAgentPreferences(open && !hideAgent);
+  const { effort: effortMode, reasoning: reasoningEnabled, showReasoning: showProviderReasoning, memory: memoryEnabled } = preferences;
+  const [webSearchAvailable, setWebSearchAvailable] = useState(false);
+  const webSearchEnabled = preferences.webSearch && webSearchAvailable;
   const [confirmWebSearch, setConfirmWebSearch] = useState(false);
   const webSearchConsentSession = useRef<(() => boolean) | null>(null);
-  const [webSearchAvailable, setWebSearchAvailable] = useState(false);
   const reasoningEffort = !reasoningEnabled || effortMode === 'Très rapide' ? 'none' : effortMode === 'Moyenne' ? 'medium' : effortMode === 'Hard' || effortMode === 'Ultra Hard' ? 'high' : 'low';
   const ultraMode = effortMode === 'Ultra Hard';
   const [speechFrench, setSpeechFrench] = useState<false | 'selfhosted'>(false);
@@ -939,12 +938,12 @@ export default function AtlasAgent() {
   }, [threadId, open, reloadThread]);
 
   useEffect(() => {
-    if (!open) { setImageCapability(null); setWebSearchAvailable(false); setWebSearchEnabled(false); setConfirmWebSearch(false); return; }
+    if (!open) { setImageCapability(null); setWebSearchAvailable(false); setConfirmWebSearch(false); return; }
     let cancelled = false;
     const sameSession = captureBoundSession();
     void api.assistStatus().then(result => {
-      if (!cancelled && sameSession()) { setImageCapability(result.data?.agent_history || null); setWebSearchAvailable(result.data?.web_search === true); if (!result.data?.web_search) setWebSearchEnabled(false); }
-    }).catch(() => { if (!cancelled) { setImageCapability(null); setWebSearchAvailable(false); setWebSearchEnabled(false); } });
+      if (!cancelled && sameSession()) { setImageCapability(result.data?.agent_history || null); setWebSearchAvailable(result.data?.web_search === true); }
+    }).catch(() => { if (!cancelled) { setImageCapability(null); setWebSearchAvailable(false); } });
     return () => { cancelled = true; };
   }, [open]);
 
@@ -1345,6 +1344,7 @@ export default function AtlasAgent() {
 
   const lastReportedLen = useRef(0);
   useEffect(() => {
+    if (!open || hideAgent) return;
     const last = msgs[msgs.length - 1];
     if (last?.role === 'assistant' && msgs.length > lastReportedLen.current) {
       lastReportedLen.current = msgs.length;
@@ -1353,7 +1353,7 @@ export default function AtlasAgent() {
         .then((res: any) => { if (res?.data) setAgentPolicy(normalizeAgentPolicy(res.data)); })
         .catch(() => { /* */ });
     }
-  }, [msgs]);
+  }, [msgs, open, hideAgent]);
 
   useEffect(() => {
     if (!open || !agentPolicy || agentPolicy.isAdmin || (!quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) && !quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) return;
@@ -1365,6 +1365,7 @@ export default function AtlasAgent() {
 
   const send = useCallback(
     async (raw?: string, isRetry = false, retryAtIndex?: number) => {
+      if (!preferencesReady) return;
       const q = (raw ?? input).trim();
       const original = isRetry && typeof retryAtIndex === 'number' ? msgs[retryAtIndex - 1] : undefined;
       const retryImages: DraftAttachment[] = original?.role === 'user' ? (original.images || []).map((data_url, index) => ({ name: `image-${index + 1}`, type: data_url.match(/^data:(image\/(?:jpeg|png|webp));/i)?.[1] || 'image/jpeg', data_url })) : [];
@@ -1611,7 +1612,7 @@ export default function AtlasAgent() {
         abortRef.current = null;
       }
     },
-    [busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo, reasoningEffort, memoryEnabled, webSearchEnabled, showProviderReasoning],
+    [preferencesReady, busy, loadingThread, deletingThread, input, attachments, page, threadId, applyAction, location.pathname, agentPolicy, msgs, syncStatus, imageCapability, replyTo, reasoningEffort, memoryEnabled, webSearchEnabled, showProviderReasoning],
   );
 
   const stopSpeaking = useCallback(() => {
@@ -1626,12 +1627,13 @@ export default function AtlasAgent() {
     setSpeaking(null); setSpeakingBusy(null);
   }, []);
   useEffect(() => {
+    if (!open || hideAgent) return;
     let active = true;
     // French needs the server-side Speechify key;
     // until it is known, French replies simply hide the speaker button.
     void api.getAgentSpeech().then(r => { if (active) setSpeechFrench(r.data.french_available ? 'selfhosted' : false); }).catch(() => { if (active) setSpeechFrench(false); });
     return () => { active = false; };
-  }, []);
+  }, [open, hideAgent]);
   const speechFor = useCallback((text: string) => {
     const language = detectSpeechLanguage(String(text || ''));
     return language === 'fr' && !speechFrench ? null : language;
@@ -2327,6 +2329,7 @@ export default function AtlasAgent() {
           <>
           {replyTo && <div className="atlas-agent-reply-preview"><span><strong>Répondre à {replyTo.role === 'assistant' ? 'Atlas Agent' : 'vous'}</strong><span>{replyExcerpt(replyTo.text)}</span></span><button type="button" aria-label="Annuler la réponse" onClick={() => setReplyTo(undefined)}>×</button></div>}
           {(textDraftError || fileDraftError) && <p className="atlas-agent-draft-warning" role="status">Brouillon non enregistré sur cet appareil. Gardez cette page ouverte.</p>}
+          {preferencesFailed && <p className="atlas-agent-draft-warning" role="alert">Préférences indisponibles. <button type="button" onClick={retryPreferences}>Réessayer</button></p>}
           <PromptBar
             key={threadId}
             initialDraft={readComposerDraft(threadId, 'text')}
@@ -2349,21 +2352,21 @@ export default function AtlasAgent() {
             models={[]}
             efforts={['Très rapide', 'Rapide', 'Normal', 'Moyenne', 'Hard', 'Ultra Hard']}
             defaultEffort={effortMode}
-            onEffortChange={value => { setEffortMode(value as typeof effortMode); setReasoningEnabled(value !== 'Très rapide'); }}
+            onEffortChange={value => updatePreferences({ effort: value as typeof effortMode, reasoning: value !== 'Très rapide' })}
             plusMenuExtra={<div className="atlas-agent-effort-options">
-              <button type="button" className="atlas-agent-effort-option" aria-pressed={reasoningEffort !== 'none'} disabled={busy} onClick={() => {
-                if (reasoningEffort === 'none') { setReasoningEnabled(true); if (effortMode === 'Très rapide') setEffortMode('Rapide'); }
-                else setReasoningEnabled(false);
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={reasoningEffort !== 'none'} disabled={busy || !preferencesReady} onClick={() => {
+                if (reasoningEffort === 'none') updatePreferences({ reasoning: true, ...(effortMode === 'Très rapide' ? { effort: 'Rapide' as const } : {}) });
+                else updatePreferences({ reasoning: false });
               }}><span className="atlas-agent-option-label"><Brain size={16} aria-hidden="true" />Raisonnement</span>{reasoningEffort !== 'none' && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
-              <button type="button" className="atlas-agent-effort-option" aria-pressed={showProviderReasoning} disabled={busy} title="Peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré." aria-description="Peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré." onClick={() => setShowProviderReasoning(on => !on)}><span className="atlas-agent-option-label"><Eye size={16} aria-hidden="true" />Afficher le raisonnement</span>{showProviderReasoning && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
-              <button type="button" className="atlas-agent-effort-option" aria-pressed={memoryEnabled} disabled={busy} title="Sans mémoire, l’historique reste utilisé." onClick={() => setMemoryEnabled(on => !on)}><span className="atlas-agent-option-label"><Bookmark size={16} aria-hidden="true" />Mémoire enregistrée</span>{memoryEnabled && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
-              <button type="button" className="atlas-agent-effort-option" aria-pressed={webSearchEnabled} disabled={busy || !webSearchAvailable} title={!webSearchAvailable ? 'Recherche web indisponible pour ce modèle' : 'Recherche web'} onClick={() => { if (webSearchEnabled) setWebSearchEnabled(false); else { webSearchConsentSession.current = captureBoundSession(); setConfirmWebSearch(true); } }}><span className="atlas-agent-option-label"><Globe2 size={16} aria-hidden="true" />Recherche web</span>{webSearchEnabled && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={showProviderReasoning} disabled={busy || !preferencesReady} title="Peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré." aria-description="Peut contenir des données sensibles. Si disponible, il est enregistré avec la conversation, mis en cache non chiffré sur cet appareil et inclus dans l’export ZIP non chiffré." onClick={() => updatePreferences({ showReasoning: !showProviderReasoning })}><span className="atlas-agent-option-label"><Eye size={16} aria-hidden="true" />Afficher le raisonnement</span>{showProviderReasoning && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={memoryEnabled} disabled={busy || !preferencesReady} title="Sans mémoire, l’historique reste utilisé." onClick={() => updatePreferences({ memory: !memoryEnabled })}><span className="atlas-agent-option-label"><Bookmark size={16} aria-hidden="true" />Mémoire enregistrée</span>{memoryEnabled && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
+              <button type="button" className="atlas-agent-effort-option" aria-pressed={webSearchEnabled} disabled={busy || !preferencesReady || !webSearchAvailable} title={!webSearchAvailable ? 'Recherche web indisponible pour ce modèle' : 'Recherche web'} onClick={() => { if (webSearchEnabled) updatePreferences({ webSearch: false }); else { webSearchConsentSession.current = captureBoundSession(); setConfirmWebSearch(true); } }}><span className="atlas-agent-option-label"><Globe2 size={16} aria-hidden="true" />Recherche web</span>{webSearchEnabled && <Check size={15} className="atlas-agent-option-check" aria-hidden="true" />}</button>
             </div>}
             busy={busy || loadingThread || !!agentPolicy?.blocked}
-            sendDisabled={msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}
+            sendDisabled={!preferencesReady || msgs.some(m => m.partial) || !!syncRef.current?.blocked || !!syncRef.current?.inFlight || (syncRef.current?.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))}
             onSend={(text) => {
               const current = syncRef.current;
-              if (!current?.ready || !current.sameSession() || current.blocked || current.inFlight || msgs.some(m => m.partial) || (current.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))) return false;
+              if (!preferencesReady || !current?.ready || !current.sameSession() || current.blocked || current.inFlight || msgs.some(m => m.partial) || (current.storage !== 'r2' && (syncStatus === 'pending' || syncStatus === 'saving'))) return false;
               if (attachments.filter(a => (a.type || '').startsWith('image/')).length > 3) { uiToast('Trois images maximum par message.', 'error'); return false; }
               setInput(text);
               void send(text);
@@ -2428,7 +2431,7 @@ export default function AtlasAgent() {
           />
         )}
       </aside>
-      <ConfirmDialog open={confirmWebSearch} title="Activer la recherche web ?" message="Les questions sont envoyées à Groq et Exa. Évitez les données privées ; des frais peuvent s’appliquer. Sans fichiers ni outils métier." confirmLabel="Activer" tone="default" onCancel={() => { setConfirmWebSearch(false); webSearchConsentSession.current = null; }} onConfirm={() => { const sameSession = webSearchConsentSession.current; webSearchConsentSession.current = null; setConfirmWebSearch(false); if (open && webSearchAvailable && !busy && sameSession?.()) setWebSearchEnabled(true); }} />
+      <ConfirmDialog open={confirmWebSearch} title="Activer la recherche web ?" message="Les questions sont envoyées à Groq et Exa. Évitez les données privées ; des frais peuvent s’appliquer. Sans fichiers ni outils métier." confirmLabel="Activer" tone="default" onCancel={() => { setConfirmWebSearch(false); webSearchConsentSession.current = null; }} onConfirm={() => { const sameSession = webSearchConsentSession.current; webSearchConsentSession.current = null; setConfirmWebSearch(false); if (open && webSearchAvailable && !busy && sameSession?.()) updatePreferences({ webSearch: true }); }} />
       <ConfirmDialog open={!!deleteCandidate} title="Supprimer la conversation ?" message={`Supprimer « ${deleteCandidate?.title || ''} » et son contexte ? Cette action est sans annulation ; le nettoyage des pièces jointes peut être différé.`} confirmLabel="Supprimer" onCancel={() => setDeleteCandidate(null)} onConfirm={() => { const candidate = deleteCandidate; setDeleteCandidate(null); if (candidate && candidate.sameSession()) void deleteThread(candidate); }} />
     </>
   );

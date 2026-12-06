@@ -30,3 +30,12 @@ it('clears return credentials on logout', async () => {
   await startDemoFromRealSession('/m'); clearToken();
   expect(localStorage.getItem('atlas_demo_return_session_v1')).toBeNull();
 });
+
+it('routes a demo API 401 to the ended screen without restoring a real session', async () => {
+  const { api } = await import('../api');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(demo)).mockResolvedValueOnce(Response.json({ code: 'DEMO_EXPIRED' }, { status: 401 })));
+  await startDemoFromRealSession('/dashboard');
+  await expect(api.getAgentPreferences()).rejects.toMatchObject({ code: 'DEMO_EXPIRED' });
+  expect(getToken()).toBeNull();
+  expect(window.location.search).toBe('?reason=DEMO_EXPIRED');
+});

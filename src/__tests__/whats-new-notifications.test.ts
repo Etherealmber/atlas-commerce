@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WhatsNew from '../pages/WhatsNew';
 import WhatsNewModal from '../components/WhatsNewModal';
 import PhoneWhatsNew from '../mobile/PhoneWhatsNew';
+import { invalidateGetCache } from '../lib/perf';
 import {
   getSeenWhatsNewVersion, hasUnreadWhatsNew, markWhatsNewModalSeen,
   markWhatsNewSeen, shouldShowWhatsNewModal,
@@ -33,6 +34,9 @@ let host: HTMLDivElement;
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear();
+  // The public release cache is shared across components and tests.
+  invalidateGetCache('public:github:release-times');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('unavailable', { status: 503 })));
   vi.useFakeTimers();
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -41,6 +45,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  invalidateGetCache('public:github:release-times');
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -51,13 +56,13 @@ async function render(node: ReactNode, path = '/dashboard') {
 }
 
 describe('published release notification state', () => {
-  it('announces the new 0.9.3 notes to someone who has seen 0.9.2', () => {
+  it('announces new notes to someone who has seen an older release', () => {
     localStorage.setItem(SEEN, '0.9.2-beta');
     localStorage.setItem(MODAL, '0.9.2-beta');
     expect(hasUnreadWhatsNew()).toBe(true);
     expect(shouldShowWhatsNewModal()).toBe(true);
   });
-  it.each(['0.9.5', '0.9.5-beta'])('preserves an existing %s marker across build changes', (version) => {
+  it.each(['0.9.6', '0.9.6-beta'])('preserves an existing %s marker across build changes', (version) => {
     localStorage.setItem(SEEN, version);
     localStorage.setItem(MODAL, version);
     expect(hasUnreadWhatsNew()).toBe(false);
@@ -68,19 +73,19 @@ describe('published release notification state', () => {
     expect(localStorage.getItem(MODAL)).toBe(version);
   });
   it('does not reopen a modal when the page-seen marker already covers the release', () => {
-    localStorage.setItem(SEEN, '0.9.5-beta');
+    localStorage.setItem(SEEN, '0.9.6-beta');
     expect(shouldShowWhatsNewModal()).toBe(false);
   });
   it('dismissing only the modal leaves the page unread badge intact', () => {
     markWhatsNewModalSeen();
     expect(shouldShowWhatsNewModal()).toBe(false);
     expect(hasUnreadWhatsNew()).toBe(true);
-    expect(localStorage.getItem(MODAL)).toBe('0.9.5');
+    expect(localStorage.getItem(MODAL)).toBe('0.9.6');
   });
   it('visiting the notes records the published version, not the build version', () => {
     markWhatsNewSeen();
-    expect(localStorage.getItem(SEEN)).toBe('0.9.5');
-    expect(localStorage.getItem(MODAL)).toBe('0.9.5');
+    expect(localStorage.getItem(SEEN)).toBe('0.9.6');
+    expect(localStorage.getItem(MODAL)).toBe('0.9.6');
     expect(hasUnreadWhatsNew()).toBe(false);
   });
   it('preserves newer seen markers when running an older build', () => {
@@ -106,30 +111,31 @@ describe('published release notification state', () => {
 });
 
 describe('release page and popup content', () => {
-  it('shows the published 0.9.5 notes before older releases', async () => {
+  it('shows the published 0.9.6 notes before older releases', async () => {
     await render(createElement(WhatsNew), '/whats-new');
     const releases = host.querySelectorAll('.wn-release');
-    expect(releases[0].textContent).toContain('0.9.5');
+    expect(releases[0].textContent).toContain('0.9.6');
     expect(releases[0].textContent).not.toContain('À venir');
-    expect(releases[1].textContent).toContain('0.9.4');
-    expect(releases[2].textContent).toContain('0.9.3');
-    expect(releases[2].textContent).toContain('Navigation entre les pages réécrite');
-    expect(releases[3].textContent).toContain('0.9.2');
-    expect(releases[3].textContent).toContain('Interfaces de chargement harmonisées');
-    expect(releases[4].textContent).toContain('0.9.1');
-    expect(releases[4].textContent).toContain('Connexion desktop expérimentale');
-    expect(releases[5].textContent).toContain('0.9.0');
-    expect(releases[5].textContent).toContain('Cookies et données locales');
-    expect(releases[6].textContent).toContain('0.8.9');
-    expect(releases[6].textContent).toContain('API de suivi');
-    expect(localStorage.getItem(SEEN)).toBe('0.9.5');
+    expect(releases[1].textContent).toContain('0.9.5');
+    expect(releases[2].textContent).toContain('0.9.4');
+    expect(releases[3].textContent).toContain('0.9.3');
+    expect(releases[3].textContent).toContain('Navigation entre les pages réécrite');
+    expect(releases[4].textContent).toContain('0.9.2');
+    expect(releases[4].textContent).toContain('Interfaces de chargement harmonisées');
+    expect(releases[5].textContent).toContain('0.9.1');
+    expect(releases[5].textContent).toContain('Connexion desktop expérimentale');
+    expect(releases[6].textContent).toContain('0.9.0');
+    expect(releases[6].textContent).toContain('Cookies et données locales');
+    expect(releases[7].textContent).toContain('0.8.9');
+    expect(releases[7].textContent).toContain('API de suivi');
+    expect(localStorage.getItem(SEEN)).toBe('0.9.6');
   });
   it('pairs popup title, date and bullets with the published release', async () => {
     await render(createElement(WhatsNewModal));
     const dialog = host.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Atlas Commerce 0.9.5');
-    expect(dialog?.textContent).toContain('Atlas Agent');
-    expect(dialog?.textContent).toContain('Qwen');
+    expect(dialog?.textContent).toContain('Atlas Commerce 0.9.6');
+    expect(dialog?.textContent).toContain('Chargement');
+    expect(dialog?.textContent).toContain('Cache');
     expect(dialog?.textContent).not.toContain('build-only-test');
     expect(dialog?.textContent).not.toContain('API de suivi');
     expect(dialog?.querySelectorAll('li')).toHaveLength(3);
@@ -137,7 +143,7 @@ describe('release page and popup content', () => {
     if (!dismissButton) throw new Error('Missing release popup dismiss button');
     await act(async () => dismissButton.click());
     expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(localStorage.getItem(MODAL)).toBe('0.9.5');
+    expect(localStorage.getItem(MODAL)).toBe('0.9.6');
   });
   it('does not display the modal on the notes page itself', async () => {
     await render(createElement(WhatsNewModal), '/whats-new');
@@ -150,26 +156,26 @@ describe('release dates when GitHub is unavailable', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
     await render(createElement(WhatsNew), '/whats-new');
     const date = host.querySelector('.wn-release .wn-ver-date time');
-    expect(date?.getAttribute('datetime')).toBe('2026-12-01T12:00:00.000Z');
-    expect(date?.getAttribute('title')).toContain('heure approximative');
+    expect(date?.getAttribute('datetime')).toBe('2026-10-20T06:30:00Z');
+    expect(date?.getAttribute('title')).toContain('Date de préparation');
     expect(host.querySelector('.wn-release .wn-ver-date')?.textContent).not.toContain('indisponible');
   });
   it('uses the same fallback on the mobile release history', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
     await render(createElement(PhoneWhatsNew));
     const date = host.querySelector('.ph-release-card time');
-    expect(date?.getAttribute('datetime')).toBe('2026-12-01T12:00:00.000Z');
-    expect(date?.getAttribute('title')).toContain('heure approximative');
+    expect(date?.getAttribute('datetime')).toBe('2026-10-20T06:30:00Z');
+    expect(date?.getAttribute('title')).toContain('Date de préparation');
   });
   it('uses the same approximate fallback in the popup', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
     await render(createElement(WhatsNewModal));
     const date = host.querySelector('[role="dialog"] time');
-    expect(date?.getAttribute('datetime')).toBe('2026-12-01T12:00:00.000Z');
-    expect(date?.getAttribute('title')).toContain('heure approximative');
+    expect(date?.getAttribute('datetime')).toBe('2026-10-20T06:30:00Z');
+    expect(date?.getAttribute('title')).toContain('Date de préparation');
   });
   it('prefers the real GitHub publication instant when available', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ tag_name: 'v0.9.5-beta', published_at: '2026-12-01T09:20:00Z', draft: false }])));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ tag_name: 'v0.9.6-beta', published_at: '2026-12-01T09:20:00Z', draft: false }])));
     await render(createElement(WhatsNew), '/whats-new');
     const date = host.querySelector('.wn-release .wn-ver-date time');
     expect(date?.getAttribute('datetime')).toBe('2026-12-01T09:20:00Z');

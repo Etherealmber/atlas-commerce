@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_PREFERENCES, validAgentPreferences } from '../../shared/agentPreferences';
 import { formatAgentSearchReply } from '../lib/agentSearchSources';
 import { inDemoScope } from '../lib/dataScope';
 import { DEMO_USERNAME } from '../lib/demo/policy';
@@ -456,6 +457,36 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     syncMobileHub,
     notifyAssistApproval,
   } = deps;
+
+  // Per-account UI choices only; never use client-supplied identities as keys.
+  const preferencesAccount = async (c: any) => {
+    const reason = await authFailReason(c.req.header('Authorization'), c.env, c.env.DB, clientIp(c), c.req.header('X-Device-Fingerprint') || '');
+    if (reason !== 'ok') return null;
+    const session = sessionUserFromHeader(c.req.header('Authorization'));
+    return typeof session?.username === 'string' && session.username.trim() ? session.username.trim().toLowerCase() : null;
+  };
+  app.get('/api/agent/preferences', async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const username = await preferencesAccount(c);
+    if (!username) return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
+    try {
+      const row = await c.env.DB.prepare('SELECT value FROM app_config WHERE key = ?').bind(`agent_ui_preferences_v1:${username}`).first() as { value?: string } | null;
+      let saved: unknown = null;
+      try { saved = row?.value ? JSON.parse(row.value) : null; } catch { /* corrupted value: safe defaults */ }
+      return c.json({ success: true, data: validAgentPreferences(saved) ? saved : DEFAULT_AGENT_PREFERENCES });
+    } catch { return c.json({ success: false, code: 'AGENT_PREFERENCES_UNAVAILABLE' }, 503); }
+  });
+  app.put('/api/agent/preferences', async (c) => {
+    c.header('Cache-Control', 'private, no-store');
+    const username = await preferencesAccount(c);
+    if (!username) return c.json({ success: false, code: 'UNAUTHORIZED' }, 401);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!validAgentPreferences(body)) return c.json({ success: false, code: 'INVALID_AGENT_PREFERENCES' }, 400);
+    try {
+      await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(`agent_ui_preferences_v1:${username}`, JSON.stringify(body)).run();
+      return c.json({ success: true, data: body });
+    } catch { return c.json({ success: false, code: 'AGENT_PREFERENCES_UNAVAILABLE' }, 503); }
+  });
 
   const SPEECH_KEY = 'agent_speech_settings_v1';
   const storedSpeechVoices = async (env: any): Promise<Record<string, string>> => {

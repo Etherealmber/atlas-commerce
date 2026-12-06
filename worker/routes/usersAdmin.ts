@@ -186,6 +186,7 @@ app.delete('/api/admin/users/:id', async (c) => {
   // Never remove the recovery marker unless account deletion also commits.
   try {
     await c.env.DB.batch([
+      c.env.DB.prepare(`DELETE FROM app_config WHERE key = ?`).bind(`agent_ui_preferences_v1:${uname}`),
       c.env.DB.prepare(`DELETE FROM app_users WHERE id = ?`).bind(id),
       c.env.DB.prepare(`DELETE FROM agent_quota_onboarding WHERE user_id=?`).bind(id),
     ]);
@@ -820,7 +821,7 @@ app.get('/api/me/avatar', async (c) => {
       bytes = new TextEncoder().encode(decodeURIComponent(payload));
     }
     return new Response(bytes as unknown as BodyInit, {
-      headers: { 'Content-Type': meta.split(';')[0] || 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' },
+      headers: { 'Content-Type': meta.split(';')[0] || 'image/svg+xml', 'Cache-Control': 'private, no-store' },
     });
   }
   // v243 — Durable-Object blob cache first (warm DO = sub-ms), then edge-cached
@@ -870,7 +871,7 @@ app.get('/api/me/avatar', async (c) => {
   return new Response(bytes as unknown as BodyInit, {
     headers: {
       'Content-Type': ctype,
-      'Cache-Control': 'public, max-age=86400, stale-while-revalidate=86400',
+      'Cache-Control': 'private, no-store',
     },
   });
 });

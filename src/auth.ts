@@ -62,6 +62,12 @@ export function getToken(): string | null {
 
 export function setToken(token: string, ip?: string, username?: string, role?: string) {
   const previous = getToken();
+  const priorUser = localStorage.getItem(USER_KEY) || '';
+  if (username && priorUser.toLowerCase() !== username.trim().toLowerCase()) {
+    localStorage.removeItem(DISPLAY_NAME_KEY);
+    memoryAvatarUrl = '';
+    try { window.dispatchEvent(new CustomEvent('atlas-avatar-changed')); } catch { /* */ }
+  }
   if (previous !== token) clearDemoAgentCache(previous);
   localStorage.setItem(TOKEN_KEY, token);
   if (ip) localStorage.setItem(SESSION_IP_KEY, ip);
@@ -90,18 +96,21 @@ export type SavedAccount = {
 export function listSavedAccounts(): SavedAccount[] {
   try {
     const raw = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
-    return Array.isArray(raw) ? raw.filter((a) => a && a.token && a.username) : [];
+    return Array.isArray(raw) ? raw.filter((a) => a && typeof a.token === 'string' && !!a.token && typeof a.username === 'string' && !!a.username.trim()) : [];
   } catch { return []; }
 }
 function upsertSavedAccount(a: { username: string; role?: string; token: string }) {
   try {
     const u = String(a.username).trim().toLowerCase();
-    const list = listSavedAccounts().filter((x) => x.username.toLowerCase() !== u);
+    const existing = listSavedAccounts();
+    const old = existing.find((x) => x.username.toLowerCase() === u);
+    const list = existing.filter((x) => x.username.toLowerCase() !== u);
     list.unshift({
       username: u,
-      role: a.role || localStorage.getItem(ROLE_KEY) || 'user',
-      display_name: localStorage.getItem(DISPLAY_NAME_KEY) || u,
-      avatar_url: memoryAvatarUrl || '',
+      role: a.role || old?.role || 'user',
+      // Never attach the previous account's in-memory profile to a new login.
+      display_name: old?.display_name || u,
+      avatar_url: old?.avatar_url || '',
       token: a.token,
       saved_at: Date.now(),
     });
@@ -112,8 +121,9 @@ export function switchSavedAccount(username: string): boolean {
   const e = listSavedAccounts().find((x) => x.username.toLowerCase() === String(username).toLowerCase());
   if (!e) return false;
   setToken(e.token, undefined, e.username, e.role);
-  if (e.display_name) localStorage.setItem(DISPLAY_NAME_KEY, e.display_name);
-  memoryAvatarUrl = sanitizeAvatarUrl(e.avatar_url || '');
+  localStorage.setItem(DISPLAY_NAME_KEY, e.username);
+  // Saved storage is not a trusted source for profile images; reload it from /me.
+  memoryAvatarUrl = '';
   try { window.dispatchEvent(new CustomEvent('atlas-profile-changed')); } catch { /* */ }
   window.location.assign('/');
   return true;
@@ -189,6 +199,17 @@ export function setProfileCache(partial: {
   }
   if (partial.username) localStorage.setItem(USER_KEY, String(partial.username));
   if (partial.role) localStorage.setItem(ROLE_KEY, String(partial.role));
+  try {
+    const username = localStorage.getItem(USER_KEY) || '';
+    const token = getToken();
+    const accounts = listSavedAccounts();
+    const current = accounts.find(a => a.username.toLowerCase() === username.toLowerCase() && a.token === token);
+    if (current && (partial.display_name != null || partial.role)) {
+      if (partial.display_name != null) current.display_name = String(partial.display_name).trim() || username;
+      if (partial.role) current.role = String(partial.role);
+      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+    }
+  } catch { /* storage unavailable */ }
   // Shells re-render as soon as the profile lands (refresh: avatar shows
   // without waiting for any click).
   try { window.dispatchEvent(new CustomEvent('atlas-profile-changed')); } catch { /* */ }
@@ -300,8 +321,8 @@ export function startSessionGuard(): () => void {
         if (stopped || getToken() !== current) return;
       }
       if (res.status === 401) {
+        const code = isDemoToken(token) ? 'DEMO_EXPIRED' : (data.code || 'UNAUTHORIZED');
         clearToken();
-        const code = data.code || 'UNAUTHORIZED';
         if (!window.location.pathname.includes('/login')) {
           window.location.href = '/login?reason=' + encodeURIComponent(code);
         }

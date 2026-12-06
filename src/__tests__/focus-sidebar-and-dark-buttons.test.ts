@@ -491,8 +491,12 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
         ),
       );
     });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
+    // The API log panel is lazy-loaded; wait for both its chunk and data,
+    // rather than assuming the import completes within a fixed delay.
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector('.ac-apilog-panel')).not.toBeNull();
+      expect(host.querySelector('#journal-api')?.textContent).toContain('/api/test');
     });
 
     expect(host.querySelector('.ac-dash-hero')).toBeNull();
@@ -832,9 +836,9 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     for (const v of ['products', 'kpis3-list', 'kpis4-list', 'table-only', 'balance', 'reports', 'inventory-ops', 'payroll', 'cash-shifts', 'attendance', 'actions', 'landing', 'welcome']) {
       expect(skeletonSrc).toContain(`variant === '${v}'`);
     }
-    expect(productsSrc).toContain('<PageSkeleton variant="products" />');
+    expect(productsSrc).toContain('<PageSkeleton variant="products" productView={catalogView} />');
     expect(clientsSrc).toContain('<PageSkeleton variant="kpis3-list" />');
-    expect(billsSrc).toContain('<PageSkeleton variant="table-only" />');
+    expect(billsSrc).toContain('<PageSkeleton variant="kpis4-list" />');
     expect(actionsSrc).toContain('<ActionListRowsSkeleton rows={5} />');
     expect(actionsSrc).not.toContain('Chargement des actions…');
 

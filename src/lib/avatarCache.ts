@@ -31,12 +31,13 @@ export function avatarObjectUrl(url: string): Promise<string> {
   if (running) return running;
   const p = fetchAvatarBlob(url)
     .then((objectUrl) => {
+      if (inflight.get(url) !== p) { URL.revokeObjectURL(objectUrl); throw new Error('Avatar request invalidated'); }
       cache.set(url, objectUrl);
       inflight.delete(url);
       return objectUrl;
     })
     .catch((e) => {
-      inflight.delete(url);
+      if (inflight.get(url) === p) inflight.delete(url);
       throw e;
     });
   inflight.set(url, p);

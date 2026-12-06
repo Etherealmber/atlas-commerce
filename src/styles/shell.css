@@ -3097,7 +3097,7 @@ html body .dock-page-header > .dock-page-actions {
 .top-page-actions > button svg,
 .top-page-actions > a svg { flex: none; }
 .desktop-catalog-actions-slot:empty { display: none; }
-@media (min-width: 1500px) {
+@media (min-width: 901px) {
   .ac-desktop-top-row:has(> .desktop-catalog-actions-slot:not(:empty)) {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -4159,3 +4159,9 @@ html body .audit-detail-modal.audit-detail-modal--expanded {
 #journal-audit, #journal-api { scroll-margin-top: 90px; }
 .ac-apilog-charts { margin-block: 18px; }
 .ac-apilog-charts .ac-apilog-chart { margin-block: 0; }
+
+/* Saved account avatars fill the circle; never inherit the tiny action-icon size. */
+html body .ac-user-dropdown-item .ac-user-dropdown-ico--avatar .ac-user-saved-avatar {
+  display: block !important; width: 100% !important; height: 100% !important; min-width: 0 !important;
+  object-fit: cover !important; border-radius: 50% !important; overflow: hidden !important;
+}

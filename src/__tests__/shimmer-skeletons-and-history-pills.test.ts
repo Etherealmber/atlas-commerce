@@ -124,6 +124,17 @@ describe('page skeletons match their final layout', () => {
     expect(loadingBlock).not.toContain('Espace de travail');
   });
 
+  it('reflects product grid and receipt layouts instead of a generic table', async () => {
+    await act(async () => root.render(createElement(PageSkeleton, { variant: 'products', productView: 'grid' })));
+    expect(host.querySelectorAll('.ac-skeleton-product-card')).toHaveLength(4);
+    expect(host.querySelector('.ac-skeleton-table-wrap')).toBeNull();
+    await act(async () => root.render(createElement(PageSkeleton, { variant: 'products', productView: 'list' })));
+    expect(host.querySelector('.ac-skeleton-table-wrap')).not.toBeNull();
+    await act(async () => root.render(createElement(PageSkeleton, { variant: 'receipts' })));
+    expect(host.querySelector('.ac-skeleton-table-wrap')?.getAttribute('data-cols')).toBe('7');
+    expect(host.querySelectorAll('.ac-skeleton-filter-pills .skeleton')).toHaveLength(0);
+  });
+
   it('About: contributor listing stays hidden and the avatar fallback is neutral', () => {
     const about = read('src/pages/About.tsx');
     expect(about).not.toContain('fetchRepoContributors');

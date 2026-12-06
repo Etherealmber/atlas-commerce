@@ -6,7 +6,8 @@ import { LanguageSoonDialog } from '../LanguageSoonDialog';
 import { langMeta, useLang } from '../../i18n/core';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { AvatarImage } from '../ui/AvatarImage';
-import { listSavedAccounts, switchSavedAccount, getUsername, clearToken, type SavedAccount } from '../../auth';
+import { listSavedAccounts, getUsername, clearToken, type SavedAccount } from '../../auth';
+import { SavedAccountItem } from './SavedAccountItem';
 
 type Props = {
   displayName: string;
@@ -150,21 +151,7 @@ export const TopbarUserMenu: FC<Props> = ({
               {otherAccounts.length > 0 && (
                 <div className="ac-user-dropdown-list ac-user-dropdown-accounts">
                   <p className="ac-user-dropdown-label">Comptes enregistrés</p>
-                  {otherAccounts.map((a) => (
-                    <button
-                      key={a.username}
-                      type="button"
-                      role="menuitem"
-                      className="ac-user-dropdown-item"
-                      onClick={() => switchSavedAccount(a.username)}
-                    >
-                      <span className="ac-user-dropdown-ico ac-user-dropdown-ico--avatar" aria-hidden>
-                        {(a.display_name || a.username).slice(0, 2).toUpperCase()}
-                      </span>
-                      <span><b>{a.display_name || a.username}</b><i>@{a.username} · Basculer</i></span>
-                      <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
-                    </button>
-                  ))}
+                  {otherAccounts.map((a) => <SavedAccountItem key={a.username} account={a} />)}
                 </div>
               )}
               <div className="ac-user-dropdown-list">

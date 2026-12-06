@@ -25,7 +25,7 @@ const MAX_CACHE = 80;
 
 /**
  * Deduplicate concurrent identical GET requests and optionally cache successful
- * responses for `ttlMs` (stale-while-revalidate style for low-volatility data).
+ * responses for `ttlMs` (fresh-only cache for low-volatility data).
  */
 export function dedupedGet<T>(
   key: string,
@@ -35,8 +35,12 @@ export function dedupedGet<T>(
   if (ttlMs > 0) {
     const hit = getCache.get(key);
     if (hit && hit.expires > Date.now()) {
+      // Keep frequently used entries rather than evicting by insertion order.
+      getCache.delete(key);
+      getCache.set(key, hit);
       return Promise.resolve(hit.data as T);
     }
+    if (hit) getCache.delete(key);
   }
   const existing = inflight.get(key);
   if (existing) return existing as Promise<T>;
@@ -44,11 +48,17 @@ export function dedupedGet<T>(
   const p = fetcher()
     .then((data) => {
       if (ttlMs > 0 && inflight.get(key) === p) {
+        // Remove expired entries before evicting a still-useful cached response.
+        const now = Date.now();
+        for (const [cachedKey, entry] of getCache) {
+          if (entry.expires <= now) getCache.delete(cachedKey);
+        }
+        getCache.delete(key);
         if (getCache.size >= MAX_CACHE) {
           const first = getCache.keys().next().value;
           if (first != null) getCache.delete(first);
         }
-        getCache.set(key, { expires: Date.now() + ttlMs, data });
+        getCache.set(key, { expires: now + ttlMs, data });
       }
       return data;
     })
@@ -63,7 +73,11 @@ export function dedupedGet<T>(
 /** Read only a still-fresh entry; callers must use the same session-scoped key. */
 export function peekFreshGet<T>(key: string): T | undefined {
   const hit = getCache.get(key);
-  return hit && hit.expires > Date.now() ? hit.data as T : undefined;
+  if (!hit) return undefined;
+  if (hit.expires <= Date.now()) { getCache.delete(key); return undefined; }
+  getCache.delete(key);
+  getCache.set(key, hit);
+  return hit.data as T;
 }
 
 /** Drop cached GET entries (call after mutations that invalidate lists). */

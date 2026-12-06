@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { RELEASES, UPCOMING_RELEASE_094, UPCOMING_RELEASE_095 } from '../pages/WhatsNew';
+import { RELEASES, UPCOMING_RELEASE_094, UPCOMING_RELEASE_095, UPCOMING_RELEASE_096 } from '../pages/WhatsNew';
 import { buildDicts } from '../i18n';
 import { REPO_CONTRIBUTORS, getContributorsForRelease } from '../lib/contributors';
 import { APP_VERSION, DISPLAY_VERSION, PLANNED_RELEASE_DATE, RELEASE_VISIBLE_CAP, WHATS_NEW_VERSION, semverAtMost } from '../version';
@@ -11,15 +11,19 @@ import { APP_VERSION, DISPLAY_VERSION, PLANNED_RELEASE_DATE, RELEASE_VISIBLE_CAP
  * so the "Nouveautés" badge pointed at an empty section).
  */
 describe('WhatsNew releases', () => {
+  it('prepares 0.9.6 with an explicit UTC preparation time', () => {
+    expect(RELEASES[0]).toBe(UPCOMING_RELEASE_096);
+    expect(UPCOMING_RELEASE_096.preparedAt).toBe('2026-10-20T06:30:00Z');
+  });
   it('publishes translated 0.9.5 notes', () => {
     expect(UPCOMING_RELEASE_095.date).toBe('1 décembre 2026');
-    expect(RELEASES[0]).toBe(UPCOMING_RELEASE_095);
+    expect(RELEASES[1]).toBe(UPCOMING_RELEASE_095);
     const dicts = buildDicts();
     for (const item of UPCOMING_RELEASE_095.sections.flatMap(s => s.items)) { expect(dicts.en[item.text]).toBeTruthy(); expect(dicts.ar[item.text]).toBeTruthy(); }
   });
 
   it('includes the 0.9.4 release notes', () => {
-    expect(RELEASES[1]).toBe(UPCOMING_RELEASE_094);
+    expect(RELEASES[2]).toBe(UPCOMING_RELEASE_094);
     expect(UPCOMING_RELEASE_094.date).toBe('27 novembre 2026');
     const dicts = buildDicts();
     for (const item of UPCOMING_RELEASE_094.sections.flatMap((section) => section.items)) {
@@ -39,17 +43,17 @@ describe('WhatsNew releases', () => {
   });
 
   it('publishes 0.9.3 and retains the unchanged 0.9.2, 0.9.1 and 0.9.0 notes', () => {
-    expect(DISPLAY_VERSION).toBe('0.9.5');
-    expect(RELEASE_VISIBLE_CAP).toBe('0.9.5');
-    expect(APP_VERSION).toBe('0.9.5-beta');
-    expect(PLANNED_RELEASE_DATE).toBe('2026-12-01');
-    expect(RELEASES[0].version).toBe('0.9.5');
+    expect(DISPLAY_VERSION).toBe('0.9.6');
+    expect(RELEASE_VISIBLE_CAP).toBe('0.9.6');
+    expect(APP_VERSION).toBe('0.9.6-beta');
+    expect(PLANNED_RELEASE_DATE).toBe('2026-10-20');
+    expect(RELEASES[0].version).toBe('0.9.6');
     expect(WHATS_NEW_VERSION).toBe(RELEASES[0].version);
-    expect(RELEASES[2].date).toBe('25 novembre 2026');
+    expect(RELEASES[3].date).toBe('25 novembre 2026');
     expect(JSON.stringify(RELEASES[0])).not.toMatch(/cloudflare|google|microsoft|flclash/i);
-    const ids093 = RELEASES[2].sections.flatMap((s) => s.items).map((i) => i.id);
+    const ids093 = RELEASES[3].sections.flatMap((s) => s.items).map((i) => i.id);
     expect(new Set(ids093).size).toBe(ids093.length);
-    const text093 = RELEASES[2].sections.flatMap((s) => s.items).map((i) => i.text).join(' ');
+    const text093 = RELEASES[3].sections.flatMap((s) => s.items).map((i) => i.text).join(' ');
     for (const detail of ['Répartition des charges', 'jours déclarés CNSS', 'Rester connecté', '30 jours maximum', 'Navigation entre les pages réécrite', 'vrais boutons arrondis', 'squelette éditorial']) expect(text093).toContain(detail);
     const old092 = RELEASES.find((r) => r.version === '0.9.2')!;
     expect(old092.date).toBe('24 novembre 2026');

@@ -2925,5 +2925,9 @@
   "Paramètres et sécurité : contrôles de santé, QR des reçus et journal améliorés.": "الإعدادات والأمان: تحسين فحوصات الحالة ورموز الإيصالات وسجل التدقيق.",
   "Atlas Agent et maintenance : réponses et automatisations GitHub améliorées.": "Atlas Agent والصيانة: تحسين الردود وأتمتة GitHub.",
   "Atlas Agent : niveaux d’effort de raisonnement nommés et lecture vocale à la demande, avec Groq en anglais et arabe saoudien et Speechify en français, sous limites de quota.": "أطلس إيجنت: مستويات مسماة لجهد التفكير وقراءة صوتية عند الطلب باستخدام Groq للإنجليزية والعربية السعودية وSpeechify للفرنسية، مع حدود للحصة.",
-  "Affichage : calendrier au-dessus des fenêtres, meilleure lisibilité en mode sombre et tableau de valorisation entièrement accessible.": "العرض: التقويم فوق النوافذ، وتحسين وضوح الوضع الداكن وإتاحة جدول التقييم كاملاً."
+  "Affichage : calendrier au-dessus des fenêtres, meilleure lisibilité en mode sombre et tableau de valorisation entièrement accessible.": "العرض: التقويم فوق النوافذ، وتحسين وضوح الوضع الداكن وإتاحة جدول التقييم كاملاً.",
+  "Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.": "التحميل: تُعاد الاستفادة من ملفات الواجهة المشتركة، وتُحمّل صفحة تسجيل الدخول عند الحاجة.",
+  "Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.": "التخزين المؤقت: تُحفظ البيانات الحديثة في الذاكرة لكل جلسة وتُجمع الطلبات المتطابقة.",
+  "Nouveautés : les informations publiques de versions et de contributeurs sont réutilisées pendant cinq minutes.": "المستجدات: يُعاد استخدام معلومات الإصدارات والمساهمين العامة لمدة خمس دقائق.",
+  "Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.": "الأمان دون اتصال: لم تعد استجابات الواجهة القديمة مشتركة بين الحسابات؛ تتطلب بيانات الواجهة اتصالاً."
 }

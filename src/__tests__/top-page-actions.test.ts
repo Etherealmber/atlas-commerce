@@ -10,7 +10,7 @@ function Example({enabled = true}: {enabled?: boolean}) {
   const [clicks, setClicks] = useState(0);
   return createElement('div', {className:'page-header dock-page-header'},
     createElement('h1',{className:'sr-only'},'Example'),
-    createElement(TopPageActions,{enabled, children:[createElement('button',{key:'a',onClick:() => setClicks(n => n + 1)}, `Action ${clicks}`), createElement('button',{key:'b'},'Autre')]}));
+    createElement(TopPageActions,{enabled, children:[createElement('button',{key:'a',onClick:() => setClicks(n => n + 1)}, createElement('svg'), `Action ${clicks}`), createElement('button',{key:'b'},createElement('svg'), 'Autre')]}));
 }
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,24 +41,21 @@ it('returns actions to the page on small screens or when they would overlap the 
   expect(slot.textContent).toBe(''); expect(host.textContent).toContain('Action 0');
   await act(async () => { columnWidth=1300; resizeObserverUpdate(); });
   expect(slot.textContent).toContain('Action 0');
-  await act(async () => { vi.stubGlobal('innerWidth',1200); window.dispatchEvent(new Event('resize')); });
+  await act(async () => { vi.stubGlobal('innerWidth',800); window.dispatchEvent(new Event('resize')); });
   expect(slot.textContent).toBe(''); expect(host.textContent).toContain('Action 0');
 });
 it('does not move a focused action until focus leaves and respects the disabled option', async () => {
   await act(async () => root.render(createElement(Example)));
   const button=slot.querySelector<HTMLButtonElement>('button')!; button.focus();
-  await act(async () => { vi.stubGlobal('innerWidth',1200); window.dispatchEvent(new Event('resize')); });
+  await act(async () => { vi.stubGlobal('innerWidth',800); window.dispatchEvent(new Event('resize')); });
   expect(slot.contains(button)).toBe(true);
   await act(async () => button.blur());
   expect(slot.textContent).toBe(''); expect(host.textContent).toContain('Action 0');
   await act(async () => { vi.stubGlobal('innerWidth',1800); root.render(createElement(Example,{enabled:false})); });
   expect(slot.textContent).toBe('');
 });
-
-it('keeps labelled actions on the page when only icons fit next to the dock', async () => {
-  columnWidth = 1100; buttonWidth = 160;
-  await act(async () => root.render(createElement(Example)));
-  expect(slot.textContent).toBe('');
-  expect(host.textContent).toContain('Action 0');
-  expect(slot.hasAttribute('data-tpa-fit')).toBe(false);
+it('uses compact floating actions at desktop widths when there is room', async () => {
+  await act(async () => { vi.stubGlobal('innerWidth', 1200); columnWidth = 1000; buttonWidth = 250; root.render(createElement(Example)); });
+  expect(slot.textContent).toContain('Action 0');
+  expect(slot.getAttribute('data-tpa-fit')).toBe('icons');
 });

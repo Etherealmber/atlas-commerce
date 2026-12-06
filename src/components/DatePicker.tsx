@@ -168,7 +168,7 @@ export function PickerPortal({ open, popRef, style, sheet, label, className = ''
   );
 }
 
-function Trigger({ triggerRef, id, open, disabled, size, className, placeholder, text, onToggle, icon }: {
+function Trigger({ triggerRef, id, open, disabled, size, className, placeholder, text, onToggle, icon, ariaLabel }: {
   triggerRef: RefObject<HTMLButtonElement | null>;
   id?: string;
   open: boolean;
@@ -179,6 +179,7 @@ function Trigger({ triggerRef, id, open, disabled, size, className, placeholder,
   text: string;
   onToggle: () => void;
   icon?: ReactNode;
+  ariaLabel?: string;
 }) {
   return (
     <button
@@ -188,6 +189,7 @@ function Trigger({ triggerRef, id, open, disabled, size, className, placeholder,
       className={`ac-pick ac-dp-trigger size-${size}${open ? ' is-open' : ''} ${className}`.trim()}
       disabled={disabled}
       onClick={onToggle}
+      aria-label={ariaLabel}
       aria-haspopup="dialog"
       aria-expanded={open}
     >
@@ -666,11 +668,11 @@ export function MonthPicker({ value, onChange, disabled, placeholder = 'Choisir 
         disabled={disabled}
         size={size}
         className=""
+        ariaLabel={ariaLabel}
         placeholder={placeholder}
         text={label}
         onToggle={() => !disabled && setOpen(!open)}
       />
-      {ariaLabel ? <span className="sr-only">{ariaLabel}</span> : null}
       <PickerPortal open={open} popRef={popRef} style={style} sheet={sheet} label={ariaLabel || 'Choisir un mois'} className="is-month" onClose={() => setOpen(false)}>
         {mode === 'months' ? (
           <MonthGrid

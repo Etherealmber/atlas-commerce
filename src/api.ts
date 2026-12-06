@@ -8,7 +8,6 @@ export type WorkStatusSource = {
 import { journalDeviceContext } from './lib/journalDeviceContext';
 import { reportCrash } from './lib/crashReporter';
 import { isDemoToken } from './lib/demoSession';
-import { returnFromDemo } from './lib/demoSwitch';
 import { readAgentStream } from './lib/agentStream';
 import { getToken, clearToken, refreshSessionRole, getRefreshedTokenFor } from './auth';
 import { getLang } from './i18n/core';
@@ -170,9 +169,10 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     const preview = (text || '').slice(0, 80).replace(/\s+/g, ' ');
     if (!res.ok) {
       if (res.status === 401) {
+        const code = isDemoToken(requestToken) ? 'DEMO_EXPIRED' : 'UNAUTHORIZED';
         clearToken();
         if (typeof window !== 'undefined' && !window.location.pathname.includes('/login')) {
-          window.location.href = '/login?reason=UNAUTHORIZED';
+          window.location.href = '/login?reason=' + code;
         }
         const msg = 'Session expirée ou accès refusé. Reconnectez-vous.';
         try { uiToast(msg, 'error'); } catch { /* */ }
@@ -208,7 +208,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   }
 
   if (res.status === 401) {
-    const code = data.code || 'UNAUTHORIZED';
+    const code = isDemoToken(requestToken) ? 'DEMO_EXPIRED' : (data.code || 'UNAUTHORIZED');
     // Wrong password on a confirm-action must NOT destroy the session
     if (code === 'BAD_PASSWORD' || code === 'PASSWORD_REQUIRED') {
       const err: any = new Error(
@@ -221,7 +221,6 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
       err.body = data;
       throw err;
     }
-    if (code === 'DEMO_EXPIRED' && isDemoToken(requestToken) && await returnFromDemo()) throw new Error('Session de démo terminée. Retour au compte.');
     assertRequestIdentity();
     clearToken();
     try {
@@ -339,7 +338,7 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
   const method = (options?.method || 'GET').toUpperCase();
   if (method === 'GET') {
     // Explicit refreshes must not reuse a request that started before a mutation.
-    if (options?.cache === 'no-store') return requestRaw<T>(path, options);
+    if (options?.cache === 'no-store' || options?.signal || options?.headers || options?.onAgentEvent) return requestRaw<T>(path, options);
     const ttl = cacheTtlForPath(path);
     // A cached or in-flight response belongs to the exact authenticated session.
     return dedupedGet(cacheKey(path, getToken()), () => requestRaw<T>(path, options), ttl);
@@ -351,6 +350,7 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
   if (path.includes('/categories')) invalidateGetCache('GET:/api/categories');
   if (path.includes('/units')) invalidateGetCache('GET:/api/units');
   if (path.includes('/settings')) invalidateGetCache('GET:/api/settings');
+  if (path === '/api/auth/me') invalidateGetCache('GET:/api/auth/me');
   if (path.includes('/stock-locations')) invalidateGetCache('GET:/api/stock-locations');
   if (path.includes('/invoices')) invalidateGetCache('GET:/api/invoices');
   if (path.includes('/clients')) invalidateGetCache('GET:/api/clients');
@@ -1233,6 +1233,8 @@ export const api = {
   getLedgerReconcile: () => request<{ data: any }>('/api/ledger/reconcile'),
   fixMissingReceipts: (confirm_password: string) =>
     request('/api/ledger/fix-receipts', { method: 'POST', body: JSON.stringify({ confirm_password }) }),
+  getAgentPreferences: () => request<{ data: import('../shared/agentPreferences').AgentPreferences }>('/api/agent/preferences', { cache: 'no-store', silent: true }),
+  setAgentPreferences: (preferences: import('../shared/agentPreferences').AgentPreferences) => request<{ data: import('../shared/agentPreferences').AgentPreferences }>('/api/agent/preferences', { method: 'PUT', body: JSON.stringify(preferences), silent: true }),
   getMe: () => request<{ data: any }>('/api/auth/me'),
   qrPcSession: () =>
     request<{

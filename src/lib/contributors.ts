@@ -1,3 +1,5 @@
+import { dedupedGet } from './perf';
+
 export type Contributor = {
   login: string;
   name: string;
@@ -34,13 +36,14 @@ export function getContributorsForRelease(_version: string): Contributor[] {
 
 export async function fetchRepoContributors(): Promise<Contributor[]> {
   try {
+    return await dedupedGet('public:github:contributors', async () => {
     const res = await fetch(
       'https://api.github.com/repos/Etherealmber/atlas-commerce/contributors?per_page=30',
       { headers: { Accept: 'application/vnd.github+json' } },
     );
-    if (!res.ok) return REPO_CONTRIBUTORS;
+    if (!res.ok) throw new Error('Contributors unavailable');
     const raw = await res.json();
-    if (!Array.isArray(raw)) return REPO_CONTRIBUTORS;
+    if (!Array.isArray(raw)) throw new Error('Invalid contributors response');
     const known = new Map(REPO_CONTRIBUTORS.map((c) => [c.login.toLowerCase(), c]));
     const merged: Contributor[] = [...REPO_CONTRIBUTORS];
     for (const item of raw) {
@@ -62,6 +65,7 @@ export async function fetchRepoContributors(): Promise<Contributor[]> {
       merged.push(c);
     }
     return merged;
+    }, 300_000);
   } catch {
     return REPO_CONTRIBUTORS;
   }
