@@ -1,3 +1,4 @@
+import { registerBankStatementMatchRoutes } from './routes/bankStatementMatches';
 import { registerAgentDataRequestRoutes } from './routes/agentDataRequest';
 import { classifyScheduledJob } from './lib/agentCronRouting';
 import { runScheduledAgentCleanup } from './lib/agentCleanupScheduled';
@@ -2545,6 +2546,7 @@ registerExpenseWriteRoutes(app, {
   invalidateDashboardCache, writeAudit,
 });
 
+registerBankStatementMatchRoutes(app, { authFailReason, clientIp, sessionUserFromHeader, ensureExpenseTypeColumn });
 registerLedgerMiscRoutes(app, {
   checkConfirmPassword,
   ensureExpenseTypeColumn,

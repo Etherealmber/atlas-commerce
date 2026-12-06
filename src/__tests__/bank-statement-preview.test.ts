@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseStatementCsv, statementCandidates } from '../lib/bankStatementPreview';
+import { parseStatementCsv, statementCandidates, statementDigest } from '../lib/bankStatementPreview';
 
 describe('local bank statement preview', () => {
+  it('uses a stable digest and distinguishes changed files', async () => {
+    expect(await statementDigest('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    expect(await statementDigest('abc')).not.toBe(await statementDigest('abc\n'));
+  });
   it('parses signed decimal amounts, quoted separators and escaped quotes', () => {
     expect(parseStatementCsv('\ufeffdate;description;montant\r\n2026-10-02;"Facture; ""A""";-123,45\r\n2026-10-03;Virement;23.10')).toEqual([
       { date: '2026-10-02', description: 'Facture; "A"', cents: -12345 },

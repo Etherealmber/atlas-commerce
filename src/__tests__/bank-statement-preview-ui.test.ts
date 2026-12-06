@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import BankStatementPreview from '../components/BankStatementPreview';
 
+vi.mock('../lib/bankStatementPreview', async (original) => ({ ...await original<typeof import('../lib/bankStatementPreview')>(), statementDigest: async () => 'a'.repeat(64) }));
 const session = vi.hoisted(() => ({ token: 'account-a' }));
 vi.mock('../auth', () => ({ getToken: () => session.token }));
 afterEach(() => { session.token = 'account-a'; vi.unstubAllGlobals(); });

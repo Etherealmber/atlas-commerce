@@ -67,3 +67,9 @@ export function parseStatementCsv(text: string): StatementRow[] {
 export function statementCandidates(row: StatementRow, entries: LedgerCandidate[]): LedgerCandidate[] {
   return entries.filter(entry => entry.date === row.date && entry.cents === row.cents);
 }
+
+/** A stable digest of the exact decoded file; no statement contents are sent. */
+export async function statementDigest(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, '0')).join('');
+}

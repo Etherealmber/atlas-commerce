@@ -3,6 +3,8 @@ import { afterBusinessMutation } from '../lib/delete-coord';
 import { enqueue } from '../lib/job-queue';
 import { purgeOldLogs } from '../lib/apiLog';
 import { withBufferedJournal } from '../lib/journalBuffered';
+import { ensureBankStatementMatchSchema } from './bankStatementMatches';
+import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 
 interface BackupRouteDeps {
   requireOwner: (c: any) => { ok: true; username: string } | { ok: false; response: Response };
@@ -455,7 +457,7 @@ export async function runDailyBackup(
       'clients', 'vendors',
       'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
       'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations',
-      'receipts', 'expenses', 'delivery_notes', 'delivery_note_items',
+      'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
       'company_settings', 'app_config', 'app_users', 'document_counters', 'audit_log',
       'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty',
       'stock_cost_layers', 'warehouse_stock', 'warehouses',
@@ -890,7 +892,7 @@ const ALLOWED_RESTORE_TABLES = new Set([
   'clients', 'vendors',
   'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
   'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations',
-  'receipts', 'expenses', 'delivery_notes', 'delivery_note_items',
+  'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
   'company_settings', 'app_config', 'app_users', 'document_counters', 'audit_log',
   'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty',
   'stock_cost_layers', 'warehouse_stock', 'warehouses',
@@ -915,6 +917,9 @@ export async function restoreFromBackupPayload(
     ? scrubAccountFromBackupPayload(structuredClone(payload), tombstones).payload
     : payload;
   const tables = effectivePayload?.tables && typeof effectivePayload.tables === 'object' ? effectivePayload.tables : {};
+  // Lazy-created operational tables must exist before restoring their rows.
+  if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
+  if (Array.isArray(tables.bill_receipt_operations)) await ensureBillReceiptOperations(db);
   // Prefer a stable order so progress is predictable; only allowlisted table names are permitted.
   const preferred = [
     'product_units', 'units', 'categories', 'product_categories', 'product_catalog', 'catalog_settings',
@@ -923,7 +928,7 @@ export async function restoreFromBackupPayload(
     'clients', 'vendors',
     'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
     'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations',
-    'receipts', 'expenses', 'delivery_notes', 'delivery_note_items',
+    'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
     'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_cost_layers', 'warehouse_stock',
     'company_settings', 'app_config', 'app_users', 'document_counters',
     'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
@@ -1536,7 +1541,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           'clients', 'vendors',
           'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
           'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations',
-          'receipts', 'expenses', 'delivery_notes', 'delivery_note_items',
+          'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
           'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_cost_layers', 'warehouse_stock',
           'company_settings', 'app_config', 'app_users', 'document_counters',
           'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
