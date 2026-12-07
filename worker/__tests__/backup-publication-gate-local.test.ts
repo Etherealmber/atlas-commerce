@@ -50,3 +50,25 @@ it('retains a non-expiring gate after an uncertain R2 write, even if the write c
     expect(await runDailyBackup(env, { forceFull: true, consistent: true })).toMatchObject({ ok: false, error: 'BACKUP_PUBLICATION_GATE_BUSY_OR_UNCERTAIN' });
   } finally { await mf.dispose(); }
 }, 30000);
+
+it('exposes held gate status only to owners without exposing the token or releasing the gate', async () => {
+  const { Hono } = await import('hono');
+  const { registerBackupRoutes } = await import('../routes/backups');
+  const { acquireBackupPublicationGate, releaseBackupPublicationGate } = await import('../lib/backupPublicationGate');
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB'); let owner = true;
+    const app = new Hono<any>();
+    registerBackupRoutes(app, { requireOwner: () => owner ? { ok: true, username: 'owner' } : { ok: false, response: new Response('denied', { status: 403 }) }, hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+    const status = () => app.request('/api/admin/backups/publication-status', {}, { DB: db });
+    expect(await (await status()).json()).toEqual({ success: true, data: { held: false, started_at: null } });
+    await acquireBackupPublicationGate(db as unknown as D1Database, 'synthetic-secret-token');
+    const payload = await (await status()).json() as any;
+    expect(payload.data).toEqual({ held: true, started_at: expect.any(String) });
+    expect(JSON.stringify(payload)).not.toContain('synthetic-secret-token');
+    owner = false; expect((await status()).status).toBe(403);
+    expect(await db.prepare('SELECT token FROM backup_publication_gate').first()).toEqual({ token: 'synthetic-secret-token' });
+    await releaseBackupPublicationGate(db as unknown as D1Database, 'synthetic-secret-token');
+    owner = true; expect((await (await status()).json() as any).data).toEqual({ held: false, started_at: null });
+  } finally { await mf.dispose(); }
+}, 30000);

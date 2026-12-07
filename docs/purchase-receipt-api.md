@@ -128,8 +128,10 @@ check the gate in the same transaction as the tombstone and deletion. A deletion
 is refused while a backup is in flight, and the gate is released only after
 acknowledged writes finish. A failed or uncertain R2 write leaves the gate held:
 subsequent backups and account deletions fail closed, requiring operator
-investigation. Never clear a gate based only on elapsed time: an old write may
-still complete. This protocol only covers publishers and deletions using the
+investigation. Owners can inspect `GET /api/admin/backups/publication-status`
+for whether a gate is held and when it began; this is informational and does not
+distinguish an active writer from an uncertain one. Never clear a gate based
+only on elapsed time: an old write may still complete. This protocol only covers publishers and deletions using the
 new code, and cannot make independent R2 keys atomic. R2 scrubbing itself
 remains best-effort and reports incomplete objects.
 

@@ -1415,6 +1415,22 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   const verifyBackupAccess = makeVerifyBackupAccess(requireOwner, hmacSha256Hex);
   
 
+  // Informational only: a held gate may be an active backup or an uncertain
+  // prior write. Its age alone is never evidence that it is safe to clear.
+  app.get('/api/admin/backups/publication-status', async (c) => {
+    const gate = await verifyBackupAccess(c, { requireBackupToken: false });
+    if (!gate.ok) return gate.response;
+    try {
+      const table = await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_publication_gate'").first();
+      if (!table) return c.json({ success: true, data: { held: false, started_at: null } });
+      const row = await c.env.DB.prepare('SELECT started_at FROM backup_publication_gate WHERE slot=1').first() as { started_at?: unknown } | null;
+      if (row && typeof row.started_at !== 'string') throw new Error('invalid gate');
+      return c.json({ success: true, data: { held: !!row, started_at: row?.started_at || null } });
+    } catch {
+      return c.json({ success: false, code: 'BACKUP_PUBLICATION_STATUS_UNAVAILABLE' }, 503);
+    }
+  });
+
   app.post('/api/admin/backup-now', async (c) => {
     const gate = await verifyBackupAccess(c, { requireBackupToken: false });
     if (!gate.ok) return gate.response;
