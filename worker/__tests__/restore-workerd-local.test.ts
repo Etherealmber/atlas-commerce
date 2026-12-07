@@ -13,16 +13,34 @@ it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async (
     const db = await mf.getD1Database('DB');
     const r2 = await mf.getR2Bucket('IMAGES');
     await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id));\nINSERT INTO clients VALUES (1, "current");\nINSERT INTO invoices VALUES (1, 1);');
-    const start = async (id: string, tables: unknown, order: string[]) => {
+    const start = async (id: string, tables: unknown, order: string[], suppliedSafety?: { key: string; sha256: string }) => {
+      const safety = suppliedSafety || await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
       const work = `test/${id}.json`;
       await r2.put(work, JSON.stringify({ tables }));
-      const res = await mf.dispatchFetch('https://local.test/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status: 'running', start: true, work_key: work, table_order: order, table_index: 0 }) });
+      const res = await mf.dispatchFetch('https://local.test/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status: 'running', start: true, work_key: work, table_order: order, table_index: 0, safety_key: safety.key, safety_sha256: safety.sha256 }) });
       expect(res.status).toBe(200);
       return (await res.json() as any).data;
     };
     expect(await start('success', { clients: [{ id: 2, name: 'backup' }], invoices: [{ id: 2, client_id: 2 }] }, ['clients', 'invoices'])).toMatchObject({ status: 'ok' });
     expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 2, name: 'backup' }]);
     expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual([{ id: 2, client_id: 2 }]);
+    const staleSafety = await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
+    await db.prepare('UPDATE clients SET name=? WHERE id=2').bind('concurrent edit').run();
+    expect(await start('stale', { clients: [{ id: 2, name: 'old' }] }, ['clients'], staleSafety)).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
+    expect(await db.prepare('SELECT name FROM clients WHERE id=2').first()).toEqual({ name: 'concurrent edit' });
+    await db.prepare('UPDATE clients SET name=? WHERE id=2').bind('backup').run();
+    const missingSafety = await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
+    await r2.delete(missingSafety.key);
+    expect(await start('missing-safety', { clients: [{ id: 2, name: 'old' }] }, ['clients'], missingSafety)).toMatchObject({ status: 'failed', error: 'RESTORE_SAFETY_SNAPSHOT_INVALID' });
+    expect(await db.prepare('SELECT name FROM clients WHERE id=2').first()).toEqual({ name: 'backup' });
+    const changedSafety = await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
+    const otherSafety = await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
+    await r2.put(changedSafety.key, await (await r2.get(otherSafety.key))!.arrayBuffer());
+    expect(await start('replaced-safety', { clients: [{ id: 2, name: 'old' }] }, ['clients'], changedSafety)).toMatchObject({ status: 'failed', error: 'RESTORE_SAFETY_SNAPSHOT_INVALID' });
+    expect(await db.prepare('SELECT name FROM clients WHERE id=2').first()).toEqual({ name: 'backup' });
+    await db.exec('CREATE TABLE audit_log(username TEXT, value TEXT);\nINSERT INTO audit_log VALUES("alice", "current");');
+    expect(await start('scrubbed-table', { audit_log: [{ username: 'alice', value: 'old' }] }, ['audit_log'])).toMatchObject({ status: 'failed', error: 'RESTORE_SAFETY_SNAPSHOT_INVALID' });
+    expect(await db.prepare('SELECT value FROM audit_log').first()).toEqual({ value: 'current' });
     expect(await start('rollback', { clients: [{ id: 3, name: 'bad' }], invoices: [{ id: 3, client_id: 999 }] }, ['clients', 'invoices'])).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
     expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 2, name: 'backup' }]);
     expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual([{ id: 2, client_id: 2 }]);

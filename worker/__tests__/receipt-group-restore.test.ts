@@ -1,6 +1,8 @@
 /// <reference types="node" />
 import { DatabaseSync } from 'node:sqlite';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import * as backupRoutes from '../routes/backups';
+import { fixtureRestoreEvidence } from './fixtures/restore-guard-evidence';
 import { commitBillReceipt, ensureBillReceiptOperations, verifyReceiptReplay } from '../lib/billReceiptAtomic';
 import { restoreFromBackupPayload } from '../routes/backups';
 import { reverseBillReceipts } from '../lib/billReceiptReversal';
@@ -90,6 +92,7 @@ it('preserves a specifically linked reversed receipt when its bill was deleted',
 it('replaces a complete receipt group together through RestoreHub', async () => {
   const tables = await snapshot(); const dest = await setup();
   dest.sqlite.exec("INSERT INTO products VALUES(7,1,99,NULL); INSERT INTO stock_locations VALUES(1,1); INSERT INTO stock_location_qty VALUES(1,7,99);");
+  vi.spyOn(backupRoutes, 'readPreRestoreBackupEvidence').mockImplementation(async () => fixtureRestoreEvidence(dest.sqlite, names));
   const store = new Map<string, any>([['job', { id: 'hub-group', status: 'running', start: true, work_key: 'work', table_order: names, table_index: 0 }]]);
   const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k,v); }, setAlarm: async () => {}, deleteAlarm: async () => {} } };
   const hub = new RestoreHub(state as any, { DB: dest.db, IMAGES: { get: async () => ({ json: async () => ({ tables }) }), delete: async () => {} } } as any);
@@ -102,6 +105,7 @@ it('replaces a complete receipt group together through RestoreHub', async () => 
 it('rolls back a complete RestoreHub replacement if its receipt stock is inconsistent', async () => {
   const tables: any = await snapshot(); tables.products[0].stock_quantity = 99;
   const dest = await setup(); dest.sqlite.exec("INSERT INTO products VALUES(7,1,8,NULL)");
+  vi.spyOn(backupRoutes, 'readPreRestoreBackupEvidence').mockImplementation(async () => fixtureRestoreEvidence(dest.sqlite, names));
   const store = new Map<string, any>([['job', { id: 'bad-group', status: 'running', start: true, work_key: 'work', table_order: names, table_index: 0 }]]);
   const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k,v); }, setAlarm: async () => {}, deleteAlarm: async () => {} } };
   const hub = new RestoreHub(state as any, { DB: dest.db, IMAGES: { get: async () => ({ json: async () => ({ tables }) }), delete: async () => {} } } as any);

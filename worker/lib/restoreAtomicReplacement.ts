@@ -68,8 +68,8 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
       THEN 1 ELSE 0 END`).bind(jobId, JSON.stringify(order), JSON.stringify(fts), ftsTable, deliveryGroup ? 1 : 0, JSON.stringify(deliveryTriggers), JSON.stringify(order), ftsTable, JSON.stringify(fts), JSON.stringify(order), JSON.stringify(order)),
   ];
   // Compare captured selected tables inside the very same D1 transaction as
-  // replacement. Optional only for the lower-level legacy callers; RestoreHub
-  // must require it before invoking a new job.
+  // replacement. Optional only for lower-level callers; RestoreHub always
+  // supplies the authenticated typed safety evidence for a new job.
   if (expected) stmts.push(...await ('typed' in expected ? restoreTypedSnapshotAssertions(db, jobId, order, expected) : restoreSnapshotAssertions(db, jobId, order, expected)));
   const guard = `restore:${jobId}`;
   if (touchedReceiptGroup && !completeReceiptGroup) {

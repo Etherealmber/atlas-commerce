@@ -1,10 +1,13 @@
 /// <reference types="node" />
 import { DatabaseSync } from 'node:sqlite';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import * as backupRoutes from '../routes/backups';
+import { fixtureRestoreEvidence } from './fixtures/restore-guard-evidence';
 import { RestoreHub } from '../durable/RestoreHub';
 
 function dbFor(sqlite: DatabaseSync) {
   return {
+    sqlite,
     prepare(sql: string) { return { args: [] as any[], bind(...args: any[]) { this.args = args; return this; },
       async first() { return sqlite.prepare(sql).get(...this.args) ?? null; },
       async all() { return { results: sqlite.prepare(sql).all(...this.args) }; },
@@ -14,6 +17,7 @@ function dbFor(sqlite: DatabaseSync) {
   };
 }
 function hubFor(db: any, tables: any, order: string[], extra: any = {}) {
+  vi.spyOn(backupRoutes, 'readPreRestoreBackupEvidence').mockImplementation(async () => fixtureRestoreEvidence(db.sqlite, order));
   const store = new Map<string, any>([['job', { id: 'restore-test', status: 'running', start: true, work_key: 'work', table_order: order, table_index: 0, ...extra }]]);
   const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (key: string) => store.get(key), put: async (key: string, value: any) => { store.set(key, value); }, setAlarm: async () => {}, deleteAlarm: async () => {} } };
   const hub = new RestoreHub(state as any, { DB: db, IMAGES: { get: async () => ({ json: async () => ({ tables }) }), delete: async () => {} } } as any);

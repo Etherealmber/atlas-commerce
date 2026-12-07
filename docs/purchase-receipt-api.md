@@ -121,23 +121,18 @@ does not deploy or connect to production resources.
 The integration harness uses compatibility date `2026-01-01`; the currently
 pinned workerd binary does not support the later date in `wrangler.jsonc`.
 
-A tested selected-table comparison primitive can reject a replacement if table
-rows or schema differ from a supplied captured snapshot. It is **not connected
-to RestoreHub yet**. Safety copies now include authenticated table schema and
-typed evidence for tables other than account-scrubbed or security-sensitive
-tables. Integers are recorded as decimal strings, text and blobs as hex bytes,
-and reals as SQLite's 26-significant-digit rendering. Typed evidence counts
-toward the same 8 MiB limit and can cause safety copies to fail on smaller data.
-It is excluded for account-scrubbed/security tables to avoid duplicating
-sensitive or deleted-account data. A separate, lower-level prototype can compare
-typed evidence transactionally with replacement; neither comparison is connected
-to RestoreHub. Float edge cases, privacy boundaries, resource limits and the
-authenticated RestoreHub handoff need review before it can protect restore
-requests from concurrent writes. Neither prototype fences unselected tables, R2,
-or writes performed after the replacement transaction.
-
-The restore job records the digest of its verified safety copy. A fail-closed
-reader for retrieving that exact encrypted copy is available for the future
-guard handoff; the current RestoreHub does not yet consume that reader or
-enforce the digest. A scrubbed, deleted or replaced copy must be rejected when
-the handoff is connected, rather than treated as the original snapshot.
+RestoreHub requires the verified pre-restore safety copy and its recorded digest.
+It compares typed rows and exact table DDL for every selected table inside the
+same D1 transaction as replacement. Selected-table edits after capture and before
+the replacement transaction therefore cause that transaction to fail. A missing,
+changed, or unreadable safety copy fails closed; an uncertain prior commit stays
+uncertain instead of being reported as failed. Safety copies intentionally do not
+include typed evidence for account-scrubbed or security-sensitive tables, so
+restores selecting those tables are refused rather than bypassing the guard.
+A selected table absent from the safety snapshot is also refused, including lazy
+schemas first created after capture. Integers are recorded as decimal strings,
+text and blobs as hex bytes, and reals as SQLite's 26-significant-digit rendering.
+Typed evidence counts toward the 8 MiB safety-copy limit, so the guard can make
+some smaller snapshots ineligible. This is not a fence for unselected D1 tables,
+R2 objects, or external systems. Account recovery, writes after the transaction,
+and multi-object D1/R2 coordination remain separate problems.

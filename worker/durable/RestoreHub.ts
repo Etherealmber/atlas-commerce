@@ -225,9 +225,10 @@ export class RestoreHub {
     try {
       if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
       if (RECEIPT_RESTORE_GROUP.some(t => (job.table_order || []).includes(t))) await ensureBillReceiptOperations(db);
+      const { ALLOWED_RESTORE_TABLES, readPreRestoreBackupEvidence } = await import('../routes/backups');
+      const expected = await readPreRestoreBackupEvidence(this.env, job.safety_key || '', job.safety_sha256 || '');
       await this.putJob({ ...job, status: 'running', commit_started: true, message: 'Restauration atomique des tables…', progress: 30 });
-      const { ALLOWED_RESTORE_TABLES } = await import('../routes/backups');
-      result = await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES);
+      result = await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, expected);
     } catch (error: unknown) {
       const code = String((error as Error)?.message || 'RESTORE_FAILED');
       if (code === 'RESTORE_COMMIT_UNCERTAIN' || (job.commit_started && code !== 'RESTORE_BATCH_FAILED')) {

@@ -1,4 +1,4 @@
-/** Canonical, typed SQLite values for a future restore comparison. These rows
+/** Canonical, typed SQLite values for restore comparison. These rows
  * must be collected in the same D1 batch as the safety snapshot and schema.
  * No JavaScript numeric conversion is used for integers or reals. */
 const IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
