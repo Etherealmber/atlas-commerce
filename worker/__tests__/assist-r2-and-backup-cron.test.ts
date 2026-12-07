@@ -250,11 +250,13 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         get: async (k: string) => {
           const entry = r2Store.get(k);
           if (!entry) return null;
-          return { arrayBuffer: async () => entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength) };
+          return { etag: Buffer.from(entry.bytes).toString('base64'), arrayBuffer: async () => entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength) };
         },
         head: async (k: string) => (r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length } : null),
-        put: async (k: string, data: Uint8Array) => {
+        put: async (k: string, data: Uint8Array, opts?: any) => {
+          if (opts?.onlyIf && (!r2Store.has(k) || opts.onlyIf.etagMatches !== Buffer.from(r2Store.get(k)!.bytes).toString('base64'))) return null;
           r2Store.set(k, { bytes: new Uint8Array(data), uploaded: new Date() });
+          return { key: k };
         },
         delete: async (k: string) => {
           r2Store.delete(k);

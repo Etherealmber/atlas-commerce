@@ -337,3 +337,43 @@ it('refuses a safety copy when typed evidence exceeds the combined byte limit', 
     expect(store.size).toBe(0);
   } finally { await mf.dispose(); }
 }, 30000);
+
+it('does not overwrite newer R2 backups while scrubbing a deleted account', async () => {
+  const { purgeDeletedAccountFromBackups } = await import('../routes/backups');
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], r2Buckets: ['IMAGES'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB'); const bucket = await mf.getR2Bucket('IMAGES');
+    await db.exec(`CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nCREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nINSERT INTO clients VALUES(1, 'old');\nINSERT INTO app_users VALUES(1, 'alice'),(2,'bob');`);
+    const env = { DB: db, IMAGES: bucket, BACKUP_ENCRYPTION_KEY: 'r2-scrub-race-test' };
+    expect((await runDailyBackup(env, { forceFull: true, consistent: true })).ok).toBe(true);
+    const latestKey = 'backups/latest.abk', chunkKey = 'backups/v5/tables/app_users.abk';
+    const read = async (key: string) => (await (await bucket.get(key))!.arrayBuffer());
+    const oldLatest = await read(latestKey), oldChunk = await read(chunkKey);
+    await db.exec("UPDATE clients SET name='newer';\nUPDATE app_users SET username='bobby' WHERE id=2;");
+    expect((await runDailyBackup(env, { forceFull: true, consistent: true })).ok).toBe(true);
+    const newLatest = await read(latestKey), newChunk = await read(chunkKey);
+    await bucket.put(latestKey, oldLatest); await bucket.put(chunkKey, oldChunk);
+    const races = new Map([[latestKey, newLatest], [chunkKey, newChunk]]);
+    const racingBucket = {
+      get: (key: string) => bucket.get(key), list: (opts: any) => bucket.list(opts), delete: (key: string) => bucket.delete(key),
+      put: async (key: string, data: any, opts: any) => {
+        if (opts?.onlyIf && races.has(key)) { await bucket.put(key, races.get(key)!); races.delete(key); }
+        return bucket.put(key, data, opts);
+      },
+    };
+    await db.prepare("DELETE FROM app_users WHERE username='alice'").run();
+    const result = await purgeDeletedAccountFromBackups({ ...env, IMAGES: racingBucket }, 'alice');
+    expect(result.scrubFailed).toBe(0); expect(races.size).toBe(0);
+    const latest = await decryptBackupBytes(env, await read(latestKey));
+    const chunk = await decryptBackupBytes(env, await read(chunkKey));
+    expect(latest.tables.clients).toEqual([{ id: 1, name: 'newer' }]);
+    expect(latest.tables.app_users).toEqual([{ id: 2, username: 'bobby' }]);
+    expect(chunk.rows).toEqual([{ id: 2, username: 'bobby' }]);
+    // Repeated conflicts are reported and never fall back to an unconditional write.
+    await bucket.put(latestKey, oldLatest);
+    const alwaysConflicts = { ...racingBucket, put: async (key: string, data: any, opts: any) => key === latestKey && opts?.onlyIf ? null : bucket.put(key, data, opts) };
+    const failed = await purgeDeletedAccountFromBackups({ ...env, IMAGES: alwaysConflicts }, 'alice');
+    expect(failed.scrubFailed).toBe(1);
+    expect(new Uint8Array(await read(latestKey))).toEqual(new Uint8Array(oldLatest));
+  } finally { await mf.dispose(); }
+}, 30000);

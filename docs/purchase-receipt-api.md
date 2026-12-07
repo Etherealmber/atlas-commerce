@@ -117,8 +117,13 @@ and tombstones are still username-based. Normal account creation refuses reuse
 of any recorded deleted username, including on the quota-onboarding path; this
 is a conservative safety restriction, not a complete lifetime-retention policy.
 Creation fails closed if the tombstone list is malformed or contains a
-non-ASCII name, because SQLite cannot match JavaScript Unicode case folding. R2 scrubbing remains best-effort and is not
-atomic with D1 or concurrent backup publication.
+non-ASCII name, because SQLite cannot match JavaScript Unicode case folding.
+R2 backup scrubbing uses per-object ETag conditional writes and retries conflicts
+up to three times, so a scrubber cannot replace a newer backup with the stale
+version it read. Exhausted or unreadable objects are counted and logged as
+`backup_account_scrub_incomplete`. Scrubbing remains best-effort: a backup
+publisher can still write stale data after the scrub, and D1 and multiple R2
+objects do not share a transaction or publication fence.
 
 The GitHub Actions **Backup and restore simulation (local workerd)** check
 runs synthetic fixtures using ephemeral Miniflare D1, R2 and a real workerd

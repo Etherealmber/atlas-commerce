@@ -332,13 +332,14 @@ function scrubAccountFromBackupPayload(
 export async function purgeDeletedAccountFromBackups(
   env: any,
   username: string,
-): Promise<{ scrubbed: number; deletedObjects: number }> {
+): Promise<{ scrubbed: number; deletedObjects: number; scrubFailed: number }> {
   const clean = String(username || '').trim().toLowerCase();
-  if (!clean) return { scrubbed: 0, deletedObjects: 0 };
+  if (!clean) return { scrubbed: 0, deletedObjects: 0, scrubFailed: 0 };
   await recordDeletedAccountTombstone(env?.DB, clean);
   let scrubbed = 0;
   let deletedObjects = 0;
-  if (!env?.IMAGES) return { scrubbed, deletedObjects };
+  let scrubFailed = 0;
+  if (!env?.IMAGES) return { scrubbed, deletedObjects, scrubFailed };
 
   // 1. Delete encrypted Agent chat transcripts belonging to this user
   const safeUser = clean.replace(/[^a-zA-Z0-9._@-]/g, '_').slice(0, 64);
@@ -358,51 +359,46 @@ export async function purgeDeletedAccountFromBackups(
     } catch { /* */ }
   }
 
-  const scrubAbkObject = async (key: string, customType = 'backup_scrubbed'): Promise<boolean> => {
+  // Compare-and-swap avoids replacing a newer backup with the stale object
+  // read by this scrubber. On conflict reread and scrub the newer contents.
+  // This protects each R2 object, not publication across D1 and multiple keys.
+  const scrubObject = async (key: string, customType: string, chunkTable?: string): Promise<void> => {
     try {
-      const obj = await env.IMAGES.get(key);
-      if (!obj) return false;
-      const buf = await obj.arrayBuffer();
-      const dec = await decryptBackupBytes(env, buf);
-      if (!dec) return false;
-      const { payload, changed } = scrubAccountFromBackupPayload(dec, clean);
-      if (!changed) return false;
-      const enc = await encryptBackupBody(env, JSON.stringify(payload));
-      if (!enc.ok) return false;
-      await env.IMAGES.put(key, enc.bytes, {
-        httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-        customMetadata: { type: customType, fmt: 'ABK1' },
-      });
-      scrubbed++;
-      return true;
-    } catch {
-      return false;
-    }
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const obj = await env.IMAGES.get(key);
+        if (!obj) return;
+        if (typeof obj.etag !== 'string' || !obj.etag) throw new Error('R2 object version unavailable');
+        const dec = await decryptBackupBytes(env, await obj.arrayBuffer());
+        if (!dec) throw new Error('Backup unreadable');
+        let next: any;
+        if (chunkTable) {
+          if (!Array.isArray(dec.rows)) throw new Error('Backup chunk invalid');
+          const { payload, changed } = scrubAccountFromBackupPayload({ tables: { [chunkTable]: dec.rows } }, clean);
+          if (!changed) return;
+          const rows = payload.tables[chunkTable];
+          next = { ...dec, rows, hash: await sha256TextHex(JSON.stringify(rows)) };
+        } else {
+          const { payload, changed } = scrubAccountFromBackupPayload(dec, clean);
+          if (!changed) return;
+          next = payload;
+        }
+        const enc = await encryptBackupBody(env, JSON.stringify(next));
+        if (!enc.ok) throw new Error('Backup encryption unavailable');
+        const written = await env.IMAGES.put(key, enc.bytes, {
+          onlyIf: { etagMatches: obj.etag },
+          httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+          customMetadata: { type: customType, fmt: enc.fmt },
+        });
+        if (written) { scrubbed++; return; }
+      }
+      throw new Error('R2 object changed repeatedly');
+    } catch { scrubFailed++; }
   };
 
-  // 2. Scrub latest pointer + v5 per-table chunks so incremental state never retains the user
-  await scrubAbkObject('backups/latest.abk', 'backup_latest_enc');
+  // 2. Scrub latest and per-table chunks without clobbering newer writes.
+  await scrubObject('backups/latest.abk', 'backup_latest_enc');
   for (const tbl of ACCOUNT_SCRUB_TABLES) {
-    try {
-      const chunkKey = `${V5_TABLE_PREFIX}${tbl}.abk`;
-      const obj = await env.IMAGES.get(chunkKey);
-      if (!obj) continue;
-      const dec = await decryptBackupBytes(env, await obj.arrayBuffer());
-      if (!dec || !Array.isArray(dec.rows)) continue;
-      const fakePayload = { tables: { [tbl]: dec.rows } };
-      const { payload, changed } = scrubAccountFromBackupPayload(fakePayload, clean);
-      if (!changed) continue;
-      const nextRows = payload.tables[tbl];
-      const nextHash = await sha256TextHex(JSON.stringify(nextRows));
-      const enc = await encryptBackupBody(env, JSON.stringify({ ...dec, rows: nextRows, hash: nextHash }));
-      if (enc.ok) {
-        await env.IMAGES.put(chunkKey, enc.bytes, {
-          httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-          customMetadata: { type: 'backup_v5_table', fmt: 'ABK1' },
-        });
-        scrubbed++;
-      }
-    } catch { /* */ }
+    await scrubObject(`${V5_TABLE_PREFIX}${tbl}.abk`, 'backup_v5_table', tbl);
   }
 
   // 3. Scrub recent 30m/pre-revert snapshots and delete older pre-erasure snapshots so no un-scrubbed copies remain
@@ -425,7 +421,7 @@ export async function purgeDeletedAccountFromBackups(
       const keepRecent = allObjs.slice(0, 6);
       const purgeOlder = allObjs.slice(6);
       for (const item of keepRecent) {
-        await scrubAbkObject(item.key, prefix.includes('pre-revert') ? 'pre_revert_enc' : 'backup_30m_enc');
+        await scrubObject(item.key, prefix.includes('pre-revert') ? 'pre_revert_enc' : 'backup_30m_enc');
       }
       for (const item of purgeOlder) {
         try {
@@ -441,7 +437,8 @@ export async function purgeDeletedAccountFromBackups(
     if (env.CACHE) await env.CACHE.delete('g1:backup:last-run');
   } catch { /* */ }
   await afterBusinessMutation(env.CACHE, env.MOBILE_HUB);
-  return { scrubbed, deletedObjects };
+  if (scrubFailed) console.error('backup_account_scrub_incomplete', { failed_objects: scrubFailed });
+  return { scrubbed, deletedObjects, scrubFailed };
 }
 
 interface V5TableMeta {
