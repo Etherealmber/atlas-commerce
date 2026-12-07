@@ -95,8 +95,19 @@ Security-sensitive tables (`app_users`, `app_config`, `trusted_devices`,
 even where revocation triggers were never initialized or a supplied array is
 empty. A snapshot containing any of them fails as a whole rather than silently
 skipping security data. As a result ordinary full backups containing these
-tables cannot currently be restored. A reviewed recovery flow must preserve
-revocations and idempotency and require appropriate reauthentication.
+tables cannot currently be restored in full. The API offers an explicit partial
+scope, `business_preserving_security`, which preserves current security and
+account-scrubbed tables rather than restoring them. Send it as `scope` in the
+owner-authorized restore request; this is not yet exposed in the Settings UI.
+The job reports `restore_scope`, `preserved_tables` and `unavailable_tables`, and
+the success message identifies the operation as partial. Tables missing from
+the source are asserted absent inside the transaction if they are business
+tables; otherwise the operation fails rather than combining an incomplete
+backup with existing business data. Normal trigger, FK, receipt and selected-row
+guards still apply. This is not account recovery: it preserves current accounts,
+revocations, security settings and audit history. A reviewed account-recovery
+flow must also preserve revocations and idempotency and require appropriate
+reauthentication.
 
 Account deletion records the username tombstone in the same D1 batch as the
 user row deletion. Concurrent tombstone appends do not overwrite each other,

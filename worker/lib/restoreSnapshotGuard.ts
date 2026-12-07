@@ -50,12 +50,20 @@ export async function restoreSnapshotAssertions(
 /** Prototype comparison for typed evidence captured alongside the safety copy.
  * The caller must authenticate it and supply the exact captured schema. */
 export async function restoreTypedSnapshotAssertions(
-  db: D1Database, jobId: string, order: string[], expected: { typed: Record<string, TypedRestoreTable>; schema: Record<string, string> },
+  db: D1Database, jobId: string, order: string[], expected: { typed: Record<string, TypedRestoreTable>; schema: Record<string, string>; absent?: string[] },
 ): Promise<D1PreparedStatement[]> {
   if (!expected || !expected.typed || !expected.schema || order.some(t => !Array.isArray(expected.typed[t]?.rows))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
   const total = order.reduce((n, t) => n + expected.typed[t].rows.length, 0);
   if (total > 5000 || new TextEncoder().encode(JSON.stringify(expected)).length > 8 * 1024 * 1024) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
   const stmts: D1PreparedStatement[] = [];
+  const absent = expected.absent || [];
+  if (!Array.isArray(absent) || absent.length > 100 || new Set(absent).size !== absent.length || absent.some(t => typeof t !== 'string' || !IDENT.test(t) || order.includes(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+  if (absent.length) {
+    const marker = `${jobId}:absent`;
+    stmts.push(db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN NOT EXISTS
+      (SELECT 1 FROM sqlite_master WHERE type='table' AND name IN (SELECT value FROM json_each(?))) THEN 1 ELSE 0 END`).bind(marker, JSON.stringify(absent)));
+    stmts.push(db.prepare('DELETE FROM restore_atomic_assertions WHERE marker = ?').bind(marker));
+  }
   for (const table of order) {
     const snapshot = expected.typed[table];
     if (!IDENT.test(table) || typeof expected.schema[table] !== 'string' || !expected.schema[table] || !Array.isArray(snapshot.columns) || snapshot.columns.some(c => typeof c !== 'string') || snapshot.rows.some(row => !validTypedRestoreRow(row, snapshot.columns.length))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');

@@ -19,7 +19,7 @@ export const SECURITY_SENSITIVE_TABLES: ReadonlySet<string> = new Set([
 ]);
 
 /** A bounded replacement of every selected table in one D1 transaction. */
-export async function restoreAtomicReplacement(db: D1Database, jobId: string, order: string[], tables: Record<string, unknown>, allowed: ReadonlySet<string>, expected?: { tables: Record<string, unknown>; schema: Record<string, string> } | { typed: Record<string, TypedRestoreTable>; schema: Record<string, string> }): Promise<{ rows: number; alreadyApplied: boolean }> {
+export async function restoreAtomicReplacement(db: D1Database, jobId: string, order: string[], tables: Record<string, unknown>, allowed: ReadonlySet<string>, expected?: { tables: Record<string, unknown>; schema: Record<string, string> } | { typed: Record<string, TypedRestoreTable>; schema: Record<string, string>; absent?: string[] }): Promise<{ rows: number; alreadyApplied: boolean }> {
   if (!jobId || !order.length || new Set(order).size !== order.length || order.some(t => !IDENT.test(t) || !allowed.has(t))) throw new Error('RESTORE_INVALID_TABLE');
   if (order.some(t => !Array.isArray(tables[t]))) throw new Error('RESTORE_TABLE_MISSING');
   if (order.some(t => SECURITY_SENSITIVE_TABLES.has(t))) throw new Error('RESTORE_SECURITY_TABLE_BLOCKED');

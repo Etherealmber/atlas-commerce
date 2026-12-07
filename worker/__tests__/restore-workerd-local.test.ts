@@ -130,3 +130,61 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
   } finally { await mf.dispose(); }
 }, 60000);
+
+it('supports an explicit business-only restore while preserving live account, security and audit data', async () => {
+  const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
+  const mf = new Miniflare(convertV4MiniflareOptions({
+    modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'],
+    d1Databases: ['DB'], r2Buckets: ['IMAGES'], durableObjects: { RESTORE_HUB: 'RestoreHub' }, bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' },
+  }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec(`CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT);
+      CREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);
+      CREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE api_keys(id INTEGER PRIMARY KEY, secret TEXT);
+      CREATE TABLE audit_log(id INTEGER PRIMARY KEY, username TEXT, entity TEXT);
+      INSERT INTO clients VALUES(1, 'backup');
+      INSERT INTO app_users VALUES(1, 'former');
+      INSERT INTO app_config VALUES('security', 'old');
+      INSERT INTO api_keys VALUES(1, 'old-key');
+      INSERT INTO audit_log VALUES(1, 'former', 'old-audit');`);
+    expect((await mf.dispatchFetch('https://local.test/api/admin/backup-now', { method: 'POST' })).status).toBe(200);
+    await db.exec(`UPDATE clients SET name='current';
+      UPDATE app_users SET username='active';
+      UPDATE app_config SET value='secure' WHERE key='security';
+      UPDATE api_keys SET secret='rotated';
+      UPDATE audit_log SET username='active', entity='current-audit';`);
+    const request = (body: any) => mf.dispatchFetch('https://local.test/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    expect((await request({ key: 'backups/latest.abk', scope: 'bogus' })).status).toBe(400);
+    const startAndWait = async (body: any) => {
+      const res = await request(body); expect(res.status).toBe(200);
+      const id = (await res.json() as any).data.job_id; let job: any;
+      await vi.waitFor(async () => {
+        job = (await (await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${id}`)).json() as any).data;
+        expect(['ok', 'failed']).toContain(job?.status);
+      }, { timeout: 15000, interval: 100 });
+      return job;
+    };
+    expect(await startAndWait({ key: 'backups/latest.abk' })).toMatchObject({ status: 'failed', error: 'RESTORE_SECURITY_TABLE_BLOCKED' });
+    expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'current' });
+    const result = await startAndWait({ key: 'backups/latest.abk', scope: 'business_preserving_security' });
+    expect(result).toMatchObject({ status: 'ok', restore_scope: 'business_preserving_security' });
+    expect(result.preserved_tables).toEqual(expect.arrayContaining(['app_users', 'app_config', 'api_keys', 'audit_log']));
+    expect(result.message).toContain('restauration partielle');
+    expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'backup' });
+    expect(await db.prepare('SELECT username FROM app_users').first()).toEqual({ username: 'active' });
+    expect(await db.prepare('SELECT value FROM app_config WHERE key=?').bind('security').first()).toEqual({ value: 'secure' });
+    expect(await db.prepare('SELECT secret FROM api_keys').first()).toEqual({ secret: 'rotated' });
+    expect(await db.prepare('SELECT username, entity FROM audit_log').first()).toEqual({ username: 'active', entity: 'current-audit' });
+    expect(result.unavailable_tables).toContain('categories');
+    await db.exec('CREATE TABLE categories(id INTEGER PRIMARY KEY, name TEXT);\nINSERT INTO categories VALUES(1, "newer business data");\nUPDATE clients SET name="after restore";');
+    const missingBusiness = await startAndWait({ key: 'backups/latest.abk', scope: 'business_preserving_security' });
+    expect(missingBusiness).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
+    expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'after restore' });
+    expect(await db.prepare('SELECT name FROM categories').first()).toEqual({ name: 'newer business data' });
+    const malformed = await startAndWait({ scope: 'business_preserving_security', payload: { app: 'atlas-commerce', tables: { clients: {}, app_users: [] } } });
+    expect(malformed).toMatchObject({ status: 'failed', error: 'RESTORE_INVALID_TABLE' });
+    expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'after restore' });
+  } finally { await mf.dispose(); }
+}, 60000);

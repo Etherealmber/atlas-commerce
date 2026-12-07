@@ -1455,6 +1455,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     started_at?: string; finished_at?: string; tables?: string[]; rows?: number;
     table?: string; index?: number; total?: number;
     work_key?: string | null; table_index?: number; table_order?: string[]; cancel?: boolean;
+    restore_scope?: string; preserved_tables?: string[]; unavailable_tables?: string[]; absent_business_tables?: string[];
   }) {
     // Reserve/update the Durable Object before publishing cached progress. A
     // rejected or uncertain reservation must not start a competing restore.
@@ -1600,6 +1601,10 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const body = await c.req.json().catch(() => ({}));
     const key = String(body.key || c.req.query('key') || '').trim();
     const inline = body.payload && typeof body.payload === 'object' ? body.payload : null;
+    const scope = body.scope === undefined ? 'full' : body.scope;
+    if (scope !== 'full' && scope !== 'business_preserving_security') {
+      return c.json({ success: false, code: 'RESTORE_SCOPE_INVALID', error: 'Périmètre de restauration invalide.' }, 400);
+    }
     const abkB64 = typeof body.abk_base64 === 'string' ? body.abk_base64.trim() : '';
     const jobId = `rj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     const started = new Date().toISOString();
@@ -1703,15 +1708,39 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           'trusted_devices', 'webauthn_credentials',
           'login_attempts', 'ip_reputation', 'audit_log',
         ];
+        // Backups explicitly mark tables absent at capture with this sentinel.
+        // Do not accept arbitrary malformed objects as absent tables.
+        const unavailableTables: string[] = [];
+        if (scope === 'business_preserving_security') {
+          if (!payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) throw new Error('RESTORE_INVALID_TABLE');
+          for (const t of Object.keys(payload.tables)) {
+            if (!ALLOWED_RESTORE_TABLES.has(t) || Array.isArray(payload.tables[t])) continue;
+            const value = payload.tables[t];
+            if (!value || typeof value !== 'object' || Object.keys(value).length !== 1 || value.error !== 'table_missing_or_skip') throw new Error('RESTORE_INVALID_TABLE');
+            unavailableTables.push(t);
+          }
+          // An older or partial payload may omit known tables entirely. Treat
+          // them like absent-at-backup tables, never as an implicit selection.
+          for (const t of ALLOWED_RESTORE_TABLES) {
+            if (!Object.hasOwn(payload.tables, t)) unavailableTables.push(t);
+          }
+        }
         const allNames = Object.keys(payload.tables || {}).filter(
           (tn) =>
             ALLOWED_RESTORE_TABLES.has(tn) &&
             SAFE_SQL_IDENT_RE.test(tn) &&
             Array.isArray(payload.tables[tn]),
         );
+        // This partial restore is opt-in. Never silently reinterpret a full
+        // restore as success while omitting account, credential or audit rows.
+        const preservedTables = scope === 'business_preserving_security'
+          ? allNames.filter(t => SECURITY_SENSITIVE_TABLES.has(t) || ACCOUNT_SCRUB_TABLES.has(t))
+          : [];
+        const selectedNames = allNames.filter(t => !preservedTables.includes(t));
+        const absentBusinessTables = unavailableTables.filter(t => !SECURITY_SENSITIVE_TABLES.has(t) && !ACCOUNT_SCRUB_TABLES.has(t));
         const tableOrder: string[] = [];
-        for (const t of preferred) if (allNames.includes(t)) tableOrder.push(t);
-        for (const t of allNames) if (!tableOrder.includes(t)) tableOrder.push(t);
+        for (const t of preferred) if (selectedNames.includes(t)) tableOrder.push(t);
+        for (const t of selectedNames) if (!tableOrder.includes(t)) tableOrder.push(t);
   
         if (!tableOrder.length) {
           await setRestoreJob(env, {
@@ -1731,7 +1760,8 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           });
           return;
         }
-        await env.IMAGES.put(workKey, JSON.stringify({ tables: payload.tables, exported_at: payload.exported_at }), {
+        const selectedTables = Object.fromEntries(tableOrder.map(t => [t, payload.tables[t]]));
+        await env.IMAGES.put(workKey, JSON.stringify({ tables: selectedTables, exported_at: payload.exported_at }), {
           httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' },
           customMetadata: { type: 'restore_work', job: jobId },
         });
@@ -1742,6 +1772,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           progress: 20,
           source_key: key || 'upload', safety_key: safetyKey, safety_sha256: safetySha256, started_at: started,
           work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0,
+          restore_scope: scope, preserved_tables: preservedTables, unavailable_tables: unavailableTables, absent_business_tables: absentBusinessTables,
         });
   
         // Hand off to RestoreHub for a bounded atomic replacement
@@ -1763,6 +1794,10 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
                 work_key: workKey,
                 table_index: 0,
                 table_order: tableOrder,
+                restore_scope: scope,
+                preserved_tables: preservedTables,
+                unavailable_tables: unavailableTables,
+                absent_business_tables: absentBusinessTables,
                 tables: [],
                 rows: 0,
                 start: true,
@@ -1790,7 +1825,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           await withBufferedJournal(env, () => writeAudit(env.DB, {
             username, role: 'owner', action: 'backup.restore', entity: 'backups',
             entity_id: (key || 'upload').split('/').pop() || 'upload',
-            detail: `Restauration démarrée (${tableOrder.length} tables)`,
+            detail: `Restauration démarrée (${tableOrder.length} tables, périmètre ${scope}, préservées: ${preservedTables.join(', ') || 'aucune'}, indisponibles: ${unavailableTables.join(', ') || 'aucune'})`,
             ip,
           }));
         } catch { console.error('audit_enqueue_failed_after_restore'); }

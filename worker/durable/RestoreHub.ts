@@ -16,6 +16,10 @@ type RestoreJobState = {
   progress?: number;
   safety_key?: string | null;
   safety_sha256?: string;
+  restore_scope?: string;
+  preserved_tables?: string[];
+  unavailable_tables?: string[];
+  absent_business_tables?: string[];
   source_key?: string;
   error?: string;
   started_at?: string;
@@ -227,8 +231,10 @@ export class RestoreHub {
       if (RECEIPT_RESTORE_GROUP.some(t => (job.table_order || []).includes(t))) await ensureBillReceiptOperations(db);
       const { ALLOWED_RESTORE_TABLES, readPreRestoreBackupEvidence } = await import('../routes/backups');
       const expected = await readPreRestoreBackupEvidence(this.env, job.safety_key || '', job.safety_sha256 || '');
+      const absent = job.restore_scope === 'business_preserving_security' ? job.absent_business_tables : [];
+      if (!Array.isArray(absent) || absent.some(t => typeof t !== 'string' || !ALLOWED_RESTORE_TABLES.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
       await this.putJob({ ...job, status: 'running', commit_started: true, message: 'Restauration atomique des tables…', progress: 30 });
-      result = await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, expected);
+      result = await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { ...expected, absent });
     } catch (error: unknown) {
       const code = String((error as Error)?.message || 'RESTORE_FAILED');
       if (code === 'RESTORE_COMMIT_UNCERTAIN' || (job.commit_started && code !== 'RESTORE_BATCH_FAILED')) {
@@ -244,7 +250,9 @@ export class RestoreHub {
     try { await afterBusinessMutation((this.env as any).CACHE, (this.env as any).MOBILE_HUB); } catch { /* best effort */ }
     // If status storage fails, the pre-scheduled alarm retries; the D1 marker
     // prevents destructive reapplication after the already-committed batch.
-    await this.putJob({ ...job, status: 'ok', message: `Terminé — ${(job.table_order || []).length} tables, ${result.rows} lignes`, progress: 100,
+    await this.putJob({ ...job, status: 'ok', message: job.restore_scope === 'business_preserving_security'
+      ? `Terminé — restauration partielle : ${(job.table_order || []).length} tables, ${result.rows} lignes ; tables de sécurité et d’audit préservées ; ${(job.unavailable_tables || []).length} tables absentes du snapshot`
+      : `Terminé — ${(job.table_order || []).length} tables, ${result.rows} lignes`, progress: 100,
       rows: result.rows, tables: job.table_order, table_index: (job.table_order || []).length, finished_at: new Date().toISOString(), work_key: null });
     try { await images.delete(job.work_key); } catch { /* */ }
     try { await this.state.storage.deleteAlarm(); } catch { /* */ }
