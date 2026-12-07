@@ -72,6 +72,23 @@ describe('purchase receipt reversal', () => {
       expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM stock_movements WHERE type = \'out\'').get()).toMatchObject({ n: 0 });
     }
   });
+  it('rejects inconsistent global and location stock without writing a reversal', async () => {
+    const t = await setup(); await t.receive();
+    t.sqlite.exec('UPDATE products SET stock_quantity=16 WHERE id=7');
+    await expect(t.cancelOrDelete()).rejects.toThrow();
+    expect(t.sqlite.prepare('SELECT status FROM bills').get()).toMatchObject({ status: 'draft' });
+    expect(t.sqlite.prepare("SELECT count(*) AS n FROM stock_movements WHERE type='out'").get()).toMatchObject({ n: 0 });
+  });
+  it('rolls back if a trigger makes locations diverge during reversal', async () => {
+    const t = await setup(); await t.receive();
+    t.sqlite.exec(`CREATE TRIGGER bad_stock_update AFTER UPDATE OF stock_quantity ON products BEGIN
+      UPDATE stock_location_qty SET quantity=quantity+1 WHERE product_id=NEW.id AND location_id=1;
+    END`);
+    const before = t.sqlite.prepare('SELECT * FROM stock_location_qty ORDER BY product_id, location_id').all();
+    await expect(t.cancelOrDelete()).rejects.toThrow();
+    expect(t.sqlite.prepare('SELECT * FROM stock_location_qty ORDER BY product_id, location_id').all()).toEqual(before);
+    expect(t.sqlite.prepare("SELECT count(*) AS n FROM stock_movements WHERE type='out'").get()).toMatchObject({ n: 0 });
+  });
   it('rolls back every reversal write on an injected failure', async () => {
     const t = await setup(); await t.receive();
     const tables = ['products', 'stock_location_qty', 'stock_location_revisions', 'stock_movements', 'bills', 'bill_items', 'bill_payments', 'bill_receipt_lines', 'bill_receipt_operations', 'bill_receipt_reversals', 'bill_receipt_reversal_allocations', 'bill_receipt_assertions'];
@@ -110,7 +127,7 @@ describe('purchase receipt reversal', () => {
   it.each(['location', 'global'] as const)('normalizes tiny %s shortage and uses the same deductions for stock and movements', async fault => {
     const t = await setup(); await t.receive();
     if (fault === 'location') t.sqlite.exec('UPDATE stock_location_qty SET quantity=3-0.0000000005 WHERE location_id=2 AND product_id=7');
-    else t.sqlite.exec('UPDATE products SET stock_quantity=5-0.0000000005 WHERE id=7');
+    else t.sqlite.exec('UPDATE stock_location_qty SET quantity=2 WHERE location_id=1 AND product_id=7; UPDATE products SET stock_quantity=5-0.0000000005 WHERE id=7');
     const beforeGlobal = Number((t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get() as any).stock_quantity);
     const before = t.sqlite.prepare('SELECT location_id, quantity FROM stock_location_qty WHERE product_id=7 ORDER BY location_id').all() as any[];
     await t.cancelOrDelete();

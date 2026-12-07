@@ -5,6 +5,7 @@ import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 import { restoreAtomicReplacement } from '../lib/restoreAtomicReplacement';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { RECEIPT_RESTORE_GROUP } from '../lib/restoreReceiptGroup';
+import { hashCanonicalPayload } from '../lib/idempotency';
 
 /** A running cron backup older than this is considered dead and may be restarted. */
 const CRON_STALE_MS = 20 * 60 * 1000;
@@ -36,6 +37,8 @@ type RestoreJobState = {
   cancel?: boolean;
   start?: boolean;
   commit_started?: boolean;
+  commit_payload_hash?: string;
+  commit_rows?: number;
 };
 
 /** Coordinates a bounded, atomic snapshot replacement and cron backups. */
@@ -116,7 +119,9 @@ export class RestoreHub {
           (prev.id === body.id && (prev.start || prev.commit_started || prev.cancel || prev.status === 'ok' || prev.status === 'failed'))) {
         return Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 });
       }
-      const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...body, cancel: false };
+      // Commit evidence is written only by the hub immediately before the D1 batch.
+      const { commit_started: _commitStarted, commit_payload_hash: _commitHash, commit_rows: _commitRows, ...untrustedBody } = body;
+      const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...untrustedBody, cancel: false };
       await this.putJob(next);
       if (body.start || path === '/start') {
         // Schedule before processing: a recycled isolate or lost response can
@@ -201,14 +206,42 @@ export class RestoreHub {
     await this.state.blockConcurrencyWhile(() => this.runAlarm());
   }
 
+  private async finishCommittedJob(job: RestoreJobState, rows: number): Promise<void> {
+    try { await afterBusinessMutation((this.env as any).CACHE, (this.env as any).MOBILE_HUB); } catch { /* best effort */ }
+    await this.putJob({ ...job, status: 'ok', error: undefined, message: job.restore_scope === 'business_preserving_security'
+      ? `Terminé — restauration partielle : ${(job.table_order || []).length} tables, ${rows} lignes ; tables de sécurité et d’audit préservées ; ${(job.unavailable_tables || []).length} tables absentes du snapshot`
+      : `Terminé — ${(job.table_order || []).length} tables, ${rows} lignes`, progress: 100,
+      rows, tables: job.table_order, table_index: (job.table_order || []).length, finished_at: new Date().toISOString(), work_key: null });
+    try { if (job.work_key) await (this.env as any).IMAGES?.delete(job.work_key); } catch { /* */ }
+    try { await this.state.storage.deleteAlarm(); } catch { /* */ }
+  }
+
   private async runAlarm(): Promise<void> {
     const job = await this.getJob();
     if (!job || !job.start || job.cancel || (job.status !== 'running' && job.status !== 'pending')) return;
     const db = (this.env as any).DB as D1Database;
     const images = (this.env as any).IMAGES;
+    // The job hash is stored by the hub before the transaction, never taken
+    // from a retry request. A matching D1 marker proves the batch committed,
+    // even if either R2 object is temporarily unavailable.
+    if (job.commit_started && job.commit_payload_hash && Number.isSafeInteger(job.commit_rows) && db) {
+      try {
+        const marker = await db.prepare('SELECT payload_hash FROM restore_atomic_commits WHERE job_id = ?').bind(job.id).first() as { payload_hash: string } | null;
+        if (marker) {
+          if (marker.payload_hash !== job.commit_payload_hash) throw new Error('marker mismatch');
+          await this.finishCommittedJob(job, job.commit_rows!);
+          return;
+        }
+      } catch {
+        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification du commit programmée.' });
+        await this.state.storage.setAlarm(Date.now() + 5000);
+        return;
+      }
+    }
     if (!db || !job.work_key || !images) {
       if (job.commit_started) {
-        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification manuelle requise.' });
+        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : nouvelle vérification programmée.' });
+        await this.state.storage.setAlarm(Date.now() + 5000);
         return;
       }
       await this.putJob({ ...job, status: 'failed', error: 'ENV', message: 'Environnement restore incomplet (DB/R2)', progress: 100, finished_at: new Date().toISOString() });
@@ -237,6 +270,7 @@ export class RestoreHub {
       return;
     }
     let result: { rows: number; alreadyApplied: boolean };
+    let commitJob = job;
     try {
       if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
       if (RECEIPT_RESTORE_GROUP.some(t => (job.table_order || []).includes(t))) await ensureBillReceiptOperations(db);
@@ -244,28 +278,29 @@ export class RestoreHub {
       const expected = await readPreRestoreBackupEvidence(this.env, job.safety_key || '', job.safety_sha256 || '');
       const absent = job.restore_scope === 'business_preserving_security' ? job.absent_business_tables : [];
       if (!Array.isArray(absent) || absent.some(t => typeof t !== 'string' || !ALLOWED_RESTORE_TABLES.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
-      await this.putJob({ ...job, status: 'running', commit_started: true, message: 'Restauration atomique des tables…', progress: 30 });
+      const hash = await hashCanonicalPayload({ order: job.table_order || [], tables });
+      if (job.commit_started && job.commit_payload_hash && job.commit_payload_hash !== hash) throw new Error('RESTORE_COMMIT_UNCERTAIN');
+      if (!job.commit_started) {
+        // Ensure future marker reads can distinguish an absent marker from an
+        // unavailable database even if the isolate stops before the batch.
+        await db.prepare('CREATE TABLE IF NOT EXISTS restore_atomic_commits (job_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL)').run();
+        commitJob = { ...job, commit_payload_hash: hash, commit_rows: (job.table_order || []).reduce((n, t) => n + (Array.isArray(tables[t]) ? (tables[t] as unknown[]).length : 0), 0) };
+      }
+      commitJob = { ...commitJob, status: 'running', commit_started: true, message: 'Restauration atomique des tables…', progress: 30 };
+      await this.putJob(commitJob);
       result = await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { ...expected, absent });
     } catch (error: unknown) {
       const code = String((error as Error)?.message || 'RESTORE_FAILED');
       if (code === 'RESTORE_COMMIT_UNCERTAIN' || (job.commit_started && code !== 'RESTORE_BATCH_FAILED')) {
         // Do not report failure or repeat a possibly committed restore without
         // reading its marker. The scheduled alarm may check again safely.
-        await this.putJob({ ...job, status: 'running', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification avant toute nouvelle tentative.', progress: 90 });
+        await this.putJob({ ...commitJob, status: 'running', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification avant toute nouvelle tentative.', progress: 90 });
         await this.state.storage.setAlarm(Date.now() + 5000);
         return;
       }
       await this.putJob({ ...job, status: 'failed', error: code.startsWith('RESTORE_') ? code : 'RESTORE_BATCH_FAILED', message: 'Restauration refusée ou annulée sans écriture partielle ; vérifiez le snapshot et le point de sécurité.', progress: 100, finished_at: new Date().toISOString() });
       return;
     }
-    try { await afterBusinessMutation((this.env as any).CACHE, (this.env as any).MOBILE_HUB); } catch { /* best effort */ }
-    // If status storage fails, the pre-scheduled alarm retries; the D1 marker
-    // prevents destructive reapplication after the already-committed batch.
-    await this.putJob({ ...job, status: 'ok', message: job.restore_scope === 'business_preserving_security'
-      ? `Terminé — restauration partielle : ${(job.table_order || []).length} tables, ${result.rows} lignes ; tables de sécurité et d’audit préservées ; ${(job.unavailable_tables || []).length} tables absentes du snapshot`
-      : `Terminé — ${(job.table_order || []).length} tables, ${result.rows} lignes`, progress: 100,
-      rows: result.rows, tables: job.table_order, table_index: (job.table_order || []).length, finished_at: new Date().toISOString(), work_key: null });
-    try { await images.delete(job.work_key); } catch { /* */ }
-    try { await this.state.storage.deleteAlarm(); } catch { /* */ }
+    await this.finishCommittedJob(commitJob, result.rows);
   }
 }

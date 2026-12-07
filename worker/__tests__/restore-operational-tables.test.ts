@@ -200,3 +200,32 @@ it('rearms a commit-uncertain job when the work object cannot be read', async ()
   const hub = new RestoreHub(state as any, { DB: dbFor(sqlite), IMAGES: { get: async () => { throw new Error('R2 unavailable'); } } } as any);
   await hub.alarm(); expect(alarms).toBe(1); expect(store.get('job')).toMatchObject({ status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN' });
 });
+
+it('resolves an uncertain committed restore using hub-owned marker evidence when R2 is unavailable', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec("CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO clients VALUES(1,'old');");
+  const db = dbFor(sqlite), batch = db.batch.bind(db), prepare = db.prepare.bind(db); let lost = false; let r2Available = true; let alarms = 0;
+  db.batch = async stmts => { await batch(stmts); lost = true; throw new Error('lost batch response'); };
+  db.prepare = (sql: string) => { const stmt = prepare(sql); if (sql.includes('SELECT payload_hash FROM restore_atomic_commits')) { const first = stmt.first.bind(stmt); stmt.first = async () => { if (lost) { lost = false; throw new Error('marker temporarily unavailable'); } return first(); }; } return stmt; };
+  vi.spyOn(backupRoutes, 'readPreRestoreBackupEvidence').mockImplementation(async () => fixtureRestoreEvidence(sqlite, ['clients']));
+  const store = new Map<string, any>([['job', { id: 'marker-only', status: 'running', start: true, work_key: 'work', table_order: ['clients'], table_index: 0 }]]);
+  const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async () => { alarms++; }, deleteAlarm: async () => {} } };
+  const hub = new RestoreHub(state as any, { DB: db, IMAGES: { get: async () => { if (!r2Available) throw new Error('R2 unavailable'); return { json: async () => ({ tables: { clients: [{ id: 1, name: 'snapshot' }] } }) }; }, delete: async () => {} } } as any);
+  await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'running', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN', commit_rows: 1 });
+  expect(store.get('job').commit_payload_hash).toMatch(/^[a-f0-9]{64}$/);
+  sqlite.exec("UPDATE clients SET name='later' WHERE id=1"); r2Available = false;
+  await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'ok', rows: 1 });
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'later' });
+  expect(alarms).toBeGreaterThan(0);
+});
+
+it('does not reapply changed work when a commit marker is absent', async () => {
+  const { hashCanonicalPayload } = await import('../lib/idempotency');
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec("CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO clients VALUES(1,'current'); CREATE TABLE restore_atomic_commits(job_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL);");
+  const hash = await hashCanonicalPayload({ order: ['clients'], tables: { clients: [{ id: 1, name: 'original' }] } });
+  const { hub, store } = hubFor(dbFor(sqlite), { clients: [{ id: 1, name: 'changed' }] }, ['clients'], { commit_started: true, commit_payload_hash: hash, commit_rows: 1 });
+  await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN' });
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'current' });
+});

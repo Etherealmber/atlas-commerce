@@ -463,6 +463,23 @@ it('reads the selected latest snapshot before creating the pre-restore backup', 
   const work = JSON.parse(new TextDecoder().decode(r2.get(workKey)));
   expect(work.tables.products).toEqual([{ id: 1, name: 'old' }]);
 
+  // A lost reservation response is reconciled by its own job ID, not
+  // mistaken for a conflicting reservation or launched a second time.
+  let reservation: any = null; let loseReservation = true; let starts = 0;
+  env.RESTORE_HUB.get = () => ({ fetch: async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/job')) {
+      reservation = { ...reservation, ...JSON.parse(String(init?.body)) };
+      if (loseReservation) { loseReservation = false; throw new Error('lost reservation response'); }
+      return Response.json({ success: true });
+    }
+    if (url.endsWith('/start')) { starts++; return Response.json({ success: true }); }
+    return Response.json({ success: true, data: reservation });
+  } });
+  const recovered = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
+  expect(recovered.status).toBe(200);
+  expect(reservation.id).toBe((await recovered.json() as any).data.job_id);
+  expect(starts).toBe(1);
+
   // A lost start response might mean the DO started: do not execute a second
   // restore in the Worker. Record an explicitly indeterminate result instead.
   const cache = new Map<string, string>();

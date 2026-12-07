@@ -1722,11 +1722,22 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       return c.json({ success: false, code: 'RESTORE_HUB_REQUIRED', error: 'Le service de restauration atomique est indisponible.' }, 503);
     }
 
-    const reserved = await setRestoreJob(env, {
+    let reserved = await setRestoreJob(env, {
       id: jobId, status: 'running', message: 'Vérification des droits et du jeton…', progress: 5,
       source_key: key || 'upload', started_at: started,
     });
-    if (!reserved) return c.json({ success: false, code: 'RESTORE_BUSY_OR_UNCERTAIN', error: 'Une restauration est déjà active ou son état est incertain.' }, 409);
+    if (!reserved) {
+      // The PUT may have committed even though its response was lost. Only
+      // our own unstarted reservation can be resumed; never adopt another job.
+      try {
+        const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
+        const response = await stub.fetch('https://restore-hub/status');
+        const job = response.ok ? (await response.json() as any)?.data : null;
+        reserved = job?.id === jobId && !job.start && !job.commit_started && !job.cancel &&
+          (job.status === 'running' || job.status === 'pending');
+      } catch { /* outcome remains uncertain */ }
+      if (!reserved) return c.json({ success: false, code: 'RESTORE_BUSY_OR_UNCERTAIN', error: 'Une restauration est déjà active ou son état est incertain.', job_id: jobId }, 409);
+    }
   
     const runRestore = async () => {
       let safetyKey: string | null = null;

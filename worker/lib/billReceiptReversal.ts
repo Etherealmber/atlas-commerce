@@ -26,11 +26,18 @@ export async function reverseBillReceipts(db: D1Database, input: {
           OR COALESCE(p.stock_quantity, 0) + 0.000000001 < SUM(l.quantity)
       )
       AND NOT EXISTS (
+        SELECT 1 FROM products p WHERE EXISTS (SELECT 1 FROM bill_receipt_lines l
+          WHERE l.bill_id = ? AND l.product_id = p.id AND l.reversed_at IS NULL AND l.stock_applied = 1)
+          AND (typeof(p.stock_quantity) NOT IN ('integer', 'real') OR
+            ABS(p.stock_quantity - COALESCE((SELECT SUM(q.quantity) FROM stock_location_qty q WHERE q.product_id=p.id), 0)) > 0.000000001 OR
+            EXISTS (SELECT 1 FROM stock_location_qty q WHERE q.product_id=p.id AND (typeof(q.quantity) NOT IN ('integer','real') OR q.quantity < 0)))
+      )
+      AND NOT EXISTS (
         SELECT 1 FROM bill_receipt_lines l LEFT JOIN stock_location_qty q
           ON q.product_id = l.product_id AND q.location_id = l.location_id
         WHERE l.bill_id = ? AND l.reversed_at IS NULL AND l.stock_applied = 1
         GROUP BY l.product_id, l.location_id HAVING q.product_id IS NULL OR q.quantity IS NULL OR q.quantity < 0 OR COALESCE(q.quantity, 0) + 0.000000001 < SUM(l.quantity)
-      ) THEN 1 ELSE 0 END`).bind(marker, billId, billNumber, previousStatus, billId, billId, billId, billId, billId),
+      ) THEN 1 ELSE 0 END`).bind(marker, billId, billNumber, previousStatus, billId, billId, billId, billId, billId, billId),
     // Allocate a small rounding shortfall consistently across the original
     // locations. The same quantities drive movements and both stock updates.
     // Genuine shortages are rejected by the assertion above.
@@ -66,6 +73,15 @@ export async function reverseBillReceipts(db: D1Database, input: {
     db.prepare(`UPDATE products SET stock_quantity = max(0, stock_quantity - (SELECT SUM(a.quantity) FROM bill_receipt_reversal_allocations a
       WHERE a.marker = ? AND a.product_id = products.id)), updated_at = datetime('now')
       WHERE EXISTS (SELECT 1 FROM bill_receipt_reversal_allocations a WHERE a.marker = ? AND a.product_id = products.id)`).bind(marker, marker),
+    // Reject any unexpected divergence caused by the update statements or
+    // schema triggers before committing any of the reversal's writes.
+    db.prepare(`INSERT INTO bill_receipt_assertions(marker, ok) SELECT ?, CASE WHEN NOT EXISTS (
+      SELECT 1 FROM (SELECT DISTINCT product_id FROM bill_receipt_reversal_allocations WHERE marker=?) a
+      LEFT JOIN products p ON p.id=a.product_id
+      WHERE p.id IS NULL OR (typeof(p.stock_quantity) NOT IN ('integer','real') OR p.stock_quantity < 0 OR
+        ABS(p.stock_quantity - COALESCE((SELECT SUM(q.quantity) FROM stock_location_qty q WHERE q.product_id=p.id),0)) > 0.000000001 OR
+        EXISTS (SELECT 1 FROM stock_location_qty q WHERE q.product_id=p.id AND (typeof(q.quantity) NOT IN ('integer','real') OR q.quantity < 0)))
+    ) THEN 1 ELSE 0 END`).bind(`${marker}:stock`, marker),
     db.prepare(`INSERT INTO stock_location_revisions (product_id, location_id, revision, updated_at)
       SELECT product_id, location_id, 1, datetime('now') FROM bill_receipt_lines
       WHERE bill_id = ? AND reversed_at IS NULL AND stock_applied = 1 GROUP BY product_id, location_id
@@ -81,6 +97,6 @@ export async function reverseBillReceipts(db: D1Database, input: {
     stmts.push(db.prepare(`DELETE FROM bills WHERE id = ?`).bind(billId));
   }
   stmts.push(db.prepare(`DELETE FROM bill_receipt_reversal_allocations WHERE marker = ?`).bind(marker));
-  stmts.push(db.prepare(`DELETE FROM bill_receipt_assertions WHERE marker = ?`).bind(marker));
+  stmts.push(db.prepare(`DELETE FROM bill_receipt_assertions WHERE marker IN (?, ?)`).bind(marker, `${marker}:stock`));
   await db.batch(stmts);
 }
