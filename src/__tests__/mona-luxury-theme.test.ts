@@ -11,6 +11,11 @@ it('ships Mona Sans locally with its license and preserves the RTL font stack', 
   }
   expect(readFileSync('public/fonts/mona-sans/OFL.txt', 'utf8')).toContain('SIL OPEN FONT LICENSE');
   expect(css).toContain("--font: 'Mona Sans'");
+  // App.css forces --font-ui with !important on the shell; it must use Mona Sans too.
+  expect(readFileSync('src/App.css', 'utf8')).toContain('--font-ui: "Mona Sans"');
+  expect(readFileSync('src/components/erp/atlas-tokens.css', 'utf8')).toContain("--atlas-sans: 'Mona Sans'");
+  expect(readFileSync('index.html', 'utf8')).toContain('href="/fonts/mona-sans/MonaSans-variable.woff2" as="font"');
+  expect(theme).toMatch(/html\[dir="rtl"\] \{[^}]*--font-ui: var\(--font\)/);
   expect(rtl).toContain('"Noto Sans Arabic"');
   expect(theme).toContain('html[dir="rtl"] .settings-main');
   expect(theme).toContain(':focus-visible');

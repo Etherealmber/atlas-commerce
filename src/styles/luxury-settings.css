@@ -1,7 +1,9 @@
 /* Mona Sans does not replace the Arabic-capable stack in RTL interfaces. */
 html[dir="rtl"] {
-  --font: 'Noto Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
-  --display: 'Noto Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
+  --font: "Noto Sans Arabic", "Segoe UI", Tahoma, "Geeza Pro", Arial, "Mona Sans", sans-serif;
+  --font-ui: var(--font);
+  --atlas-sans: var(--font);
+  --display: var(--font);
 }
 
 /* A restrained, tactile settings workspace. Functional colors remain intact. */
