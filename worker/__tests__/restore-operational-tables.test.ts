@@ -229,3 +229,31 @@ it('does not reapply changed work when a commit marker is absent', async () => {
   expect(store.get('job')).toMatchObject({ status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN' });
   expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'current' });
 });
+
+it('expires only unstarted reservations and fences a stale worker even after a later job finishes', async () => {
+  const clock = vi.spyOn(Date, 'now'); clock.mockReturnValue(1_000_000);
+  try {
+    const sqlite = new DatabaseSync(':memory:'); const { hub, store } = hubFor(dbFor(sqlite), {}, [], { status: 'ok', start: false });
+    const send = (path: string, body: object) => hub.fetch(new Request(`https://hub${path}`, { method: 'PUT', body: JSON.stringify(body) }));
+    const reserved = await send('/reserve', { id: 'lease-a', status: 'running', reservation_required: true });
+    expect(reserved.status).toBe(200);
+    const expires = store.get('job').reservation_expires_at;
+    expect(expires).toBeGreaterThan(Date.now());
+    expect((await send('/reserve', { id: 'lease-b', status: 'running', reservation_required: true })).status).toBe(409);
+    clock.mockReturnValue(expires + 1);
+    await hub.alarm();
+    expect(store.get('job')).toMatchObject({ id: 'lease-a', status: 'failed', error: 'RESTORE_RESERVATION_EXPIRED' });
+    expect((await send('/reserve', { id: 'lease-b', status: 'running', reservation_required: true })).status).toBe(200);
+    expect((await send('/start', { id: 'lease-a', status: 'running', start: true, reservation_required: true })).status).toBe(409);
+    store.set('job', { ...store.get('job'), status: 'ok' });
+    expect((await send('/job', { id: 'lease-a', status: 'running', reservation_required: true })).status).toBe(409);
+    expect((await send('/start', { id: 'lease-a', status: 'running', start: true, reservation_required: true })).status).toBe(409);
+  } finally { clock.mockRestore(); }
+});
+
+it('never expires a reservation once a start or commit may have occurred', async () => {
+  const sqlite = new DatabaseSync(':memory:'); const { hub, store } = hubFor(dbFor(sqlite), {}, [], { reservation_required: true, reservation_expires_at: 1, commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN' });
+  const res = await hub.fetch(new Request('https://hub/reserve', { method: 'PUT', body: JSON.stringify({ id: 'new', status: 'running', reservation_required: true }) }));
+  expect(res.status).toBe(409);
+  expect(store.get('job')).toMatchObject({ id: 'restore-test', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN' });
+});

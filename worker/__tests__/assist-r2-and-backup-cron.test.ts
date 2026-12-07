@@ -467,7 +467,7 @@ it('reads the selected latest snapshot before creating the pre-restore backup', 
   // mistaken for a conflicting reservation or launched a second time.
   let reservation: any = null; let loseReservation = true; let starts = 0;
   env.RESTORE_HUB.get = () => ({ fetch: async (url: string, init?: RequestInit) => {
-    if (url.endsWith('/job')) {
+    if (url.endsWith('/job') || url.endsWith('/reserve')) {
       reservation = { ...reservation, ...JSON.parse(String(init?.body)) };
       if (loseReservation) { loseReservation = false; throw new Error('lost reservation response'); }
       return Response.json({ success: true });

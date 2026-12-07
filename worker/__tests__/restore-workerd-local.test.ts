@@ -48,6 +48,15 @@ it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async (
     expect(await start('security', { app_users: [] }, ['app_users'])).toMatchObject({ status: 'failed', error: 'RESTORE_SECURITY_TABLE_BLOCKED' });
     expect((await db.prepare('SELECT * FROM app_users').all()).results).toEqual([{ id: 1, username: 'active' }]);
 
+    const lease = await mf.dispatchFetch('https://local.test/reserve', { method: 'PUT', body: JSON.stringify({ id: 'leased', status: 'running', reservation_required: true }) });
+    expect(lease.status).toBe(200);
+    const contender = await mf.dispatchFetch('https://local.test/reserve', { method: 'PUT', body: JSON.stringify({ id: 'contender', status: 'running', reservation_required: true }) });
+    expect(contender.status).toBe(409);
+    const leaseSafety = await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
+    await r2.put('test/leased.json', JSON.stringify({ tables: { clients: [{ id: 2, name: 'backup' }] } }));
+    const leasedStart = await mf.dispatchFetch('https://local.test/start', { method: 'POST', body: JSON.stringify({ id: 'leased', status: 'running', start: true, reservation_required: true, work_key: 'test/leased.json', table_order: ['clients'], table_index: 0, safety_key: leaseSafety.key, safety_sha256: leaseSafety.sha256 }) });
+    expect((await leasedStart.json() as any).data).toMatchObject({ status: 'ok' });
+
     const backup = async () => (await (await mf.dispatchFetch('https://local.test/test/backup', { method: 'POST' })).json()) as any;
     expect((await backup()).ok).toBe(true);
     const before = new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer());

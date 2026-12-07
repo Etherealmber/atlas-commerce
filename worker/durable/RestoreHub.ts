@@ -9,6 +9,7 @@ import { hashCanonicalPayload } from '../lib/idempotency';
 
 /** A running cron backup older than this is considered dead and may be restarted. */
 const CRON_STALE_MS = 20 * 60 * 1000;
+const RESTORE_RESERVATION_MS = 20 * 60 * 1000;
 
 type RestoreJobState = {
   id: string;
@@ -39,6 +40,8 @@ type RestoreJobState = {
   commit_started?: boolean;
   commit_payload_hash?: string;
   commit_rows?: number;
+  reservation_required?: boolean;
+  reservation_expires_at?: number;
 };
 
 /** Coordinates a bounded, atomic snapshot replacement and cron backups. */
@@ -99,37 +102,56 @@ export class RestoreHub {
     }
 
     // Bootstrap: store job + schedule first table
-    if ((request.method === 'PUT' || request.method === 'POST') && (path === '/' || path === '/job' || path === '/start')) {
+    if ((request.method === 'PUT' || request.method === 'POST') && (path === '/' || path === '/job' || path === '/start' || path === '/reserve')) {
       const body = (await request.json()) as RestoreJobState & { start?: boolean };
       if (!body?.id) {
         return Response.json({ success: false, error: 'id required' }, { status: 400 });
       }
-      const prev = (await this.getJob()) || ({} as RestoreJobState);
-      if (body.start && !body.status && prev.id !== body.id) {
-        return Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 });
-      }
-      // A start persisted before setAlarm failed must be repairable by the
-      // same caller without allowing its payload to overwrite accepted state.
-      if (prev.id === body.id && prev.start && body.start && !prev.cancel && !prev.commit_started &&
-          (prev.status === 'running' || prev.status === 'pending')) {
-        await this.state.storage.setAlarm(Date.now() + 100);
-        return Response.json({ success: true, data: prev });
-      }
-      if ((prev.id && prev.id !== body.id && (prev.status === 'running' || prev.status === 'pending' || prev.error === 'RESTORE_COMMIT_UNCERTAIN')) ||
-          (prev.id === body.id && (prev.start || prev.commit_started || prev.cancel || prev.status === 'ok' || prev.status === 'failed'))) {
-        return Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 });
-      }
-      // Commit evidence is written only by the hub immediately before the D1 batch.
-      const { commit_started: _commitStarted, commit_payload_hash: _commitHash, commit_rows: _commitRows, ...untrustedBody } = body;
-      const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...untrustedBody, cancel: false };
-      await this.putJob(next);
-      if (body.start || path === '/start') {
-        // Schedule before processing: a recycled isolate or lost response can
-        // safely retry using the transaction's durable D1 commit marker.
-        await this.state.storage.setAlarm(Date.now() + 100);
+      const outcome = await this.state.blockConcurrencyWhile(async () => {
+        let prev = (await this.getJob()) || ({} as RestoreJobState);
+        // Expire only jobs proven never to have started. Any job that may
+        // have entered commit remains reserved regardless of elapsed time.
+        if (prev.reservation_required && !prev.start && !prev.commit_started &&
+            (prev.status === 'running' || prev.status === 'pending') &&
+            typeof prev.reservation_expires_at === 'number' && Date.now() >= prev.reservation_expires_at) {
+          prev = { ...prev, status: 'failed', error: 'RESTORE_RESERVATION_EXPIRED', message: 'Réservation expirée avant démarrage.', finished_at: new Date().toISOString() };
+          await this.putJob(prev);
+        }
+        const managed = body.reservation_required === true;
+        const initial = path === '/reserve';
+        if (managed && !initial && (prev.id !== body.id || !prev.reservation_required)) {
+          return { response: Response.json({ success: false, error: 'RESTORE_RESERVATION_EXPIRED' }, { status: 409 }), start: false };
+        }
+        if (prev.id === body.id && prev.reservation_required && !managed) {
+          return { response: Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 }), start: false };
+        }
+        if (body.start && !body.status && prev.id !== body.id) {
+          return { response: Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 }), start: false };
+        }
+        if (prev.id === body.id && prev.start && body.start && !prev.cancel && !prev.commit_started &&
+            (prev.status === 'running' || prev.status === 'pending')) {
+          await this.state.storage.setAlarm(Date.now() + 100);
+          return { response: Response.json({ success: true, data: prev }), start: false };
+        }
+        if ((prev.id && prev.id !== body.id && (prev.status === 'running' || prev.status === 'pending' || prev.error === 'RESTORE_COMMIT_UNCERTAIN')) ||
+            (prev.id === body.id && (prev.start || prev.commit_started || prev.cancel || prev.status === 'ok' || prev.status === 'failed'))) {
+          return { response: Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 }), start: false };
+        }
+        const { commit_started: _commitStarted, commit_payload_hash: _commitHash, commit_rows: _commitRows,
+          reservation_expires_at: _expiry, ...untrustedBody } = body;
+        const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...untrustedBody, cancel: false };
+        const start = Boolean(body.start || path === '/start');
+        if (managed && !start && (next.status === 'running' || next.status === 'pending')) next.reservation_expires_at = Date.now() + RESTORE_RESERVATION_MS;
+        await this.putJob(next);
+        if (start) await this.state.storage.setAlarm(Date.now() + 100);
+        else if (managed && next.reservation_expires_at && (next.status === 'running' || next.status === 'pending')) await this.state.storage.setAlarm(next.reservation_expires_at);
+        return { response: Response.json({ success: true, data: next }), start };
+      });
+      if (outcome.start) {
         await this.alarm();
+        return Response.json({ success: true, data: await this.getJob() });
       }
-      return Response.json({ success: true, data: await this.getJob() });
+      return outcome.response;
     }
 
     // Force cancel
@@ -218,7 +240,14 @@ export class RestoreHub {
 
   private async runAlarm(): Promise<void> {
     const job = await this.getJob();
-    if (!job || !job.start || job.cancel || (job.status !== 'running' && job.status !== 'pending')) return;
+    if (!job) return;
+    if (job.reservation_required && !job.start && !job.commit_started && (job.status === 'running' || job.status === 'pending')) {
+      if (typeof job.reservation_expires_at === 'number' && Date.now() >= job.reservation_expires_at) {
+        await this.putJob({ ...job, status: 'failed', error: 'RESTORE_RESERVATION_EXPIRED', message: 'Réservation expirée avant démarrage.', finished_at: new Date().toISOString() });
+      } else if (typeof job.reservation_expires_at === 'number') await this.state.storage.setAlarm(job.reservation_expires_at);
+      return;
+    }
+    if (!job.start || job.cancel || (job.status !== 'running' && job.status !== 'pending')) return;
     const db = (this.env as any).DB as D1Database;
     const images = (this.env as any).IMAGES;
     // The job hash is stored by the hub before the transaction, never taken

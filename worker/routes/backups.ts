@@ -1556,15 +1556,15 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     table?: string; index?: number; total?: number;
     work_key?: string | null; table_index?: number; table_order?: string[]; cancel?: boolean;
     restore_scope?: string; preserved_tables?: string[]; unavailable_tables?: string[]; absent_business_tables?: string[];
-  }) {
+  }, mode?: 'reserve' | 'update') {
     // Reserve/update the Durable Object before publishing cached progress. A
     // rejected or uncertain reservation must not start a competing restore.
     if (env.RESTORE_HUB) {
       try {
         const id = env.RESTORE_HUB.idFromName('restore:global');
         const stub = env.RESTORE_HUB.get(id);
-        const response = await stub.fetch('https://restore-hub/job', {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job),
+        const response = await stub.fetch(mode === 'reserve' ? 'https://restore-hub/reserve' : 'https://restore-hub/job', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mode ? { ...job, reservation_required: true } : job),
         });
         if (!response.ok) return false;
       } catch { return false; }
@@ -1722,10 +1722,11 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       return c.json({ success: false, code: 'RESTORE_HUB_REQUIRED', error: 'Le service de restauration atomique est indisponible.' }, 503);
     }
 
-    let reserved = await setRestoreJob(env, {
+    const setManagedRestoreJob = (job: Parameters<typeof setRestoreJob>[1], reserve = false) => setRestoreJob(env, job, reserve ? 'reserve' : 'update');
+    let reserved = await setManagedRestoreJob({
       id: jobId, status: 'running', message: 'Vérification des droits et du jeton…', progress: 5,
       source_key: key || 'upload', started_at: started,
-    });
+    }, true);
     if (!reserved) {
       // The PUT may have committed even though its response was lost. Only
       // our own unstarted reservation can be resumed; never adopt another job.
@@ -1733,7 +1734,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
         const response = await stub.fetch('https://restore-hub/status');
         const job = response.ok ? (await response.json() as any)?.data : null;
-        reserved = job?.id === jobId && !job.start && !job.commit_started && !job.cancel &&
+        reserved = job?.id === jobId && job.reservation_required === true && !job.start && !job.commit_started && !job.cancel &&
           (job.status === 'running' || job.status === 'pending');
       } catch { /* outcome remains uncertain */ }
       if (!reserved) return c.json({ success: false, code: 'RESTORE_BUSY_OR_UNCERTAIN', error: 'Une restauration est déjà active ou son état est incertain.', job_id: jobId }, 409);
@@ -1744,7 +1745,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       let safetySha256: string | undefined;
       try {
         // Read the requested source before creating a separate safety copy.
-        await setRestoreJob(env, {
+        await setManagedRestoreJob({
           id: jobId, status: 'running', message: 'Lecture et déchiffrement du snapshot…', progress: 8,
           source_key: key || 'upload', started_at: started,
         });
@@ -1768,7 +1769,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         }
   
         if (!payload || typeof payload !== 'object') {
-          await setRestoreJob(env, {
+          await setManagedRestoreJob({
             id: jobId, status: 'failed',
             message: 'Snapshot illisible ou vide',
             error: 'BACKUP_INVALID', progress: 100, started_at: started, finished_at: new Date().toISOString(),
@@ -1783,14 +1784,14 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           payload.version === 1 ||
           (payload.exported_at && typeof payload.tables === 'object');
         if (!isAtlas) {
-          await setRestoreJob(env, {
+          await setManagedRestoreJob({
             id: jobId, status: 'failed', message: 'Fichier non compatible (pas une sauvegarde Atlas)',
             error: 'BACKUP_INCOMPATIBLE', progress: 100, started_at: started, finished_at: new Date().toISOString(),
             source_key: key || 'upload', safety_key: safetyKey,
           });
           return;
         }
-        await setRestoreJob(env, {
+        await setManagedRestoreJob({
           id: jobId, status: 'running', message: 'Création du point de sécurité…', progress: 15,
           source_key: key || 'upload', started_at: started,
         });
@@ -1854,7 +1855,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         for (const t of selectedNames) if (!tableOrder.includes(t)) tableOrder.push(t);
   
         if (!tableOrder.length) {
-          await setRestoreJob(env, {
+          await setManagedRestoreJob({
             id: jobId, status: 'failed', message: 'Aucune table exploitable dans le snapshot',
             error: 'BACKUP_EMPTY', progress: 100, started_at: started, finished_at: new Date().toISOString(),
             source_key: key || 'upload', safety_key: safetyKey,
@@ -1871,7 +1872,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         // Persist decrypted work payload on R2 so the Durable Object can process the selected tables
         const workKey = `backups/restore-work/${jobId}.json`;
         if (!env.IMAGES) {
-          await setRestoreJob(env, {
+          await setManagedRestoreJob({
             id: jobId, status: 'failed', message: 'R2 indisponible pour le travail de restauration',
             error: 'NO_R2', progress: 100, started_at: started, finished_at: new Date().toISOString(),
           });
@@ -1883,7 +1884,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           customMetadata: { type: 'restore_work', job: jobId },
         });
   
-        await setRestoreJob(env, {
+        await setManagedRestoreJob({
           id: jobId, status: 'running',
           message: `Démarrage — ${tableOrder.length} tables en transaction…`,
           progress: 20,
@@ -1918,6 +1919,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
                 tables: [],
                 rows: 0,
                 start: true,
+                reservation_required: true,
               }),
             });
             if (!startResponse.ok) throw new Error('restore start rejected');
@@ -1936,7 +1938,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
                   // A same-id start retry repairs the alarm without rewriting it.
                   const retry = await stub.fetch('https://restore-hub/start', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ id: jobId, start: true }),
+                    body: JSON.stringify({ id: jobId, start: true, reservation_required: true }),
                   });
                   accepted = retry.ok;
                 }
@@ -1959,7 +1961,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         } catch { console.error('audit_enqueue_failed_after_restore'); }
       } catch (e: any) {
         const msg = e?.message || 'Erreur restauration';
-        await setRestoreJob(env, {
+        await setManagedRestoreJob({
           id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg, error: msg, progress: 100,
           source_key: key || 'upload', safety_key: safetyKey, started_at: started, finished_at: new Date().toISOString(),
         });
