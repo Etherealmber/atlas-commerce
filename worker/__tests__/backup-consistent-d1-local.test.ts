@@ -62,7 +62,7 @@ it('isolates each verified recovery copy from latest and incremental backup obje
   ]);
   const store = new Map(original); let corrupt = false; let substitute: Uint8Array | null = null; let name = 'current';
   const db = {
-    prepare(sql: string) { return { sql, bind() { return this; }, async all() { return { results: sql.includes('sqlite_master') ? [{ name: 'clients' }] : [{ id: 1, name }] }; } }; },
+    prepare(sql: string) { return { sql, bind() { return this; }, async all() { return { results: sql.includes('sqlite_master') ? [{ name: 'clients', sql: 'CREATE TABLE clients(id INTEGER, name TEXT)' }] : [{ id: 1, name }] }; } }; },
     async batch(stmts: { all(): Promise<any> }[]) { return Promise.all(stmts.map(s => s.all())); },
   };
   const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'snapshot-test', IMAGES: {
@@ -235,3 +235,47 @@ it('atomically preserves concurrent account tombstones beyond 500 and rolls back
     expect((await db.prepare('SELECT value FROM app_config').first() as any).value).toBe('[]');
   } finally { await mf.dispose(); }
 }, 30000);
+
+it('captures table DDL with safety rows and verifies it before accepting the recovery copy', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT);\nINSERT INTO clients VALUES(1, "original");');
+    const store = new Map<string, Uint8Array>(); let mutateAfterBatch = true;
+    const env = { BACKUP_ENCRYPTION_KEY: 'schema-safety-test', DB: {
+      prepare: (sql: string) => db.prepare(sql),
+      batch: async (statements: any[]) => {
+        const result = await db.batch(statements);
+        if (mutateAfterBatch) {
+          mutateAfterBatch = false;
+          await db.batch([db.prepare('ALTER TABLE clients ADD COLUMN extra TEXT'), db.prepare("UPDATE clients SET name='later'")]);
+        }
+        return result;
+      },
+    }, IMAGES: {
+      put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+      get: async (key: string) => store.has(key) ? { arrayBuffer: async () => store.get(key)!.slice().buffer } : null,
+      list: async () => ({ objects: [], truncated: false }),
+    } };
+    const key = await createPreRestoreBackup(env, 'owner');
+    const data = await decryptBackupBytes(env, store.get(key)!);
+    expect(data.tables.clients).toEqual([{ id: 1, name: 'original' }]);
+    expect(data.d1_schema.clients).toBe('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT)');
+    expect((await db.prepare("SELECT sql FROM sqlite_master WHERE name='clients'").first() as any).sql).toContain('extra');
+    expect((await db.prepare('SELECT name FROM clients').first() as any).name).toBe('later');
+  } finally { await mf.dispose(); }
+}, 30000);
+
+it('does not publish a safety copy if captured DDL is missing', async () => {
+  const store = new Map<string, Uint8Array>();
+  const db = {
+    prepare(sql: string) { return { sql, async all() { return { results: sql.includes('sqlite_master') ? [{ name: 'clients' }] : [{ id: 1 }] }; } }; },
+    async batch(statements: { all(): Promise<any> }[]) { return Promise.all(statements.map(s => s.all())); },
+  };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'schema-safety-test', IMAGES: {
+    put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+    list: async () => ({ objects: [], truncated: false }),
+  } };
+  await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  expect(store.size).toBe(0);
+});

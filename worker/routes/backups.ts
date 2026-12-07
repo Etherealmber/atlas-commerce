@@ -532,11 +532,25 @@ export async function runDailyBackup(
       const stmts = names.map(t => env.DB.prepare(!opts.forceFull && LOG_CAPPED_BACKUP_TABLES.has(t)
         ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
         : `SELECT * FROM ${t} LIMIT ${maxRows + 1}`));
-      stmts.push(env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`));
+      stmts.push(env.DB.prepare(opts.recoveryKey
+        ? `SELECT name, sql FROM sqlite_master WHERE type = 'table'`
+        : `SELECT name FROM sqlite_master WHERE type = 'table'`));
       const results = await env.DB.batch(stmts);
       if (!Array.isArray(results) || results.length !== stmts.length || results.some((r: any) => r?.success === false || !Array.isArray(r?.results))) throw new Error('Backup snapshot incomplete');
-      const schema = new Set(results[results.length - 1].results.map((r: any) => String(r?.name || '')));
+      const schemaRows = results[results.length - 1].results;
+      const schema = new Set(schemaRows.map((r: any) => String(r?.name || '')));
       if (tables.some(t => existingTables.has(t) !== schema.has(t))) throw new Error('Backup schema changed during snapshot');
+      if (opts.recoveryKey) {
+        // Exact table DDL is captured in the same transaction as rows, not in
+        // the earlier discovery query. This evidence alone is not a fence.
+        const ddl: Record<string, string> = {};
+        for (const name of names) {
+          const matches = schemaRows.filter((r: any) => r?.name === name);
+          if (matches.length !== 1 || typeof matches[0].sql !== 'string' || !matches[0].sql) throw new Error('Backup schema unavailable');
+          ddl[name] = matches[0].sql;
+        }
+        payload.d1_schema = ddl;
+      }
       let total = 0;
       for (let i = 0; i < names.length; i++) {
         const rows = results[i].results;
@@ -544,7 +558,7 @@ export async function runDailyBackup(
         if (total > maxRows) throw new Error('Backup snapshot exceeds row limit');
         receiptSnapshot.set(names[i], rows);
       }
-      if (new TextEncoder().encode(JSON.stringify([...receiptSnapshot])).length > maxBytes) throw new Error('Backup snapshot exceeds size limit');
+      if (new TextEncoder().encode(JSON.stringify({ tables: [...receiptSnapshot], schema: payload.d1_schema || {} })).length > maxBytes) throw new Error('Backup snapshot exceeds size limit');
       const tombstoneRow = receiptSnapshot.get('app_config')?.find((row: any) => row?.key === DELETED_ACCOUNTS_CONFIG_KEY);
       if (tombstoneRow) {
         let parsed: unknown;
@@ -767,7 +781,9 @@ export async function createPreRestoreBackup(env: any, username: string, backup 
     const header = new Uint8Array(bytes);
     if (header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32)) throw new Error();
     const payload = await decryptBackupBytes(env, bytes);
-    if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || !result.snapshot_sha256 || await sha256TextHex(JSON.stringify(payload)) !== result.snapshot_sha256) throw new Error();
+    if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || !result.snapshot_sha256 || await sha256TextHex(JSON.stringify(payload)) !== result.snapshot_sha256) throw new Error();
+    const capturedTables = Object.keys(payload.tables).filter(name => Array.isArray(payload.tables[name]));
+    if (capturedTables.length !== Object.keys(payload.d1_schema).length || capturedTables.some(name => typeof payload.d1_schema[name] !== 'string' || !payload.d1_schema[name])) throw new Error();
     return key;
   } catch {
     throw new Error('PRE_RESTORE_BACKUP_FAILED');

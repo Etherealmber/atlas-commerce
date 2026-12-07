@@ -59,8 +59,8 @@ The admin restore endpoint requires RestoreHub; it returns
 `RESTORE_HUB_REQUIRED` when the binding is unavailable rather than attempting
 the legacy non-atomic merge. RestoreHub uses one bounded D1 batch for selected
 tables and validates a complete receipt group; larger snapshots are refused.
-The pre-restore recovery copy reads existing allowlisted D1 tables, schema and
-account tombstones in one bounded batch (maximum 5,000 total rows and 8 MiB
+The pre-restore recovery copy reads existing allowlisted D1 tables, exact table
+creation SQL and account tombstones in one bounded batch (maximum 5,000 total rows and 8 MiB
 of table data); schema changes or incomplete results fail the restore. This
 limit includes log tables and can block restores on larger databases. Manual
 backups use the same bounded D1 capture and can fail on larger databases.
@@ -123,8 +123,8 @@ pinned workerd binary does not support the later date in `wrangler.jsonc`.
 
 A tested selected-table comparison primitive can reject a replacement if table
 rows or schema differ from a supplied captured snapshot. It is **not connected
-to RestoreHub yet**: the capture must first record and authenticate table schema
-alongside its data. Consequently this primitive does not currently protect
+to RestoreHub yet**: safety copies now include authenticated table schema, but
+typed value evidence and the RestoreHub handoff are still needed. Consequently this primitive does not currently protect
 restore requests from concurrent writes.
 The primitive compares SQLite values; JSON capture can lose numeric storage-type
 information and precision, so additional typed snapshot design is required

@@ -75,6 +75,8 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     expect(safety).not.toBeNull();
     const recovered = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, await safety!.arrayBuffer());
     expect(recovered.tables.clients).toEqual([{ id: 1, name: 'current version' }]);
+    expect(recovered.d1_schema.clients).toBe('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
+    expect(recovered.d1_schema.invoices).toBe('CREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id))');
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
 
     // A safety copy that cannot fit the configured row limit must prevent the
