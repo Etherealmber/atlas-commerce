@@ -597,6 +597,29 @@ export async function runDailyBackup(
       }
     }
 
+    // This is an additional fail-closed check, not a D1/R2 publication lock:
+    // a deletion can still commit between this read and an R2 write.
+    const assertTombstonesUnchanged = async () => {
+      if (!opts?.consistent) return;
+      if (!existingTables.has('app_config')) {
+        const schema = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='app_config'").all();
+        if (schema?.success === false || !Array.isArray(schema?.results) || schema.results.some((row: any) => row?.name === 'app_config')) throw new Error('Backup tombstones changed');
+        return;
+      }
+      const result = await env.DB.prepare('SELECT value FROM app_config WHERE key = ?').bind(DELETED_ACCOUNTS_CONFIG_KEY).all();
+      if (result?.success === false || !Array.isArray(result?.results) || result.results.length > 1) throw new Error('Backup tombstones unavailable');
+      let current: string[] = [];
+      if (result.results.length) {
+        const value = result.results[0]?.value;
+        if (typeof value !== 'string') throw new Error('Backup tombstones invalid');
+        let parsed: unknown;
+        try { parsed = JSON.parse(value); } catch { throw new Error('Backup tombstones invalid'); }
+        if (!Array.isArray(parsed) || parsed.some(u => typeof u !== 'string' || !u.trim())) throw new Error('Backup tombstones invalid');
+        current = [...new Set(parsed.map((u: string) => u.trim().toLowerCase()))];
+      }
+      if (JSON.stringify([...current].sort()) !== JSON.stringify([...tombstones].sort())) throw new Error('Backup tombstones changed');
+    };
+
     const nextIndex: V5BackupIndex = {
       version: 5,
       lastFullAt: prevIndex && !opts?.forceFull ? prevIndex.lastFullAt : Date.now(),
@@ -651,6 +674,7 @@ export async function runDailyBackup(
         if (opts?.recoveryKey) continue;
         const chunkEnc = await encryptBackupBody(env, JSON.stringify({ table: t, maxId, hash, rows: finalRows }));
         if (chunkEnc.ok) {
+          if (ACCOUNT_SCRUB_TABLES.has(t)) await assertTombstonesUnchanged();
           await env.IMAGES.put(`${V5_TABLE_PREFIX}${t}.abk`, chunkEnc.bytes, {
             httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
             customMetadata: { type: 'backup_v5_table', table: t, fmt: 'ABK1' },
@@ -714,6 +738,7 @@ export async function runDailyBackup(
     // A safety copy must never overwrite latest or the incremental chunks and
     // index, which may concurrently belong to a different backup run.
     if (opts?.recoveryKey) {
+      await assertTombstonesUnchanged();
       await env.IMAGES.put(opts.recoveryKey, enc.bytes, {
         httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
         customMetadata: { type: 'pre_revert_enc', by: opts.recoveryBy || '', fmt: enc.fmt },
@@ -725,6 +750,7 @@ export async function runDailyBackup(
     const totalRows = Object.values(nextIndex.tables).reduce((acc, m) => acc + (m?.rowCount || 0), 0);
     const tablesCount = Object.keys(nextIndex.tables).length;
     const key = `backups/30m/atlas-${stamp}-${crypto.randomUUID()}.abk`;
+    await assertTombstonesUnchanged();
     await env.IMAGES.put(key, enc.bytes, {
       httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
       customMetadata: {
@@ -738,6 +764,12 @@ export async function runDailyBackup(
       },
     });
     // Latest pointer (encrypted binary) — does not touch unrelated R2 objects
+    try { await assertTombstonesUnchanged(); } catch (error) {
+      // The archive has a unique key owned by this run. Remove it if the
+      // account-erasure state changed between archive and latest publication.
+      try { await env.IMAGES.delete(key); } catch { /* best effort */ }
+      throw error;
+    }
     await env.IMAGES.put('backups/latest.abk', enc.bytes, {
       httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
       customMetadata: {

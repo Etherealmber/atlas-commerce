@@ -377,3 +377,47 @@ it('does not overwrite newer R2 backups while scrubbing a deleted account', asyn
     expect(new Uint8Array(await read(latestKey))).toEqual(new Uint8Array(oldLatest));
   } finally { await mf.dispose(); }
 }, 30000);
+
+it.each(['full', 'recovery'] as const)('refuses %s publication if deletion commits after the captured D1 batch', async mode => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], r2Buckets: ['IMAGES'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB'); const bucket = await mf.getR2Bucket('IMAGES');
+    await db.exec("CREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nINSERT INTO app_users VALUES(1, 'alice');");
+    // Only account/security tables exist, so no typed-schema planning batch
+    // precedes the captured D1 batch in either mode.
+    let batches = 0;
+    const env = { DB: { prepare: (sql: string) => db.prepare(sql), batch: async (stmts: any[]) => {
+      const result = await db.batch(stmts);
+      if (++batches === 1) await db.batch([db.prepare("DELETE FROM app_users WHERE username='alice'"), db.prepare("INSERT INTO app_config VALUES('deleted_accounts_tombstones','[\"alice\"]')")]);
+      return result;
+    } }, IMAGES: bucket, BACKUP_ENCRYPTION_KEY: 'tombstone-race-test' };
+    const result = mode === 'recovery'
+      ? await runDailyBackup(env, { forceFull: true, consistent: true, recoveryKey: 'backups/pre-revert/atlas-prerevert-1111.abk' })
+      : await runDailyBackup(env, { forceFull: true, consistent: true });
+    expect(result).toMatchObject({ ok: false, error: 'Backup tombstones changed' });
+    expect(await bucket.get('backups/latest.abk')).toBeNull();
+    expect(await bucket.get('backups/v5/tables/app_users.abk')).toBeNull();
+    expect((await bucket.list({ prefix: 'backups/pre-revert/' })).objects).toHaveLength(0);
+    expect((await bucket.list({ prefix: 'backups/30m/' })).objects).toHaveLength(0);
+  } finally { await mf.dispose(); }
+}, 30000);
+
+it('does not publish latest and removes its own archive if tombstones change after archive creation', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], r2Buckets: ['IMAGES'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB'); const bucket = await mf.getR2Bucket('IMAGES');
+    await db.exec("CREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nINSERT INTO app_users VALUES(1, 'alice');");
+    await bucket.put('backups/latest.abk', new Uint8Array([1, 2, 3]));
+    const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'tombstone-race-test', IMAGES: {
+      list: (opts: any) => bucket.list(opts), delete: (key: string) => bucket.delete(key),
+      put: async (key: string, data: any, opts: any) => {
+        const result = await bucket.put(key, data, opts);
+        if (key.startsWith('backups/30m/')) await db.batch([db.prepare("DELETE FROM app_users WHERE username='alice'"), db.prepare("INSERT INTO app_config VALUES('deleted_accounts_tombstones','[\"alice\"]')")]);
+        return result;
+      },
+    } };
+    expect(await runDailyBackup(env, { forceFull: true, consistent: true })).toMatchObject({ ok: false, error: 'Backup tombstones changed' });
+    expect(new Uint8Array(await (await bucket.get('backups/latest.abk'))!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+    expect((await bucket.list({ prefix: 'backups/30m/' })).objects).toHaveLength(0);
+  } finally { await mf.dispose(); }
+}, 30000);
