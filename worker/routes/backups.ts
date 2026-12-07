@@ -1,5 +1,5 @@
 import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
-import { SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
+import { assertAtomicRestoreSize, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
 import { planTypedRestoreSnapshot, readTypedRestoreResults, typedRestoreStatements } from '../lib/typedRestoreSnapshot';
 import type { Hono } from 'hono';
 import { afterBusinessMutation } from '../lib/delete-coord';
@@ -1879,6 +1879,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           return;
         }
         const selectedTables = Object.fromEntries(tableOrder.map(t => [t, payload.tables[t]]));
+        assertAtomicRestoreSize(tableOrder, selectedTables);
         await env.IMAGES.put(workKey, JSON.stringify({ tables: selectedTables, exported_at: payload.exported_at }), {
           httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' },
           customMetadata: { type: 'restore_work', job: jobId },
@@ -1962,7 +1963,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       } catch (e: any) {
         const msg = e?.message || 'Erreur restauration';
         await setManagedRestoreJob({
-          id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg, error: msg, progress: 100,
+          id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg === 'RESTORE_TOO_LARGE' ? 'Sauvegarde trop volumineuse pour une restauration atomique : aucune donnée n’a été remplacée.' : msg, error: msg, progress: 100,
           source_key: key || 'upload', safety_key: safetyKey, started_at: started, finished_at: new Date().toISOString(),
         });
       }

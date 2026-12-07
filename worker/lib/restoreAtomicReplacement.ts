@@ -9,6 +9,13 @@ const IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 const MAX_ROWS = 5000;
 const MAX_BYTES = 8 * 1024 * 1024;
 
+/** Reject oversized payloads before writing decrypted work to R2. The same
+ * bounds are checked again inside atomic replacement, which remains authoritative. */
+export function assertAtomicRestoreSize(order: string[], tables: Record<string, unknown>): void {
+  const rows = order.reduce((n, t) => n + (Array.isArray(tables[t]) ? (tables[t] as unknown[]).length : 0), 0);
+  if (rows > MAX_ROWS || new TextEncoder().encode(JSON.stringify({ order, tables })).length > MAX_BYTES) throw new Error('RESTORE_TOO_LARGE');
+}
+
 // A backup can predate revocations or contain old security settings. Triggers
 // are lazy-created and cannot be relied on to reject these tables by accident.
 // Never silently omit them from a requested replacement.
@@ -27,7 +34,7 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
   const completeReceiptGroup = RECEIPT_RESTORE_GROUP.every(t => order.includes(t));
   if (touchedReceiptGroup && !completeReceiptGroup && RECEIPT_HISTORY_TABLES.some(t => Array.isArray(tables[t]) && (tables[t] as unknown[]).length > 0)) throw new Error('RESTORE_RECEIPT_GROUP_INCOMPLETE');
   const rows = order.reduce((n, t) => n + (tables[t] as unknown[]).length, 0);
-  if (rows > MAX_ROWS || new TextEncoder().encode(JSON.stringify({ order, tables })).length > MAX_BYTES) throw new Error('RESTORE_TOO_LARGE');
+  assertAtomicRestoreSize(order, tables);
   const hash = await hashCanonicalPayload({ order, tables });
   // This marker is not in restore payloads. It is committed with the data,
   // preventing an alarm retry from replaying destructive replacement writes.

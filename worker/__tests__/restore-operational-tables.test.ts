@@ -257,3 +257,10 @@ it('never expires a reservation once a start or commit may have occurred', async
   expect(res.status).toBe(409);
   expect(store.get('job')).toMatchObject({ id: 'restore-test', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN' });
 });
+
+it('preflights both row and UTF-8 byte limits using the atomic replacement bounds', async () => {
+  const { assertAtomicRestoreSize } = await import('../lib/restoreAtomicReplacement');
+  expect(() => assertAtomicRestoreSize(['clients'], { clients: [] })).not.toThrow();
+  expect(() => assertAtomicRestoreSize(['clients'], { clients: Array.from({ length: 5001 }, (_, id) => ({ id })) })).toThrow('RESTORE_TOO_LARGE');
+  expect(() => assertAtomicRestoreSize(['clients'], { clients: [{ name: 'é'.repeat(4 * 1024 * 1024) }] })).toThrow('RESTORE_TOO_LARGE');
+});

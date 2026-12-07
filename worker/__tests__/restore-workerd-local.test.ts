@@ -120,6 +120,21 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
 
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
 
+    // An oversized source is identified before writing its decrypted work
+    // object. No bounded transaction or live row is partially replaced.
+    const oversized = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload: { app: 'atlas-commerce', version: 2, tables: { clients: Array.from({ length: 5001 }, (_, index) => ({ id: index + 1, name: 'synthetic' })) } }, scope: 'business_preserving_security' }),
+    });
+    expect(oversized.status).toBe(200);
+    const oversizedId = (await oversized.json() as any).data.job_id;
+    await vi.waitFor(async () => {
+      const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${oversizedId}`);
+      expect((await status.json() as any).data).toMatchObject({ status: 'failed', error: 'RESTORE_TOO_LARGE' });
+    }, { timeout: 15000, interval: 100 });
+    expect(await r2.get(`backups/restore-work/${oversizedId}.json`)).toBeNull();
+    expect(await db.prepare('SELECT name FROM clients WHERE id=1').first()).toEqual({ name: 'backup version' });
+
     // A safety copy that cannot fit the configured row limit must prevent the
     // restore from starting and leave both the live rows and latest backup intact.
     await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('must not be overwritten').run();
