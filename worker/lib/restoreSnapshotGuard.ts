@@ -1,3 +1,4 @@
+import { typedRestoreRowExpression, validTypedRestoreRow, type TypedRestoreTable } from './typedRestoreSnapshot';
 /** Build fail-closed, transactional comparisons for the selected D1 tables.
  * The captured rows must be from the same verified pre-restore snapshot.
  * D1 executes these assertions in the replacement transaction, so selected
@@ -44,4 +45,33 @@ export async function restoreSnapshotAssertions(
     statements.push(db.prepare('DELETE FROM restore_atomic_assertions WHERE marker = ?').bind(marker));
   }
   return statements;
+}
+
+/** Prototype comparison for typed evidence captured alongside the safety copy.
+ * The caller must authenticate it and supply the exact captured schema. */
+export async function restoreTypedSnapshotAssertions(
+  db: D1Database, jobId: string, order: string[], expected: { typed: Record<string, TypedRestoreTable>; schema: Record<string, string> },
+): Promise<D1PreparedStatement[]> {
+  if (!expected || !expected.typed || !expected.schema || order.some(t => !Array.isArray(expected.typed[t]?.rows))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+  const total = order.reduce((n, t) => n + expected.typed[t].rows.length, 0);
+  if (total > 5000 || new TextEncoder().encode(JSON.stringify(expected)).length > 8 * 1024 * 1024) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+  const stmts: D1PreparedStatement[] = [];
+  for (const table of order) {
+    const snapshot = expected.typed[table];
+    if (!IDENT.test(table) || typeof expected.schema[table] !== 'string' || !expected.schema[table] || !Array.isArray(snapshot.columns) || snapshot.columns.some(c => typeof c !== 'string') || snapshot.rows.some(row => !validTypedRestoreRow(row, snapshot.columns.length))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    const expression = typedRestoreRowExpression(snapshot.columns);
+    const info = await db.prepare('SELECT name, hidden FROM pragma_table_xinfo(?) ORDER BY cid').bind(table).all();
+    if ((info as { success: boolean }).success === false || !Array.isArray(info.results) || info.results.some((r: any) => typeof r?.name !== 'string' || !Number.isInteger(r.hidden) || r.hidden < 0 || r.hidden > 3)) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    const names = info.results.filter((r: any) => r.hidden !== 1).map((r: any) => r.name);
+    if (JSON.stringify(names) !== JSON.stringify(snapshot.columns)) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    const live = `SELECT typed COLLATE BINARY, count(*) FROM (SELECT ${expression} AS typed FROM "${table}") GROUP BY typed COLLATE BINARY`;
+    const captured = `SELECT json(value) COLLATE BINARY, count(*) FROM json_each(?) GROUP BY json(value) COLLATE BINARY`;
+    const marker = `${jobId}:typed:${table}`; const data = JSON.stringify(snapshot.rows);
+    stmts.push(db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN
+      EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name=? AND sql=?) AND
+      NOT EXISTS (SELECT * FROM (${live} EXCEPT ${captured})) AND
+      NOT EXISTS (SELECT * FROM (${captured} EXCEPT ${live})) THEN 1 ELSE 0 END`).bind(marker, table, expected.schema[table], data, data));
+    stmts.push(db.prepare('DELETE FROM restore_atomic_assertions WHERE marker = ?').bind(marker));
+  }
+  return stmts;
 }

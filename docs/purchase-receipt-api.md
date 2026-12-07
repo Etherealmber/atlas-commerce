@@ -129,7 +129,9 @@ tables. Integers are recorded as decimal strings, text and blobs as hex bytes,
 and reals as SQLite's 26-significant-digit rendering. Typed evidence counts
 toward the same 8 MiB limit and can cause safety copies to fail on smaller data.
 It is excluded for account-scrubbed/security tables to avoid duplicating
-sensitive or deleted-account data. The current primitive still compares the
-ordinary JSON values and does not consume the typed evidence; float edge cases,
-privacy boundaries and the authenticated RestoreHub handoff need review before
-it can protect restore requests from concurrent writes.
+sensitive or deleted-account data. A separate, lower-level prototype can compare
+typed evidence transactionally with replacement; neither comparison is connected
+to RestoreHub. Float edge cases, privacy boundaries, resource limits and the
+authenticated RestoreHub handoff need review before it can protect restore
+requests from concurrent writes. Neither prototype fences unselected tables, R2,
+or writes performed after the replacement transaction.

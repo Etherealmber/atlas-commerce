@@ -27,16 +27,35 @@ export async function planTypedRestoreSnapshot(db: D1Database, names: string[]):
   });
 }
 
-export function typedRestoreStatements(db: D1Database, plans: Plan[], limit: number): D1PreparedStatement[] {
-  return plans.flatMap(({ table, columns }) => {
-    const cells = columns.map(name => {
-      const c = `"${name}"`;
-      // Text and blobs are hex bytes, integer is exact decimal and real is a
-      // 26-significant-digit SQLite rendering. Null has a null representation.
-      return `json_array(typeof(${c}), CASE typeof(${c}) WHEN 'integer' THEN CAST(${c} AS TEXT) WHEN 'real' THEN printf('%!.26g', ${c}) WHEN 'text' THEN hex(CAST(${c} AS BLOB)) WHEN 'blob' THEN hex(${c}) ELSE NULL END)`;
-    });
-    return [db.prepare(`SELECT json_array(${cells.join(',')}) AS typed FROM "${table}" LIMIT ${limit}`), db.prepare(XINFO).bind(table)];
+export type TypedRestoreTable = { columns: string[]; rows: [string, string | null][][] };
+
+export function typedRestoreRowExpression(columns: string[]): string {
+  if (!columns.length || columns.length > 100 || new Set(columns).size !== columns.length || columns.some(name => !IDENT.test(name))) throw new Error('Backup typed schema invalid');
+  const cells = columns.map(name => {
+    const c = `"${name}"`;
+    // Encode values within SQLite before D1 converts them into JS numbers.
+    return `json_array(typeof(${c}), CASE typeof(${c}) WHEN 'integer' THEN CAST(${c} AS TEXT) WHEN 'real' THEN printf('%!.26g', ${c}) WHEN 'text' THEN hex(CAST(${c} AS BLOB)) WHEN 'blob' THEN hex(${c}) ELSE NULL END)`;
   });
+  return `json_array(${cells.join(',')})`;
+}
+
+export function validTypedRestoreRow(cells: unknown, columnCount: number): cells is [string, string | null][] {
+  return Array.isArray(cells) && cells.length === columnCount && !cells.some((cell: unknown) => {
+    if (!Array.isArray(cell) || cell.length !== 2) return true;
+    const [type, value] = cell;
+    if (type === 'null') return value !== null;
+    if (type === 'integer') return typeof value !== 'string' || !/^-?\d+$/.test(value);
+    if (type === 'real') return typeof value !== 'string' || !/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value);
+    if (type === 'text' || type === 'blob') return typeof value !== 'string' || !/^(?:[0-9A-F]{2})*$/.test(value);
+    return true;
+  });
+}
+
+export function typedRestoreStatements(db: D1Database, plans: Plan[], limit: number): D1PreparedStatement[] {
+  return plans.flatMap(({ table, columns }) => [
+    db.prepare(`SELECT ${typedRestoreRowExpression(columns)} AS typed FROM "${table}" LIMIT ${limit}`),
+    db.prepare(XINFO).bind(table),
+  ]);
 }
 
 export function readTypedRestoreResults(plans: Plan[], results: any[], expectedCounts: Map<string, any[]>): Record<string, { columns: string[]; rows: [string, string | null][][] }> {
@@ -51,15 +70,7 @@ export function readTypedRestoreResults(plans: Plan[], results: any[], expectedC
     const rows = typed.results.map((r: any) => {
       let cells: unknown;
       try { cells = JSON.parse(r?.typed); } catch { throw new Error('Backup typed snapshot invalid'); }
-      if (!Array.isArray(cells) || cells.length !== columns.length || cells.some((cell: unknown) => {
-        if (!Array.isArray(cell) || cell.length !== 2) return true;
-        const [type, value] = cell;
-        if (type === 'null') return value !== null;
-        if (type === 'integer') return typeof value !== 'string' || !/^-?\d+$/.test(value);
-        if (type === 'real') return typeof value !== 'string' || !/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value);
-        if (type === 'text' || type === 'blob') return typeof value !== 'string' || !/^(?:[0-9A-F]{2})*$/.test(value);
-        return true;
-      })) throw new Error('Backup typed snapshot invalid');
+      if (!validTypedRestoreRow(cells, columns.length)) throw new Error('Backup typed snapshot invalid');
       return cells as [string, string | null][];
     });
     evidence[table] = { columns, rows };
