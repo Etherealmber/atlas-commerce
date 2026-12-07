@@ -1,6 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Hono } from 'hono';
 
+// Legacy fake-D1 tests model backup content, not publication arbitration.
+// The disposable workerd gate suite exercises the real D1 gate.
+vi.mock('../lib/backupPublicationGate', () => ({
+  ensureBackupPublicationGate: async () => {}, acquireBackupPublicationGate: async () => {}, releaseBackupPublicationGate: async () => {},
+}));
+
 describe('R2 agent conversation handling & backup cron D1 read reduction', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -219,6 +225,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const { DatabaseSync } = await import('node:sqlite');
     const sqlite = new DatabaseSync(':memory:');
     sqlite.exec(`
+      CREATE TABLE backup_publication_gate (slot INTEGER PRIMARY KEY, token TEXT, started_at TEXT);
       CREATE TABLE app_config (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE app_users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, role TEXT, password_hash TEXT, active INTEGER);
       CREATE TABLE trusted_devices (fingerprint TEXT PRIMARY KEY, username TEXT);

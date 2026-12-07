@@ -1,3 +1,4 @@
+import { ensureBackupPublicationGate } from '../lib/backupPublicationGate';
 import type { AtlasApp } from './types';
 import { APP_BUILD_DATE, APP_CHANNEL, APP_VERSION } from '../../src/version';
 import { getWorkerFinanceHealthStats } from '../lib/financeCore';
@@ -204,6 +205,7 @@ app.post('/api/settings/account/delete', async (c) => {
   const check = await verifyDeleteOtp(c.env.DB, 'account-delete', username, String(body.otp || ''));
   if (!check.ok) return c.json({ success: false, error: check.error }, check.status as any);
   try {
+    await ensureBackupPublicationGate(c.env.DB);
     await c.env.DB.batch([
       prepareDeletedAccountTombstone(c.env.DB, username),
       c.env.DB.prepare(`DELETE FROM app_config WHERE key = ?`).bind(`agent_ui_preferences_v1:${username}`),

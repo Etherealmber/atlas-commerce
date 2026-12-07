@@ -1,4 +1,9 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+
+// These fake-D1 fixtures test receipt capture; the workerd gate suite tests arbitration.
+vi.mock('../lib/backupPublicationGate', () => ({
+  ensureBackupPublicationGate: async () => {}, acquireBackupPublicationGate: async () => {}, releaseBackupPublicationGate: async () => {},
+}));
 import { decryptBackupBytes, runDailyBackup } from '../routes/backups';
 
 it('captures receipt-related tables in one batch and fails rather than publishing an incomplete batch', async () => {

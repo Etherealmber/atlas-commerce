@@ -122,12 +122,16 @@ R2 backup scrubbing uses per-object ETag conditional writes and retries conflict
 up to three times, so a scrubber cannot replace a newer backup with the stale
 version it read. Exhausted or unreadable objects are counted and logged as
 `backup_account_scrub_incomplete`. Scrubbing remains best-effort: a backup
-publisher can still write stale data after the scrub, and D1 and multiple R2
-objects do not share a transaction or publication fence. Consistent backups now
-recheck captured tombstones before publishing account-scrubbed chunks, safety
-copies, archives and latest; a mismatch aborts the run and removes its own
-archive if possible. This detects deletions observed before those checks, but a
-deletion can still commit between a check and an R2 write.
+D1 and multiple R2 objects do not share a transaction. The backup publisher now
+acquires a non-expiring D1 gate before capture; both account-deletion paths
+check the gate in the same transaction as the tombstone and deletion. A deletion
+is refused while a backup is in flight, and the gate is released only after
+acknowledged writes finish. A failed or uncertain R2 write leaves the gate held:
+subsequent backups and account deletions fail closed, requiring operator
+investigation. Never clear a gate based only on elapsed time: an old write may
+still complete. This protocol only covers publishers and deletions using the
+new code, and cannot make independent R2 keys atomic. R2 scrubbing itself
+remains best-effort and reports incomplete objects.
 
 The GitHub Actions **Backup and restore simulation (local workerd)** check
 runs synthetic fixtures using ephemeral Miniflare D1, R2 and a real workerd

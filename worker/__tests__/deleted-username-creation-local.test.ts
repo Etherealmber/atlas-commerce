@@ -3,11 +3,13 @@ import { Hono } from 'hono';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { registerUsersAdminRoutes } from '../routes/usersAdmin';
 import { prepareDeletedAccountTombstone } from '../routes/backups';
+import { ensureBackupPublicationGate } from '../lib/backupPublicationGate';
 
 it('blocks reuse atomically on both creation paths and fails closed on invalid tombstones', async () => {
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
   try {
     const db = await mf.getD1Database('DB');
+    await ensureBackupPublicationGate(db as unknown as D1Database);
     await db.exec('CREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT UNIQUE,password_hash TEXT,password_salt TEXT,role TEXT,display_name TEXT,created_by TEXT,email TEXT,active INTEGER DEFAULT 1);');
     const app = new Hono<any>();
     registerUsersAdminRoutes(app as any, {

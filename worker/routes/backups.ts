@@ -1,3 +1,4 @@
+import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
 import { SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
 import { planTypedRestoreSnapshot, readTypedRestoreResults, typedRestoreStatements } from '../lib/typedRestoreSnapshot';
 import type { Hono } from 'hono';
@@ -256,7 +257,9 @@ export const DELETED_USERNAME_AVAILABLE_SQL = `NOT EXISTS (
 export function prepareDeletedAccountTombstone(db: D1Database, username: string): D1PreparedStatement {
   const clean = String(username || '').trim().toLowerCase();
   if (!clean) throw new Error('Invalid deleted account username');
-  return db.prepare(`INSERT INTO app_config (key, value) VALUES (?, ?)
+  return db.prepare(`INSERT INTO app_config (key, value)
+    SELECT ?, ? WHERE CASE WHEN EXISTS (SELECT 1 FROM backup_publication_gate WHERE slot = 1)
+      THEN json('backup publication in progress') ELSE 1 END
     ON CONFLICT(key) DO UPDATE SET value = CASE
       WHEN app_config.value IS NULL OR NOT json_valid(app_config.value) THEN json('invalid tombstones')
       WHEN json_type(app_config.value) <> 'array' THEN json('invalid tombstones')
@@ -270,6 +273,9 @@ export function prepareDeletedAccountTombstone(db: D1Database, username: string)
 
 async function recordDeletedAccountTombstone(db: D1Database | undefined, username: string): Promise<void> {
   if (!db) throw new Error('D1 unavailable for account tombstone');
+  const current = await loadDeletedAccountTombstones(db);
+  if (current.includes(username)) return;
+  await ensureBackupPublicationGate(db);
   const result = await prepareDeletedAccountTombstone(db, username).run();
   if ((result as { success: boolean }).success === false) throw new Error('Account tombstone write failed');
 }
@@ -453,7 +459,7 @@ interface V5BackupIndex {
   tables: Record<string, V5TableMeta>;
 }
 
-export async function runDailyBackup(
+async function runDailyBackupUncoordinated(
   env: any,
   opts?: { forceFull?: boolean; consistent?: boolean; recoveryKey?: string; recoveryBy?: string },
 ): Promise<{
@@ -802,6 +808,41 @@ export async function runDailyBackup(
   } catch (e: any) {
     return { ok: false, error: e?.message || 'backup failed' };
   }
+}
+
+/** Serialize backup capture/publication against account-deletion transactions.
+ * A failed or unconfirmed R2 write deliberately leaves a non-expiring gate. */
+export async function runDailyBackup(
+  env: any,
+  opts?: { forceFull?: boolean; consistent?: boolean; recoveryKey?: string; recoveryBy?: string },
+): Promise<{ ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; snapshot_sha256?: string }> {
+  if (!env.DB || !env.IMAGES) return { ok: false, error: 'Backup storage unavailable' };
+  const token = crypto.randomUUID();
+  try { await acquireBackupPublicationGate(env.DB, token); }
+  catch (error) { return { ok: false, error: String((error as Error)?.message || 'BACKUP_PUBLICATION_GATE_UNAVAILABLE') }; }
+  let uncertain = false;
+  const original = env.IMAGES;
+  const guardedBucket = new Proxy(original, {
+    get(target, prop) {
+      if (prop === 'put') return async (...args: any[]) => {
+        try { return await target.put(...args); }
+        catch (error) { uncertain = true; throw error; }
+      };
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  let result: Awaited<ReturnType<typeof runDailyBackupUncoordinated>>;
+  try { result = await runDailyBackupUncoordinated({ ...env, IMAGES: guardedBucket }, opts); }
+  catch { uncertain = true; return { ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN' }; }
+  finally {
+    if (!uncertain) {
+      try { await releaseBackupPublicationGate(env.DB, token); }
+      catch { uncertain = true; }
+    }
+  }
+  if (uncertain) return { ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN' };
+  return result;
 }
 
 
@@ -1780,6 +1821,12 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           return;
         }
   
+        // Do not persist account or credential rows in a work object that the
+        // atomic replacement will refuse anyway. Partial scope explicitly
+        // excludes them; full scope must fail as a whole.
+        if (tableOrder.some(t => SECURITY_SENSITIVE_TABLES.has(t))) throw new Error('RESTORE_SECURITY_TABLE_BLOCKED');
+        if (tableOrder.some(t => ACCOUNT_SCRUB_TABLES.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+
         // Persist decrypted work payload on R2 so the Durable Object can process the selected tables
         const workKey = `backups/restore-work/${jobId}.json`;
         if (!env.IMAGES) {

@@ -1,4 +1,10 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+
+// Existing fixture tests model backup contents; a separate workerd suite
+// exercises real publication-gate arbitration and uncertain writes.
+vi.mock('../lib/backupPublicationGate', () => ({
+  ensureBackupPublicationGate: async () => {}, acquireBackupPublicationGate: async () => {}, releaseBackupPublicationGate: async () => {},
+}));
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { createPreRestoreBackup, decryptBackupBytes, runDailyBackup } from '../routes/backups';
 
@@ -206,6 +212,9 @@ it('atomically preserves concurrent account tombstones beyond 500 and rolls back
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
   try {
     const db = await mf.getD1Database('DB');
+    const { ensureBackupPublicationGate } = await import('../lib/backupPublicationGate');
+    await db.exec('CREATE TABLE backup_publication_gate(slot INTEGER PRIMARY KEY, token TEXT, started_at TEXT);');
+    await ensureBackupPublicationGate(db as unknown as D1Database);
     await db.exec('CREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nINSERT INTO app_users VALUES (1, "alice"), (2, "bob");');
     const old = Array.from({ length: 500 }, (_, i) => `old${i}`);
     await db.prepare('INSERT INTO app_config VALUES (?, ?)').bind('deleted_accounts_tombstones', JSON.stringify(old)).run();
@@ -343,6 +352,7 @@ it('does not overwrite newer R2 backups while scrubbing a deleted account', asyn
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], r2Buckets: ['IMAGES'], compatibilityDate: '2026-01-01' }));
   try {
     const db = await mf.getD1Database('DB'); const bucket = await mf.getR2Bucket('IMAGES');
+    await db.exec('CREATE TABLE backup_publication_gate(slot INTEGER PRIMARY KEY, token TEXT, started_at TEXT);');
     await db.exec(`CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nCREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nINSERT INTO clients VALUES(1, 'old');\nINSERT INTO app_users VALUES(1, 'alice'),(2,'bob');`);
     const env = { DB: db, IMAGES: bucket, BACKUP_ENCRYPTION_KEY: 'r2-scrub-race-test' };
     expect((await runDailyBackup(env, { forceFull: true, consistent: true })).ok).toBe(true);

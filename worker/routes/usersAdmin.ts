@@ -1,3 +1,4 @@
+import { ensureBackupPublicationGate } from '../lib/backupPublicationGate';
 import type { AtlasApp } from './types';
 import { DEMO_USERNAME } from '../lib/demo/policy';
 import { API_LOG_RETENTION_DAYS, classifyNetwork, ensureApiLogTable, geoForIps } from '../lib/apiLog';
@@ -197,6 +198,7 @@ app.delete('/api/admin/users/:id', async (c) => {
   await ensureQuotaOnboardingTable(c.env.DB);
   // Never remove the recovery marker unless account deletion also commits.
   try {
+    await ensureBackupPublicationGate(c.env.DB);
     await c.env.DB.batch([
       prepareDeletedAccountTombstone(c.env.DB, uname),
       c.env.DB.prepare(`DELETE FROM app_config WHERE key = ?`).bind(`agent_ui_preferences_v1:${uname}`),
