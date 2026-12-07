@@ -1,5 +1,6 @@
 import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
-import { assertAtomicRestoreSize, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
+import { fitsAtomicRestoreSize, MAX_ROWS as ATOMIC_MAX_ROWS, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
+import { assertStagedRestoreSize, deleteStagedRestorePreimage, readStagedRestorePreimage } from '../lib/restoreStagedReplacement';
 import { planTypedRestoreSnapshot, readTypedRestoreResults, typedRestoreStatements } from '../lib/typedRestoreSnapshot';
 import type { Hono } from 'hono';
 import { afterBusinessMutation } from '../lib/delete-coord';
@@ -47,14 +48,20 @@ function b64decode(s: string): Uint8Array {
   return u8;
 }
 
+/** Read while writing: awaiting the write first deadlocks once the output
+ * exceeds the readable side's buffer (larger snapshots never finish). */
+async function pipeThroughTransform(stream: { writable: WritableStream<any>; readable: ReadableStream<any> }, input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  const output = new Response(stream.readable).arrayBuffer();
+  const writer = stream.writable.getWriter();
+  const written = writer.write(new Uint8Array(input)).then(() => writer.close());
+  const [buf] = await Promise.all([output, written]);
+  return new Uint8Array(buf);
+}
+
 async function gzipBytes(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   if (typeof CompressionStream === 'undefined') return new Uint8Array(input);
   const cs = new CompressionStream('gzip');
-  const writer = cs.writable.getWriter();
-  await writer.write(new Uint8Array(input));
-  await writer.close();
-  const buf = await new Response(cs.readable).arrayBuffer();
-  return new Uint8Array(buf);
+  return pipeThroughTransform(cs, input);
 }
 
 async function gunzipBytes(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
@@ -62,18 +69,14 @@ async function gunzipBytes(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> 
     throw new Error('DecompressionStream unavailable');
   }
   const ds = new DecompressionStream('gzip');
-  const writer = ds.writable.getWriter();
-  await writer.write(new Uint8Array(input));
-  await writer.close();
-  const buf = await new Response(ds.readable).arrayBuffer();
-  return new Uint8Array(buf);
+  return pipeThroughTransform(ds, input);
 }
 
 /**
  * Compress (gzip) + encrypt plain JSON → binary .abk (ABK2 + IV + AES-GCM ciphertext).
  * Opaque on CDN: no readable JSON if the object is public, 5-10x smaller than raw JSON.
  */
-async function encryptBackupBody(
+export async function encryptBackupBody(
   env: any,
   plainJson: string,
 ): Promise<{
@@ -860,6 +863,15 @@ export async function runDailyBackup(
 }
 
 
+/** Whether the whole-database bounded safety copy would exceed its row limit. */
+async function liveRestoreRowsExceed(db: D1Database, limit: number): Promise<boolean> {
+  const scan = await db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'restore_*'`).all();
+  const names = (scan.results || []).map((r: any) => String(r.name)).filter(n => SAFE_SQL_IDENT_RE.test(n));
+  if (!names.length) return false;
+  const counts = await db.batch(names.map(n => db.prepare(`SELECT count(*) AS n FROM "${n}"`)));
+  return counts.reduce((total, r: any) => total + Number(r?.results?.[0]?.n || 0), 0) > limit;
+}
+
 /** Require a fresh, retrievable pre-restore copy; this alone does not make restore atomic. */
 export async function createPreRestoreBackupEvidence(env: any, username: string, backup = runDailyBackup): Promise<{ key: string; sha256: string }> {
   try {
@@ -905,6 +917,35 @@ export async function readPreRestoreBackupEvidence(env: any, key: string, sha256
   } catch { throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID'); }
 }
 
+
+/** Export a committed staged restore pre-image as an encrypted pre-revert
+ * backup and verify the stored object before the D1 copy may be deleted. */
+export async function exportStagedRestorePreimage(env: any, jobId: string): Promise<{ key: string; sha256: string; lossy_tables: string[] }> {
+  if (!env.DB || !env.IMAGES || !/^[a-zA-Z0-9_-]{1,80}$/.test(jobId)) throw new Error('RESTORE_SAFETY_EXPORT_FAILED');
+  const preimage = await readStagedRestorePreimage(env.DB, jobId);
+  const payload = {
+    version: 2, app: 'atlas-commerce', exported_at: new Date().toISOString(),
+    kind: 'staged_restore_preimage', restore_job_id: jobId,
+    tables: preimage.tables, d1_schema: preimage.d1_schema, d1_typed: preimage.d1_typed, lossy_tables: preimage.lossy_tables,
+  };
+  const plain = JSON.stringify(payload);
+  const encrypted = await encryptBackupBody(env, plain);
+  if (!encrypted.ok) throw new Error('RESTORE_SAFETY_EXPORT_FAILED');
+  const key = `backups/pre-revert/atlas-prerevert-staged-${jobId}.abk`;
+  await env.IMAGES.put(key, encrypted.bytes, {
+    httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+    customMetadata: { type: 'staged_restore_preimage', job: jobId, sha256: encrypted.sha256 },
+  });
+  const stored = await env.IMAGES.get(key);
+  const verified = stored ? await decryptBackupBytes(env, await stored.arrayBuffer()) : null;
+  if (!verified || await sha256TextHex(JSON.stringify(verified)) !== encrypted.sha256) throw new Error('RESTORE_SAFETY_EXPORT_FAILED');
+  return { key, sha256: encrypted.sha256, lossy_tables: preimage.lossy_tables };
+}
+
+/** Remove the D1 pre-image after its export has been verified. */
+export async function discardStagedRestorePreimage(env: any, jobId: string): Promise<void> {
+  await deleteStagedRestorePreimage(env.DB, jobId);
+}
 
 /* ─── Backup / restore HMAC gate + 7-day retention ─── */
 
@@ -1555,7 +1596,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     started_at?: string; finished_at?: string; tables?: string[]; rows?: number;
     table?: string; index?: number; total?: number;
     work_key?: string | null; table_index?: number; table_order?: string[]; cancel?: boolean;
-    restore_scope?: string; preserved_tables?: string[]; unavailable_tables?: string[]; absent_business_tables?: string[];
+    restore_scope?: string; preserved_tables?: string[]; unavailable_tables?: string[]; absent_business_tables?: string[]; restore_mode?: 'atomic' | 'staged';
   }, mode?: 'reserve' | 'update') {
     // Reserve/update the Durable Object before publishing cached progress. A
     // rejected or uncertain reservation must not start a competing restore.
@@ -1791,14 +1832,6 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           });
           return;
         }
-        await setManagedRestoreJob({
-          id: jobId, status: 'running', message: 'Création du point de sécurité…', progress: 15,
-          source_key: key || 'upload', started_at: started,
-        });
-        // Capture a bounded D1 recovery copy; writes after capture are not fenced.
-        const safety = await createPreRestoreBackupEvidence(env, username);
-        safetyKey = safety.key;
-        safetySha256 = safety.sha256;
         const tombstones = await loadDeletedAccountTombstones(env.DB);
         if (tombstones.length) {
           scrubAccountFromBackupPayload(payload, tombstones);
@@ -1879,7 +1912,23 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           return;
         }
         const selectedTables = Object.fromEntries(tableOrder.map(t => [t, payload.tables[t]]));
-        assertAtomicRestoreSize(tableOrder, selectedTables);
+        // Payloads or live data beyond the bounded single-request limit use the
+        // staged mode. It still publishes in one transaction and captures its
+        // pre-image there, instead of a separate bounded safety backup.
+        const restoreMode: 'atomic' | 'staged' = !fitsAtomicRestoreSize(tableOrder, selectedTables) || await liveRestoreRowsExceed(env.DB, ATOMIC_MAX_ROWS) ? 'staged' : 'atomic';
+        await setManagedRestoreJob({
+          id: jobId, status: 'running', message: restoreMode === 'staged' ? 'Vérification de la restauration par étapes…' : 'Création du point de sécurité…', progress: 15,
+          source_key: key || 'upload', started_at: started,
+        });
+        if (restoreMode === 'staged') {
+          assertStagedRestoreSize(tableOrder, selectedTables);
+          if (!await backupCryptoKey(env)) throw new Error('RESTORE_SAFETY_EXPORT_FAILED');
+        } else {
+          // Capture a bounded D1 recovery copy; writes after capture are not fenced.
+          const safety = await createPreRestoreBackupEvidence(env, username);
+          safetyKey = safety.key;
+          safetySha256 = safety.sha256;
+        }
         await env.IMAGES.put(workKey, JSON.stringify({ tables: selectedTables, exported_at: payload.exported_at }), {
           httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' },
           customMetadata: { type: 'restore_work', job: jobId },
@@ -1890,7 +1939,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           message: `Démarrage — ${tableOrder.length} tables en transaction…`,
           progress: 20,
           source_key: key || 'upload', safety_key: safetyKey, safety_sha256: safetySha256, started_at: started,
-          work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0,
+          work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0, restore_mode: restoreMode,
           restore_scope: scope, preserved_tables: preservedTables, unavailable_tables: unavailableTables, absent_business_tables: absentBusinessTables,
         });
   
@@ -1913,6 +1962,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
                 work_key: workKey,
                 table_index: 0,
                 table_order: tableOrder,
+                restore_mode: restoreMode,
                 restore_scope: scope,
                 preserved_tables: preservedTables,
                 unavailable_tables: unavailableTables,
@@ -1963,7 +2013,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       } catch (e: any) {
         const msg = e?.message || 'Erreur restauration';
         await setManagedRestoreJob({
-          id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg === 'RESTORE_TOO_LARGE' ? 'Sauvegarde trop volumineuse pour une restauration atomique : aucune donnée n’a été remplacée.' : msg, error: msg, progress: 100,
+          id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg === 'RESTORE_TOO_LARGE' ? 'Sauvegarde ou données actuelles au-delà de la limite de restauration (50 000 lignes / 32 Mio) : aucune donnée n’a été remplacée.' : msg, error: msg, progress: 100,
           source_key: key || 'upload', safety_key: safetyKey, started_at: started, finished_at: new Date().toISOString(),
         });
       }

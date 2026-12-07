@@ -120,38 +120,58 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
 
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
 
-    // An oversized source is identified before writing its decrypted work
-    // object. No bounded transaction or live row is partially replaced.
-    const oversized = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ payload: { app: 'atlas-commerce', version: 2, tables: { clients: Array.from({ length: 5001 }, (_, index) => ({ id: index + 1, name: 'synthetic' })) } }, scope: 'business_preserving_security' }),
-    });
-    expect(oversized.status).toBe(200);
-    const oversizedId = (await oversized.json() as any).data.job_id;
-    await vi.waitFor(async () => {
-      const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${oversizedId}`);
-      expect((await status.json() as any).data).toMatchObject({ status: 'failed', error: 'RESTORE_TOO_LARGE' });
-    }, { timeout: 15000, interval: 100 });
-    expect(await r2.get(`backups/restore-work/${oversizedId}.json`)).toBeNull();
-    expect(await db.prepare('SELECT name FROM clients WHERE id=1').first()).toEqual({ name: 'backup version' });
+    // An archive beyond the bounded single-request limit is staged outside
+    // live tables and published in one transaction with its pre-image.
+    const restoreAndWait = async (body: unknown) => {
+      const started = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      expect(started.status).toBe(200);
+      const jobId = (await started.json() as any).data.job_id;
+      let current: any;
+      await vi.waitFor(async () => {
+        current = (await (await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${jobId}`)).json() as any).data;
+        expect(['ok', 'failed']).toContain(current?.status);
+      }, { timeout: 30000, interval: 100 });
+      return { jobId, job: current };
+    };
+    const big = Array.from({ length: 5001 }, (_, index) => ({ id: index + 1, name: `archive ${index + 1}` }));
+    const staged = await restoreAndWait({ payload: { app: 'atlas-commerce', version: 2, tables: { clients: big, invoices: [{ id: 1, client_id: 5001 }] } }, scope: 'business_preserving_security' });
+    expect(staged.job).toMatchObject({ status: 'ok', restore_mode: 'staged', safety_exported: true, rows: 5002 });
+    expect(await db.prepare('SELECT count(*) AS n, min(name) AS first FROM clients').first()).toEqual({ n: 5001, first: 'archive 1' });
+    expect(await db.prepare('SELECT client_id FROM invoices').first()).toEqual({ client_id: 5001 });
+    const exported = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, await (await r2.get(staged.job.safety_key))!.arrayBuffer());
+    expect(exported).toMatchObject({ kind: 'staged_restore_preimage', restore_job_id: staged.jobId, lossy_tables: [] });
+    expect(exported.tables.clients).toEqual([{ id: 1, name: 'backup version' }]);
+    expect(exported.tables.invoices).toEqual([{ id: 1, client_id: 1 }]);
+    expect(await r2.get(`backups/restore-work/${staged.jobId}.json`)).toBeNull();
+    for (const table of ['restore_stage_rows', 'restore_preimage_rows', 'restore_preimage_tables']) expect(await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).toEqual({ n: 0 });
 
-    // A safety copy that cannot fit the configured row limit must prevent the
-    // restore from starting and leave both the live rows and latest backup intact.
-    await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('must not be overwritten').run();
+    // A failing staged publication rolls back the entire transaction.
+    const dangling = await restoreAndWait({ payload: { app: 'atlas-commerce', version: 2, tables: { clients: big, invoices: [{ id: 2, client_id: 999999 }] } }, scope: 'business_preserving_security' });
+    expect(dangling.job).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
+    expect(await db.prepare('SELECT client_id FROM invoices').first()).toEqual({ client_id: 5001 });
+    for (const table of ['restore_stage_rows', 'restore_preimage_rows']) expect(await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).toEqual({ n: 0 });
+
+    // The exported pre-image restores the previous live data.
+    const undo = await restoreAndWait({ payload: { app: 'atlas-commerce', version: 2, tables: exported.tables }, scope: 'business_preserving_security' });
+    expect(undo.job).toMatchObject({ status: 'ok', restore_mode: 'staged' });
+    expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 1, name: 'backup version' }]);
+
+    // Live data beyond the bounded safety copy limit also uses the staged
+    // mode, rather than blocking every restore once a database grows.
     await db.prepare(`WITH RECURSIVE seq(x) AS (SELECT 2 UNION ALL SELECT x + 1 FROM seq WHERE x < 5002)
       INSERT INTO clients(id, name) SELECT x, 'synthetic' FROM seq`).run();
-    const rejected = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }),
-    });
-    expect(rejected.status).toBe(200);
-    const rejectedId = (await rejected.json() as any).data.job_id;
-    await vi.waitFor(async () => {
-      const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${rejectedId}`);
-      expect((await status.json() as any).data).toMatchObject({ status: 'failed', error: 'PRE_RESTORE_BACKUP_FAILED' });
-    }, { timeout: 15000, interval: 100 });
-    expect(await db.prepare('SELECT name FROM clients WHERE id = 1').first()).toEqual({ name: 'must not be overwritten' });
-    expect(await db.prepare('SELECT COUNT(*) AS count FROM clients').first()).toEqual({ count: 5002 });
+    const fromLatest = await restoreAndWait({ key: 'backups/latest.abk' });
+    expect(fromLatest.job).toMatchObject({ status: 'ok', restore_mode: 'staged', safety_exported: true });
+    expect(await db.prepare('SELECT count(*) AS n FROM clients').first()).toEqual({ n: 1 });
+    const liveCopy = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, await (await r2.get(fromLatest.job.safety_key))!.arrayBuffer());
+    expect(liveCopy.tables.clients).toHaveLength(5002);
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
+
+    // Beyond the staged limit nothing is written.
+    const tooBig = await restoreAndWait({ payload: { app: 'atlas-commerce', version: 2, tables: { clients: Array.from({ length: 50001 }, (_, index) => ({ id: index + 1 })) } }, scope: 'business_preserving_security' });
+    expect(tooBig.job).toMatchObject({ status: 'failed', error: 'RESTORE_TOO_LARGE' });
+    expect(await r2.get(`backups/restore-work/${tooBig.jobId}.json`)).toBeNull();
+    expect(await db.prepare('SELECT count(*) AS n FROM clients').first()).toEqual({ n: 1 });
   } finally { await mf.dispose(); }
 }, 60000);
 

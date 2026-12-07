@@ -3,6 +3,7 @@ import type { CronBackupJob } from '../routes/backups';
 import { ensureBankStatementMatchSchema } from '../routes/bankStatementMatches';
 import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 import { restoreAtomicReplacement } from '../lib/restoreAtomicReplacement';
+import { restoreStagedReplacement } from '../lib/restoreStagedReplacement';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { RECEIPT_RESTORE_GROUP } from '../lib/restoreReceiptGroup';
 import { hashCanonicalPayload } from '../lib/idempotency';
@@ -42,6 +43,11 @@ type RestoreJobState = {
   commit_rows?: number;
   reservation_required?: boolean;
   reservation_expires_at?: number;
+  /** 'staged' publishes larger payloads from D1 staging in one transaction. */
+  restore_mode?: 'atomic' | 'staged';
+  /** The staged pre-image has been exported to R2 and verified. */
+  safety_exported?: boolean;
+  lossy_safety_tables?: string[];
 };
 
 /** Coordinates a bounded, atomic snapshot replacement and cron backups. */
@@ -138,7 +144,7 @@ export class RestoreHub {
           return { response: Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 }), start: false };
         }
         const { commit_started: _commitStarted, commit_payload_hash: _commitHash, commit_rows: _commitRows,
-          reservation_expires_at: _expiry, ...untrustedBody } = body;
+          reservation_expires_at: _expiry, safety_exported: _exported, lossy_safety_tables: _lossy, ...untrustedBody } = body;
         const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...untrustedBody, cancel: false };
         const start = Boolean(body.start || path === '/start');
         if (managed && !start && (next.status === 'running' || next.status === 'pending')) next.reservation_expires_at = Date.now() + RESTORE_RESERVATION_MS;
@@ -230,9 +236,26 @@ export class RestoreHub {
 
   private async finishCommittedJob(job: RestoreJobState, rows: number): Promise<void> {
     try { await afterBusinessMutation((this.env as any).CACHE, (this.env as any).MOBILE_HUB); } catch { /* best effort */ }
+    if (job.restore_mode === 'staged' && !job.safety_exported) {
+      // The data is committed. Do not report success, accept another restore
+      // or discard the D1 pre-image until its encrypted export is verified.
+      try {
+        const { exportStagedRestorePreimage } = await import('../routes/backups');
+        const exported = await exportStagedRestorePreimage(this.env, job.id);
+        job = { ...job, safety_key: exported.key, safety_sha256: exported.sha256, safety_exported: true, lossy_safety_tables: exported.lossy_tables };
+        await this.putJob({ ...job, status: 'running', error: undefined, message: 'Données restaurées ; point de sécurité exporté.', progress: 95 });
+      } catch {
+        await this.putJob({ ...job, status: 'running', error: 'RESTORE_SAFETY_EXPORT_PENDING', message: 'Données restaurées ; export du point de sécurité en attente (copie conservée dans D1).', progress: 95 });
+        await this.state.storage.setAlarm(Date.now() + 60_000);
+        return;
+      }
+    }
+    if (job.restore_mode === 'staged') {
+      try { const { discardStagedRestorePreimage } = await import('../routes/backups'); await discardStagedRestorePreimage(this.env, job.id); } catch { /* exported copy exists; D1 copy is harmless */ }
+    }
     await this.putJob({ ...job, status: 'ok', error: undefined, message: job.restore_scope === 'business_preserving_security'
       ? `Terminé — restauration partielle : ${(job.table_order || []).length} tables, ${rows} lignes ; tables de sécurité et d’audit préservées ; ${(job.unavailable_tables || []).length} tables absentes du snapshot`
-      : `Terminé — ${(job.table_order || []).length} tables, ${rows} lignes`, progress: 100,
+      : `Terminé — ${(job.table_order || []).length} tables, ${rows} lignes${job.restore_mode === 'staged' ? ' (restauration par étapes, publication atomique)' : ''}`, progress: 100,
       rows, tables: job.table_order, table_index: (job.table_order || []).length, finished_at: new Date().toISOString(), work_key: null });
     try { if (job.work_key) await (this.env as any).IMAGES?.delete(job.work_key); } catch { /* */ }
     try { await this.state.storage.deleteAlarm(); } catch { /* */ }
@@ -304,7 +327,8 @@ export class RestoreHub {
       if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
       if (RECEIPT_RESTORE_GROUP.some(t => (job.table_order || []).includes(t))) await ensureBillReceiptOperations(db);
       const { ALLOWED_RESTORE_TABLES, readPreRestoreBackupEvidence } = await import('../routes/backups');
-      const expected = await readPreRestoreBackupEvidence(this.env, job.safety_key || '', job.safety_sha256 || '');
+      const staged = job.restore_mode === 'staged';
+      const expected = staged ? null : await readPreRestoreBackupEvidence(this.env, job.safety_key || '', job.safety_sha256 || '');
       const absent = job.restore_scope === 'business_preserving_security' ? job.absent_business_tables : [];
       if (!Array.isArray(absent) || absent.some(t => typeof t !== 'string' || !ALLOWED_RESTORE_TABLES.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
       const hash = await hashCanonicalPayload({ order: job.table_order || [], tables });
@@ -315,9 +339,11 @@ export class RestoreHub {
         await db.prepare('CREATE TABLE IF NOT EXISTS restore_atomic_commits (job_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL)').run();
         commitJob = { ...job, commit_payload_hash: hash, commit_rows: (job.table_order || []).reduce((n, t) => n + (Array.isArray(tables[t]) ? (tables[t] as unknown[]).length : 0), 0) };
       }
-      commitJob = { ...commitJob, status: 'running', commit_started: true, message: 'Restauration atomique des tables…', progress: 30 };
+      commitJob = { ...commitJob, status: 'running', commit_started: true, message: staged ? 'Préparation par étapes puis publication atomique…' : 'Restauration atomique des tables…', progress: 30 };
       await this.putJob(commitJob);
-      result = await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { ...expected, absent });
+      result = staged
+        ? await restoreStagedReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { absent })
+        : await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { ...expected!, absent });
     } catch (error: unknown) {
       const code = String((error as Error)?.message || 'RESTORE_FAILED');
       if (code === 'RESTORE_COMMIT_UNCERTAIN' || (job.commit_started && code !== 'RESTORE_BATCH_FAILED')) {
