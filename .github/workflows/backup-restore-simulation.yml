@@ -33,6 +33,7 @@ jobs:
           worker/__tests__/restore-workerd-local.test.ts
           worker/__tests__/backup-consistent-d1-local.test.ts
           worker/__tests__/restore-d1-local.test.ts
+          worker/__tests__/restore-snapshot-guard-local.test.ts
           worker/__tests__/restore-operational-tables.test.ts
           worker/__tests__/deleted-username-creation-local.test.ts
       - name: Describe simulation scope

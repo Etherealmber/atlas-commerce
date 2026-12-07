@@ -1,3 +1,4 @@
+import { restoreSnapshotAssertions } from './restoreSnapshotGuard';
 import { DELIVERY_NOTE_CLEANUP_TRIGGER_SQL, DELIVERY_NOTE_CLEANUP_MIGRATION_SQL } from './deliveryNoteTrigger';
 import { hashCanonicalPayload } from './idempotency';
 import { PRODUCTS_FTS_TABLE_SQL, PRODUCTS_FTS_INSERT_SQL, PRODUCTS_FTS_DELETE_SQL, PRODUCTS_FTS_UPDATE_SQL } from './productSearchSchema';
@@ -17,7 +18,7 @@ const SECURITY_SENSITIVE_TABLES = new Set([
 ]);
 
 /** A bounded replacement of every selected table in one D1 transaction. */
-export async function restoreAtomicReplacement(db: D1Database, jobId: string, order: string[], tables: Record<string, unknown>, allowed: ReadonlySet<string>): Promise<{ rows: number; alreadyApplied: boolean }> {
+export async function restoreAtomicReplacement(db: D1Database, jobId: string, order: string[], tables: Record<string, unknown>, allowed: ReadonlySet<string>, expected?: { tables: Record<string, unknown>; schema: Record<string, string> }): Promise<{ rows: number; alreadyApplied: boolean }> {
   if (!jobId || !order.length || new Set(order).size !== order.length || order.some(t => !IDENT.test(t) || !allowed.has(t))) throw new Error('RESTORE_INVALID_TABLE');
   if (order.some(t => !Array.isArray(tables[t]))) throw new Error('RESTORE_TABLE_MISSING');
   if (order.some(t => SECURITY_SENSITIVE_TABLES.has(t))) throw new Error('RESTORE_SECURITY_TABLE_BLOCKED');
@@ -65,6 +66,10 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
           AND m.name NOT IN (SELECT value FROM json_each(?)) AND upper(f.on_delete) IN ('CASCADE','SET NULL','SET DEFAULT'))
       THEN 1 ELSE 0 END`).bind(jobId, JSON.stringify(order), JSON.stringify(fts), ftsTable, deliveryGroup ? 1 : 0, JSON.stringify(deliveryTriggers), JSON.stringify(order), ftsTable, JSON.stringify(fts), JSON.stringify(order), JSON.stringify(order)),
   ];
+  // Compare captured selected tables inside the very same D1 transaction as
+  // replacement. Optional only for the lower-level legacy callers; RestoreHub
+  // must require it before invoking a new job.
+  if (expected) stmts.push(...await restoreSnapshotAssertions(db, jobId, order, expected));
   const guard = `restore:${jobId}`;
   if (touchedReceiptGroup && !completeReceiptGroup) {
     // A partial replacement must not touch live receipt history, even if a

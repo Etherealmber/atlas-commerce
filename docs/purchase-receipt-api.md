@@ -120,3 +120,12 @@ fencing or atomicity across D1 and R2. It uses no Cloudflare credentials and
 does not deploy or connect to production resources.
 The integration harness uses compatibility date `2026-01-01`; the currently
 pinned workerd binary does not support the later date in `wrangler.jsonc`.
+
+A tested selected-table comparison primitive can reject a replacement if table
+rows or schema differ from a supplied captured snapshot. It is **not connected
+to RestoreHub yet**: the capture must first record and authenticate table schema
+alongside its data. Consequently this primitive does not currently protect
+restore requests from concurrent writes.
+The primitive compares SQLite values; JSON capture can lose numeric storage-type
+information and precision, so additional typed snapshot design is required
+before it can be relied on as a production write fence.
