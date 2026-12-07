@@ -135,3 +135,9 @@ to RestoreHub. Float edge cases, privacy boundaries, resource limits and the
 authenticated RestoreHub handoff need review before it can protect restore
 requests from concurrent writes. Neither prototype fences unselected tables, R2,
 or writes performed after the replacement transaction.
+
+The restore job records the digest of its verified safety copy. A fail-closed
+reader for retrieving that exact encrypted copy is available for the future
+guard handoff; the current RestoreHub does not yet consume that reader or
+enforce the digest. A scrubbed, deleted or replaced copy must be rejected when
+the handoff is connected, rather than treated as the original snapshot.

@@ -777,7 +777,7 @@ export async function runDailyBackup(
 
 
 /** Require a fresh, retrievable pre-restore copy; this alone does not make restore atomic. */
-export async function createPreRestoreBackup(env: any, username: string, backup = runDailyBackup): Promise<string> {
+export async function createPreRestoreBackupEvidence(env: any, username: string, backup = runDailyBackup): Promise<{ key: string; sha256: string }> {
   try {
     if (!env.IMAGES) throw new Error();
     const key = `backups/pre-revert/atlas-prerevert-${crypto.randomUUID()}.abk`;
@@ -794,10 +794,31 @@ export async function createPreRestoreBackup(env: any, username: string, backup 
     if (capturedTables.length !== Object.keys(payload.d1_schema).length || capturedTables.some(name => typeof payload.d1_schema[name] !== 'string' || !payload.d1_schema[name])) throw new Error();
     const typedNames = capturedTables.filter(name => !ACCOUNT_SCRUB_TABLES.has(name) && !SECURITY_SENSITIVE_TABLES.has(name));
     if (!payload.d1_typed || typeof payload.d1_typed !== 'object' || Array.isArray(payload.d1_typed) || Object.keys(payload.d1_typed).length !== typedNames.length || typedNames.some(name => !Array.isArray(payload.d1_typed[name]?.columns) || !Array.isArray(payload.d1_typed[name]?.rows) || payload.d1_typed[name].rows.length !== payload.tables[name].length)) throw new Error();
-    return key;
+    return { key, sha256: result.snapshot_sha256 };
   } catch {
     throw new Error('PRE_RESTORE_BACKUP_FAILED');
   }
+}
+
+export async function createPreRestoreBackup(env: any, username: string, backup = runDailyBackup): Promise<string> {
+  return (await createPreRestoreBackupEvidence(env, username, backup)).key;
+}
+
+/** Read only the exact verified recovery snapshot associated with a job.
+ * An account-erasure scrub may replace or remove the R2 object; reject that
+ * change rather than comparing against a different snapshot. */
+export async function readPreRestoreBackupEvidence(env: any, key: string, sha256: string): Promise<{ typed: Record<string, any>; schema: Record<string, string> }> {
+  try {
+    if (!/^backups\/pre-revert\/atlas-prerevert-[a-f0-9-]+\.abk$/.test(key) || !/^[a-f0-9]{64}$/.test(sha256) || !env.IMAGES) throw new Error();
+    const obj = await env.IMAGES.get(key);
+    if (!obj) throw new Error();
+    const bytes = await obj.arrayBuffer();
+    const header = new Uint8Array(bytes);
+    if (header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32)) throw new Error();
+    const payload = await decryptBackupBytes(env, bytes);
+    if (!payload || payload.app !== 'atlas-commerce' || !payload.d1_typed || typeof payload.d1_typed !== 'object' || Array.isArray(payload.d1_typed) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || await sha256TextHex(JSON.stringify(payload)) !== sha256) throw new Error();
+    return { typed: payload.d1_typed, schema: payload.d1_schema };
+  } catch { throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID'); }
 }
 
 
@@ -1430,7 +1451,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   
   async function setRestoreJob(env: any, job: {
     id: string; status: string; message?: string; progress?: number;
-    safety_key?: string | null; source_key?: string; error?: string;
+    safety_key?: string | null; safety_sha256?: string; source_key?: string; error?: string;
     started_at?: string; finished_at?: string; tables?: string[]; rows?: number;
     table?: string; index?: number; total?: number;
     work_key?: string | null; table_index?: number; table_order?: string[]; cancel?: boolean;
@@ -1604,6 +1625,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   
     const runRestore = async () => {
       let safetyKey: string | null = null;
+      let safetySha256: string | undefined;
       try {
         // Read the requested source before creating a separate safety copy.
         await setRestoreJob(env, {
@@ -1657,7 +1679,9 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           source_key: key || 'upload', started_at: started,
         });
         // Capture a bounded D1 recovery copy; writes after capture are not fenced.
-        safetyKey = await createPreRestoreBackup(env, username);
+        const safety = await createPreRestoreBackupEvidence(env, username);
+        safetyKey = safety.key;
+        safetySha256 = safety.sha256;
         const tombstones = await loadDeletedAccountTombstones(env.DB);
         if (tombstones.length) {
           scrubAccountFromBackupPayload(payload, tombstones);
@@ -1716,7 +1740,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           id: jobId, status: 'running',
           message: `Démarrage — ${tableOrder.length} tables en transaction…`,
           progress: 20,
-          source_key: key || 'upload', safety_key: safetyKey, started_at: started,
+          source_key: key || 'upload', safety_key: safetyKey, safety_sha256: safetySha256, started_at: started,
           work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0,
         });
   
@@ -1734,6 +1758,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
                 progress: 22,
                 source_key: key || 'upload',
                 safety_key: safetyKey,
+                safety_sha256: safetySha256,
                 started_at: started,
                 work_key: workKey,
                 table_index: 0,

@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { expect, it, vi } from 'vitest';
-import { decryptBackupBytes } from '../routes/backups';
+import { decryptBackupBytes, readPreRestoreBackupEvidence } from '../routes/backups';
 
 it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async () => {
   const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
@@ -78,6 +78,19 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     expect(recovered.d1_schema.clients).toBe('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
     expect(recovered.d1_typed.clients).toEqual({ columns: ['id', 'name'], rows: [[['integer', '1'], ['text', '63757272656E742076657273696F6E']]] });
     expect(recovered.d1_schema.invoices).toBe('CREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id))');
+    expect(job.safety_sha256).toMatch(/^[a-f0-9]{64}$/);
+    const readerEnv = { IMAGES: r2, BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' };
+    const evidence = await readPreRestoreBackupEvidence(readerEnv, job.safety_key, job.safety_sha256);
+    expect(evidence.typed.clients).toEqual(recovered.d1_typed.clients);
+    await expect(readPreRestoreBackupEvidence(readerEnv, job.safety_key, '0'.repeat(64))).rejects.toThrow('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    await expect(readPreRestoreBackupEvidence(readerEnv, 'backups/latest.abk', job.safety_sha256)).rejects.toThrow('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    const safetyBytes = await (await r2.get(job.safety_key))!.arrayBuffer();
+    await r2.put(job.safety_key, latest);
+    await expect(readPreRestoreBackupEvidence(readerEnv, job.safety_key, job.safety_sha256)).rejects.toThrow('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    await r2.delete(job.safety_key);
+    await expect(readPreRestoreBackupEvidence(readerEnv, job.safety_key, job.safety_sha256)).rejects.toThrow('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    await r2.put(job.safety_key, safetyBytes);
+
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
 
     // A safety copy that cannot fit the configured row limit must prevent the

@@ -15,6 +15,7 @@ type RestoreJobState = {
   message?: string;
   progress?: number;
   safety_key?: string | null;
+  safety_sha256?: string;
   source_key?: string;
   error?: string;
   started_at?: string;
