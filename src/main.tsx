@@ -33,6 +33,7 @@ import './styles/form-controls.css'; /* date pickers, selects, settings top acti
 import './styles/tables.css'; /* one modern look for every list table */
 import './styles/guard-confirm.css'; /* « Abandonner la saisie ? » above dialogs */
 import './styles/atlas-agent-workspace.css'; /* Agent workspace, before dark overrides */
+import './styles/luxury-settings.css'; /* restrained settings surfaces; :not(#lux) outranks dark-force */
 import './styles/dark-force.css'; /* absolute last — dark surfaces */
 import { isNativeApp } from './config';
 import { applyDensityFromStorage } from './lib/density';
@@ -42,7 +43,6 @@ import { installScrollGutter } from './lib/scrollGutter';
 import { installI18n } from './i18n';
 import './styles/rtl.css'; /* Arabic: right-to-left shell */
 import './styles/controls.css'; /* shared checkbox / select look — after every theme file */
-import './styles/luxury-settings.css'; /* restrained settings surfaces and accessible dark mode */
 
 // v260 — global crash reporting (fire-and-forget, throttled, sanitized server-side)
 installI18n();
