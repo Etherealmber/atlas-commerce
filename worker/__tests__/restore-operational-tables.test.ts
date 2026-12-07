@@ -154,7 +154,7 @@ it('does not execute an unstarted bootstrap job when an old alarm fires', async 
 
 it('rejects triggers and cascades that could alter unselected tables', async () => {
   for (const risk of ['trigger', 'cascade']) {
-    const sqlite = new DatabaseSync(':memory:'); sqlite.exec('PRAGMA foreign_keys=ON; CREATE TABLE clients(id INTEGER PRIMARY KEY); INSERT INTO clients VALUES(1); CREATE TABLE private_data(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE); INSERT INTO private_data VALUES(1,1);');
+    const sqlite = new DatabaseSync(':memory:'); sqlite.exec(`PRAGMA foreign_keys=ON; CREATE TABLE clients(id INTEGER PRIMARY KEY); INSERT INTO clients VALUES(1); CREATE TABLE private_data(id INTEGER PRIMARY KEY, client_id INTEGER ${risk === 'cascade' ? 'REFERENCES clients(id) ON DELETE CASCADE' : ''}); INSERT INTO private_data VALUES(1,1);`);
     if (risk === 'trigger') sqlite.exec('CREATE TRIGGER client_delete AFTER DELETE ON clients BEGIN DELETE FROM private_data; END');
     const { hub, store } = hubFor(dbFor(sqlite), { clients: [{ id: 2 }] }, ['clients']);
     await hub.alarm(); expect(store.get('job')).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
@@ -172,4 +172,31 @@ it('does not let stale bootstrap updates rewrite an accepted restore before comm
   const remove = await hub.fetch(new Request('https://hub/', { method: 'DELETE' }));
   expect(remove.status).toBe(409);
   expect(store.get('job')).toMatchObject({ status: 'running', start: true });
+});
+
+it('repairs an accepted start if its alarm could not be persisted', async () => {
+  const store = new Map<string, any>(); let alarmCalls = 0;
+  const storage = { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); },
+    setAlarm: async () => { if (++alarmCalls === 1) throw new Error('alarm unavailable'); }, deleteAlarm: async () => {} };
+  const hub = new RestoreHub({ storage, blockConcurrencyWhile: async (fn: () => Promise<void>) => fn() } as any, {} as any);
+  const req = () => new Request('https://hub/start', { method: 'PUT', body: JSON.stringify({ id: 'job', status: 'running', start: true, work_key: 'original' }) });
+  await expect(hub.fetch(req())).rejects.toThrow('alarm unavailable');
+  const retry = await hub.fetch(req());
+  expect(retry.status).toBe(200); expect(alarmCalls).toBe(2);
+  expect(store.get('job')).toMatchObject({ id: 'job', start: true, work_key: 'original' });
+});
+
+it('reads cancellation body before checking whether commit has started', async () => {
+  const sqlite = new DatabaseSync(':memory:'); const { hub, store } = hubFor(dbFor(sqlite), {}, []);
+  const request = new Request('https://hub/cancel', { method: 'POST', body: '{}' });
+  request.json = async () => { store.set('job', { ...store.get('job'), commit_started: true }); return {}; };
+  expect((await hub.fetch(request)).status).toBe(409);
+  expect(store.get('job')).toMatchObject({ status: 'running', commit_started: true });
+});
+
+it('rearms a commit-uncertain job when the work object cannot be read', async () => {
+  const sqlite = new DatabaseSync(':memory:'); const store = new Map<string, any>([['job', { id: 'uncertain', status: 'running', start: true, commit_started: true, work_key: 'work' }]]); let alarms = 0;
+  const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async () => { alarms++; } } };
+  const hub = new RestoreHub(state as any, { DB: dbFor(sqlite), IMAGES: { get: async () => { throw new Error('R2 unavailable'); } } } as any);
+  await hub.alarm(); expect(alarms).toBe(1); expect(store.get('job')).toMatchObject({ status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN' });
 });

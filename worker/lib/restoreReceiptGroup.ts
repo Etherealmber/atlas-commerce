@@ -60,8 +60,7 @@ export function receiptConsistencyAssertion(db: D1Database, marker: string): D1P
             (SELECT COALESCE(SUM(a.quantity),0) FROM bill_receipt_lines a WHERE a.bill_id=l.bill_id AND a.bill_item_id=l.bill_item_id AND a.reversed_at IS NULL)) > 0.000000001)))
     AND NOT EXISTS (SELECT 1 FROM bill_receipt_lines l LEFT JOIN products p ON p.id=l.product_id
       LEFT JOIN stock_locations s ON s.id=l.location_id
-      WHERE l.reversed_at IS NULL AND l.stock_applied=1 AND (p.id IS NULL OR s.id IS NULL OR
-        NOT EXISTS (SELECT 1 FROM stock_location_qty q WHERE q.product_id=l.product_id AND q.location_id=l.location_id)))
+      WHERE l.reversed_at IS NULL AND l.stock_applied=1 AND (p.id IS NULL OR s.id IS NULL))
     AND NOT EXISTS (SELECT 1 FROM bill_receipt_lines l JOIN bills b ON b.id=l.bill_id
       WHERE l.reversed_at IS NULL AND l.stock_applied=1
       GROUP BY l.bill_id, l.product_id, l.location_id

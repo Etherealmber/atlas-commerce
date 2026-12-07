@@ -456,6 +456,7 @@ interface V5BackupIndex {
   version: 5;
   lastFullAt: number;
   r2KeysHash: string;
+  publishedSha256?: string;
   tables: Record<string, V5TableMeta>;
 }
 
@@ -626,6 +627,18 @@ async function runDailyBackupUncoordinated(
       if (JSON.stringify([...current].sort()) !== JSON.stringify([...tombstones].sort())) throw new Error('Backup tombstones changed');
     };
 
+    // The match and event tables form a history pair. In non-consistent
+    // backups, read both in one transaction, including the valid empty case.
+    if (!opts?.consistent) {
+      const names = ['bank_statement_matches', 'bank_statement_match_events'].filter(t => existingTables.has(t));
+      if (names.length === 1) throw new Error('Bank match snapshot tables missing');
+      if (names.length === 2) {
+        const results = await env.DB.batch(names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 200001`)));
+        if (!Array.isArray(results) || results.length !== names.length || results.some((r: any) => r?.success === false || !Array.isArray(r?.results) || r.results.length > 200000)) throw new Error('Bank match snapshot incomplete');
+        for (let i = 0; i < names.length; i++) receiptSnapshot.set(names[i], results[i].results);
+      }
+    }
+
     const nextIndex: V5BackupIndex = {
       version: 5,
       lastFullAt: prevIndex && !opts?.forceFull ? prevIndex.lastFullAt : Date.now(),
@@ -650,8 +663,8 @@ async function runDailyBackupUncoordinated(
         const sql = logCapped
           ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
           : `SELECT * FROM ${t} LIMIT 200001`;
-        const { results } = await env.DB.prepare(sql).all();
-        if (!Array.isArray(results) || (!logCapped && results.length > 200000)) throw new Error('Backup table incomplete or exceeds row limit');
+        const { results, success } = await env.DB.prepare(sql).all();
+        if (success === false || !Array.isArray(results) || (!logCapped && results.length > 200000)) throw new Error('Backup table incomplete or exceeds row limit');
         const fetched: any[] = results;
         // Capped logs: newest 5000, returned oldest-first by the outer ORDER BY.
         rows = fetched;
@@ -725,7 +738,7 @@ async function runDailyBackupUncoordinated(
     // Avoid writing duplicate full .abk snapshots to R2 when nothing changed since last snapshot
     if (!opts?.forceFull && prevIndex && changedTables === 0 && !r2Changed) {
       const latestHead = await env.IMAGES.head('backups/latest.abk').catch(() => null);
-      if (latestHead) {
+      if (prevIndex.publishedSha256 && latestHead?.customMetadata?.sha256 === prevIndex.publishedSha256) {
         // A successful unchanged check also advances the cron cooldown.
         await env.IMAGES.put(V5_CHECKED_KEY, '', { httpMetadata: { cacheControl: 'private, no-store' } });
         return {
@@ -791,6 +804,7 @@ async function runDailyBackupUncoordinated(
     });
     // Publish the index only after the full snapshot and latest pointer exist.
     // If publication fails, retaining the old index makes the next run retry.
+    nextIndex.publishedSha256 = enc.sha256;
     const idxEnc = await encryptBackupBody(env, JSON.stringify(nextIndex));
     if (!idxEnc.ok) return { ok: false, error: idxEnc.error };
     await env.IMAGES.put(V5_INDEX_KEY, idxEnc.bytes, {
@@ -1904,7 +1918,18 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
               const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
               const status = await stub.fetch('https://restore-hub/status');
               const data = status.ok ? (await status.json() as any)?.data : null;
-              accepted = data?.id === jobId && data?.start === true;
+              if (data?.id === jobId && data?.start === true) {
+                if (data.commit_started || data.status === 'ok' || data.status === 'failed') accepted = true;
+                else {
+                  // The state may have been saved before scheduling failed.
+                  // A same-id start retry repairs the alarm without rewriting it.
+                  const retry = await stub.fetch('https://restore-hub/start', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id: jobId, start: true }),
+                  });
+                  accepted = retry.ok;
+                }
+              }
             } catch { /* still uncertain */ }
             if (!accepted && env.CACHE) {
               try { await env.CACHE.put(`restore_handoff_uncertain:${jobId}`, '1', { expirationTtl: 3600 * 6 }); } catch { /* best effort */ }

@@ -73,12 +73,12 @@ describe('purchase receipt reversal', () => {
     }
   });
   it('rolls back every reversal write on an injected failure', async () => {
-    const t = await setup(); await t.receive(); t.setFailure(8); await expect(t.cancelOrDelete()).rejects.toThrow('injected failure');
-    expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 15 });
-    expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE location_id=2').get()).toMatchObject({ quantity: 3 });
-    expect(t.sqlite.prepare('SELECT status FROM bills').get()).toMatchObject({ status: 'draft' });
-    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_reversals').get()).toMatchObject({ n: 0 });
-    expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_lines WHERE reversed_at IS NOT NULL').get()).toMatchObject({ n: 0 });
+    const t = await setup(); await t.receive();
+    const tables = ['products', 'stock_location_qty', 'stock_location_revisions', 'stock_movements', 'bills', 'bill_items', 'bill_payments', 'bill_receipt_lines', 'bill_receipt_operations', 'bill_receipt_reversals', 'bill_receipt_reversal_allocations', 'bill_receipt_assertions'];
+    const snapshot = () => Object.fromEntries(tables.map(name => [name, t.sqlite.prepare(`SELECT * FROM ${name} ORDER BY rowid`).all()]));
+    const before = snapshot();
+    t.setFailure(8); await expect(t.cancelOrDelete()).rejects.toThrow('injected failure');
+    expect(snapshot()).toEqual(before);
   });
   it.each(['cancel', 'delete'] as const)('links each reversed line to its own reversal for safe replay after %s', async action => {
     const t = await setup(); await t.receive(); await t.cancelOrDelete(action);
@@ -124,6 +124,18 @@ describe('purchase receipt reversal', () => {
     expect(beforeGlobal - afterGlobal).toBeCloseTo(moves.reduce((sum, move) => sum + Number(move.quantity), 0), 12);
     expect(afterGlobal).toBeGreaterThanOrEqual(0);
     expect(t.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_reversal_allocations').get()).toMatchObject({ n: 0 });
+  });
+  it('retains exact fully funded fractional location allocations', async () => {
+    const t = await setup(); await t.receive();
+    t.sqlite.exec(`UPDATE bill_receipt_lines SET quantity=CASE location_id WHEN 1 THEN 0.1 ELSE 0.2 END WHERE product_id=7;
+      UPDATE bill_items SET qty_received=0.1+0.2 WHERE product_id=7;
+      UPDATE stock_location_qty SET quantity=CASE location_id WHEN 1 THEN 0.1 ELSE 0.2 END WHERE product_id=7;
+      UPDATE products SET stock_quantity=0.1+0.2 WHERE id=7;`);
+    await t.cancelOrDelete();
+    const moves = t.sqlite.prepare("SELECT location_id, quantity FROM stock_movements WHERE type='out' AND product_id=7 ORDER BY location_id").all();
+    expect(moves).toEqual([expect.objectContaining({ location_id: 1, quantity: 0.1 }), expect.objectContaining({ location_id: 2, quantity: 0.2 })]);
+    expect(t.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 0 });
+    expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE product_id=7 ORDER BY location_id').all()).toEqual([expect.objectContaining({ quantity: 0 }), expect.objectContaining({ quantity: 0 })]);
   });
   it.each(['location', 'global'] as const)('still rejects a %s shortage beyond the tolerance', async fault => {
     const t = await setup(); await t.receive();

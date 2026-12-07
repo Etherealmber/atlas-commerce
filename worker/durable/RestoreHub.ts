@@ -102,6 +102,16 @@ export class RestoreHub {
         return Response.json({ success: false, error: 'id required' }, { status: 400 });
       }
       const prev = (await this.getJob()) || ({} as RestoreJobState);
+      if (body.start && !body.status && prev.id !== body.id) {
+        return Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 });
+      }
+      // A start persisted before setAlarm failed must be repairable by the
+      // same caller without allowing its payload to overwrite accepted state.
+      if (prev.id === body.id && prev.start && body.start && !prev.cancel && !prev.commit_started &&
+          (prev.status === 'running' || prev.status === 'pending')) {
+        await this.state.storage.setAlarm(Date.now() + 100);
+        return Response.json({ success: true, data: prev });
+      }
       if ((prev.id && prev.id !== body.id && (prev.status === 'running' || prev.status === 'pending' || prev.error === 'RESTORE_COMMIT_UNCERTAIN')) ||
           (prev.id === body.id && (prev.start || prev.commit_started || prev.cancel || prev.status === 'ok' || prev.status === 'failed'))) {
         return Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 });
@@ -119,8 +129,8 @@ export class RestoreHub {
 
     // Force cancel
     if (request.method === 'POST' && path === '/cancel') {
-      const job = await this.getJob();
       const requestBody = await request.json().catch(() => ({})) as { id?: string };
+      const job = await this.getJob();
       if (!job || (requestBody.id && requestBody.id !== job.id) || job.status === 'ok' || job.status === 'failed' || (job.error === 'RESTORE_COMMIT_UNCERTAIN' || job.commit_started)) return Response.json({ success: false, error: 'RESTORE_NOT_CANCELLABLE' }, { status: 409 });
       if (job) {
         const finished = new Date().toISOString();
@@ -219,7 +229,8 @@ export class RestoreHub {
       tables = payload.tables;
     } catch {
       if (job.commit_started) {
-        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : payload indisponible ; vérification manuelle requise.' });
+        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : payload indisponible ; nouvelle vérification programmée.' });
+        await this.state.storage.setAlarm(Date.now() + 5000);
         return;
       }
       await this.putJob({ ...job, status: 'failed', error: 'RESTORE_PAYLOAD_INVALID', message: 'Payload de travail introuvable ou illisible', progress: 100, finished_at: new Date().toISOString() });

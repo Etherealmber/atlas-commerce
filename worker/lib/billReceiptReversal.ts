@@ -45,9 +45,11 @@ export async function reverseBillReceipts(db: D1Database, input: {
       SELECT *, min(requested, max(0, available)) AS location_qty FROM grouped
     ), allocated AS (
       SELECT *, COALESCE(SUM(location_qty) OVER (PARTITION BY product_id ORDER BY location_id
-        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior FROM capped
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior,
+        SUM(location_qty) OVER (PARTITION BY product_id) AS allocated_total FROM capped
     ) INSERT INTO bill_receipt_reversal_allocations (marker, product_id, location_id, quantity)
-      SELECT ?, product_id, location_id, min(location_qty, max(0, total - prior)) FROM allocated`)
+      SELECT ?, product_id, location_id, CASE WHEN total >= allocated_total THEN location_qty
+        ELSE min(location_qty, max(0, total - prior)) END FROM allocated`)
       .bind(billId, marker),
     // A previously tracked receipt is reversed even if tracking was disabled.
     db.prepare(`WITH movement AS (

@@ -113,3 +113,12 @@ it('rolls back a complete RestoreHub replacement if its receipt stock is inconsi
   expect(dest.sqlite.prepare('SELECT stock_quantity FROM products').get()).toMatchObject({ stock_quantity: 8 });
   expect(dest.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_operations').get()).toMatchObject({ n: 0 });
 });
+
+it('restores receipts moved away from their original location but refuses reversal without original stock', async () => {
+  const tables: any = await snapshot(); const t = await setup();
+  tables.stock_locations.push({ id: 2, is_active: 1 });
+  tables.stock_location_qty = [{ location_id: 2, product_id: 7, quantity: 2 }];
+  await restoreFromBackupPayload(t.db, { tables });
+  await expect(reverseBillReceipts(t.db, { billId: '1', billNumber: 'B1', previousStatus: 'draft', action: 'cancel', actor: 'alice', amountPaid: null })).rejects.toThrow();
+  expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE location_id=2').get()).toMatchObject({ quantity: 2 });
+});
