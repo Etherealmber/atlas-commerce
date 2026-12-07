@@ -17,11 +17,17 @@ export async function restoreReceiptGroupIfNeeded(db: D1Database, tables: Record
   if (RECEIPT_RESTORE_GROUP.some(name => !Array.isArray(tables[name]))) throw new Error('RESTORE_RECEIPT_GROUP_INCOMPLETE');
   const total = RECEIPT_RESTORE_GROUP.reduce((n, name) => n + (tables[name] as unknown[]).length, 0);
   // Fail closed instead of risking an oversized transaction or silent chunking.
-  if (total > 5000) throw new Error('RESTORE_RECEIPT_GROUP_TOO_LARGE');
+  const vendorRows = Array.isArray(tables.vendors) ? tables.vendors.length : 0;
+  if (total + vendorRows > 5000) throw new Error('RESTORE_RECEIPT_GROUP_TOO_LARGE');
   const statements: D1PreparedStatement[] = [];
   const marker = crypto.randomUUID();
   statements.push(db.prepare(`INSERT INTO bill_receipt_assertions(marker, ok) SELECT ?, CASE WHEN ${RECEIPT_RESTORE_GROUP.map(t => `NOT EXISTS (SELECT 1 FROM ${t})`).join(' AND ')} THEN 1 ELSE 0 END`).bind(marker));
-  for (const name of RECEIPT_RESTORE_GROUP) {
+  // The legacy merge helper inserts receipt bills before the outer restore
+  // reaches vendors. Import vendors in this same transaction so bill foreign
+  // keys cannot fail after part of the receipt group has committed.
+  const importVendors = Array.isArray(tables.vendors) && (tables.vendors as unknown[]).length > 0;
+  const importOrder: readonly string[] = importVendors ? ['vendors', ...RECEIPT_RESTORE_GROUP] : RECEIPT_RESTORE_GROUP;
+  for (const name of importOrder) {
     const rows = tables[name] as unknown[];
     if (!rows.length) continue;
     const info = await db.prepare(`PRAGMA table_info(${name})`).all();
@@ -33,13 +39,19 @@ export async function restoreReceiptGroupIfNeeded(db: D1Database, tables: Record
       if (!keys.length || keys.length > 100 || keys.some(k => !IDENT.test(k) || !columns.has(k))) throw new Error('RESTORE_RECEIPT_INVALID_ROW');
       const values = keys.map(k => (row as Record<string, unknown>)[k]);
       if (values.some(v => v !== null && (typeof v !== 'string' && (typeof v !== 'number' || !Number.isFinite(v))))) throw new Error('RESTORE_RECEIPT_INVALID_ROW');
-      statements.push(db.prepare(`INSERT INTO ${name} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...values));
+      statements.push(db.prepare(`${name === 'vendors' ? 'INSERT OR IGNORE' : 'INSERT'} INTO ${name} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...values));
     }
   }
+  const billInfo = await db.prepare('PRAGMA table_info(bills)').all();
+  if ((billInfo.results || []).some((col: any) => col.name === 'vendor_id')) {
+    statements.push(db.prepare(`INSERT INTO bill_receipt_assertions(marker, ok) SELECT ?, CASE WHEN NOT EXISTS (
+      SELECT 1 FROM bills b WHERE b.vendor_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM vendors v WHERE v.id=b.vendor_id)
+    ) THEN 1 ELSE 0 END`).bind(`${marker}:vendors`));
+  }
   statements.push(receiptConsistencyAssertion(db, `${marker}:validated`));
-  statements.push(db.prepare(`DELETE FROM bill_receipt_assertions WHERE marker IN (?, ?)`).bind(marker, `${marker}:validated`));
+  statements.push(db.prepare(`DELETE FROM bill_receipt_assertions WHERE marker IN (?, ?, ?)`).bind(marker, `${marker}:validated`, `${marker}:vendors`));
   await db.batch(statements);
-  return { tables: [...RECEIPT_RESTORE_GROUP], rows: total };
+  return { tables: importVendors ? [...RECEIPT_RESTORE_GROUP, 'vendors'] : [...RECEIPT_RESTORE_GROUP], rows: total + (importVendors ? (tables.vendors as unknown[]).length : 0) };
 }
 
 export function receiptConsistencyAssertion(db: D1Database, marker: string): D1PreparedStatement {
@@ -60,8 +72,7 @@ export function receiptConsistencyAssertion(db: D1Database, marker: string): D1P
             (SELECT COALESCE(SUM(a.quantity),0) FROM bill_receipt_lines a WHERE a.bill_id=l.bill_id AND a.bill_item_id=l.bill_item_id AND a.reversed_at IS NULL)) > 0.000000001)))
     AND NOT EXISTS (SELECT 1 FROM bill_receipt_lines l LEFT JOIN products p ON p.id=l.product_id
       LEFT JOIN stock_locations s ON s.id=l.location_id
-      WHERE l.reversed_at IS NULL AND l.stock_applied=1 AND (p.id IS NULL OR s.id IS NULL OR
-        NOT EXISTS (SELECT 1 FROM stock_location_qty q WHERE q.product_id=l.product_id AND q.location_id=l.location_id)))
+      WHERE l.reversed_at IS NULL AND l.stock_applied=1 AND (p.id IS NULL OR s.id IS NULL))
     AND NOT EXISTS (SELECT 1 FROM bill_receipt_lines l JOIN bills b ON b.id=l.bill_id
       WHERE l.reversed_at IS NULL AND l.stock_applied=1
       GROUP BY l.bill_id, l.product_id, l.location_id

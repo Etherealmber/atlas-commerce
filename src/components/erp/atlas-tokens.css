@@ -25,7 +25,7 @@
   --space-sm: 12px;
   --space-md: 16px;
   --atlas-mono: 'Spline Sans Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --atlas-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --atlas-sans: 'Mona Sans', 'DM Sans', system-ui, -apple-system, sans-serif;
 }
 
 html.dark,

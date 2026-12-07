@@ -154,7 +154,7 @@ it('does not execute an unstarted bootstrap job when an old alarm fires', async 
 
 it('rejects triggers and cascades that could alter unselected tables', async () => {
   for (const risk of ['trigger', 'cascade']) {
-    const sqlite = new DatabaseSync(':memory:'); sqlite.exec('PRAGMA foreign_keys=ON; CREATE TABLE clients(id INTEGER PRIMARY KEY); INSERT INTO clients VALUES(1); CREATE TABLE private_data(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE); INSERT INTO private_data VALUES(1,1);');
+    const sqlite = new DatabaseSync(':memory:'); sqlite.exec(`PRAGMA foreign_keys=ON; CREATE TABLE clients(id INTEGER PRIMARY KEY); INSERT INTO clients VALUES(1); CREATE TABLE private_data(id INTEGER PRIMARY KEY, client_id INTEGER ${risk === 'cascade' ? 'REFERENCES clients(id) ON DELETE CASCADE' : ''}); INSERT INTO private_data VALUES(1,1);`);
     if (risk === 'trigger') sqlite.exec('CREATE TRIGGER client_delete AFTER DELETE ON clients BEGIN DELETE FROM private_data; END');
     const { hub, store } = hubFor(dbFor(sqlite), { clients: [{ id: 2 }] }, ['clients']);
     await hub.alarm(); expect(store.get('job')).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
@@ -172,4 +172,95 @@ it('does not let stale bootstrap updates rewrite an accepted restore before comm
   const remove = await hub.fetch(new Request('https://hub/', { method: 'DELETE' }));
   expect(remove.status).toBe(409);
   expect(store.get('job')).toMatchObject({ status: 'running', start: true });
+});
+
+it('repairs an accepted start if its alarm could not be persisted', async () => {
+  const store = new Map<string, any>(); let alarmCalls = 0;
+  const storage = { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); },
+    setAlarm: async () => { if (++alarmCalls === 1) throw new Error('alarm unavailable'); }, deleteAlarm: async () => {} };
+  const hub = new RestoreHub({ storage, blockConcurrencyWhile: async (fn: () => Promise<void>) => fn() } as any, {} as any);
+  const req = () => new Request('https://hub/start', { method: 'PUT', body: JSON.stringify({ id: 'job', status: 'running', start: true, work_key: 'original' }) });
+  await expect(hub.fetch(req())).rejects.toThrow('alarm unavailable');
+  const retry = await hub.fetch(req());
+  expect(retry.status).toBe(200); expect(alarmCalls).toBe(2);
+  expect(store.get('job')).toMatchObject({ id: 'job', start: true, work_key: 'original' });
+});
+
+it('reads cancellation body before checking whether commit has started', async () => {
+  const sqlite = new DatabaseSync(':memory:'); const { hub, store } = hubFor(dbFor(sqlite), {}, []);
+  const request = new Request('https://hub/cancel', { method: 'POST', body: '{}' });
+  request.json = async () => { store.set('job', { ...store.get('job'), commit_started: true }); return {}; };
+  expect((await hub.fetch(request)).status).toBe(409);
+  expect(store.get('job')).toMatchObject({ status: 'running', commit_started: true });
+});
+
+it('rearms a commit-uncertain job when the work object cannot be read', async () => {
+  const sqlite = new DatabaseSync(':memory:'); const store = new Map<string, any>([['job', { id: 'uncertain', status: 'running', start: true, commit_started: true, work_key: 'work' }]]); let alarms = 0;
+  const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async () => { alarms++; } } };
+  const hub = new RestoreHub(state as any, { DB: dbFor(sqlite), IMAGES: { get: async () => { throw new Error('R2 unavailable'); } } } as any);
+  await hub.alarm(); expect(alarms).toBe(1); expect(store.get('job')).toMatchObject({ status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN' });
+});
+
+it('resolves an uncertain committed restore using hub-owned marker evidence when R2 is unavailable', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec("CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO clients VALUES(1,'old');");
+  const db = dbFor(sqlite), batch = db.batch.bind(db), prepare = db.prepare.bind(db); let lost = false; let r2Available = true; let alarms = 0;
+  db.batch = async stmts => { await batch(stmts); lost = true; throw new Error('lost batch response'); };
+  db.prepare = (sql: string) => { const stmt = prepare(sql); if (sql.includes('SELECT payload_hash FROM restore_atomic_commits')) { const first = stmt.first.bind(stmt); stmt.first = async () => { if (lost) { lost = false; throw new Error('marker temporarily unavailable'); } return first(); }; } return stmt; };
+  vi.spyOn(backupRoutes, 'readPreRestoreBackupEvidence').mockImplementation(async () => fixtureRestoreEvidence(sqlite, ['clients']));
+  const store = new Map<string, any>([['job', { id: 'marker-only', status: 'running', start: true, work_key: 'work', table_order: ['clients'], table_index: 0 }]]);
+  const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async () => { alarms++; }, deleteAlarm: async () => {} } };
+  const hub = new RestoreHub(state as any, { DB: db, IMAGES: { get: async () => { if (!r2Available) throw new Error('R2 unavailable'); return { json: async () => ({ tables: { clients: [{ id: 1, name: 'snapshot' }] } }) }; }, delete: async () => {} } } as any);
+  await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'running', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN', commit_rows: 1 });
+  expect(store.get('job').commit_payload_hash).toMatch(/^[a-f0-9]{64}$/);
+  sqlite.exec("UPDATE clients SET name='later' WHERE id=1"); r2Available = false;
+  await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'ok', rows: 1 });
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'later' });
+  expect(alarms).toBeGreaterThan(0);
+});
+
+it('does not reapply changed work when a commit marker is absent', async () => {
+  const { hashCanonicalPayload } = await import('../lib/idempotency');
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec("CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO clients VALUES(1,'current'); CREATE TABLE restore_atomic_commits(job_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL);");
+  const hash = await hashCanonicalPayload({ order: ['clients'], tables: { clients: [{ id: 1, name: 'original' }] } });
+  const { hub, store } = hubFor(dbFor(sqlite), { clients: [{ id: 1, name: 'changed' }] }, ['clients'], { commit_started: true, commit_payload_hash: hash, commit_rows: 1 });
+  await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN' });
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'current' });
+});
+
+it('expires only unstarted reservations and fences a stale worker even after a later job finishes', async () => {
+  const clock = vi.spyOn(Date, 'now'); clock.mockReturnValue(1_000_000);
+  try {
+    const sqlite = new DatabaseSync(':memory:'); const { hub, store } = hubFor(dbFor(sqlite), {}, [], { status: 'ok', start: false });
+    const send = (path: string, body: object) => hub.fetch(new Request(`https://hub${path}`, { method: 'PUT', body: JSON.stringify(body) }));
+    const reserved = await send('/reserve', { id: 'lease-a', status: 'running', reservation_required: true });
+    expect(reserved.status).toBe(200);
+    const expires = store.get('job').reservation_expires_at;
+    expect(expires).toBeGreaterThan(Date.now());
+    expect((await send('/reserve', { id: 'lease-b', status: 'running', reservation_required: true })).status).toBe(409);
+    clock.mockReturnValue(expires + 1);
+    await hub.alarm();
+    expect(store.get('job')).toMatchObject({ id: 'lease-a', status: 'failed', error: 'RESTORE_RESERVATION_EXPIRED' });
+    expect((await send('/reserve', { id: 'lease-b', status: 'running', reservation_required: true })).status).toBe(200);
+    expect((await send('/start', { id: 'lease-a', status: 'running', start: true, reservation_required: true })).status).toBe(409);
+    store.set('job', { ...store.get('job'), status: 'ok' });
+    expect((await send('/job', { id: 'lease-a', status: 'running', reservation_required: true })).status).toBe(409);
+    expect((await send('/start', { id: 'lease-a', status: 'running', start: true, reservation_required: true })).status).toBe(409);
+  } finally { clock.mockRestore(); }
+});
+
+it('never expires a reservation once a start or commit may have occurred', async () => {
+  const sqlite = new DatabaseSync(':memory:'); const { hub, store } = hubFor(dbFor(sqlite), {}, [], { reservation_required: true, reservation_expires_at: 1, commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN' });
+  const res = await hub.fetch(new Request('https://hub/reserve', { method: 'PUT', body: JSON.stringify({ id: 'new', status: 'running', reservation_required: true }) }));
+  expect(res.status).toBe(409);
+  expect(store.get('job')).toMatchObject({ id: 'restore-test', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN' });
+});
+
+it('preflights both row and UTF-8 byte limits using the atomic replacement bounds', async () => {
+  const { assertAtomicRestoreSize } = await import('../lib/restoreAtomicReplacement');
+  expect(() => assertAtomicRestoreSize(['clients'], { clients: [] })).not.toThrow();
+  expect(() => assertAtomicRestoreSize(['clients'], { clients: Array.from({ length: 5001 }, (_, id) => ({ id })) })).toThrow('RESTORE_TOO_LARGE');
+  expect(() => assertAtomicRestoreSize(['clients'], { clients: [{ name: 'é'.repeat(4 * 1024 * 1024) }] })).toThrow('RESTORE_TOO_LARGE');
 });

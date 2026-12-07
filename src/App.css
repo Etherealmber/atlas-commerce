@@ -15422,7 +15422,7 @@ html body .ac-pill-pager .ac-pill-pager-btn.is-filled {
   --text-sm: 0.8125rem;   /* 13px */
   --text-md: 0.9375rem;   /* 15px */
   --text-lg: 1.125rem;    /* 18px */
-  --font-ui: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-ui: "Mona Sans", "DM Sans", system-ui, -apple-system, sans-serif;
 }
 html, body, .content, button, input, select, textarea {
   font-family: var(--font-ui) !important;

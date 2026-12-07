@@ -1,0 +1,62 @@
+/* Mona Sans does not replace the Arabic-capable stack in RTL interfaces. */
+html[dir="rtl"] {
+  --font: "Noto Sans Arabic", "Segoe UI", Tahoma, "Geeza Pro", Arial, "Mona Sans", sans-serif;
+  --font-ui: var(--font);
+  --atlas-sans: var(--font);
+  --display: var(--font);
+}
+
+/* A restrained, tactile settings workspace. Functional colors remain intact. */
+.settings-main .ac-settings-panel-head h2 {
+  font-family: var(--font, 'Mona Sans', sans-serif);
+  font-weight: 650;
+  letter-spacing: -.025em;
+}
+html[dir="rtl"] .settings-main .ac-settings-panel-head h2 { font-family: inherit; }
+.settings-main .ac-panel { border-radius: 18px; }
+.settings-main .ac-settings-panel-sub { line-height: 1.55; }
+
+/* Imported before dark-force.css (CSS guard); :not(#lux) lets these win.
+   Neutral charcoal and a quiet warm highlight; use a narrow scope so status,
+   danger and validation colors elsewhere retain their meaning. */
+html[data-theme="dark"] body .settings-main:not(#lux) .ac-panel {
+  background: #19191b !important;
+  border-color: #343331 !important;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, .15);
+}
+html[data-theme="dark"] body .settings-main:not(#lux) .ac-settings-panel-head h2 { color: #f3f0eb; }
+html[data-theme="dark"] body .settings-main:not(#lux) .ac-settings-panel-sub { color: #b6b2aa; }
+html[data-theme="dark"] body .settings-main:not(#lux) button.secondary {
+  background: #242426 !important;
+  border-color: #44413c !important;
+  color: #eeeae3 !important;
+}
+html[data-theme="dark"] body .settings-main:not(#lux) button.secondary:hover:not(:disabled) {
+  background: #302f2d !important;
+  border-color: #b5a58a !important;
+}
+html[data-theme="dark"] body .settings-main:not(#lux) :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid #d9c6a1;
+  outline-offset: 3px;
+}
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel {
+  --bk-ink: #f1eee8;
+  --bk-muted: #bbb6ad;
+  --bk-line: #393733;
+}
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-strip { background: #222220; border-color: var(--bk-line); }
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-card {
+  background: #202020;
+  border-color: var(--bk-line);
+  box-shadow: none;
+}
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-card:hover { border-color: #716756; }
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-chip { background: #2a2926; border-color: #45413a; color: #e5d9c7; }
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-restore-scope { background: #292824; border-color: #4a453b; }
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-restore-scope label { color: #f2ece1; }
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-restore-scope p { color: #c2bab0; }
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-drop { background: #222220; border-color: #655d50; }
+html[data-theme="dark"] body .settings-main:not(#lux) .bk-panel .bk-ico { background: #332f29; color: #ddc9a8; }
+@media (prefers-reduced-motion: reduce) {
+  .settings-main .ac-panel, .settings-main button { scroll-behavior: auto; }
+}

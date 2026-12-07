@@ -1,0 +1,133 @@
+/// <reference types="node" />
+import { DatabaseSync } from 'node:sqlite';
+import { expect, it } from 'vitest';
+import { readStagedRestorePreimage, restoreStagedReplacement } from '../lib/restoreStagedReplacement';
+
+// node:sqlite stand-in for D1: a batch is one transaction, as in D1.
+function dbFor(sqlite: DatabaseSync, hooks: { failBatch?: (sqls: string[]) => boolean } = {}) {
+  const stmt = (sql: string) => ({ sql, args: [] as any[], bind(...args: any[]) { this.args = args; return this; },
+    async first() { return sqlite.prepare(sql).get(...this.args) ?? null; },
+    async all() { return { success: true, results: sqlite.prepare(sql).all(...this.args) }; },
+    async run() { const r = sqlite.prepare(sql).run(...this.args); return { success: true, meta: { changes: Number(r.changes) } }; },
+  });
+  return {
+    prepare: stmt,
+    async batch(stmts: any[]) {
+      if (hooks.failBatch?.(stmts.map(s => s.sql))) throw new Error('synthetic lost response');
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const s of stmts) results.push(/^\s*(SELECT|PRAGMA table)/i.test(s.sql) ? await s.all() : await s.run());
+        sqlite.exec('COMMIT'); return results;
+      } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
+    },
+  } as any;
+}
+const allowed = new Set(['clients', 'invoices']);
+const schema = `CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL, tier TEXT DEFAULT 'standard');
+  CREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id));`;
+
+it('publishes a large staged payload in one transaction and captures the previous rows', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec('PRAGMA foreign_keys=ON;' + schema);
+  sqlite.exec(`WITH RECURSIVE s(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM s WHERE x < 6000) INSERT INTO clients(id, name) SELECT x, 'live ' || x FROM s; INSERT INTO invoices VALUES (1, 1);`);
+  const db = dbFor(sqlite);
+  // Mixed key sets keep column defaults for omitted columns and row order.
+  const clients = [...Array.from({ length: 7000 }, (_, i) => ({ id: i + 1, name: `é archive ${i + 1}` })), { id: 7001, name: 'vip', tier: 'gold' }, { id: 7002, name: 'last' }];
+  const tables = { clients, invoices: [{ id: 9, client_id: 7001 }] };
+  expect(await restoreStagedReplacement(db, 'job-1', ['clients', 'invoices'], tables, allowed, { limits: { rows: 10000, bytes: 4 * 1024 * 1024 } })).toEqual({ rows: 7003, alreadyApplied: false });
+  expect(sqlite.prepare('SELECT count(*) AS n FROM clients').get()).toMatchObject({ n: 7002 });
+  expect(sqlite.prepare('SELECT * FROM clients WHERE id IN (1, 7001, 7002) ORDER BY id').all()).toEqual([
+    { id: 1, name: 'é archive 1', tier: 'standard' }, { id: 7001, name: 'vip', tier: 'gold' }, { id: 7002, name: 'last', tier: 'standard' }]);
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_stage_rows').get()).toMatchObject({ n: 0 });
+  const preimage = await readStagedRestorePreimage(db, 'job-1');
+  expect(preimage.tables.clients).toHaveLength(6000);
+  expect(preimage.tables.clients[5999]).toEqual({ id: 6000, name: 'live 6000', tier: 'standard' });
+  expect(preimage.tables.invoices).toEqual([{ id: 1, client_id: 1 }]);
+  expect(preimage.lossy_tables).toEqual([]);
+  // A retry of the same job is recognised by its committed marker.
+  expect(await restoreStagedReplacement(db, 'job-1', ['clients', 'invoices'], tables, allowed, { limits: { rows: 10000, bytes: 4 * 1024 * 1024 } })).toEqual({ rows: 7003, alreadyApplied: true });
+  await expect(restoreStagedReplacement(db, 'job-1', ['clients'], { clients: [] }, allowed)).rejects.toThrow('RESTORE_JOB_CONFLICT');
+});
+
+it('rolls back live tables, the marker and the pre-image when publication fails', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec('PRAGMA foreign_keys=ON;' + schema + `INSERT INTO clients(id, name) VALUES (1, 'live'); INSERT INTO invoices VALUES (1, 1);`);
+  const db = dbFor(sqlite);
+  await expect(restoreStagedReplacement(db, 'bad', ['clients', 'invoices'], { clients: [{ id: 2, name: 'new' }], invoices: [{ id: 2, client_id: 404 }] }, allowed)).rejects.toThrow('RESTORE_BATCH_FAILED');
+  await expect(restoreStagedReplacement(db, 'null', ['clients'], { clients: [{ id: 2, name: null }] }, allowed)).rejects.toThrow('RESTORE_BATCH_FAILED');
+  expect(sqlite.prepare('SELECT id, name FROM clients').all()).toEqual([{ id: 1, name: 'live' }]);
+  expect(sqlite.prepare('SELECT * FROM invoices').all()).toEqual([{ id: 1, client_id: 1 }]);
+  for (const t of ['restore_atomic_commits', 'restore_stage_rows', 'restore_preimage_rows', 'restore_preimage_tables']) expect(sqlite.prepare(`SELECT count(*) AS n FROM ${t}`).get()).toMatchObject({ n: 0 });
+});
+
+it('refuses payloads and live data beyond the staged limits without writing', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id, name) VALUES (1, 'live'), (2, 'live'), (3, 'live');`);
+  const db = dbFor(sqlite);
+  const limits = { rows: 2, bytes: 1024 * 1024 };
+  await expect(restoreStagedReplacement(db, 'big', ['clients'], { clients: [{ id: 1, name: 'a' }, { id: 2, name: 'b' }, { id: 3, name: 'c' }] }, allowed, { limits })).rejects.toThrow('RESTORE_TOO_LARGE');
+  await expect(restoreStagedReplacement(db, 'live-big', ['clients'], { clients: [{ id: 1, name: 'a' }] }, allowed, { limits })).rejects.toThrow('RESTORE_TOO_LARGE');
+  await expect(restoreStagedReplacement(db, 'bytes', ['clients'], { clients: [{ id: 1, name: 'x'.repeat(2048) }] }, allowed, { limits: { rows: 10, bytes: 1024 } })).rejects.toThrow('RESTORE_TOO_LARGE');
+  await expect(restoreStagedReplacement(db, 'surrogate', ['clients'], { clients: [{ id: 1, name: '\uD800' }] }, allowed)).rejects.toThrow('RESTORE_INVALID_TABLE');
+  await expect(restoreStagedReplacement(db, 'security', ['app_users'], { app_users: [] }, new Set(['app_users']))).rejects.toThrow('RESTORE_SECURITY_TABLE_BLOCKED');
+  expect(sqlite.prepare('SELECT count(*) AS n FROM clients').get()).toMatchObject({ n: 3 });
+});
+
+it('rejects tampered staging and treats a lost response by its committed marker', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id, name) VALUES (1, 'live');`);
+  let tamper = true;
+  const db = dbFor(sqlite, { failBatch: sqls => {
+    if (tamper && sqls.some(s => s.includes('INSERT INTO restore_atomic_commits'))) { sqlite.exec(`UPDATE restore_stage_rows SET vals = '[1,"forged"]'`); tamper = false; }
+    return false;
+  } });
+  await expect(restoreStagedReplacement(db, 'tamper', ['clients'], { clients: [{ id: 1, name: 'genuine' }] }, allowed)).rejects.toThrow('RESTORE_BATCH_FAILED');
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'live' });
+
+  // The transaction commits but its response is lost; the marker decides.
+  const real = dbFor(sqlite);
+  const lost = { ...real, async batch(stmts: any[]) { const r = await real.batch(stmts); if (stmts.some((s: any) => s.sql.includes('INSERT INTO restore_atomic_commits'))) throw new Error('lost'); return r; } };
+  expect(await restoreStagedReplacement(lost, 'lost', ['clients'], { clients: [{ id: 1, name: 'restored' }] }, allowed)).toEqual({ rows: 1, alreadyApplied: true });
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'restored' });
+});
+
+it('round-trips large incompressible backups through gzip without stream deadlock', async () => {
+  const { encryptBackupBody, decryptBackupBytes } = await import('../routes/backups');
+  const env = { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' };
+  const noise = Array.from({ length: 24 }, () => Array.from(crypto.getRandomValues(new Uint8Array(65536)), b => b.toString(16).padStart(2, '0')).join('')).join('');
+  const plain = JSON.stringify({ app: 'atlas-commerce', tables: { noise: [{ v: noise }] } });
+  const encrypted = await encryptBackupBody(env, plain);
+  if (!encrypted.ok) throw new Error('encryption unavailable');
+  expect(JSON.stringify(await decryptBackupBytes(env, encrypted.bytes))).toBe(plain);
+}, 30000);
+
+it('keeps a staged job running and its pre-image in D1 until the export is verified', async () => {
+  const { RestoreHub } = await import('../durable/RestoreHub');
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id, name) VALUES (1, 'live');`);
+  const db = dbFor(sqlite);
+  const objects = new Map<string, Uint8Array | string>([['work', JSON.stringify({ tables: { clients: [{ id: 2, name: 'restored' }] } })]]);
+  let r2Down = true;
+  const images = {
+    get: async (k: string) => objects.has(k) ? { json: async () => JSON.parse(String(objects.get(k))), arrayBuffer: async () => { const v = objects.get(k)!; return typeof v === 'string' ? new TextEncoder().encode(v).buffer : v.slice().buffer; } } : null,
+    put: async (k: string, v: Uint8Array) => { if (r2Down) throw new Error('R2 unavailable'); objects.set(k, v); },
+    delete: async (k: string) => { objects.delete(k); },
+  };
+  const store = new Map<string, any>([['job', { id: 'staged-job', status: 'running', start: true, work_key: 'work', table_order: ['clients'], table_index: 0, restore_mode: 'staged', restore_scope: 'full' }]]);
+  const alarms: number[] = [];
+  const state = { blockConcurrencyWhile: async (fn: () => Promise<any>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async (t: number) => { alarms.push(t); }, deleteAlarm: async () => {} } };
+  const hub = new RestoreHub(state as any, { DB: db, IMAGES: images, BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' } as any);
+  await hub.alarm();
+  expect(store.get('job')).toMatchObject({ status: 'running', error: 'RESTORE_SAFETY_EXPORT_PENDING', commit_started: true });
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'restored' });
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_preimage_rows').get()).toMatchObject({ n: 1 });
+  expect(alarms.length).toBeGreaterThan(0);
+  const contender = await hub.fetch(new Request('https://hub/reserve', { method: 'PUT', body: JSON.stringify({ id: 'next', status: 'running', reservation_required: true }) }));
+  expect(contender.status).toBe(409);
+
+  r2Down = false;
+  await hub.alarm();
+  const job = store.get('job');
+  expect(job).toMatchObject({ status: 'ok', safety_exported: true, safety_key: 'backups/pre-revert/atlas-prerevert-staged-staged-job.abk' });
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_preimage_rows').get()).toMatchObject({ n: 0 });
+  const { decryptBackupBytes } = await import('../routes/backups');
+  const exported = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, objects.get(job.safety_key) as Uint8Array);
+  expect(exported.tables.clients).toEqual([{ id: 1, name: 'live', tier: 'standard' }]);
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'restored' });
+});

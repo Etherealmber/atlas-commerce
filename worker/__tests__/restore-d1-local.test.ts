@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { restoreAtomicReplacement } from '../lib/restoreAtomicReplacement';
 
@@ -46,7 +47,9 @@ it('only permits the delivery cleanup trigger with its complete, consistent grou
     const allow = new Set(['invoices', 'delivery_notes', 'delivery_note_items']);
     const order = [...allow];
     const payload = { invoices: [{ id: 2 }], delivery_notes: [{ id: 2, invoice_id: 2 }, { id: 3, invoice_id: null }], delivery_note_items: [{ id: 2, delivery_note_id: 2 }] };
-    for (const [i, sql] of [DELIVERY_NOTE_CLEANUP_TRIGGER_SQL, DELIVERY_NOTE_CLEANUP_MIGRATION_SQL].entries()) {
+    const migration = readFileSync('migrations/0024_delivery_note_cleanup.sql', 'utf8');
+    const migratedTrigger = migration.slice(migration.indexOf('CREATE TRIGGER'));
+    for (const [i, sql] of [DELIVERY_NOTE_CLEANUP_TRIGGER_SQL, DELIVERY_NOTE_CLEANUP_MIGRATION_SQL, migratedTrigger].entries()) {
       await db.prepare(sql).run();
       await expect(restoreAtomicReplacement(db as unknown as D1Database, `partial-${i}`, ['invoices'], { invoices: [] }, allow)).rejects.toThrow('RESTORE_BATCH_FAILED');
       await restoreAtomicReplacement(db as unknown as D1Database, `complete-${i}`, order, payload, allow);

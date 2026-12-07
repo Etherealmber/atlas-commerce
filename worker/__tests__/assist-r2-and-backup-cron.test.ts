@@ -108,7 +108,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
 
   it('runDailyBackup detects edits and deletes even when the maximum ID is unchanged', async () => {
     const { runDailyBackup, decryptBackupBytes } = await import('../routes/backups');
-    const r2Store = new Map<string, { bytes: Uint8Array; uploaded: Date }>();
+    const r2Store = new Map<string, { bytes: Uint8Array; uploaded: Date; metadata?: Record<string, string> }>();
     let movementRows = [
       { id: 1, product_id: 10, type: 'in', quantity: 5, created_at: '2026-10-01T00:00:00Z' },
       { id: 2, product_id: 10, type: 'in', quantity: 7, created_at: '2026-10-01T00:00:00Z' },
@@ -124,10 +124,10 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
           if (!entry) return null;
           return { arrayBuffer: async () => entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength) };
         },
-        head: async (k: string) => (r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length } : null),
-        put: async (k: string, data: Uint8Array) => {
+        head: async (k: string) => (r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length, customMetadata: r2Store.get(k)!.metadata } : null),
+        put: async (k: string, data: Uint8Array, options?: { customMetadata?: Record<string, string> }) => {
           if (failLatest && k === 'backups/latest.abk') throw new Error('injected latest failure');
-          r2Store.set(k, { bytes: new Uint8Array(data), uploaded: new Date() });
+          r2Store.set(k, { bytes: new Uint8Array(data), uploaded: new Date(), metadata: options?.customMetadata });
         },
         list: async ({ prefix = '' }: { prefix?: string }) => ({
           objects: [...r2Store.keys()]
@@ -184,7 +184,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const indexTime = r2Store.get('backups/v5/index.abk')!.uploaded;
     r2Store.get('backups/v5/checked')!.uploaded = new Date(indexTime.getTime() + 1000);
     const originalHead = env.IMAGES.head;
-    env.IMAGES.head = async (k: string) => r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length, uploaded: r2Store.get(k)!.uploaded } : null;
+    env.IMAGES.head = async (k: string) => r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length, uploaded: r2Store.get(k)!.uploaded, customMetadata: r2Store.get(k)!.metadata } : null;
     expect(await lastBackupRunAt(env)).toBe(indexTime.getTime() + 1000);
     env.IMAGES.head = originalHead;
     // Older rows can be edited or removed while the maximum ID stays the
@@ -463,6 +463,23 @@ it('reads the selected latest snapshot before creating the pre-restore backup', 
   const work = JSON.parse(new TextDecoder().decode(r2.get(workKey)));
   expect(work.tables.products).toEqual([{ id: 1, name: 'old' }]);
 
+  // A lost reservation response is reconciled by its own job ID, not
+  // mistaken for a conflicting reservation or launched a second time.
+  let reservation: any = null; let loseReservation = true; let starts = 0;
+  env.RESTORE_HUB.get = () => ({ fetch: async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/job') || url.endsWith('/reserve')) {
+      reservation = { ...reservation, ...JSON.parse(String(init?.body)) };
+      if (loseReservation) { loseReservation = false; throw new Error('lost reservation response'); }
+      return Response.json({ success: true });
+    }
+    if (url.endsWith('/start')) { starts++; return Response.json({ success: true }); }
+    return Response.json({ success: true, data: reservation });
+  } });
+  const recovered = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
+  expect(recovered.status).toBe(200);
+  expect(reservation.id).toBe((await recovered.json() as any).data.job_id);
+  expect(starts).toBe(1);
+
   // A lost start response might mean the DO started: do not execute a second
   // restore in the Worker. Record an explicitly indeterminate result instead.
   const cache = new Map<string, string>();
@@ -476,15 +493,19 @@ it('reads the selected latest snapshot before creating the pre-restore backup', 
   expect((await status.json() as any).data).toMatchObject({ status: 'running', handoff_uncertain: true });
 
   // The accepted job remains authoritative even when the /start response is lost.
-  let job: any = null;
+  let job: any = null; let startAttempts = 0;
   env.RESTORE_HUB.get = () => ({ fetch: async (url: string, init?: RequestInit) => {
     if (url.endsWith('/job')) { job = JSON.parse(String(init?.body)); return Response.json({ success: true }); }
-    if (url.endsWith('/start')) { job = { ...JSON.parse(String(init?.body)), table_index: 1, status: 'running' }; throw new Error('response lost after acceptance'); }
+    if (url.endsWith('/start')) {
+      if (++startAttempts === 1) { job = { ...JSON.parse(String(init?.body)), table_index: 1, status: 'running' }; throw new Error('response lost after acceptance'); }
+      return Response.json({ success: true, data: job });
+    }
     return Response.json({ success: true, data: job });
   } });
   const accepted = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
   const acceptedId = (await accepted.json() as any).data.job_id;
   expect(job).toMatchObject({ id: acceptedId, status: 'running', start: true, table_index: 1 });
+  expect(startAttempts).toBe(2);
   expect(cache.has(`restore_handoff_uncertain:${acceptedId}`)).toBe(false);
 
 });

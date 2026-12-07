@@ -3,11 +3,14 @@ import type { CronBackupJob } from '../routes/backups';
 import { ensureBankStatementMatchSchema } from '../routes/bankStatementMatches';
 import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 import { restoreAtomicReplacement } from '../lib/restoreAtomicReplacement';
+import { restoreStagedReplacement } from '../lib/restoreStagedReplacement';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { RECEIPT_RESTORE_GROUP } from '../lib/restoreReceiptGroup';
+import { hashCanonicalPayload } from '../lib/idempotency';
 
 /** A running cron backup older than this is considered dead and may be restarted. */
 const CRON_STALE_MS = 20 * 60 * 1000;
+const RESTORE_RESERVATION_MS = 20 * 60 * 1000;
 
 type RestoreJobState = {
   id: string;
@@ -36,6 +39,15 @@ type RestoreJobState = {
   cancel?: boolean;
   start?: boolean;
   commit_started?: boolean;
+  commit_payload_hash?: string;
+  commit_rows?: number;
+  reservation_required?: boolean;
+  reservation_expires_at?: number;
+  /** 'staged' publishes larger payloads from D1 staging in one transaction. */
+  restore_mode?: 'atomic' | 'staged';
+  /** The staged pre-image has been exported to R2 and verified. */
+  safety_exported?: boolean;
+  lossy_safety_tables?: string[];
 };
 
 /** Coordinates a bounded, atomic snapshot replacement and cron backups. */
@@ -96,31 +108,62 @@ export class RestoreHub {
     }
 
     // Bootstrap: store job + schedule first table
-    if ((request.method === 'PUT' || request.method === 'POST') && (path === '/' || path === '/job' || path === '/start')) {
+    if ((request.method === 'PUT' || request.method === 'POST') && (path === '/' || path === '/job' || path === '/start' || path === '/reserve')) {
       const body = (await request.json()) as RestoreJobState & { start?: boolean };
       if (!body?.id) {
         return Response.json({ success: false, error: 'id required' }, { status: 400 });
       }
-      const prev = (await this.getJob()) || ({} as RestoreJobState);
-      if ((prev.id && prev.id !== body.id && (prev.status === 'running' || prev.status === 'pending' || prev.error === 'RESTORE_COMMIT_UNCERTAIN')) ||
-          (prev.id === body.id && (prev.start || prev.commit_started || prev.cancel || prev.status === 'ok' || prev.status === 'failed'))) {
-        return Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 });
-      }
-      const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...body, cancel: false };
-      await this.putJob(next);
-      if (body.start || path === '/start') {
-        // Schedule before processing: a recycled isolate or lost response can
-        // safely retry using the transaction's durable D1 commit marker.
-        await this.state.storage.setAlarm(Date.now() + 100);
+      const outcome = await this.state.blockConcurrencyWhile(async () => {
+        let prev = (await this.getJob()) || ({} as RestoreJobState);
+        // Expire only jobs proven never to have started. Any job that may
+        // have entered commit remains reserved regardless of elapsed time.
+        if (prev.reservation_required && !prev.start && !prev.commit_started &&
+            (prev.status === 'running' || prev.status === 'pending') &&
+            typeof prev.reservation_expires_at === 'number' && Date.now() >= prev.reservation_expires_at) {
+          prev = { ...prev, status: 'failed', error: 'RESTORE_RESERVATION_EXPIRED', message: 'Réservation expirée avant démarrage.', finished_at: new Date().toISOString() };
+          await this.putJob(prev);
+        }
+        const managed = body.reservation_required === true;
+        const initial = path === '/reserve';
+        if (managed && !initial && (prev.id !== body.id || !prev.reservation_required)) {
+          return { response: Response.json({ success: false, error: 'RESTORE_RESERVATION_EXPIRED' }, { status: 409 }), start: false };
+        }
+        if (prev.id === body.id && prev.reservation_required && !managed) {
+          return { response: Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 }), start: false };
+        }
+        if (body.start && !body.status && prev.id !== body.id) {
+          return { response: Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 }), start: false };
+        }
+        if (prev.id === body.id && prev.start && body.start && !prev.cancel && !prev.commit_started &&
+            (prev.status === 'running' || prev.status === 'pending')) {
+          await this.state.storage.setAlarm(Date.now() + 100);
+          return { response: Response.json({ success: true, data: prev }), start: false };
+        }
+        if ((prev.id && prev.id !== body.id && (prev.status === 'running' || prev.status === 'pending' || prev.error === 'RESTORE_COMMIT_UNCERTAIN')) ||
+            (prev.id === body.id && (prev.start || prev.commit_started || prev.cancel || prev.status === 'ok' || prev.status === 'failed'))) {
+          return { response: Response.json({ success: false, error: 'RESTORE_BUSY_OR_FINISHED' }, { status: 409 }), start: false };
+        }
+        const { commit_started: _commitStarted, commit_payload_hash: _commitHash, commit_rows: _commitRows,
+          reservation_expires_at: _expiry, safety_exported: _exported, lossy_safety_tables: _lossy, ...untrustedBody } = body;
+        const next: RestoreJobState = { ...(prev.id === body.id ? prev : {}), ...untrustedBody, cancel: false };
+        const start = Boolean(body.start || path === '/start');
+        if (managed && !start && (next.status === 'running' || next.status === 'pending')) next.reservation_expires_at = Date.now() + RESTORE_RESERVATION_MS;
+        await this.putJob(next);
+        if (start) await this.state.storage.setAlarm(Date.now() + 100);
+        else if (managed && next.reservation_expires_at && (next.status === 'running' || next.status === 'pending')) await this.state.storage.setAlarm(next.reservation_expires_at);
+        return { response: Response.json({ success: true, data: next }), start };
+      });
+      if (outcome.start) {
         await this.alarm();
+        return Response.json({ success: true, data: await this.getJob() });
       }
-      return Response.json({ success: true, data: await this.getJob() });
+      return outcome.response;
     }
 
     // Force cancel
     if (request.method === 'POST' && path === '/cancel') {
-      const job = await this.getJob();
       const requestBody = await request.json().catch(() => ({})) as { id?: string };
+      const job = await this.getJob();
       if (!job || (requestBody.id && requestBody.id !== job.id) || job.status === 'ok' || job.status === 'failed' || (job.error === 'RESTORE_COMMIT_UNCERTAIN' || job.commit_started)) return Response.json({ success: false, error: 'RESTORE_NOT_CANCELLABLE' }, { status: 409 });
       if (job) {
         const finished = new Date().toISOString();
@@ -191,14 +234,66 @@ export class RestoreHub {
     await this.state.blockConcurrencyWhile(() => this.runAlarm());
   }
 
+  private async finishCommittedJob(job: RestoreJobState, rows: number): Promise<void> {
+    try { await afterBusinessMutation((this.env as any).CACHE, (this.env as any).MOBILE_HUB); } catch { /* best effort */ }
+    if (job.restore_mode === 'staged' && !job.safety_exported) {
+      // The data is committed. Do not report success, accept another restore
+      // or discard the D1 pre-image until its encrypted export is verified.
+      try {
+        const { exportStagedRestorePreimage } = await import('../routes/backups');
+        const exported = await exportStagedRestorePreimage(this.env, job.id);
+        job = { ...job, safety_key: exported.key, safety_sha256: exported.sha256, safety_exported: true, lossy_safety_tables: exported.lossy_tables };
+        await this.putJob({ ...job, status: 'running', error: undefined, message: 'Données restaurées ; point de sécurité exporté.', progress: 95 });
+      } catch {
+        await this.putJob({ ...job, status: 'running', error: 'RESTORE_SAFETY_EXPORT_PENDING', message: 'Données restaurées ; export du point de sécurité en attente (copie conservée dans D1).', progress: 95 });
+        await this.state.storage.setAlarm(Date.now() + 60_000);
+        return;
+      }
+    }
+    if (job.restore_mode === 'staged') {
+      try { const { discardStagedRestorePreimage } = await import('../routes/backups'); await discardStagedRestorePreimage(this.env, job.id); } catch { /* exported copy exists; D1 copy is harmless */ }
+    }
+    await this.putJob({ ...job, status: 'ok', error: undefined, message: job.restore_scope === 'business_preserving_security'
+      ? `Terminé — restauration partielle : ${(job.table_order || []).length} tables, ${rows} lignes ; tables de sécurité et d’audit préservées ; ${(job.unavailable_tables || []).length} tables absentes du snapshot`
+      : `Terminé — ${(job.table_order || []).length} tables, ${rows} lignes${job.restore_mode === 'staged' ? ' (restauration par étapes, publication atomique)' : ''}`, progress: 100,
+      rows, tables: job.table_order, table_index: (job.table_order || []).length, finished_at: new Date().toISOString(), work_key: null });
+    try { if (job.work_key) await (this.env as any).IMAGES?.delete(job.work_key); } catch { /* */ }
+    try { await this.state.storage.deleteAlarm(); } catch { /* */ }
+  }
+
   private async runAlarm(): Promise<void> {
     const job = await this.getJob();
-    if (!job || !job.start || job.cancel || (job.status !== 'running' && job.status !== 'pending')) return;
+    if (!job) return;
+    if (job.reservation_required && !job.start && !job.commit_started && (job.status === 'running' || job.status === 'pending')) {
+      if (typeof job.reservation_expires_at === 'number' && Date.now() >= job.reservation_expires_at) {
+        await this.putJob({ ...job, status: 'failed', error: 'RESTORE_RESERVATION_EXPIRED', message: 'Réservation expirée avant démarrage.', finished_at: new Date().toISOString() });
+      } else if (typeof job.reservation_expires_at === 'number') await this.state.storage.setAlarm(job.reservation_expires_at);
+      return;
+    }
+    if (!job.start || job.cancel || (job.status !== 'running' && job.status !== 'pending')) return;
     const db = (this.env as any).DB as D1Database;
     const images = (this.env as any).IMAGES;
+    // The job hash is stored by the hub before the transaction, never taken
+    // from a retry request. A matching D1 marker proves the batch committed,
+    // even if either R2 object is temporarily unavailable.
+    if (job.commit_started && job.commit_payload_hash && Number.isSafeInteger(job.commit_rows) && db) {
+      try {
+        const marker = await db.prepare('SELECT payload_hash FROM restore_atomic_commits WHERE job_id = ?').bind(job.id).first() as { payload_hash: string } | null;
+        if (marker) {
+          if (marker.payload_hash !== job.commit_payload_hash) throw new Error('marker mismatch');
+          await this.finishCommittedJob(job, job.commit_rows!);
+          return;
+        }
+      } catch {
+        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification du commit programmée.' });
+        await this.state.storage.setAlarm(Date.now() + 5000);
+        return;
+      }
+    }
     if (!db || !job.work_key || !images) {
       if (job.commit_started) {
-        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification manuelle requise.' });
+        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : nouvelle vérification programmée.' });
+        await this.state.storage.setAlarm(Date.now() + 5000);
         return;
       }
       await this.putJob({ ...job, status: 'failed', error: 'ENV', message: 'Environnement restore incomplet (DB/R2)', progress: 100, finished_at: new Date().toISOString() });
@@ -219,42 +314,48 @@ export class RestoreHub {
       tables = payload.tables;
     } catch {
       if (job.commit_started) {
-        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : payload indisponible ; vérification manuelle requise.' });
+        await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : payload indisponible ; nouvelle vérification programmée.' });
+        await this.state.storage.setAlarm(Date.now() + 5000);
         return;
       }
       await this.putJob({ ...job, status: 'failed', error: 'RESTORE_PAYLOAD_INVALID', message: 'Payload de travail introuvable ou illisible', progress: 100, finished_at: new Date().toISOString() });
       return;
     }
     let result: { rows: number; alreadyApplied: boolean };
+    let commitJob = job;
     try {
       if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
       if (RECEIPT_RESTORE_GROUP.some(t => (job.table_order || []).includes(t))) await ensureBillReceiptOperations(db);
       const { ALLOWED_RESTORE_TABLES, readPreRestoreBackupEvidence } = await import('../routes/backups');
-      const expected = await readPreRestoreBackupEvidence(this.env, job.safety_key || '', job.safety_sha256 || '');
+      const staged = job.restore_mode === 'staged';
+      const expected = staged ? null : await readPreRestoreBackupEvidence(this.env, job.safety_key || '', job.safety_sha256 || '');
       const absent = job.restore_scope === 'business_preserving_security' ? job.absent_business_tables : [];
       if (!Array.isArray(absent) || absent.some(t => typeof t !== 'string' || !ALLOWED_RESTORE_TABLES.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
-      await this.putJob({ ...job, status: 'running', commit_started: true, message: 'Restauration atomique des tables…', progress: 30 });
-      result = await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { ...expected, absent });
+      const hash = await hashCanonicalPayload({ order: job.table_order || [], tables });
+      if (job.commit_started && job.commit_payload_hash && job.commit_payload_hash !== hash) throw new Error('RESTORE_COMMIT_UNCERTAIN');
+      if (!job.commit_started) {
+        // Ensure future marker reads can distinguish an absent marker from an
+        // unavailable database even if the isolate stops before the batch.
+        await db.prepare('CREATE TABLE IF NOT EXISTS restore_atomic_commits (job_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL)').run();
+        commitJob = { ...job, commit_payload_hash: hash, commit_rows: (job.table_order || []).reduce((n, t) => n + (Array.isArray(tables[t]) ? (tables[t] as unknown[]).length : 0), 0) };
+      }
+      commitJob = { ...commitJob, status: 'running', commit_started: true, message: staged ? 'Préparation par étapes puis publication atomique…' : 'Restauration atomique des tables…', progress: 30 };
+      await this.putJob(commitJob);
+      result = staged
+        ? await restoreStagedReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { absent })
+        : await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { ...expected!, absent });
     } catch (error: unknown) {
       const code = String((error as Error)?.message || 'RESTORE_FAILED');
       if (code === 'RESTORE_COMMIT_UNCERTAIN' || (job.commit_started && code !== 'RESTORE_BATCH_FAILED')) {
         // Do not report failure or repeat a possibly committed restore without
         // reading its marker. The scheduled alarm may check again safely.
-        await this.putJob({ ...job, status: 'running', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification avant toute nouvelle tentative.', progress: 90 });
+        await this.putJob({ ...commitJob, status: 'running', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification avant toute nouvelle tentative.', progress: 90 });
         await this.state.storage.setAlarm(Date.now() + 5000);
         return;
       }
       await this.putJob({ ...job, status: 'failed', error: code.startsWith('RESTORE_') ? code : 'RESTORE_BATCH_FAILED', message: 'Restauration refusée ou annulée sans écriture partielle ; vérifiez le snapshot et le point de sécurité.', progress: 100, finished_at: new Date().toISOString() });
       return;
     }
-    try { await afterBusinessMutation((this.env as any).CACHE, (this.env as any).MOBILE_HUB); } catch { /* best effort */ }
-    // If status storage fails, the pre-scheduled alarm retries; the D1 marker
-    // prevents destructive reapplication after the already-committed batch.
-    await this.putJob({ ...job, status: 'ok', message: job.restore_scope === 'business_preserving_security'
-      ? `Terminé — restauration partielle : ${(job.table_order || []).length} tables, ${result.rows} lignes ; tables de sécurité et d’audit préservées ; ${(job.unavailable_tables || []).length} tables absentes du snapshot`
-      : `Terminé — ${(job.table_order || []).length} tables, ${result.rows} lignes`, progress: 100,
-      rows: result.rows, tables: job.table_order, table_index: (job.table_order || []).length, finished_at: new Date().toISOString(), work_key: null });
-    try { await images.delete(job.work_key); } catch { /* */ }
-    try { await this.state.storage.deleteAlarm(); } catch { /* */ }
+    await this.finishCommittedJob(commitJob, result.rows);
   }
 }

@@ -33,6 +33,7 @@ import './styles/form-controls.css'; /* date pickers, selects, settings top acti
 import './styles/tables.css'; /* one modern look for every list table */
 import './styles/guard-confirm.css'; /* « Abandonner la saisie ? » above dialogs */
 import './styles/atlas-agent-workspace.css'; /* Agent workspace, before dark overrides */
+import './styles/luxury-settings.css'; /* restrained settings surfaces; :not(#lux) outranks dark-force */
 import './styles/dark-force.css'; /* absolute last — dark surfaces */
 import { isNativeApp } from './config';
 import { applyDensityFromStorage } from './lib/density';

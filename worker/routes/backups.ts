@@ -1,5 +1,6 @@
 import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
-import { SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
+import { fitsAtomicRestoreSize, MAX_ROWS as ATOMIC_MAX_ROWS, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
+import { assertStagedRestoreSize, deleteStagedRestorePreimage, readStagedRestorePreimage } from '../lib/restoreStagedReplacement';
 import { planTypedRestoreSnapshot, readTypedRestoreResults, typedRestoreStatements } from '../lib/typedRestoreSnapshot';
 import type { Hono } from 'hono';
 import { afterBusinessMutation } from '../lib/delete-coord';
@@ -47,14 +48,20 @@ function b64decode(s: string): Uint8Array {
   return u8;
 }
 
+/** Read while writing: awaiting the write first deadlocks once the output
+ * exceeds the readable side's buffer (larger snapshots never finish). */
+async function pipeThroughTransform(stream: { writable: WritableStream<any>; readable: ReadableStream<any> }, input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  const output = new Response(stream.readable).arrayBuffer();
+  const writer = stream.writable.getWriter();
+  const written = writer.write(new Uint8Array(input)).then(() => writer.close());
+  const [buf] = await Promise.all([output, written]);
+  return new Uint8Array(buf);
+}
+
 async function gzipBytes(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
   if (typeof CompressionStream === 'undefined') return new Uint8Array(input);
   const cs = new CompressionStream('gzip');
-  const writer = cs.writable.getWriter();
-  await writer.write(new Uint8Array(input));
-  await writer.close();
-  const buf = await new Response(cs.readable).arrayBuffer();
-  return new Uint8Array(buf);
+  return pipeThroughTransform(cs, input);
 }
 
 async function gunzipBytes(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
@@ -62,18 +69,14 @@ async function gunzipBytes(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> 
     throw new Error('DecompressionStream unavailable');
   }
   const ds = new DecompressionStream('gzip');
-  const writer = ds.writable.getWriter();
-  await writer.write(new Uint8Array(input));
-  await writer.close();
-  const buf = await new Response(ds.readable).arrayBuffer();
-  return new Uint8Array(buf);
+  return pipeThroughTransform(ds, input);
 }
 
 /**
  * Compress (gzip) + encrypt plain JSON → binary .abk (ABK2 + IV + AES-GCM ciphertext).
  * Opaque on CDN: no readable JSON if the object is public, 5-10x smaller than raw JSON.
  */
-async function encryptBackupBody(
+export async function encryptBackupBody(
   env: any,
   plainJson: string,
 ): Promise<{
@@ -456,6 +459,7 @@ interface V5BackupIndex {
   version: 5;
   lastFullAt: number;
   r2KeysHash: string;
+  publishedSha256?: string;
   tables: Record<string, V5TableMeta>;
 }
 
@@ -626,6 +630,18 @@ async function runDailyBackupUncoordinated(
       if (JSON.stringify([...current].sort()) !== JSON.stringify([...tombstones].sort())) throw new Error('Backup tombstones changed');
     };
 
+    // The match and event tables form a history pair. In non-consistent
+    // backups, read both in one transaction, including the valid empty case.
+    if (!opts?.consistent) {
+      const names = ['bank_statement_matches', 'bank_statement_match_events'].filter(t => existingTables.has(t));
+      if (names.length === 1) throw new Error('Bank match snapshot tables missing');
+      if (names.length === 2) {
+        const results = await env.DB.batch(names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 200001`)));
+        if (!Array.isArray(results) || results.length !== names.length || results.some((r: any) => r?.success === false || !Array.isArray(r?.results) || r.results.length > 200000)) throw new Error('Bank match snapshot incomplete');
+        for (let i = 0; i < names.length; i++) receiptSnapshot.set(names[i], results[i].results);
+      }
+    }
+
     const nextIndex: V5BackupIndex = {
       version: 5,
       lastFullAt: prevIndex && !opts?.forceFull ? prevIndex.lastFullAt : Date.now(),
@@ -650,8 +666,8 @@ async function runDailyBackupUncoordinated(
         const sql = logCapped
           ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
           : `SELECT * FROM ${t} LIMIT 200001`;
-        const { results } = await env.DB.prepare(sql).all();
-        if (!Array.isArray(results) || (!logCapped && results.length > 200000)) throw new Error('Backup table incomplete or exceeds row limit');
+        const { results, success } = await env.DB.prepare(sql).all();
+        if (success === false || !Array.isArray(results) || (!logCapped && results.length > 200000)) throw new Error('Backup table incomplete or exceeds row limit');
         const fetched: any[] = results;
         // Capped logs: newest 5000, returned oldest-first by the outer ORDER BY.
         rows = fetched;
@@ -725,7 +741,7 @@ async function runDailyBackupUncoordinated(
     // Avoid writing duplicate full .abk snapshots to R2 when nothing changed since last snapshot
     if (!opts?.forceFull && prevIndex && changedTables === 0 && !r2Changed) {
       const latestHead = await env.IMAGES.head('backups/latest.abk').catch(() => null);
-      if (latestHead) {
+      if (prevIndex.publishedSha256 && latestHead?.customMetadata?.sha256 === prevIndex.publishedSha256) {
         // A successful unchanged check also advances the cron cooldown.
         await env.IMAGES.put(V5_CHECKED_KEY, '', { httpMetadata: { cacheControl: 'private, no-store' } });
         return {
@@ -791,6 +807,7 @@ async function runDailyBackupUncoordinated(
     });
     // Publish the index only after the full snapshot and latest pointer exist.
     // If publication fails, retaining the old index makes the next run retry.
+    nextIndex.publishedSha256 = enc.sha256;
     const idxEnc = await encryptBackupBody(env, JSON.stringify(nextIndex));
     if (!idxEnc.ok) return { ok: false, error: idxEnc.error };
     await env.IMAGES.put(V5_INDEX_KEY, idxEnc.bytes, {
@@ -846,6 +863,15 @@ export async function runDailyBackup(
 }
 
 
+/** Whether the whole-database bounded safety copy would exceed its row limit. */
+async function liveRestoreRowsExceed(db: D1Database, limit: number): Promise<boolean> {
+  const scan = await db.prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' AND name NOT GLOB 'restore_*'`).all();
+  const names = (scan.results || []).map((r: any) => String(r.name)).filter(n => SAFE_SQL_IDENT_RE.test(n));
+  if (!names.length) return false;
+  const counts = await db.batch(names.map(n => db.prepare(`SELECT count(*) AS n FROM "${n}"`)));
+  return counts.reduce((total, r: any) => total + Number(r?.results?.[0]?.n || 0), 0) > limit;
+}
+
 /** Require a fresh, retrievable pre-restore copy; this alone does not make restore atomic. */
 export async function createPreRestoreBackupEvidence(env: any, username: string, backup = runDailyBackup): Promise<{ key: string; sha256: string }> {
   try {
@@ -891,6 +917,35 @@ export async function readPreRestoreBackupEvidence(env: any, key: string, sha256
   } catch { throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID'); }
 }
 
+
+/** Export a committed staged restore pre-image as an encrypted pre-revert
+ * backup and verify the stored object before the D1 copy may be deleted. */
+export async function exportStagedRestorePreimage(env: any, jobId: string): Promise<{ key: string; sha256: string; lossy_tables: string[] }> {
+  if (!env.DB || !env.IMAGES || !/^[a-zA-Z0-9_-]{1,80}$/.test(jobId)) throw new Error('RESTORE_SAFETY_EXPORT_FAILED');
+  const preimage = await readStagedRestorePreimage(env.DB, jobId);
+  const payload = {
+    version: 2, app: 'atlas-commerce', exported_at: new Date().toISOString(),
+    kind: 'staged_restore_preimage', restore_job_id: jobId,
+    tables: preimage.tables, d1_schema: preimage.d1_schema, d1_typed: preimage.d1_typed, lossy_tables: preimage.lossy_tables,
+  };
+  const plain = JSON.stringify(payload);
+  const encrypted = await encryptBackupBody(env, plain);
+  if (!encrypted.ok) throw new Error('RESTORE_SAFETY_EXPORT_FAILED');
+  const key = `backups/pre-revert/atlas-prerevert-staged-${jobId}.abk`;
+  await env.IMAGES.put(key, encrypted.bytes, {
+    httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+    customMetadata: { type: 'staged_restore_preimage', job: jobId, sha256: encrypted.sha256 },
+  });
+  const stored = await env.IMAGES.get(key);
+  const verified = stored ? await decryptBackupBytes(env, await stored.arrayBuffer()) : null;
+  if (!verified || await sha256TextHex(JSON.stringify(verified)) !== encrypted.sha256) throw new Error('RESTORE_SAFETY_EXPORT_FAILED');
+  return { key, sha256: encrypted.sha256, lossy_tables: preimage.lossy_tables };
+}
+
+/** Remove the D1 pre-image after its export has been verified. */
+export async function discardStagedRestorePreimage(env: any, jobId: string): Promise<void> {
+  await deleteStagedRestorePreimage(env.DB, jobId);
+}
 
 /* ─── Backup / restore HMAC gate + 7-day retention ─── */
 
@@ -1541,16 +1596,16 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     started_at?: string; finished_at?: string; tables?: string[]; rows?: number;
     table?: string; index?: number; total?: number;
     work_key?: string | null; table_index?: number; table_order?: string[]; cancel?: boolean;
-    restore_scope?: string; preserved_tables?: string[]; unavailable_tables?: string[]; absent_business_tables?: string[];
-  }) {
+    restore_scope?: string; preserved_tables?: string[]; unavailable_tables?: string[]; absent_business_tables?: string[]; restore_mode?: 'atomic' | 'staged';
+  }, mode?: 'reserve' | 'update') {
     // Reserve/update the Durable Object before publishing cached progress. A
     // rejected or uncertain reservation must not start a competing restore.
     if (env.RESTORE_HUB) {
       try {
         const id = env.RESTORE_HUB.idFromName('restore:global');
         const stub = env.RESTORE_HUB.get(id);
-        const response = await stub.fetch('https://restore-hub/job', {
-          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job),
+        const response = await stub.fetch(mode === 'reserve' ? 'https://restore-hub/reserve' : 'https://restore-hub/job', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mode ? { ...job, reservation_required: true } : job),
         });
         if (!response.ok) return false;
       } catch { return false; }
@@ -1708,18 +1763,30 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       return c.json({ success: false, code: 'RESTORE_HUB_REQUIRED', error: 'Le service de restauration atomique est indisponible.' }, 503);
     }
 
-    const reserved = await setRestoreJob(env, {
+    const setManagedRestoreJob = (job: Parameters<typeof setRestoreJob>[1], reserve = false) => setRestoreJob(env, job, reserve ? 'reserve' : 'update');
+    let reserved = await setManagedRestoreJob({
       id: jobId, status: 'running', message: 'Vérification des droits et du jeton…', progress: 5,
       source_key: key || 'upload', started_at: started,
-    });
-    if (!reserved) return c.json({ success: false, code: 'RESTORE_BUSY_OR_UNCERTAIN', error: 'Une restauration est déjà active ou son état est incertain.' }, 409);
+    }, true);
+    if (!reserved) {
+      // The PUT may have committed even though its response was lost. Only
+      // our own unstarted reservation can be resumed; never adopt another job.
+      try {
+        const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
+        const response = await stub.fetch('https://restore-hub/status');
+        const job = response.ok ? (await response.json() as any)?.data : null;
+        reserved = job?.id === jobId && job.reservation_required === true && !job.start && !job.commit_started && !job.cancel &&
+          (job.status === 'running' || job.status === 'pending');
+      } catch { /* outcome remains uncertain */ }
+      if (!reserved) return c.json({ success: false, code: 'RESTORE_BUSY_OR_UNCERTAIN', error: 'Une restauration est déjà active ou son état est incertain.', job_id: jobId }, 409);
+    }
   
     const runRestore = async () => {
       let safetyKey: string | null = null;
       let safetySha256: string | undefined;
       try {
         // Read the requested source before creating a separate safety copy.
-        await setRestoreJob(env, {
+        await setManagedRestoreJob({
           id: jobId, status: 'running', message: 'Lecture et déchiffrement du snapshot…', progress: 8,
           source_key: key || 'upload', started_at: started,
         });
@@ -1743,7 +1810,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         }
   
         if (!payload || typeof payload !== 'object') {
-          await setRestoreJob(env, {
+          await setManagedRestoreJob({
             id: jobId, status: 'failed',
             message: 'Snapshot illisible ou vide',
             error: 'BACKUP_INVALID', progress: 100, started_at: started, finished_at: new Date().toISOString(),
@@ -1758,21 +1825,13 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           payload.version === 1 ||
           (payload.exported_at && typeof payload.tables === 'object');
         if (!isAtlas) {
-          await setRestoreJob(env, {
+          await setManagedRestoreJob({
             id: jobId, status: 'failed', message: 'Fichier non compatible (pas une sauvegarde Atlas)',
             error: 'BACKUP_INCOMPATIBLE', progress: 100, started_at: started, finished_at: new Date().toISOString(),
             source_key: key || 'upload', safety_key: safetyKey,
           });
           return;
         }
-        await setRestoreJob(env, {
-          id: jobId, status: 'running', message: 'Création du point de sécurité…', progress: 15,
-          source_key: key || 'upload', started_at: started,
-        });
-        // Capture a bounded D1 recovery copy; writes after capture are not fenced.
-        const safety = await createPreRestoreBackupEvidence(env, username);
-        safetyKey = safety.key;
-        safetySha256 = safety.sha256;
         const tombstones = await loadDeletedAccountTombstones(env.DB);
         if (tombstones.length) {
           scrubAccountFromBackupPayload(payload, tombstones);
@@ -1829,7 +1888,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         for (const t of selectedNames) if (!tableOrder.includes(t)) tableOrder.push(t);
   
         if (!tableOrder.length) {
-          await setRestoreJob(env, {
+          await setManagedRestoreJob({
             id: jobId, status: 'failed', message: 'Aucune table exploitable dans le snapshot',
             error: 'BACKUP_EMPTY', progress: 100, started_at: started, finished_at: new Date().toISOString(),
             source_key: key || 'upload', safety_key: safetyKey,
@@ -1846,24 +1905,41 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         // Persist decrypted work payload on R2 so the Durable Object can process the selected tables
         const workKey = `backups/restore-work/${jobId}.json`;
         if (!env.IMAGES) {
-          await setRestoreJob(env, {
+          await setManagedRestoreJob({
             id: jobId, status: 'failed', message: 'R2 indisponible pour le travail de restauration',
             error: 'NO_R2', progress: 100, started_at: started, finished_at: new Date().toISOString(),
           });
           return;
         }
         const selectedTables = Object.fromEntries(tableOrder.map(t => [t, payload.tables[t]]));
+        // Payloads or live data beyond the bounded single-request limit use the
+        // staged mode. It still publishes in one transaction and captures its
+        // pre-image there, instead of a separate bounded safety backup.
+        const restoreMode: 'atomic' | 'staged' = !fitsAtomicRestoreSize(tableOrder, selectedTables) || await liveRestoreRowsExceed(env.DB, ATOMIC_MAX_ROWS) ? 'staged' : 'atomic';
+        await setManagedRestoreJob({
+          id: jobId, status: 'running', message: restoreMode === 'staged' ? 'Vérification de la restauration par étapes…' : 'Création du point de sécurité…', progress: 15,
+          source_key: key || 'upload', started_at: started,
+        });
+        if (restoreMode === 'staged') {
+          assertStagedRestoreSize(tableOrder, selectedTables);
+          if (!await backupCryptoKey(env)) throw new Error('RESTORE_SAFETY_EXPORT_FAILED');
+        } else {
+          // Capture a bounded D1 recovery copy; writes after capture are not fenced.
+          const safety = await createPreRestoreBackupEvidence(env, username);
+          safetyKey = safety.key;
+          safetySha256 = safety.sha256;
+        }
         await env.IMAGES.put(workKey, JSON.stringify({ tables: selectedTables, exported_at: payload.exported_at }), {
           httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' },
           customMetadata: { type: 'restore_work', job: jobId },
         });
   
-        await setRestoreJob(env, {
+        await setManagedRestoreJob({
           id: jobId, status: 'running',
           message: `Démarrage — ${tableOrder.length} tables en transaction…`,
           progress: 20,
           source_key: key || 'upload', safety_key: safetyKey, safety_sha256: safetySha256, started_at: started,
-          work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0,
+          work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0, restore_mode: restoreMode,
           restore_scope: scope, preserved_tables: preservedTables, unavailable_tables: unavailableTables, absent_business_tables: absentBusinessTables,
         });
   
@@ -1886,6 +1962,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
                 work_key: workKey,
                 table_index: 0,
                 table_order: tableOrder,
+                restore_mode: restoreMode,
                 restore_scope: scope,
                 preserved_tables: preservedTables,
                 unavailable_tables: unavailableTables,
@@ -1893,6 +1970,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
                 tables: [],
                 rows: 0,
                 start: true,
+                reservation_required: true,
               }),
             });
             if (!startResponse.ok) throw new Error('restore start rejected');
@@ -1904,7 +1982,18 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
               const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
               const status = await stub.fetch('https://restore-hub/status');
               const data = status.ok ? (await status.json() as any)?.data : null;
-              accepted = data?.id === jobId && data?.start === true;
+              if (data?.id === jobId && data?.start === true) {
+                if (data.commit_started || data.status === 'ok' || data.status === 'failed') accepted = true;
+                else {
+                  // The state may have been saved before scheduling failed.
+                  // A same-id start retry repairs the alarm without rewriting it.
+                  const retry = await stub.fetch('https://restore-hub/start', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id: jobId, start: true, reservation_required: true }),
+                  });
+                  accepted = retry.ok;
+                }
+              }
             } catch { /* still uncertain */ }
             if (!accepted && env.CACHE) {
               try { await env.CACHE.put(`restore_handoff_uncertain:${jobId}`, '1', { expirationTtl: 3600 * 6 }); } catch { /* best effort */ }
@@ -1923,8 +2012,8 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         } catch { console.error('audit_enqueue_failed_after_restore'); }
       } catch (e: any) {
         const msg = e?.message || 'Erreur restauration';
-        await setRestoreJob(env, {
-          id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg, error: msg, progress: 100,
+        await setManagedRestoreJob({
+          id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg === 'RESTORE_TOO_LARGE' ? 'Sauvegarde ou données actuelles au-delà de la limite de restauration (50 000 lignes / 32 Mio) : aucune donnée n’a été remplacée.' : msg, error: msg, progress: 100,
           source_key: key || 'upload', safety_key: safetyKey, started_at: started, finished_at: new Date().toISOString(),
         });
       }

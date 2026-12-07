@@ -113,3 +113,35 @@ it('rolls back a complete RestoreHub replacement if its receipt stock is inconsi
   expect(dest.sqlite.prepare('SELECT stock_quantity FROM products').get()).toMatchObject({ stock_quantity: 8 });
   expect(dest.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_operations').get()).toMatchObject({ n: 0 });
 });
+
+it('restores receipts moved away from their original location but refuses reversal without original stock', async () => {
+  const tables: any = await snapshot(); const t = await setup();
+  tables.stock_locations.push({ id: 2, is_active: 1 });
+  tables.stock_location_qty = [{ location_id: 2, product_id: 7, quantity: 2 }];
+  await restoreFromBackupPayload(t.db, { tables });
+  await expect(reverseBillReceipts(t.db, { billId: '1', billNumber: 'B1', previousStatus: 'draft', action: 'cancel', actor: 'alice', amountPaid: null })).rejects.toThrow();
+  expect(t.sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE location_id=2').get()).toMatchObject({ quantity: 2 });
+});
+
+it('imports vendors before receipt bills in the same transaction and rolls both back on failure', async () => {
+  const tables: any = await snapshot();
+  tables.bills[0].vendor_id = 17;
+  tables.vendors = [{ id: 17, name: 'supplier' }];
+  for (const fail of [false, true]) {
+    const t = await setup();
+    t.sqlite.exec('PRAGMA foreign_keys=ON; CREATE TABLE vendors(id INTEGER PRIMARY KEY, name TEXT); ALTER TABLE bills ADD COLUMN vendor_id INTEGER REFERENCES vendors(id);');
+    if (fail) t.setFailure(5);
+    if (fail) await expect(restoreFromBackupPayload(t.db, { tables })).rejects.toThrow();
+    else await restoreFromBackupPayload(t.db, { tables });
+    expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM vendors').get()).toMatchObject({ n: fail ? 0 : 1 });
+    expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM bills').get()).toMatchObject({ n: fail ? 0 : 1 });
+  }
+});
+
+it('rejects a missing referenced vendor without committing a receipt group', async () => {
+  const tables: any = await snapshot(); tables.bills[0].vendor_id = 17; tables.vendors = [];
+  const t = await setup();
+  t.sqlite.exec('PRAGMA foreign_keys=ON; CREATE TABLE vendors(id INTEGER PRIMARY KEY, name TEXT); ALTER TABLE bills ADD COLUMN vendor_id INTEGER REFERENCES vendors(id);');
+  await expect(restoreFromBackupPayload(t.db, { tables })).rejects.toThrow();
+  expect(t.sqlite.prepare('SELECT COUNT(*) AS n FROM bill_receipt_operations').get()).toMatchObject({ n: 0 });
+});

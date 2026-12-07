@@ -31,13 +31,20 @@ jobs:
         run: >-
           npx vitest run
           src/__tests__/backup-restore-scope.test.ts
+          src/__tests__/backup-panel-visual-contract.test.ts
+          src/__tests__/mona-luxury-theme.test.ts
           src/__tests__/backup-status-strip.test.ts
           worker/__tests__/restore-workerd-local.test.ts
+          worker/__tests__/restore-staged-replacement.test.ts
           worker/__tests__/backup-consistent-d1-local.test.ts
           worker/__tests__/backup-publication-gate-local.test.ts
           worker/__tests__/restore-d1-local.test.ts
           worker/__tests__/restore-snapshot-guard-local.test.ts
           worker/__tests__/restore-operational-tables.test.ts
+          worker/__tests__/receipt-group-restore.test.ts
+          worker/__tests__/bill-receipt-reversal.test.ts
+          worker/__tests__/assist-r2-and-backup-cron.test.ts
+          worker/__tests__/backup-receipt-snapshot.test.ts
           worker/__tests__/deleted-username-creation-local.test.ts
       - name: Describe simulation scope
         run: |

@@ -58,11 +58,12 @@ inventory generally exact.
 The admin restore endpoint requires RestoreHub; it returns
 `RESTORE_HUB_REQUIRED` when the binding is unavailable rather than attempting
 the legacy non-atomic merge. RestoreHub uses one bounded D1 batch for selected
-tables and validates a complete receipt group; larger snapshots are refused.
+tables and validates a complete receipt group; larger snapshots use the staged
+mode described below.
 The pre-restore recovery copy reads existing allowlisted D1 tables, exact table
 creation SQL and account tombstones in one bounded batch (maximum 5,000 total rows and 8 MiB
 of table data); schema changes or incomplete results fail the restore. This
-limit includes log tables and can block restores on larger databases. Manual
+limit includes log tables; restores on larger databases use the staged mode. Manual
 backups use the same bounded D1 capture and can fail on larger databases.
 Scheduled backups also read existing allowlisted D1 tables and schema in one
 batch, with a 50,000-row / 32 MiB table-data limit. Selected log tables remain
@@ -77,7 +78,29 @@ Before restore starts, the copy must be retrievable, encrypted and match the
 captured plaintext hash.
 
 RestoreHub replacement is deliberately bounded to 5,000 rows and 8 MiB per
-snapshot. It rejects selected tables with SQLite triggers other than the exact Atlas
+snapshot. Larger selected payloads, or live databases whose bounded recovery
+copy would exceed 5,000 rows, use the staged mode instead (up to 50,000 rows and
+32 MiB for both the selected payload and the current selected rows). Staged
+rows are written to the job-scoped `restore_stage_rows` table, which live code
+does not read. Publication is still one D1 transaction: it verifies staged row
+counts and UTF-8 byte totals, captures the current selected rows as a typed
+pre-image (`restore_preimage_*`), replaces the selected tables from staging and
+records the commit marker. Any failed check or constraint rolls back the whole
+transaction, including the marker and pre-image. The job reports success only
+after that pre-image is exported as an encrypted
+`backups/pre-revert/atlas-prerevert-staged-<job>.abk` object and read back; until
+then it remains running with `RESTORE_SAFETY_EXPORT_PENDING`, retries every
+minute and blocks new restores. The exported object can itself be restored.
+Staging does not fence external writers or older deployed code: their writes to
+selected tables before commit are replaced and survive only in the pre-image.
+Blob values and integers beyond JavaScript's safe range are exported exactly in
+`d1_typed` but marked in `lossy_tables` because the restorable `tables` form is
+not exact for them. Beyond the staged limits, restores fail with
+`RESTORE_TOO_LARGE` before any write. The staged limits are tested only with
+local SQLite and Miniflare D1; remote D1 transaction duration and size for the
+largest permitted payloads are unverified.
+
+Both modes reject selected tables with SQLite triggers other than the exact Atlas
 product-search triggers (all three must be present when the index exists) and
 the exact invoice delivery-note cleanup trigger when invoices and both delivery
 tables are selected. Delivery-note links are checked before commit. It rejects

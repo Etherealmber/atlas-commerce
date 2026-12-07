@@ -93,3 +93,34 @@ it.each(['unreadable', 'oversized'] as const)('does not replace latest with a %s
   expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(false);
   expect(store.get('backups/latest.abk')).toBe(old);
 });
+
+it('reads bank matches and their events together and rejects incomplete batches', async () => {
+  const names = ['bank_statement_matches', 'bank_statement_match_events'];
+  const store = new Map<string, Uint8Array>(); let broken = false; let batched: string[] = [];
+  const db = { prepare(sql: string) { return { sql, bind() { return this; }, async first() { return null; }, async all() { return { success: true, results: sql.includes('sqlite_master') && !sql.includes("name = '") ? names.map(name => ({ name })) : [] }; } }; },
+    async batch(stmts: { sql: string }[]) { batched = stmts.map(s => s.sql); return stmts.map((_, i) => ({ success: !(broken && i === 1), results: [] })); } };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'test-key', IMAGES: { async put(key: string, value: Uint8Array) { store.set(key, new Uint8Array(value)); }, async list() { return { objects: [], truncated: false }; } } };
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(true);
+  expect(batched).toHaveLength(2);
+  const payload = await decryptBackupBytes(env, store.get('backups/latest.abk')!);
+  expect(payload.tables.bank_statement_matches).toEqual([]); expect(payload.tables.bank_statement_match_events).toEqual([]);
+  const prior = store.get('backups/latest.abk'); broken = true;
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(false);
+  expect(store.get('backups/latest.abk')).toBe(prior);
+});
+
+it('only skips an unchanged backup when latest matches the published index identity', async () => {
+  const store = new Map<string, { bytes: Uint8Array; metadata: Record<string, string> }>();
+  const db = { prepare(sql: string) { return { bind() { return this; }, async first() { return null; }, async all() { return { success: true, results: sql.includes('sqlite_master') && !sql.includes("name = '") ? [{ name: 'clients' }] : sql.includes('FROM clients') ? [{ id: 1 }] : [] }; } }; } };
+  const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'test-key', IMAGES: {
+    async get(key: string) { const entry = store.get(key); return entry ? { arrayBuffer: async () => entry.bytes.slice().buffer } : null; },
+    async put(key: string, value: Uint8Array | string, options: any) { store.set(key, { bytes: typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value), metadata: options?.customMetadata || {} }); },
+    async head(key: string) { const entry = store.get(key); return entry ? { customMetadata: entry.metadata } : null; },
+    async list() { return { objects: [], truncated: false }; },
+  } };
+  expect((await runDailyBackup(env)).skipped).toBe(false);
+  expect((await runDailyBackup(env)).skipped).toBe(true);
+  store.get('backups/latest.abk')!.metadata.sha256 = 'different';
+  expect((await runDailyBackup(env)).skipped).toBe(false);
+  expect((await runDailyBackup(env)).skipped).toBe(true);
+});
