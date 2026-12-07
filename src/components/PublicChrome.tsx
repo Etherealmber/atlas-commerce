@@ -11,6 +11,7 @@ import { TopbarUserMenu } from './shell/TopbarUserMenu';
 import { LanguageSoonDialog } from './LanguageSoonDialog';
 import { useLang, t as tr } from '../i18n/core';
 import { openSection } from '../lib/sectionAnchor';
+import { fetchPublicDesktopAssets } from '../lib/publicDesktopRelease';
 
 
 /* ------------------------------------------------------------------ */
@@ -504,22 +505,8 @@ function usePublicReleases(): { desktop: ReleaseAssets; android: { url: string; 
     const done = () => { if (!dead) setLoaded(true); };
     void (async () => {
       try {
-        const r = await fetch('https://api.github.com/repos/Etherealmber/atlas-commerce-desktop/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
-        if (r.ok) {
-          const j: any = await r.json();
-          const assets: { name?: string; browser_download_url?: string }[] = Array.isArray(j?.assets) ? j.assets : [];
-          const pick = (re: RegExp) => {
-            const f = assets.find((a) => typeof a.name === 'string' && re.test(a.name));
-            return f?.browser_download_url || '';
-          };
-          if (!dead) {
-            setDesktop({
-              windows: pick(/setup\.exe$/i) || pick(/\.msi$/i),
-              macos: pick(/\.dmg$/i),
-              linux: pick(/\.AppImage$/i),
-            });
-          }
-        }
+        const assets = await fetchPublicDesktopAssets();
+        if (!dead) setDesktop(assets);
       } catch { /* hors-ligne : repli vers /desktop */ }
       // v0.7.7 — source de vérité APK : le manifeste R2 `latest.json`
       // (celui que l'appli Android consulte pour se mettre à jour).

@@ -139,7 +139,7 @@ describe('release page and popup content', () => {
     expect(dialog?.textContent).not.toContain('build-only-test');
     expect(dialog?.textContent).not.toContain('API de suivi');
     expect(dialog?.querySelectorAll('li')).toHaveLength(3);
-    const dismissButton = dialog?.querySelector('button');
+    const dismissButton = dialog?.querySelector<HTMLButtonElement>('button.secondary');
     if (!dismissButton) throw new Error('Missing release popup dismiss button');
     await act(async () => dismissButton.click());
     expect(host.querySelector('[role="dialog"]')).toBeNull();
@@ -179,6 +179,29 @@ describe('release dates when GitHub is unavailable', () => {
     await render(createElement(WhatsNew), '/whats-new');
     const date = host.querySelector('.wn-release .wn-ver-date time');
     expect(date?.getAttribute('datetime')).toBe('2026-12-01T09:20:00Z');
-    expect(date?.getAttribute('title')).not.toContain('approximative');
+    expect(date?.getAttribute('title')).toContain('publication GitHub');
+    expect(date?.getAttribute('title')).toContain('1 décembre 2026 · 09:20 UTC');
+    expect(date?.textContent).not.toContain('2026');
+    const toggle = date?.closest('button');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle?.click());
+    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle?.parentElement?.textContent).toContain('1 décembre 2026 · 09:20 UTC');
   });
+  it('shows absolute dates for older entries without inventing a publication time', async () => {
+    await render(createElement(WhatsNew), '/whats-new');
+    const date = host.querySelector('#v-0\\.9\\.5 time');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-01');
+    expect(date?.getAttribute('title')).toContain('1 décembre 2026');
+    expect(date?.textContent).not.toContain('2026');
+    expect(date?.getAttribute('title')).toContain('heure de publication inconnue');
+  });
+  it('shows the same absolute dates on mobile', async () => {
+    await render(createElement(PhoneWhatsNew));
+    const times = host.querySelectorAll('.ph-release-card time');
+    expect(times[1]?.getAttribute('title')).toContain('1 décembre 2026');
+    expect(times[1]?.textContent).not.toContain('2026');
+    expect(times[1]?.getAttribute('datetime')).toBe('2026-12-01');
+  });
+
 });

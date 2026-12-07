@@ -10,7 +10,7 @@ export function releaseAge(iso: string, lang: string, now = new Date()): { label
   const days = Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
   let label: string;
   if (Math.abs(delta) < 3600000) label = relative.format(Math.trunc(delta / 60000), 'minute');
-  else if (days === 0 && Math.abs(delta) < 2 * 3600000) label = relative.format(Math.trunc(delta / 3600000), 'hour');
+  else if (Math.abs(delta) < 24 * 3600000) label = relative.format(Math.trunc(delta / 3600000), 'hour');
   else if (days === 0) label = relative.format(0, 'day');
   else if (Math.abs(days) <= 1) label = relative.format(days, 'day');
   else if (Math.abs(days) < 30) label = relative.format(days, 'day');

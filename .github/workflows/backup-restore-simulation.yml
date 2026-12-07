@@ -1,0 +1,46 @@
+name: Backup and restore simulation (local workerd)
+
+# Synthetic fixtures and in-memory Miniflare resources only. This workflow
+# does not deploy a Worker, access an account, or require Cloudflare secrets.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-restore-simulation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulation:
+    name: Disposable workerd, D1 and R2 tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Test synthetic backup and restore scenarios
+        run: >-
+          npx vitest run
+          src/__tests__/backup-restore-scope.test.ts
+          src/__tests__/backup-status-strip.test.ts
+          worker/__tests__/restore-workerd-local.test.ts
+          worker/__tests__/backup-consistent-d1-local.test.ts
+          worker/__tests__/backup-publication-gate-local.test.ts
+          worker/__tests__/restore-d1-local.test.ts
+          worker/__tests__/restore-snapshot-guard-local.test.ts
+          worker/__tests__/restore-operational-tables.test.ts
+          worker/__tests__/deleted-username-creation-local.test.ts
+      - name: Describe simulation scope
+        run: |
+          echo '### Backup/restore simulation' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Passed using disposable local workerd, D1 and R2 with synthetic data.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'This does not verify remote Cloudflare limits, deployed configuration, production data, application-write fencing, or D1/R2 atomicity.' >> "$GITHUB_STEP_SUMMARY"

@@ -18,7 +18,7 @@ describe('demo user restrictions', () => {
       let args: unknown[] = [];
       const stmt = { bind(...values: unknown[]) { args = values; return stmt; },
         async first() { return null; },
-        async run() { if (sql.includes('INSERT INTO app_users')) inserts.push(args); return {}; } };
+        async run() { if (sql.includes('INSERT INTO app_users')) inserts.push(args); return { success: true, meta: { changes: 1 } }; } };
       return stmt;
     } };
     const app = new Hono<any>();

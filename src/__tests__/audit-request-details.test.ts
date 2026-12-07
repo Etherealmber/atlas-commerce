@@ -31,3 +31,10 @@ describe('audit request details', () => {
     expect(html).toContain('dernier appel API');
   });
 });
+
+it('shows the server correlation ID when present, without fabricating one for older rows', () => {
+  const trace = 'a3dc008a-7cb5-4c34-aa8f-bfa8a82d7ca7';
+  const html = renderToStaticMarkup(createElement(AuditRequestDetails, { kind: 'audit', row: { journal_trace_id: trace } }));
+  expect(html).toContain('ID de corrélation interne');
+  expect(html).toContain(trace);
+});

@@ -1,3 +1,4 @@
+import { registerBankStatementMatchRoutes } from './routes/bankStatementMatches';
 import { registerAgentDataRequestRoutes } from './routes/agentDataRequest';
 import { classifyScheduledJob } from './lib/agentCronRouting';
 import { runScheduledAgentCleanup } from './lib/agentCleanupScheduled';
@@ -342,6 +343,7 @@ const app = new Hono<{
   Variables: {
     bffSurface?: string;
     requestId?: string;
+    journalTraceId?: string;
     role?: string;
     user?: { username?: string; role?: string };
   };
@@ -355,6 +357,8 @@ initWorkerFinanceWasm();
  * (401, 403, 413, 426, 503…). The INSERT runs in waitUntil after the
  * response, so it never adds latency. */
 app.use('/api/*', async (c, next) => {
+  const journalTraceId = crypto.randomUUID();
+  c.set('journalTraceId', journalTraceId);
   const started = Date.now();
   let status = 500;
   try {
@@ -379,6 +383,7 @@ app.use('/api/*', async (c, next) => {
           ip: clientIpFromRequest(c),
           ua: c.req.header('User-Agent') || null,
           request_id: String(c.get('requestId') || '') || null,
+          journal_trace_id: journalTraceId,
           surface: String(c.get('bffSurface') || '') || null,
           device_context: parseJournalDeviceContext(c.req.header('X-Atlas-Journal-Context')),
           ...geoFromCf((c.req.raw as any).cf),
@@ -707,6 +712,7 @@ app.use('*', async (c, next) => {
   }
   if ((c.env.JOURNAL_ARCHIVE_MODE === 'buffered' || c.env.JOURNAL_ARCHIVE_MODE === 'supabase') && c.env.ATLAS_DEMO !== '1') {
     await withBufferedJournal(c.env, () => next(), {
+      journal_trace_id: c.get('journalTraceId'),
       ip: clientIpFromRequest(c), ua: (c.req.header('User-Agent') || '').slice(0, 200) || null,
       surface: String(c.get('bffSurface') || '') || null,
       device_context: parseJournalDeviceContext(c.req.header('X-Atlas-Journal-Context')),
@@ -2540,6 +2546,7 @@ registerExpenseWriteRoutes(app, {
   invalidateDashboardCache, writeAudit,
 });
 
+registerBankStatementMatchRoutes(app, { authFailReason, clientIp, sessionUserFromHeader, ensureExpenseTypeColumn });
 registerLedgerMiscRoutes(app, {
   checkConfirmPassword,
   ensureExpenseTypeColumn,

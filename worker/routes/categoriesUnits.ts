@@ -81,25 +81,39 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     const url = new URL('https://api.mymemory.translated.net/get');
     url.searchParams.set('q', name);
     url.searchParams.set('langpair', `${body.language}|${body.target}`);
-    // A contact email is optional; MyMemory documents a larger free daily allowance with one.
     if (c.env.MYMEMORY_CONTACT_EMAIL) url.searchParams.set('de', c.env.MYMEMORY_CONTACT_EMAIL);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetch(url.toString(), { signal: controller.signal });
-      if (response.status === 429) return c.json({ success: false, code: 'TRANSLATION_QUOTA' }, 429);
-      if (!response.ok || !response.body) throw new Error('provider');
-      const result = JSON.parse(await readBounded(response.body, 32768));
-      if (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || ''))) {
-        return c.json({ success: false, code: 'TRANSLATION_QUOTA' }, 429);
-      }
-      const translated = result?.responseData?.translatedText;
-      if (Number(result?.responseStatus) !== 200 || typeof translated !== 'string' || !translated.trim() || !validLocalizedNames([translated])) throw new Error('provider');
-      return c.json({ success: true, data: { target: body.target, name: translated.trim() } });
-    } catch {
-      controller.abort();
-      return c.json({ success: false, code: 'TRANSLATION_UNAVAILABLE' }, 502);
-    } finally { clearTimeout(timer); }
+    let quota = false;
+    const attempt = async (provider: 'mymemory' | 'google'): Promise<string | null> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const response = provider === 'mymemory'
+          ? await fetch(url.toString(), { signal: controller.signal })
+          : await fetch('https://translation.googleapis.com/language/translate/v2', {
+            method: 'POST', signal: controller.signal,
+            headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': String(c.env.GOOGLE_TRANSLATE_API_KEY).trim() },
+            body: JSON.stringify({ q: name, source: body.language, target: body.target, format: 'text' }),
+          });
+        if (response.status === 429) { if (response.body) await response.body.cancel().catch(() => {}); quota = true; console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
+        if (!response.ok || !response.body) { if (response.body) await response.body.cancel().catch(() => {}); console.warn('catalog_translation_provider_failed', { provider, reason: 'http', status: response.status }); return null; }
+        const result = JSON.parse(await readBounded(response.body, 32768));
+        if (provider === 'mymemory' && (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || '')))) { quota = true; console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
+        if (provider === 'mymemory' && Number(result?.responseStatus) !== 200) { console.warn('catalog_translation_provider_failed', { provider, reason: 'provider_status', status: Number(result?.responseStatus) || 0 }); return null; }
+        const translated = provider === 'mymemory' ? result?.responseData?.translatedText : result?.data?.translations?.[0]?.translatedText;
+        if (typeof translated !== 'string' || !translated.trim() || !validLocalizedNames([translated])) { console.warn('catalog_translation_provider_failed', { provider, reason: 'invalid_response' }); return null; }
+        return translated.trim();
+      } catch {
+        console.warn('catalog_translation_provider_failed', { provider, reason: controller.signal.aborted ? 'timeout' : 'network_or_invalid_response' });
+        return null;
+      } finally { clearTimeout(timer); }
+    };
+    const primary = await attempt('mymemory');
+    if (primary) return c.json({ success: true, data: { target: body.target, name: primary } });
+    if (String(c.env.GOOGLE_TRANSLATE_API_KEY || '').trim()) {
+      const fallback = await attempt('google');
+      if (fallback) return c.json({ success: true, data: { target: body.target, name: fallback, provider: 'google' } });
+    }
+    return quota ? c.json({ success: false, code: 'TRANSLATION_QUOTA' }, 429) : c.json({ success: false, code: 'TRANSLATION_UNAVAILABLE' }, 502);
   });
 
   app.get('/api/categories', async (c) => {

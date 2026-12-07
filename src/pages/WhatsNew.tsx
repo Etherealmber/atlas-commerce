@@ -4,7 +4,8 @@ import { motion } from 'motion/react';
 import { Sparkles, Wrench, AlertCircle, ArrowUpCircle, Heart, Users } from 'lucide-react';
 import { RELEASE_VISIBLE_CAP, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
-import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
+import { fetchGithubReleaseTimes } from '../lib/releaseClock';
+import ReleaseTimestamp from '../components/ReleaseTimestamp';
 import { useLang } from '../i18n/core';
 import {
   REPO_CONTRIBUTORS,
@@ -1435,13 +1436,13 @@ export const KIND_META: Record<
 export default function WhatsNew() {
   const [params] = useSearchParams();
   const lang = useLang();
-  const [releaseTimes, setReleaseTimes] = useState<Record<string, string>>({});
   const [clock, setClock] = useState(() => new Date());
+  useEffect(() => { const timer = window.setInterval(() => setClock(new Date()), 60_000); return () => window.clearInterval(timer); }, []);
+  const [releaseTimes, setReleaseTimes] = useState<Record<string, string>>({});
   useEffect(() => {
     let alive = true;
     void fetchGithubReleaseTimes().then(times => { if (alive) setReleaseTimes(times); });
-    const timer = window.setInterval(() => setClock(new Date()), 60_000);
-    return () => { alive = false; window.clearInterval(timer); };
+    return () => { alive = false; };
   }, []);
   const filter = params.get('f') || 'all';
   const [contributors, setContributors] = useState<Contributor[]>(REPO_CONTRIBUTORS);
@@ -1533,10 +1534,6 @@ export default function WhatsNew() {
         {releases.map((rel, ri) => {
           const relContributors = getContributorsForRelease(rel.version);
           const githubTime = releaseTimes[rel.version];
-          const instant = githubTime || legacyReleaseInstant(rel.date);
-          const age = instant ? releaseAge(instant, lang, clock) : null;
-          const unavailable = lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible';
-          const approximate = lang === 'en' ? 'Date from release notes; approximate time' : lang === 'ar' ? 'التاريخ من ملاحظات الإصدار؛ الوقت تقريبي' : 'Date des notes de version ; heure approximative';
           return (
           <motion.section
             key={rel.version}
@@ -1546,7 +1543,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version} <span className="wn-ver-date">— {rel.preparedAt && !githubTime ? <time dateTime={rel.preparedAt} title="Date de préparation, non une date de publication">20 octobre 2026 · 06:30 UTC</time> : age && instant ? <time tabIndex={0} dateTime={instant} title={`${age.title}${githubTime ? '' : ` · ${approximate}`}`}>{age.label}</time> : unavailable}</span>
+              {rel.version} <span className="wn-ver-date">— <ReleaseTimestamp publishedAt={githubTime} preparedAt={rel.preparedAt} noteDate={rel.date} lang={lang} now={clock} /></span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];

@@ -32,7 +32,7 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
   it('the Settings panel keeps its handlers and adds no new backup endpoint', () => {
     const src = readFileSync('src/pages/Settings.tsx', 'utf8');
     expect(src).toContain('<BackupStatusStrip list={backupList} />');
-    for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupRestore({ key: selectedBackupKey })']) expect(src).toContain(call);
+    for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupRestore(body)']) expect(src).toContain(call);
     const strip = readFileSync('src/components/settings/BackupStatusStrip.tsx', 'utf8');
     expect(strip).not.toMatch(/\bapi\.|fetch\(/);
   });

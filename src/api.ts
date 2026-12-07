@@ -974,6 +974,10 @@ export const api = {
   receiveBill: (id: number, body: any) =>
     request(`/api/bills/${id}/receive`, { method: 'POST', body: JSON.stringify(body) }),
   getBillMatch: (id: number) => request<{ data: any }>(`/api/bills/${id}/match`),
+  getBankStatementMatches: (hash: string) => request<{ data: { id: number; row_index: number; expense_id: number; stale: number }[] }>(`/api/bank/statement-matches?statement=${encodeURIComponent(hash)}`),
+  saveBankStatementMatch: (body: { statement_hash: string; row_index: number; expense_id: number; date: string; cents: number; currency: string; operation_id: string }) =>
+    request('/api/bank/statement-matches', { method: 'POST', body: JSON.stringify(body) }),
+  deleteBankStatementMatch: (id: number) => request(`/api/bank/statement-matches/${id}`, { method: 'DELETE' }),
   reconcileBankCsv: (csv: string, opts?: { date_window_days?: number }) =>
     request('/api/bank/reconcile-csv', {
       method: 'POST',

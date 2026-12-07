@@ -11,6 +11,7 @@ import { AreaChart, BarChart, DonutChart, HBarChart, formatCompactNum } from '..
 import PageSkeleton from '../components/PageSkeleton';
 import { MetricSpark, MetricTrend } from '../components/MetricSpark';
 import Select from '../components/ui/Select';
+import { summarizeDashboardStock } from '../lib/dashboardStock';
 
 /**
  * Date + place from the *device* clock/timezone only (never IP geolocation).
@@ -330,6 +331,8 @@ export default function Dashboard() {
     });
   }, [data, range]);
 
+  const stockSummary = useMemo(() => summarizeDashboardStock(products), [products]);
+
   const applyPreset = (p: string) => {
     setPreset(p);
     setRange(defaultRange(p));
@@ -358,23 +361,9 @@ export default function Dashboard() {
   }
 
   const cur = data?.currency || 'MAD';
-  const productCount = products.length || Number(data?.productCount || 0);
-  const lowList = (
-    products.length
-      ? products.filter(
-          (p: any) =>
-            Number(p.stock_quantity ?? p.stock ?? 0) <
-            Number(p.low_stock_threshold ?? p.min_stock ?? 5),
-        )
-      : data?.lowStockProducts || []
-  ).slice(0, 5);
-  const lowCount = products.length
-    ? products.filter(
-        (p: any) =>
-          Number(p.stock_quantity ?? p.stock ?? 0) <
-          Number(p.low_stock_threshold ?? p.min_stock ?? 5),
-      ).length
-    : Number(data?.lowStockCount || 0);
+  const productCount = stockSummary.count || Number(data?.productCount || 0);
+  const lowList = stockSummary.count ? stockSummary.lowList : (data?.lowStockProducts || []).slice(0, 5);
+  const lowCount = stockSummary.count ? stockSummary.lowCount : Number(data?.lowStockCount || 0);
   const todayRev = Number(data?.today_revenue ?? data?.todayRevenue ?? data?.salesToday ?? 0);
   const currentBalance = Number(data?.currentBalance ?? data?.balance ?? data?.cashBalance ?? 0);
   const receivablesTotal = Number(data?.unpaidSales?.total ?? data?.receivables ?? data?.clientDebt ?? 0);

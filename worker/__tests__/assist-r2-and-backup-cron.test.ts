@@ -1,6 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { Hono } from 'hono';
 
+// Legacy fake-D1 tests model backup content, not publication arbitration.
+// The disposable workerd gate suite exercises the real D1 gate.
+vi.mock('../lib/backupPublicationGate', () => ({
+  ensureBackupPublicationGate: async () => {}, acquireBackupPublicationGate: async () => {}, releaseBackupPublicationGate: async () => {},
+}));
+
 describe('R2 agent conversation handling & backup cron D1 read reduction', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -38,6 +44,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         head: async (k: string) => (uploads.has(k) ? { key: k, uploaded: uploads.get(k) } : null),
       },
       DB: {
+        batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())),
         prepare: () => {
           d1Queries++;
           return {
@@ -99,13 +106,15 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(d1Queries).toBeGreaterThan(queriesOnFirstRun);
   });
 
-  it('runDailyBackup uses incremental delta queries for append-only tables and skips unchanged R2 writes', async () => {
+  it('runDailyBackup detects edits and deletes even when the maximum ID is unchanged', async () => {
     const { runDailyBackup, decryptBackupBytes } = await import('../routes/backups');
     const r2Store = new Map<string, { bytes: Uint8Array; uploaded: Date }>();
     let movementRows = [
       { id: 1, product_id: 10, type: 'in', quantity: 5, created_at: '2026-10-01T00:00:00Z' },
+      { id: 2, product_id: 10, type: 'in', quantity: 7, created_at: '2026-10-01T00:00:00Z' },
     ];
     const queries: string[] = [];
+    let failLatest = false;
 
     const env = {
       BACKUP_ENCRYPTION_KEY: 'bkp-secret-incremental',
@@ -117,6 +126,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         },
         head: async (k: string) => (r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length } : null),
         put: async (k: string, data: Uint8Array) => {
+          if (failLatest && k === 'backups/latest.abk') throw new Error('injected latest failure');
           r2Store.set(k, { bytes: new Uint8Array(data), uploaded: new Date() });
         },
         list: async ({ prefix = '' }: { prefix?: string }) => ({
@@ -169,22 +179,40 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(second.ok).toBe(true);
     expect(second.skipped).toBe(true);
     expect(second.changed_tables).toBe(0);
-    // Append-only table probed via MAX(id) instead of scanning all rows
-    expect(queries.some((q) => q.includes('SELECT COALESCE(MAX(id), 0) AS max_id FROM stock_movements'))).toBe(true);
-    expect(queries.some((q) => q.includes('SELECT * FROM stock_movements LIMIT'))).toBe(false);
-
-    // Append 1 new stock movement -> only id > 1 is read from D1 and merged
-    movementRows.push({ id: 2, product_id: 10, type: 'out', quantity: 2, created_at: '2026-10-02T00:00:00Z' });
+    expect(r2Store.has('backups/v5/checked')).toBe(true);
+    const { lastBackupRunAt } = await import('../routes/backups');
+    const indexTime = r2Store.get('backups/v5/index.abk')!.uploaded;
+    r2Store.get('backups/v5/checked')!.uploaded = new Date(indexTime.getTime() + 1000);
+    const originalHead = env.IMAGES.head;
+    env.IMAGES.head = async (k: string) => r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length, uploaded: r2Store.get(k)!.uploaded } : null;
+    expect(await lastBackupRunAt(env)).toBe(indexTime.getTime() + 1000);
+    env.IMAGES.head = originalHead;
+    // Older rows can be edited or removed while the maximum ID stays the
+    // same. Both changes must appear in the next snapshot.
+    expect(queries.some((q) => q.includes('SELECT * FROM stock_movements LIMIT'))).toBe(true);
+    expect(queries.some((q) => q.includes('SELECT COALESCE(MAX(id)'))).toBe(false);
+    movementRows = [{ ...movementRows[1], quantity: 9 }];
     queries.length = 0;
     const third = await runDailyBackup(env);
     expect(third.ok).toBe(true);
     expect(third.skipped).toBe(false);
     expect(third.changed_tables).toBe(1);
-    expect(queries.some((q) => q.includes('SELECT * FROM stock_movements WHERE id > ?'))).toBe(true);
-
+    expect(queries.some((q) => q.includes('SELECT * FROM stock_movements LIMIT'))).toBe(true);
     const latestObj = r2Store.get('backups/latest.abk')!;
     const decrypted = await decryptBackupBytes(env, latestObj.bytes);
-    expect(decrypted.tables.stock_movements.map((r: any) => r.id)).toEqual([1, 2]);
+    expect(decrypted.tables.stock_movements).toEqual(movementRows);
+
+    // A failed latest upload must not make the next run treat the failed
+    // snapshot as current, even though its per-table chunk was already written.
+    movementRows.push({ id: 3, product_id: 10, type: 'in', quantity: 1, created_at: '2026-10-03T00:00:00Z' });
+    failLatest = true;
+    expect((await runDailyBackup(env)).ok).toBe(false);
+    failLatest = false;
+    const retry = await runDailyBackup(env);
+    expect(retry.ok).toBe(true);
+    expect(retry.skipped).toBe(false);
+    const restored = await decryptBackupBytes(env, r2Store.get('backups/latest.abk')!.bytes);
+    expect(restored.tables.stock_movements.map((r: any) => r.id)).toEqual([2, 3]);
   });
 
   it('purgeDeletedAccountFromBackups scrubs deleted users from existing backups and blocks restore resurrection', async () => {
@@ -197,6 +225,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const { DatabaseSync } = await import('node:sqlite');
     const sqlite = new DatabaseSync(':memory:');
     sqlite.exec(`
+      CREATE TABLE backup_publication_gate (slot INTEGER PRIMARY KEY, token TEXT, started_at TEXT);
       CREATE TABLE app_config (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE app_users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, role TEXT, password_hash TEXT, active INTEGER);
       CREATE TABLE trusted_devices (fingerprint TEXT PRIMARY KEY, username TEXT);
@@ -228,11 +257,13 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         get: async (k: string) => {
           const entry = r2Store.get(k);
           if (!entry) return null;
-          return { arrayBuffer: async () => entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength) };
+          return { etag: Buffer.from(entry.bytes).toString('base64'), arrayBuffer: async () => entry.bytes.buffer.slice(entry.bytes.byteOffset, entry.bytes.byteOffset + entry.bytes.byteLength) };
         },
         head: async (k: string) => (r2Store.has(k) ? { key: k, size: r2Store.get(k)!.bytes.length } : null),
-        put: async (k: string, data: Uint8Array) => {
+        put: async (k: string, data: Uint8Array, opts?: any) => {
+          if (opts?.onlyIf && (!r2Store.has(k) || opts.onlyIf.etagMatches !== Buffer.from(r2Store.get(k)!.bytes).toString('base64'))) return null;
           r2Store.set(k, { bytes: new Uint8Array(data), uploaded: new Date() });
+          return { key: k };
         },
         delete: async (k: string) => {
           r2Store.delete(k);
@@ -340,6 +371,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const store = new Map<string, unknown>();
     let alarmAt: number | null = null;
     const state = {
+      blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(),
       storage: {
         get: async (k: string) => store.get(k),
         put: async (k: string, v: unknown) => { store.set(k, structuredClone(v)); },
@@ -360,7 +392,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         head: async (k: string) => (uploads.has(k) ? { key: k, uploaded: uploads.get(k) } : null),
         get: async () => null,
       },
-      DB: { prepare: () => { d1Queries++; return { ...stmt, bind: () => stmt }; } },
+      DB: { prepare: () => { d1Queries++; return { ...stmt, bind: () => stmt }; }, batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) },
     };
     const hub = new RestoreHub(state as any, env);
     env.RESTORE_HUB = {
@@ -389,4 +421,95 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     // Unauthorized callers get nothing.
     expect((await app.request('/api/cron/backup-status', {}, env)).status).toBe(401);
   });
+});
+
+it('does not start restore without a fresh readable and saved pre-restore backup', async () => {
+  const { createPreRestoreBackup, runDailyBackup } = await import('../routes/backups');
+  const r2 = new Map<string, Uint8Array>();
+  let failCopy = false;
+  const env = { BACKUP_ENCRYPTION_KEY: 'safety-test', DB: { prepare: () => ({ all: async () => ({ results: [] }), first: async () => null, bind() { return this; } }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) }, IMAGES: {
+    get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
+    put: async (k: string, bytes: Uint8Array | ArrayBuffer) => { if (failCopy && k.startsWith('backups/pre-revert/')) throw new Error('unavailable'); r2.set(k, new Uint8Array(bytes)); },
+    list: async () => ({ objects: [], truncated: false }),
+  } };
+  await expect(createPreRestoreBackup(env, 'owner', async () => ({ ok: false }))).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  await expect(createPreRestoreBackup(env, 'owner', async () => ({ ok: true, key: 'missing' }))).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(true);
+  failCopy = true;
+  await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+  failCopy = false;
+  const key = await createPreRestoreBackup(env, 'owner');
+  expect(key.startsWith('backups/pre-revert/')).toBe(true);
+  expect(r2.has(key)).toBe(true);
+});
+
+it('reads the selected latest snapshot before creating the pre-restore backup', async () => {
+  const { registerBackupRoutes, runDailyBackup } = await import('../routes/backups');
+  const app = new Hono<{ Bindings: any }>();
+  registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const r2 = new Map<string, Uint8Array>();
+  let value = 'old';
+  const env: any = { BACKUP_ENCRYPTION_KEY: 'restore-latest-test', DB: { prepare: (sql: string) => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: sql.includes('sqlite_master') ? [{ name: 'products', sql: 'CREATE TABLE products(id INTEGER, name TEXT)' }] : sql.includes('pragma_table_xinfo') ? [{ name: 'id', hidden: 0 }, { name: 'name', hidden: 0 }] : sql.includes(' AS typed FROM') ? [{ typed: JSON.stringify([['integer', '1'], ['text', Buffer.from(value).toString('hex').toUpperCase()]]) }] : sql.includes('FROM products') ? [{ id: 1, name: value }] : [] }) }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) }, IMAGES: {
+    get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
+    put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
+    list: async () => ({ objects: [], truncated: false }),
+  }, RESTORE_HUB: { idFromName: () => 'id', get: () => ({ fetch: async () => Response.json({ success: true }) }) } };
+  expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(true);
+  value = 'current';
+  const response = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
+  expect(response.status).toBe(200);
+  const workKey = [...r2.keys()].find(k => k.startsWith('backups/restore-work/'))!;
+  expect(workKey).toBeTruthy();
+  const work = JSON.parse(new TextDecoder().decode(r2.get(workKey)));
+  expect(work.tables.products).toEqual([{ id: 1, name: 'old' }]);
+
+  // A lost start response might mean the DO started: do not execute a second
+  // restore in the Worker. Record an explicitly indeterminate result instead.
+  const cache = new Map<string, string>();
+  env.CACHE = { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null };
+  env.RESTORE_HUB.get = () => ({ fetch: async (url: string) => { if (url.endsWith('/start')) throw new Error('connection lost'); return Response.json({ success: true }); } });
+  const again = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
+  const id = (await again.json() as any).data.job_id;
+  expect(JSON.parse(cache.get(`restore_job:${id}`)!)).toMatchObject({ status: 'running' });
+  expect(cache.get(`restore_handoff_uncertain:${id}`)).toBe('1');
+  const status = await app.request(`/api/admin/backups/restore-status?id=${id}`, {}, env);
+  expect((await status.json() as any).data).toMatchObject({ status: 'running', handoff_uncertain: true });
+
+  // The accepted job remains authoritative even when the /start response is lost.
+  let job: any = null;
+  env.RESTORE_HUB.get = () => ({ fetch: async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/job')) { job = JSON.parse(String(init?.body)); return Response.json({ success: true }); }
+    if (url.endsWith('/start')) { job = { ...JSON.parse(String(init?.body)), table_index: 1, status: 'running' }; throw new Error('response lost after acceptance'); }
+    return Response.json({ success: true, data: job });
+  } });
+  const accepted = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
+  const acceptedId = (await accepted.json() as any).data.job_id;
+  expect(job).toMatchObject({ id: acceptedId, status: 'running', start: true, table_index: 1 });
+  expect(cache.has(`restore_handoff_uncertain:${acceptedId}`)).toBe(false);
+
+});
+
+it('refuses unsafe fallback without touching data and still accepts empty replacement via RestoreHub', async () => {
+  const { registerBackupRoutes } = await import('../routes/backups');
+  const app = new Hono<{ Bindings: any }>();
+  registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const r2 = new Map<string, Uint8Array>(), cache = new Map<string, string>();
+  const env: any = { BACKUP_ENCRYPTION_KEY: 'empty-restore-test', DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }) }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) }, CACHE: { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null }, IMAGES: {
+    get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
+    put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
+    list: async () => ({ objects: [], truncated: false }),
+  } };
+  const request = () => app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload: { app: 'atlas-commerce', tables: { products: [] } } }) }, env);
+  const fallback = await request();
+  expect(fallback.status).toBe(503);
+  expect(await fallback.json()).toMatchObject({ success: false, code: 'RESTORE_HUB_REQUIRED' });
+  expect(cache.size).toBe(0);
+  expect(r2.size).toBe(0);
+  const nonempty = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload: { app: 'atlas-commerce', tables: { products: [{ id: 1 }] } } }) }, env);
+  expect(nonempty.status).toBe(503);
+  expect(cache.size).toBe(0);
+  expect(r2.size).toBe(0);
+  let started = false;
+  env.RESTORE_HUB = { idFromName: () => 'id', get: () => ({ fetch: async (url: string) => { if (url.endsWith('/start')) started = true; return Response.json({ success: true }); } }) };
+  await request(); expect(started).toBe(true);
 });

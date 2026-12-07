@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import CatalogNames, { type CatalogNamesValue } from '../components/settings/CatalogNames';
 import { api } from '../api';
+import * as crashReporter from '../lib/crashReporter';
 
 it.each(['category', 'unit'] as const)('translates %s one language at a time and displays progress', async kind => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -70,4 +71,41 @@ it('leaves both prefilled names untouched and only requests the missing language
     expect(spy).toHaveBeenCalledWith({ language: 'en', target: 'fr', name: 'Existing' });
     expect(host.querySelector<HTMLInputElement>('#unit-name-en')!.value).toBe('Existing');
   } finally { await act(async () => root.unmount()); host.remove(); spy.mockRestore(); }
+});
+
+
+it('reports only the known translation outage without including catalog names or upstream errors', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const report = vi.spyOn(crashReporter, 'reportCrash').mockImplementation(() => {});
+  const spy = vi.spyOn(api, 'translateCatalogNames').mockRejectedValue(Object.assign(new Error('sensitive-provider-body'), { code: 'TRANSLATION_UNAVAILABLE' }));
+  function Harness() {
+    const [names, setNames] = useState<CatalogNamesValue>({ fr: 'private-name', en: '', ar: '' });
+    return createElement(CatalogNames, { kind: 'category', value: names, onChange: setNames, disabled: false });
+  }
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('indisponible');
+    expect(report).toHaveBeenCalledOnce();
+    const [error, context] = report.mock.calls[0];
+    expect((error as Error).message).toBe('Catalog translation service unavailable');
+    expect(JSON.stringify({ error: String(error), context })).not.toMatch(/private-name|sensitive-provider-body/);
+    spy.mockRejectedValue(Object.assign(new Error('quota'), { code: 'TRANSLATION_QUOTA' }));
+    await act(async () => host.querySelector('button')!.click());
+    expect(report).toHaveBeenCalledOnce();
+  } finally { await act(async () => root.unmount()); host.remove(); spy.mockRestore(); report.mockRestore(); }
+});
+
+it('provides English and Arabic catalog recovery and provider disclosures', async () => {
+  const { MESSAGES } = await import('../i18n/messages');
+  for (const key of [
+    'Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.',
+    'Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.',
+    'Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.',
+  ]) {
+    const row = MESSAGES.find(([source]) => source === key);
+    expect(row?.[1]).toBeTruthy(); expect(row?.[2]).toBeTruthy();
+    expect(row?.[1]).not.toBe(key); expect(row?.[2]).not.toBe(key);
+  }
 });

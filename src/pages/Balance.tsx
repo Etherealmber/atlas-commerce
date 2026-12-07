@@ -1,7 +1,7 @@
 import TopPageActions from '../components/TopPageActions';
 import DatePicker, { MonthPicker } from '../components/DatePicker';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { api } from '../api';
 import SaveFeedback from '../components/SaveFeedback';
 import PasswordConfirm from '../components/PasswordConfirm';
@@ -26,6 +26,8 @@ import PageSkeleton from '../components/PageSkeleton';
 import { MetricSpark, MetricTrend } from '../components/MetricSpark';
 import Select from '../components/ui/Select';
 import { intlLocale, useLang } from '../i18n/core';
+
+const BankStatementPreview = lazy(() => import('../components/BankStatementPreview'));
 
 const BALANCE_STEPS: readonly WizardStepDef[] = [
   { id: 'type', label: 'Type & libellé', hint: 'Catégorie et description de l’écriture.' },
@@ -189,6 +191,7 @@ export default function Balance() {
   const [pwDesc, setPwDesc] = useState('');
   const [pendingAction, setPendingAction] = useState<null | ((password: string) => Promise<void>)>(null);
   const [reconcile, setReconcile] = useState<any>(null);
+  const [showBankPreview, setShowBankPreview] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const wz = useWizard(2);
   const [entryType, setEntryType] = useState<EntryType>('expense');
@@ -502,6 +505,13 @@ export default function Balance() {
           rows={byTypeChart.filter((r) => r.label === 'Dépenses' || r.label === 'Prélèvements')}
         />
       </div>
+
+      <section className="ac-panel" style={{ marginBottom: 14 }}>
+        <h2>Relevé bancaire</h2>
+        <p>Comparer un fichier local aux écritures bancaires chargées.</p>
+        <button type="button" className="secondary" aria-expanded={showBankPreview} onClick={() => setShowBankPreview(value => !value)}>{showBankPreview ? 'Fermer l’aperçu' : 'Comparer un relevé'}</button>
+        {showBankPreview && <Suspense fallback={<p role="status">Chargement…</p>}><BankStatementPreview expenses={expenses} currency={cur} /></Suspense>}
+      </section>
 
       {reconcile && (
         <section className="ac-panel" style={{ marginBottom: 14, padding: 0, overflow: 'hidden' }}>

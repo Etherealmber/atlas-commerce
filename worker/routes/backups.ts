@@ -1,8 +1,14 @@
+import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
+import { SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
+import { planTypedRestoreSnapshot, readTypedRestoreResults, typedRestoreStatements } from '../lib/typedRestoreSnapshot';
 import type { Hono } from 'hono';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { enqueue } from '../lib/job-queue';
 import { purgeOldLogs } from '../lib/apiLog';
 import { withBufferedJournal } from '../lib/journalBuffered';
+import { ensureBankStatementMatchSchema } from './bankStatementMatches';
+import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
+import { restoreReceiptGroupIfNeeded } from '../lib/restoreReceiptGroup';
 
 interface BackupRouteDeps {
   requireOwner: (c: any) => { ok: true; username: string } | { ok: false; response: Response };
@@ -170,27 +176,20 @@ async function decryptBackupBody(env: any, raw: string): Promise<any | null> {
 
 const DELETED_ACCOUNTS_CONFIG_KEY = 'deleted_accounts_tombstones';
 const V5_INDEX_KEY = 'backups/v5/index.abk';
+const V5_CHECKED_KEY = 'backups/v5/checked';
 
 /** Upload time (ms) of the v5 index — written by every backup run — or 0 when unknown. */
 export async function lastBackupRunAt(env: any): Promise<number> {
-  try {
-    const head = await env?.IMAGES?.head?.(V5_INDEX_KEY);
-    const at = head?.uploaded instanceof Date ? head.uploaded.getTime() : Date.parse(String(head?.uploaded || ''));
-    return Number.isFinite(at) && at > 0 ? at : 0;
-  } catch {
-    return 0;
-  }
+  const uploaded = async (key: string) => {
+    try {
+      const head = await env?.IMAGES?.head?.(key);
+      const at = head?.uploaded instanceof Date ? head.uploaded.getTime() : Date.parse(String(head?.uploaded || ''));
+      return Number.isFinite(at) && at > 0 ? at : 0;
+    } catch { return 0; }
+  };
+  return Math.max(await uploaded(V5_INDEX_KEY), await uploaded(V5_CHECKED_KEY));
 }
 const V5_TABLE_PREFIX = 'backups/v5/tables/';
-const APPEND_ONLY_BACKUP_TABLES = new Set([
-  'stock_movements',
-  'audit_log',
-  'assist_audit',
-  'invoice_payments',
-  'bill_payments',
-  'idempotency_keys',
-  'login_attempts',
-]);
 const LOG_CAPPED_BACKUP_TABLES = new Set([
   'login_attempts',
   'ip_reputation',
@@ -233,23 +232,52 @@ async function loadDeletedAccountTombstones(db: D1Database | undefined): Promise
   }
 }
 
-async function recordDeletedAccountTombstone(db: D1Database | undefined, username: string): Promise<void> {
+// Match the whitespace removed by JavaScript String.trim when checking old
+// tombstones. The account-creation guard must use the same normalization as
+// snapshot scrubbing, including for legacy entries. SQLite lower() only folds
+// ASCII, so creation fails closed on non-ASCII tombstone names.
+const TOMBSTONE_WHITESPACE_SQL = "'\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'";
+
+/** SQL predicate with one username bind. Use inside the same statement or D1
+ * transaction as creation; a malformed existing list causes the statement to fail. */
+export const DELETED_USERNAME_AVAILABLE_SQL = `NOT EXISTS (
+  SELECT 1 FROM app_config WHERE key = 'deleted_accounts_tombstones' AND CASE
+    WHEN app_config.value IS NULL OR NOT json_valid(app_config.value) THEN json('invalid tombstones')
+    WHEN json_type(app_config.value) <> 'array' THEN json('invalid tombstones')
+    WHEN EXISTS (SELECT 1 FROM json_each(app_config.value)
+      WHERE type <> 'text' OR length(trim(value, ${TOMBSTONE_WHITESPACE_SQL})) = 0
+        OR trim(value, ${TOMBSTONE_WHITESPACE_SQL}) GLOB '*[^ -~]*') THEN json('invalid tombstones')
+    ELSE EXISTS (SELECT 1 FROM json_each(app_config.value)
+      WHERE lower(trim(value, ${TOMBSTONE_WHITESPACE_SQL})) = ?)
+  END
+)`;
+
+/** Prepare an atomic, idempotent tombstone append. Include this statement in the
+ * same D1 batch as account deletion so neither can commit alone. */
+export function prepareDeletedAccountTombstone(db: D1Database, username: string): D1PreparedStatement {
   const clean = String(username || '').trim().toLowerCase();
-  if (!db || !clean) return;
-  try {
-    const existing = await loadDeletedAccountTombstones(db);
-    if (existing.includes(clean)) return;
-    const next = [...existing, clean].slice(-500);
-    await db
-      .prepare(
-        `INSERT INTO app_config (key, value) VALUES (?, ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-      )
-      .bind(DELETED_ACCOUNTS_CONFIG_KEY, JSON.stringify(next))
-      .run();
-  } catch {
-    /* best effort if app_config absent in minimal test schemas */
-  }
+  if (!clean) throw new Error('Invalid deleted account username');
+  return db.prepare(`INSERT INTO app_config (key, value)
+    SELECT ?, ? WHERE CASE WHEN EXISTS (SELECT 1 FROM backup_publication_gate WHERE slot = 1)
+      THEN json('backup publication in progress') ELSE 1 END
+    ON CONFLICT(key) DO UPDATE SET value = CASE
+      WHEN app_config.value IS NULL OR NOT json_valid(app_config.value) THEN json('invalid tombstones')
+      WHEN json_type(app_config.value) <> 'array' THEN json('invalid tombstones')
+      WHEN EXISTS (SELECT 1 FROM json_each(app_config.value)
+                   WHERE type <> 'text' OR length(trim(value, ${TOMBSTONE_WHITESPACE_SQL})) = 0) THEN json('invalid tombstones')
+      WHEN EXISTS (SELECT 1 FROM json_each(app_config.value)
+                   WHERE lower(trim(value, ${TOMBSTONE_WHITESPACE_SQL})) = ?) THEN app_config.value
+      ELSE json_insert(app_config.value, '$[#]', ?)
+    END`).bind(DELETED_ACCOUNTS_CONFIG_KEY, JSON.stringify([clean]), clean, clean);
+}
+
+async function recordDeletedAccountTombstone(db: D1Database | undefined, username: string): Promise<void> {
+  if (!db) throw new Error('D1 unavailable for account tombstone');
+  const current = await loadDeletedAccountTombstones(db);
+  if (current.includes(username)) return;
+  await ensureBackupPublicationGate(db);
+  const result = await prepareDeletedAccountTombstone(db, username).run();
+  if ((result as { success: boolean }).success === false) throw new Error('Account tombstone write failed');
 }
 
 function scrubAccountFromBackupPayload(
@@ -310,13 +338,14 @@ function scrubAccountFromBackupPayload(
 export async function purgeDeletedAccountFromBackups(
   env: any,
   username: string,
-): Promise<{ scrubbed: number; deletedObjects: number }> {
+): Promise<{ scrubbed: number; deletedObjects: number; scrubFailed: number }> {
   const clean = String(username || '').trim().toLowerCase();
-  if (!clean) return { scrubbed: 0, deletedObjects: 0 };
+  if (!clean) return { scrubbed: 0, deletedObjects: 0, scrubFailed: 0 };
   await recordDeletedAccountTombstone(env?.DB, clean);
   let scrubbed = 0;
   let deletedObjects = 0;
-  if (!env?.IMAGES) return { scrubbed, deletedObjects };
+  let scrubFailed = 0;
+  if (!env?.IMAGES) return { scrubbed, deletedObjects, scrubFailed };
 
   // 1. Delete encrypted Agent chat transcripts belonging to this user
   const safeUser = clean.replace(/[^a-zA-Z0-9._@-]/g, '_').slice(0, 64);
@@ -336,51 +365,46 @@ export async function purgeDeletedAccountFromBackups(
     } catch { /* */ }
   }
 
-  const scrubAbkObject = async (key: string, customType = 'backup_scrubbed'): Promise<boolean> => {
+  // Compare-and-swap avoids replacing a newer backup with the stale object
+  // read by this scrubber. On conflict reread and scrub the newer contents.
+  // This protects each R2 object, not publication across D1 and multiple keys.
+  const scrubObject = async (key: string, customType: string, chunkTable?: string): Promise<void> => {
     try {
-      const obj = await env.IMAGES.get(key);
-      if (!obj) return false;
-      const buf = await obj.arrayBuffer();
-      const dec = await decryptBackupBytes(env, buf);
-      if (!dec) return false;
-      const { payload, changed } = scrubAccountFromBackupPayload(dec, clean);
-      if (!changed) return false;
-      const enc = await encryptBackupBody(env, JSON.stringify(payload));
-      if (!enc.ok) return false;
-      await env.IMAGES.put(key, enc.bytes, {
-        httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-        customMetadata: { type: customType, fmt: 'ABK1' },
-      });
-      scrubbed++;
-      return true;
-    } catch {
-      return false;
-    }
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const obj = await env.IMAGES.get(key);
+        if (!obj) return;
+        if (typeof obj.etag !== 'string' || !obj.etag) throw new Error('R2 object version unavailable');
+        const dec = await decryptBackupBytes(env, await obj.arrayBuffer());
+        if (!dec) throw new Error('Backup unreadable');
+        let next: any;
+        if (chunkTable) {
+          if (!Array.isArray(dec.rows)) throw new Error('Backup chunk invalid');
+          const { payload, changed } = scrubAccountFromBackupPayload({ tables: { [chunkTable]: dec.rows } }, clean);
+          if (!changed) return;
+          const rows = payload.tables[chunkTable];
+          next = { ...dec, rows, hash: await sha256TextHex(JSON.stringify(rows)) };
+        } else {
+          const { payload, changed } = scrubAccountFromBackupPayload(dec, clean);
+          if (!changed) return;
+          next = payload;
+        }
+        const enc = await encryptBackupBody(env, JSON.stringify(next));
+        if (!enc.ok) throw new Error('Backup encryption unavailable');
+        const written = await env.IMAGES.put(key, enc.bytes, {
+          onlyIf: { etagMatches: obj.etag },
+          httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+          customMetadata: { type: customType, fmt: enc.fmt },
+        });
+        if (written) { scrubbed++; return; }
+      }
+      throw new Error('R2 object changed repeatedly');
+    } catch { scrubFailed++; }
   };
 
-  // 2. Scrub latest pointer + v5 per-table chunks so incremental state never retains the user
-  await scrubAbkObject('backups/latest.abk', 'backup_latest_enc');
+  // 2. Scrub latest and per-table chunks without clobbering newer writes.
+  await scrubObject('backups/latest.abk', 'backup_latest_enc');
   for (const tbl of ACCOUNT_SCRUB_TABLES) {
-    try {
-      const chunkKey = `${V5_TABLE_PREFIX}${tbl}.abk`;
-      const obj = await env.IMAGES.get(chunkKey);
-      if (!obj) continue;
-      const dec = await decryptBackupBytes(env, await obj.arrayBuffer());
-      if (!dec || !Array.isArray(dec.rows)) continue;
-      const fakePayload = { tables: { [tbl]: dec.rows } };
-      const { payload, changed } = scrubAccountFromBackupPayload(fakePayload, clean);
-      if (!changed) continue;
-      const nextRows = payload.tables[tbl];
-      const nextHash = await sha256TextHex(JSON.stringify(nextRows));
-      const enc = await encryptBackupBody(env, JSON.stringify({ ...dec, rows: nextRows, hash: nextHash }));
-      if (enc.ok) {
-        await env.IMAGES.put(chunkKey, enc.bytes, {
-          httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-          customMetadata: { type: 'backup_v5_table', fmt: 'ABK1' },
-        });
-        scrubbed++;
-      }
-    } catch { /* */ }
+    await scrubObject(`${V5_TABLE_PREFIX}${tbl}.abk`, 'backup_v5_table', tbl);
   }
 
   // 3. Scrub recent 30m/pre-revert snapshots and delete older pre-erasure snapshots so no un-scrubbed copies remain
@@ -403,7 +427,7 @@ export async function purgeDeletedAccountFromBackups(
       const keepRecent = allObjs.slice(0, 6);
       const purgeOlder = allObjs.slice(6);
       for (const item of keepRecent) {
-        await scrubAbkObject(item.key, prefix.includes('pre-revert') ? 'pre_revert_enc' : 'backup_30m_enc');
+        await scrubObject(item.key, prefix.includes('pre-revert') ? 'pre_revert_enc' : 'backup_30m_enc');
       }
       for (const item of purgeOlder) {
         try {
@@ -419,7 +443,8 @@ export async function purgeDeletedAccountFromBackups(
     if (env.CACHE) await env.CACHE.delete('g1:backup:last-run');
   } catch { /* */ }
   await afterBusinessMutation(env.CACHE, env.MOBILE_HUB);
-  return { scrubbed, deletedObjects };
+  if (scrubFailed) console.error('backup_account_scrub_incomplete', { failed_objects: scrubFailed });
+  return { scrubbed, deletedObjects, scrubFailed };
 }
 
 interface V5TableMeta {
@@ -434,9 +459,9 @@ interface V5BackupIndex {
   tables: Record<string, V5TableMeta>;
 }
 
-export async function runDailyBackup(
+async function runDailyBackupUncoordinated(
   env: any,
-  opts?: { forceFull?: boolean },
+  opts?: { forceFull?: boolean; consistent?: boolean; recoveryKey?: string; recoveryBy?: string },
 ): Promise<{
   ok: boolean;
   key?: string;
@@ -445,19 +470,21 @@ export async function runDailyBackup(
   r2_keys?: number;
   skipped?: boolean;
   changed_tables?: number;
+  snapshot_sha256?: string;
 }> {
   try {
     if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing' };
+    if (opts?.recoveryKey && (!opts.consistent || !opts.forceFull || !/^backups\/pre-revert\/atlas-prerevert-[a-f0-9-]+\.abk$/.test(opts.recoveryKey))) throw new Error('Invalid recovery key');
     // Full snapshot — every business + Atlas table we know about (missing tables are skipped)
     const tables = [
       'products', 'product_images', 'product_categories', 'product_units', 'product_catalog',
       'categories', 'units', 'catalog_settings',
       'clients', 'vendors',
       'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
-      'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders',
-      'receipts', 'expenses', 'delivery_notes', 'delivery_note_items',
+      'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
+      'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
       'company_settings', 'app_config', 'app_users', 'document_counters', 'audit_log',
-      'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty',
+      'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_location_revisions',
       'stock_cost_layers', 'warehouse_stock', 'warehouses',
       'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
       'assist_audit', 'assist_approval', 'assist_prop',
@@ -466,7 +493,7 @@ export async function runDailyBackup(
       // security noise optional but kept for full restore
       'login_attempts', 'ip_reputation',
     ];
-    const tombstones = await loadDeletedAccountTombstones(env.DB);
+    let tombstones = opts?.consistent ? [] : await loadDeletedAccountTombstones(env.DB);
     let prevIndex: V5BackupIndex | null = null;
     if (!opts?.forceFull) {
       try {
@@ -491,14 +518,113 @@ export async function runDailyBackup(
     };
     // Query existing tables dynamically so absent legacy tables don't spam D1 error logs
     const existingTables = new Set<string>();
-    try {
-      const { results: tblResults } = await env.DB.prepare(
-        `SELECT name FROM sqlite_master WHERE type = 'table'`,
-      ).all();
-      for (const r of (tblResults || []) as any[]) {
-        if (r?.name) existingTables.add(String(r.name));
+    const tableScan = await env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all();
+    if (tableScan.success === false || !Array.isArray(tableScan.results)) throw new Error('Backup schema scan unavailable');
+    for (const r of tableScan.results as any[]) {
+      if (r?.name) existingTables.add(String(r.name));
+    }
+
+    const receiptSnapshot = new Map<string, any[]>();
+    if (opts?.consistent) {
+      // Schema is discovered first, then rechecked in the same transaction as
+      // all table reads. Missing/dropped or newly created tables fail closed.
+      const names = tables.filter(t => existingTables.has(t));
+      // Scheduled backups retain their existing log caps and support larger
+      // databases than the bounded manual/recovery path, but still fail
+      // rather than fall back to a mixed-time snapshot.
+      const maxRows = opts.forceFull ? 5000 : 50000;
+      const maxBytes = (opts.forceFull ? 8 : 32) * 1024 * 1024;
+      // Avoid reproducing account-scrubbed data or security credentials in the
+      // typed evidence. Those tables cannot use this future restore guard.
+      const typedNames = opts.recoveryKey ? names.filter(t => !ACCOUNT_SCRUB_TABLES.has(t) && !SECURITY_SENSITIVE_TABLES.has(t)) : [];
+      const typedPlans = await planTypedRestoreSnapshot(env.DB, typedNames);
+      const stmts = names.map(t => env.DB.prepare(!opts.forceFull && LOG_CAPPED_BACKUP_TABLES.has(t)
+        ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
+        : `SELECT * FROM ${t} LIMIT ${maxRows + 1}`));
+      stmts.push(...typedRestoreStatements(env.DB, typedPlans, maxRows + 1));
+      stmts.push(env.DB.prepare(opts.recoveryKey
+        ? `SELECT name, sql FROM sqlite_master WHERE type = 'table'`
+        : `SELECT name FROM sqlite_master WHERE type = 'table'`));
+      const results = await env.DB.batch(stmts);
+      if (!Array.isArray(results) || results.length !== stmts.length || results.some((r: any) => r?.success === false || !Array.isArray(r?.results))) throw new Error('Backup snapshot incomplete');
+      const schemaRows = results[results.length - 1].results;
+      const schema = new Set(schemaRows.map((r: any) => String(r?.name || '')));
+      if (tables.some(t => existingTables.has(t) !== schema.has(t))) throw new Error('Backup schema changed during snapshot');
+      if (opts.recoveryKey) {
+        // Exact table DDL is captured in the same transaction as rows, not in
+        // the earlier discovery query. This evidence alone is not a fence.
+        const ddl: Record<string, string> = {};
+        for (const name of names) {
+          const matches = schemaRows.filter((r: any) => r?.name === name);
+          if (matches.length !== 1 || typeof matches[0].sql !== 'string' || !matches[0].sql) throw new Error('Backup schema unavailable');
+          ddl[name] = matches[0].sql;
+        }
+        payload.d1_schema = ddl;
       }
-    } catch { /* fallback to checking each table */ }
+      let total = 0;
+      for (let i = 0; i < names.length; i++) {
+        const rows = results[i].results;
+        total += rows.length;
+        if (total > maxRows) throw new Error('Backup snapshot exceeds row limit');
+        receiptSnapshot.set(names[i], rows);
+      }
+      if (opts.recoveryKey) payload.d1_typed = readTypedRestoreResults(typedPlans, results.slice(names.length, results.length - 1), receiptSnapshot);
+      if (new TextEncoder().encode(JSON.stringify({ tables: [...receiptSnapshot], schema: payload.d1_schema || {}, typed: payload.d1_typed || {} })).length > maxBytes) throw new Error('Backup snapshot exceeds size limit');
+      const tombstoneRow = receiptSnapshot.get('app_config')?.find((row: any) => row?.key === DELETED_ACCOUNTS_CONFIG_KEY);
+      if (tombstoneRow) {
+        let parsed: unknown;
+        try {
+          if (typeof tombstoneRow.value !== 'string') throw new Error('Invalid tombstone value');
+          parsed = JSON.parse(tombstoneRow.value);
+        } catch { throw new Error('Backup tombstones invalid'); }
+        if (!Array.isArray(parsed) || parsed.some((u: unknown) => typeof u !== 'string' || !u.trim())) throw new Error('Backup tombstones invalid');
+        tombstones = [...new Set(parsed.map((u: string) => u.trim().toLowerCase()))];
+      }
+      if (['bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals'].some(t => (receiptSnapshot.get(t)?.length || 0) > 0) &&
+          ['bills', 'bill_items', 'products', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !receiptSnapshot.has(t))) throw new Error('Receipt snapshot tables missing');
+    } else {
+      // Receipt batches change all of these together. Read the existing subset in
+      // one D1 transaction, rather than letting a receipt land between table reads.
+      // A missing/incomplete table, concurrent restore, other legacy writers and
+      // fallback merge restores can still make a backup unsuitable for recovery.
+      const receiptGroup = ['bills', 'bill_items', 'bill_payments', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals', 'products', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'];
+      if (existingTables.has('bill_receipt_operations')) {
+        const names = receiptGroup.filter(t => existingTables.has(t));
+        const results = await env.DB.batch(names.map(t => env.DB.prepare(`SELECT * FROM ${t} LIMIT 200001`)));
+        if (results.length !== names.length) throw new Error('Receipt snapshot incomplete');
+        for (let i = 0; i < names.length; i++) {
+          if (results[i]?.success === false || !Array.isArray(results[i]?.results) || results[i].results.length > 200000) throw new Error('Receipt snapshot incomplete or exceeds row limit');
+          receiptSnapshot.set(names[i], results[i].results);
+        }
+        // Lazy initialization may have created empty history before the remaining
+        // inventory tables. Only a nonempty history requires the full group.
+        if (['bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals'].some(t => (receiptSnapshot.get(t)?.length || 0) > 0) &&
+            ['bills', 'bill_items', 'products', 'bill_receipt_lines', 'bill_receipt_reversals', 'stock_locations', 'stock_location_qty', 'stock_location_revisions', 'stock_movements'].some(t => !existingTables.has(t))) throw new Error('Receipt snapshot tables missing');
+      }
+    }
+
+    // This is an additional fail-closed check, not a D1/R2 publication lock:
+    // a deletion can still commit between this read and an R2 write.
+    const assertTombstonesUnchanged = async () => {
+      if (!opts?.consistent) return;
+      if (!existingTables.has('app_config')) {
+        const schema = await env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='app_config'").all();
+        if (schema?.success === false || !Array.isArray(schema?.results) || schema.results.some((row: any) => row?.name === 'app_config')) throw new Error('Backup tombstones changed');
+        return;
+      }
+      const result = await env.DB.prepare('SELECT value FROM app_config WHERE key = ?').bind(DELETED_ACCOUNTS_CONFIG_KEY).all();
+      if (result?.success === false || !Array.isArray(result?.results) || result.results.length > 1) throw new Error('Backup tombstones unavailable');
+      let current: string[] = [];
+      if (result.results.length) {
+        const value = result.results[0]?.value;
+        if (typeof value !== 'string') throw new Error('Backup tombstones invalid');
+        let parsed: unknown;
+        try { parsed = JSON.parse(value); } catch { throw new Error('Backup tombstones invalid'); }
+        if (!Array.isArray(parsed) || parsed.some(u => typeof u !== 'string' || !u.trim())) throw new Error('Backup tombstones invalid');
+        current = [...new Set(parsed.map((u: string) => u.trim().toLowerCase()))];
+      }
+      if (JSON.stringify([...current].sort()) !== JSON.stringify([...tombstones].sort())) throw new Error('Backup tombstones changed');
+    };
 
     const nextIndex: V5BackupIndex = {
       version: 5,
@@ -509,81 +635,67 @@ export async function runDailyBackup(
     let changedTables = 0;
 
     for (const t of tables) {
-      if (existingTables.size > 0 && !existingTables.has(t)) {
+      if ((opts?.consistent || existingTables.size > 0) && !existingTables.has(t)) {
         payload.tables[t] = { error: 'table_missing_or_skip' };
         continue;
       }
-      try {
-        const prevMeta = prevIndex?.tables?.[t];
-        const logCapped = LOG_CAPPED_BACKUP_TABLES.has(t);
-        const isAppendOnly = APPEND_ONLY_BACKUP_TABLES.has(t);
-        let rows: any[] | null = null;
-        let maxId = 0;
+      const prevMeta = prevIndex?.tables?.[t];
+      const logCapped = LOG_CAPPED_BACKUP_TABLES.has(t);
+      let rows: any[] | null = receiptSnapshot.get(t) ?? null;
+      let maxId = 0;
 
-        if (!opts?.forceFull && isAppendOnly && prevMeta) {
-          // 1-row O(1) B-tree check: skip full table read when no new rows were appended
-          try {
-            const probe = (await env.DB.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM ${t}`).first()) as {
-              max_id?: number;
-            } | null;
-            maxId = Number(probe?.max_id || 0);
-            const chunkObj = await env.IMAGES.get(`${V5_TABLE_PREFIX}${t}.abk`);
-            const chunkDec = chunkObj ? await decryptBackupBytes(env, await chunkObj.arrayBuffer()) : null;
-            if (Array.isArray(chunkDec?.rows)) {
-              if (maxId === prevMeta.maxId) {
-                rows = chunkDec.rows;
-              } else if (maxId > prevMeta.maxId) {
-                const { results: delta } = await env.DB.prepare(
-                  `SELECT * FROM ${t} WHERE id > ? ORDER BY id ASC LIMIT 50000`,
-                )
-                  .bind(prevMeta.maxId)
-                  .all();
-                rows = [...chunkDec.rows, ...(delta || [])];
-                if (logCapped && rows.length > 5000) rows = rows.slice(-5000);
-              }
-            }
-          } catch {
-            rows = null;
-          }
+      // MAX(id) cannot detect edits or deletion of older rows. Read the
+      // current table even when the previous encrypted chunk is available.
+      if (rows === null) {
+        const sql = logCapped
+          ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
+          : `SELECT * FROM ${t} LIMIT 200001`;
+        const { results } = await env.DB.prepare(sql).all();
+        if (!Array.isArray(results) || (!logCapped && results.length > 200000)) throw new Error('Backup table incomplete or exceeds row limit');
+        const fetched: any[] = results;
+        // Capped logs: newest 5000, returned oldest-first by the outer ORDER BY.
+        rows = fetched;
+        for (const r of rows) {
+          const idNum = Number(r?.id || 0);
+          if (idNum > maxId) maxId = idNum;
         }
-
-        if (rows === null) {
-          const sql = logCapped
-            ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
-            : `SELECT * FROM ${t} LIMIT 200000`;
-          const { results } = await env.DB.prepare(sql).all();
-          const fetched: any[] = results || [];
-          // Capped logs: newest 5000, returned oldest-first by the outer ORDER BY.
-          rows = fetched;
-          for (const r of rows) {
-            const idNum = Number(r?.id || 0);
-            if (idNum > maxId) maxId = idNum;
-          }
-        }
-
-        let finalRows: any[] = rows ?? [];
-        // Apply deleted-account tombstones before hashing or storing
-        if (tombstones.length && ACCOUNT_SCRUB_TABLES.has(t) && finalRows.length) {
-          const scrubbed = scrubAccountFromBackupPayload({ tables: { [t]: finalRows } }, tombstones);
-          finalRows = scrubbed.payload.tables[t];
-        }
-
-        payload.tables[t] = finalRows;
-        const hash = await sha256TextHex(JSON.stringify(finalRows));
-        nextIndex.tables[t] = { maxId, hash, rowCount: finalRows.length };
-        if (!prevMeta || prevMeta.hash !== hash) {
-          changedTables++;
-          const chunkEnc = await encryptBackupBody(env, JSON.stringify({ table: t, maxId, hash, rows: finalRows }));
-          if (chunkEnc.ok) {
-            await env.IMAGES.put(`${V5_TABLE_PREFIX}${t}.abk`, chunkEnc.bytes, {
-              httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-              customMetadata: { type: 'backup_v5_table', table: t, fmt: 'ABK1' },
-            });
-          }
-        }
-      } catch {
-        payload.tables[t] = { error: 'table_missing_or_skip' };
       }
+
+      if (receiptSnapshot.has(t)) {
+        for (const r of rows ?? []) maxId = Math.max(maxId, Number(r?.id || 0));
+      }
+      if (!logCapped && (rows?.length || 0) > 200000) throw new Error('Backup table exceeds row limit');
+      let finalRows: any[] = rows ?? [];
+      // Apply deleted-account tombstones before hashing or storing
+      if (tombstones.length && ACCOUNT_SCRUB_TABLES.has(t) && finalRows.length) {
+        const scrubbed = scrubAccountFromBackupPayload({ tables: { [t]: finalRows } }, tombstones);
+        finalRows = scrubbed.payload.tables[t];
+      }
+
+      payload.tables[t] = finalRows;
+      const hash = await sha256TextHex(JSON.stringify(finalRows));
+      nextIndex.tables[t] = { maxId, hash, rowCount: finalRows.length };
+      if (!prevMeta || prevMeta.hash !== hash) {
+        changedTables++;
+        if (opts?.recoveryKey) continue;
+        const chunkEnc = await encryptBackupBody(env, JSON.stringify({ table: t, maxId, hash, rows: finalRows }));
+        if (chunkEnc.ok) {
+          if (ACCOUNT_SCRUB_TABLES.has(t)) await assertTombstonesUnchanged();
+          await env.IMAGES.put(`${V5_TABLE_PREFIX}${t}.abk`, chunkEnc.bytes, {
+            httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+            customMetadata: { type: 'backup_v5_table', table: t, fmt: 'ABK1' },
+          });
+        }
+      }
+    }
+
+    // If receipt tables were first created during the separate reads, a
+    // receipt may have landed between them. Reject rather than publish a mixed
+    // snapshot. Once the schema existed at the start, the group read is batched.
+    if (!opts?.consistent && !existingTables.has('bill_receipt_operations')) {
+      const schemaCheck = await env.DB.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bill_receipt_operations'`).all();
+      if (!Array.isArray(schemaCheck.results)) throw new Error('Backup schema scan unavailable');
+      if (schemaCheck.results.some((r: any) => r?.name === 'bill_receipt_operations')) throw new Error('Receipt schema changed during backup');
     }
 
     // Index of R2 objects (images + prior backups) — not full binary re-copy
@@ -610,19 +722,12 @@ export async function runDailyBackup(
     nextIndex.r2KeysHash = await sha256TextHex(JSON.stringify(payload.r2_object_keys));
     const r2Changed = !prevIndex || prevIndex.r2KeysHash !== nextIndex.r2KeysHash;
 
-    // Persist updated v5 index
-    const idxEnc = await encryptBackupBody(env, JSON.stringify(nextIndex));
-    if (idxEnc.ok) {
-      await env.IMAGES.put(V5_INDEX_KEY, idxEnc.bytes, {
-        httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-        customMetadata: { type: 'backup_v5_index', fmt: 'ABK1' },
-      });
-    }
-
     // Avoid writing duplicate full .abk snapshots to R2 when nothing changed since last snapshot
     if (!opts?.forceFull && prevIndex && changedTables === 0 && !r2Changed) {
       const latestHead = await env.IMAGES.head('backups/latest.abk').catch(() => null);
       if (latestHead) {
+        // A successful unchanged check also advances the cron cooldown.
+        await env.IMAGES.put(V5_CHECKED_KEY, '', { httpMetadata: { cacheControl: 'private, no-store' } });
         return {
           ok: true,
           skipped: true,
@@ -636,11 +741,22 @@ export async function runDailyBackup(
     const plain = JSON.stringify(payload);
     const enc = await encryptBackupBody(env, plain);
     if (!enc.ok) return { ok: false, error: enc.error };
+    // A safety copy must never overwrite latest or the incremental chunks and
+    // index, which may concurrently belong to a different backup run.
+    if (opts?.recoveryKey) {
+      await assertTombstonesUnchanged();
+      await env.IMAGES.put(opts.recoveryKey, enc.bytes, {
+        httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+        customMetadata: { type: 'pre_revert_enc', by: opts.recoveryBy || '', fmt: enc.fmt },
+      });
+      return { ok: true, skipped: false, key: opts.recoveryKey, bytes: enc.bytes.length, r2_keys: payload.r2_object_keys.length, snapshot_sha256: enc.sha256 };
+    }
     const now = new Date();
     const stamp = now.toISOString().replace(/[:.]/g, '-');
     const totalRows = Object.values(nextIndex.tables).reduce((acc, m) => acc + (m?.rowCount || 0), 0);
     const tablesCount = Object.keys(nextIndex.tables).length;
-    const key = `backups/30m/atlas-${stamp}.abk`;
+    const key = `backups/30m/atlas-${stamp}-${crypto.randomUUID()}.abk`;
+    await assertTombstonesUnchanged();
     await env.IMAGES.put(key, enc.bytes, {
       httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
       customMetadata: {
@@ -654,6 +770,12 @@ export async function runDailyBackup(
       },
     });
     // Latest pointer (encrypted binary) — does not touch unrelated R2 objects
+    try { await assertTombstonesUnchanged(); } catch (error) {
+      // The archive has a unique key owned by this run. Remove it if the
+      // account-erasure state changed between archive and latest publication.
+      try { await env.IMAGES.delete(key); } catch { /* best effort */ }
+      throw error;
+    }
     await env.IMAGES.put('backups/latest.abk', enc.bytes, {
       httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
       customMetadata: {
@@ -667,6 +789,14 @@ export async function runDailyBackup(
         source: key,
       },
     });
+    // Publish the index only after the full snapshot and latest pointer exist.
+    // If publication fails, retaining the old index makes the next run retry.
+    const idxEnc = await encryptBackupBody(env, JSON.stringify(nextIndex));
+    if (!idxEnc.ok) return { ok: false, error: idxEnc.error };
+    await env.IMAGES.put(V5_INDEX_KEY, idxEnc.bytes, {
+      httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+      customMetadata: { type: 'backup_v5_index', fmt: 'ABK1' },
+    });
     return {
       ok: true,
       skipped: false,
@@ -678,6 +808,87 @@ export async function runDailyBackup(
   } catch (e: any) {
     return { ok: false, error: e?.message || 'backup failed' };
   }
+}
+
+/** Serialize backup capture/publication against account-deletion transactions.
+ * A failed or unconfirmed R2 write deliberately leaves a non-expiring gate. */
+export async function runDailyBackup(
+  env: any,
+  opts?: { forceFull?: boolean; consistent?: boolean; recoveryKey?: string; recoveryBy?: string },
+): Promise<{ ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; snapshot_sha256?: string }> {
+  if (!env.DB || !env.IMAGES) return { ok: false, error: 'Backup storage unavailable' };
+  const token = crypto.randomUUID();
+  try { await acquireBackupPublicationGate(env.DB, token); }
+  catch (error) { return { ok: false, error: String((error as Error)?.message || 'BACKUP_PUBLICATION_GATE_UNAVAILABLE') }; }
+  let uncertain = false;
+  const original = env.IMAGES;
+  const guardedBucket = new Proxy(original, {
+    get(target, prop) {
+      if (prop === 'put') return async (...args: any[]) => {
+        try { return await target.put(...args); }
+        catch (error) { uncertain = true; throw error; }
+      };
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  let result: Awaited<ReturnType<typeof runDailyBackupUncoordinated>>;
+  try { result = await runDailyBackupUncoordinated({ ...env, IMAGES: guardedBucket }, opts); }
+  catch { uncertain = true; return { ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN' }; }
+  finally {
+    if (!uncertain) {
+      try { await releaseBackupPublicationGate(env.DB, token); }
+      catch { uncertain = true; }
+    }
+  }
+  if (uncertain) return { ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN' };
+  return result;
+}
+
+
+/** Require a fresh, retrievable pre-restore copy; this alone does not make restore atomic. */
+export async function createPreRestoreBackupEvidence(env: any, username: string, backup = runDailyBackup): Promise<{ key: string; sha256: string }> {
+  try {
+    if (!env.IMAGES) throw new Error();
+    const key = `backups/pre-revert/atlas-prerevert-${crypto.randomUUID()}.abk`;
+    const result = await backup(env, { forceFull: true, consistent: true, recoveryKey: key, recoveryBy: username });
+    if (!result.ok || result.key !== key || result.skipped) throw new Error();
+    const object = await env.IMAGES.get(result.key);
+    if (!object) throw new Error();
+    const bytes = await object.arrayBuffer();
+    const header = new Uint8Array(bytes);
+    if (header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32)) throw new Error();
+    const payload = await decryptBackupBytes(env, bytes);
+    if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || !result.snapshot_sha256 || await sha256TextHex(JSON.stringify(payload)) !== result.snapshot_sha256) throw new Error();
+    const capturedTables = Object.keys(payload.tables).filter(name => Array.isArray(payload.tables[name]));
+    if (capturedTables.length !== Object.keys(payload.d1_schema).length || capturedTables.some(name => typeof payload.d1_schema[name] !== 'string' || !payload.d1_schema[name])) throw new Error();
+    const typedNames = capturedTables.filter(name => !ACCOUNT_SCRUB_TABLES.has(name) && !SECURITY_SENSITIVE_TABLES.has(name));
+    if (!payload.d1_typed || typeof payload.d1_typed !== 'object' || Array.isArray(payload.d1_typed) || Object.keys(payload.d1_typed).length !== typedNames.length || typedNames.some(name => !Array.isArray(payload.d1_typed[name]?.columns) || !Array.isArray(payload.d1_typed[name]?.rows) || payload.d1_typed[name].rows.length !== payload.tables[name].length)) throw new Error();
+    return { key, sha256: result.snapshot_sha256 };
+  } catch {
+    throw new Error('PRE_RESTORE_BACKUP_FAILED');
+  }
+}
+
+export async function createPreRestoreBackup(env: any, username: string, backup = runDailyBackup): Promise<string> {
+  return (await createPreRestoreBackupEvidence(env, username, backup)).key;
+}
+
+/** Read only the exact verified recovery snapshot associated with a job.
+ * An account-erasure scrub may replace or remove the R2 object; reject that
+ * change rather than comparing against a different snapshot. */
+export async function readPreRestoreBackupEvidence(env: any, key: string, sha256: string): Promise<{ typed: Record<string, any>; schema: Record<string, string> }> {
+  try {
+    if (!/^backups\/pre-revert\/atlas-prerevert-[a-f0-9-]+\.abk$/.test(key) || !/^[a-f0-9]{64}$/.test(sha256) || !env.IMAGES) throw new Error();
+    const obj = await env.IMAGES.get(key);
+    if (!obj) throw new Error();
+    const bytes = await obj.arrayBuffer();
+    const header = new Uint8Array(bytes);
+    if (header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32)) throw new Error();
+    const payload = await decryptBackupBytes(env, bytes);
+    if (!payload || payload.app !== 'atlas-commerce' || !payload.d1_typed || typeof payload.d1_typed !== 'object' || Array.isArray(payload.d1_typed) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || await sha256TextHex(JSON.stringify(payload)) !== sha256) throw new Error();
+    return { typed: payload.d1_typed, schema: payload.d1_schema };
+  } catch { throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID'); }
 }
 
 
@@ -728,7 +939,7 @@ export async function executeCronBackup(
     skipped: true,
   };
   if (!opts.skipBackup) {
-    backup = await runDailyBackup(env, { forceFull: false });
+    backup = await runDailyBackup(env, { forceFull: false, consistent: true });
     if (!backup.ok) {
       console.error('cron_backup_fail', backup.error);
       return { success: false, error: backup.error || 'Backup failed' };
@@ -884,15 +1095,15 @@ async function loadBackupJson(env: any, key: string): Promise<any | null> {
 
 const SAFE_SQL_IDENT_RE = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
-const ALLOWED_RESTORE_TABLES = new Set([
+export const ALLOWED_RESTORE_TABLES = new Set([
   'products', 'product_images', 'product_categories', 'product_units', 'product_catalog',
   'categories', 'units', 'catalog_settings',
   'clients', 'vendors',
   'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
-  'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders',
-  'receipts', 'expenses', 'delivery_notes', 'delivery_note_items',
+  'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
+  'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
   'company_settings', 'app_config', 'app_users', 'document_counters', 'audit_log',
-  'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty',
+  'stock_locations', 'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_location_revisions',
   'stock_cost_layers', 'warehouse_stock', 'warehouses',
   'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
   'assist_audit', 'assist_approval', 'assist_prop',
@@ -915,6 +1126,10 @@ export async function restoreFromBackupPayload(
     ? scrubAccountFromBackupPayload(structuredClone(payload), tombstones).payload
     : payload;
   const tables = effectivePayload?.tables && typeof effectivePayload.tables === 'object' ? effectivePayload.tables : {};
+  // Lazy-created operational tables must exist before restoring their rows.
+  if (Array.isArray(tables.bank_statement_matches) || Array.isArray(tables.bank_statement_match_events)) await ensureBankStatementMatchSchema(db);
+  if (Array.isArray(tables.bill_receipt_operations) || Array.isArray(tables.bill_receipt_lines) || Array.isArray(tables.bill_receipt_reversals)) await ensureBillReceiptOperations(db);
+  const receiptGroup = await restoreReceiptGroupIfNeeded(db, tables);
   // Prefer a stable order so progress is predictable; only allowlisted table names are permitted.
   const preferred = [
     'product_units', 'units', 'categories', 'product_categories', 'product_catalog', 'catalog_settings',
@@ -922,9 +1137,9 @@ export async function restoreFromBackupPayload(
     'products', 'product_images',
     'clients', 'vendors',
     'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
-    'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders',
-    'receipts', 'expenses', 'delivery_notes', 'delivery_note_items',
-    'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_cost_layers', 'warehouse_stock',
+    'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
+    'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
+    'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_location_revisions', 'stock_cost_layers', 'warehouse_stock',
     'company_settings', 'app_config', 'app_users', 'document_counters',
     'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
     'assist_audit', 'assist_approval', 'assist_prop',
@@ -944,11 +1159,12 @@ export async function restoreFromBackupPayload(
   for (const t of allNames) if (!ordered.includes(t)) ordered.push(t);
 
   const total = Math.max(1, ordered.length);
-  const restored: string[] = [];
-  let rows = 0;
+  const restored: string[] = receiptGroup ? [...receiptGroup.tables] : [];
+  let rows = receiptGroup?.rows || 0;
   let index = 0;
   for (const table of ordered) {
     index += 1;
+    if (receiptGroup?.tables.includes(table)) continue;
     const data = tables[table] as any[];
     if (!Array.isArray(data) || !data.length) continue;
     const sample = data[0];
@@ -1199,10 +1415,26 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   const verifyBackupAccess = makeVerifyBackupAccess(requireOwner, hmacSha256Hex);
   
 
+  // Informational only: a held gate may be an active backup or an uncertain
+  // prior write. Its age alone is never evidence that it is safe to clear.
+  app.get('/api/admin/backups/publication-status', async (c) => {
+    const gate = await verifyBackupAccess(c, { requireBackupToken: false });
+    if (!gate.ok) return gate.response;
+    try {
+      const table = await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_publication_gate'").first();
+      if (!table) return c.json({ success: true, data: { held: false, started_at: null } });
+      const row = await c.env.DB.prepare('SELECT started_at FROM backup_publication_gate WHERE slot=1').first() as { started_at?: unknown } | null;
+      if (row && typeof row.started_at !== 'string') throw new Error('invalid gate');
+      return c.json({ success: true, data: { held: !!row, started_at: row?.started_at || null } });
+    } catch {
+      return c.json({ success: false, code: 'BACKUP_PUBLICATION_STATUS_UNAVAILABLE' }, 503);
+    }
+  });
+
   app.post('/api/admin/backup-now', async (c) => {
     const gate = await verifyBackupAccess(c, { requireBackupToken: false });
     if (!gate.ok) return gate.response;
-    const result = await runDailyBackup(c.env, { forceFull: true });
+    const result = await runDailyBackup(c.env, { forceFull: true, consistent: true });
     if (!result.ok) return c.json({ success: false, error: result.error }, 500);
     // Background: purge old backups without blocking the response
     try {
@@ -1305,29 +1537,31 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   
   async function setRestoreJob(env: any, job: {
     id: string; status: string; message?: string; progress?: number;
-    safety_key?: string | null; source_key?: string; error?: string;
+    safety_key?: string | null; safety_sha256?: string; source_key?: string; error?: string;
     started_at?: string; finished_at?: string; tables?: string[]; rows?: number;
     table?: string; index?: number; total?: number;
     work_key?: string | null; table_index?: number; table_order?: string[]; cancel?: boolean;
+    restore_scope?: string; preserved_tables?: string[]; unavailable_tables?: string[]; absent_business_tables?: string[];
   }) {
+    // Reserve/update the Durable Object before publishing cached progress. A
+    // rejected or uncertain reservation must not start a competing restore.
+    if (env.RESTORE_HUB) {
+      try {
+        const id = env.RESTORE_HUB.idFromName('restore:global');
+        const stub = env.RESTORE_HUB.get(id);
+        const response = await stub.fetch('https://restore-hub/job', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job),
+        });
+        if (!response.ok) return false;
+      } catch { return false; }
+    }
     try {
       if (env.CACHE) {
         await env.CACHE.put(`restore_job:${job.id}`, JSON.stringify(job), { expirationTtl: 3600 * 6 });
         await env.CACHE.put('restore_job:latest', job.id, { expirationTtl: 3600 * 6 });
       }
     } catch { /* */ }
-    // Durable Object progress (survives isolate recycling during long restores)
-    try {
-      if (env.RESTORE_HUB) {
-        const id = env.RESTORE_HUB.idFromName('restore:global');
-        const stub = env.RESTORE_HUB.get(id);
-        await stub.fetch('https://restore-hub/job', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(job),
-        });
-      }
-    } catch { /* */ }
+    return true;
   }
   
   async function getRestoreJob(env: any, id?: string): Promise<any | null> {
@@ -1336,13 +1570,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       if (!jid && env.CACHE) {
         jid = (await env.CACHE.get('restore_job:latest')) || '';
       }
-      if (env.CACHE && jid) {
-        const raw = await env.CACHE.get(`restore_job:${jid}`);
-        if (raw) {
-          try { return JSON.parse(raw); } catch { /* */ }
-        }
-      }
-      // Fallback Durable Object
+      // The DO owns execution state; KV may lag behind an accepted start.
       if (env.RESTORE_HUB) {
         try {
           const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
@@ -1350,9 +1578,22 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           if (res.ok) {
             const j = await res.json() as any;
             const job = j?.data;
-            if (job && (!id || job.id === id)) return job;
+            if (job && (!id || job.id === id)) {
+              const uncertain = env.CACHE && !job.start && await env.CACHE.get(`restore_handoff_uncertain:${job.id}`);
+              return uncertain ? { ...job, handoff_uncertain: true, message: 'Démarrage incertain : vérifiez le job et les données avant de réessayer.' } : job;
+            }
           }
-        } catch { /* */ }
+        } catch { /* use cached status below */ }
+      }
+      if (env.CACHE && jid) {
+        const raw = await env.CACHE.get(`restore_job:${jid}`);
+        if (raw) {
+          try {
+            const job = JSON.parse(raw);
+            const uncertain = !job.start && await env.CACHE.get(`restore_handoff_uncertain:${jid}`);
+            return uncertain ? { ...job, handoff_uncertain: true, message: 'Démarrage incertain : vérifiez le job et les données avant de réessayer.' } : job;
+          } catch { /* */ }
+        }
       }
       return null;
     } catch {
@@ -1367,7 +1608,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const id = String(c.req.query('id') || '').trim();
     let job = await getRestoreJob(c.env, id || undefined);
     // Auto-fail zombie jobs (Worker isolate recycled / R2 source deleted mid-run)
-    if (job && (job.status === 'running' || job.status === 'pending')) {
+    if (job && !c.env.RESTORE_HUB && !job.handoff_uncertain && (job.status === 'running' || job.status === 'pending')) {
       const started = job.started_at ? Date.parse(job.started_at) : 0;
       const ageMs = started ? Date.now() - started : 0;
       if (ageMs > 25 * 60 * 1000) { // > 25 minutes
@@ -1394,6 +1635,14 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const existing = await getRestoreJob(c.env, id || undefined);
     const jobId = id || existing?.id || 'unknown';
     const finished = new Date().toISOString();
+    if (c.env.RESTORE_HUB) {
+      try {
+        const stub = c.env.RESTORE_HUB.get(c.env.RESTORE_HUB.idFromName('restore:global'));
+        const response = await stub.fetch('https://restore-hub/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: jobId }) });
+        if (!response.ok) return c.json({ success: false, code: 'RESTORE_NOT_CANCELLABLE', error: 'La restauration est terminée ou ne peut pas être annulée.' }, 409);
+        return c.json({ success: true, message: 'Restauration annulée.', data: { id: jobId, status: 'failed' } });
+      } catch { return c.json({ success: false, code: 'RESTORE_CANCEL_UNCERTAIN', error: 'Annulation incertaine. Vérifiez le statut.' }, 503); }
+    }
     await setRestoreJob(c.env, {
       id: jobId,
       status: 'failed',
@@ -1438,6 +1687,10 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const body = await c.req.json().catch(() => ({}));
     const key = String(body.key || c.req.query('key') || '').trim();
     const inline = body.payload && typeof body.payload === 'object' ? body.payload : null;
+    const scope = body.scope === undefined ? 'full' : body.scope;
+    if (scope !== 'full' && scope !== 'business_preserving_security') {
+      return c.json({ success: false, code: 'RESTORE_SCOPE_INVALID', error: 'Périmètre de restauration invalide.' }, 400);
+    }
     const abkB64 = typeof body.abk_base64 === 'string' ? body.abk_base64.trim() : '';
     const jobId = `rj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     const started = new Date().toISOString();
@@ -1449,39 +1702,27 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       return c.json({ success: false, error: 'Clé R2 invalide ou payload manquant', code: 'BAD_KEY' }, 400);
     }
   
-    await setRestoreJob(env, {
+    // The legacy merge fallback can partially apply rows while reporting
+    // success. Refuse before creating a job or touching backup data instead.
+    if (!env.RESTORE_HUB) {
+      return c.json({ success: false, code: 'RESTORE_HUB_REQUIRED', error: 'Le service de restauration atomique est indisponible.' }, 503);
+    }
+
+    const reserved = await setRestoreJob(env, {
       id: jobId, status: 'running', message: 'Vérification des droits et du jeton…', progress: 5,
       source_key: key || 'upload', started_at: started,
     });
+    if (!reserved) return c.json({ success: false, code: 'RESTORE_BUSY_OR_UNCERTAIN', error: 'Une restauration est déjà active ou son état est incertain.' }, 409);
   
     const runRestore = async () => {
+      let safetyKey: string | null = null;
+      let safetySha256: string | undefined;
       try {
+        // Read the requested source before creating a separate safety copy.
         await setRestoreJob(env, {
-          id: jobId, status: 'running', message: 'Création du point de sécurité…', progress: 8,
+          id: jobId, status: 'running', message: 'Lecture et déchiffrement du snapshot…', progress: 8,
           source_key: key || 'upload', started_at: started,
         });
-  
-        const safety = await runDailyBackup(env);
-        const safetyKey = safety.ok
-          ? `backups/pre-revert/atlas-prerevert-${new Date().toISOString().replace(/[:.]/g, '-')}.abk`
-          : null;
-        if (safety.ok && safetyKey && env.IMAGES && safety.key) {
-          try {
-            const snap = await env.IMAGES.get(safety.key) || await env.IMAGES.get('backups/latest.abk');
-            if (snap) {
-              await env.IMAGES.put(safetyKey, await snap.arrayBuffer(), {
-                httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-                customMetadata: { type: 'pre_revert_enc', by: username, fmt: 'ABK1' },
-              });
-            }
-          } catch { /* */ }
-        }
-  
-        await setRestoreJob(env, {
-          id: jobId, status: 'running', message: 'Lecture et déchiffrement du snapshot…', progress: 15,
-          source_key: key || 'upload', safety_key: safetyKey, started_at: started,
-        });
-  
         let payload: any = null;
         if (abkB64) {
           try {
@@ -1524,6 +1765,14 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           });
           return;
         }
+        await setRestoreJob(env, {
+          id: jobId, status: 'running', message: 'Création du point de sécurité…', progress: 15,
+          source_key: key || 'upload', started_at: started,
+        });
+        // Capture a bounded D1 recovery copy; writes after capture are not fenced.
+        const safety = await createPreRestoreBackupEvidence(env, username);
+        safetyKey = safety.key;
+        safetySha256 = safety.sha256;
         const tombstones = await loadDeletedAccountTombstones(env.DB);
         if (tombstones.length) {
           scrubAccountFromBackupPayload(payload, tombstones);
@@ -1535,9 +1784,9 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           'products', 'product_images',
           'clients', 'vendors',
           'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
-          'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders',
-          'receipts', 'expenses', 'delivery_notes', 'delivery_note_items',
-          'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_cost_layers', 'warehouse_stock',
+          'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
+          'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',
+          'stock_levels', 'stock_movements', 'stock_location_qty', 'stock_location_revisions', 'stock_cost_layers', 'warehouse_stock',
           'company_settings', 'app_config', 'app_users', 'document_counters',
           'mobile_actions', 'reorder_suggestions', 'auto_transfer_rules',
           'assist_audit', 'assist_approval', 'assist_prop',
@@ -1545,16 +1794,39 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           'trusted_devices', 'webauthn_credentials',
           'login_attempts', 'ip_reputation', 'audit_log',
         ];
+        // Backups explicitly mark tables absent at capture with this sentinel.
+        // Do not accept arbitrary malformed objects as absent tables.
+        const unavailableTables: string[] = [];
+        if (scope === 'business_preserving_security') {
+          if (!payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) throw new Error('RESTORE_INVALID_TABLE');
+          for (const t of Object.keys(payload.tables)) {
+            if (!ALLOWED_RESTORE_TABLES.has(t) || Array.isArray(payload.tables[t])) continue;
+            const value = payload.tables[t];
+            if (!value || typeof value !== 'object' || Object.keys(value).length !== 1 || value.error !== 'table_missing_or_skip') throw new Error('RESTORE_INVALID_TABLE');
+            unavailableTables.push(t);
+          }
+          // An older or partial payload may omit known tables entirely. Treat
+          // them like absent-at-backup tables, never as an implicit selection.
+          for (const t of ALLOWED_RESTORE_TABLES) {
+            if (!Object.hasOwn(payload.tables, t)) unavailableTables.push(t);
+          }
+        }
         const allNames = Object.keys(payload.tables || {}).filter(
           (tn) =>
             ALLOWED_RESTORE_TABLES.has(tn) &&
             SAFE_SQL_IDENT_RE.test(tn) &&
-            Array.isArray(payload.tables[tn]) &&
-            (payload.tables[tn] as any[]).length > 0,
+            Array.isArray(payload.tables[tn]),
         );
+        // This partial restore is opt-in. Never silently reinterpret a full
+        // restore as success while omitting account, credential or audit rows.
+        const preservedTables = scope === 'business_preserving_security'
+          ? allNames.filter(t => SECURITY_SENSITIVE_TABLES.has(t) || ACCOUNT_SCRUB_TABLES.has(t))
+          : [];
+        const selectedNames = allNames.filter(t => !preservedTables.includes(t));
+        const absentBusinessTables = unavailableTables.filter(t => !SECURITY_SENSITIVE_TABLES.has(t) && !ACCOUNT_SCRUB_TABLES.has(t));
         const tableOrder: string[] = [];
-        for (const t of preferred) if (allNames.includes(t)) tableOrder.push(t);
-        for (const t of allNames) if (!tableOrder.includes(t)) tableOrder.push(t);
+        for (const t of preferred) if (selectedNames.includes(t)) tableOrder.push(t);
+        for (const t of selectedNames) if (!tableOrder.includes(t)) tableOrder.push(t);
   
         if (!tableOrder.length) {
           await setRestoreJob(env, {
@@ -1565,7 +1837,13 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           return;
         }
   
-        // Persist decrypted work payload on R2 so the Durable Object can process table-by-table
+        // Do not persist account or credential rows in a work object that the
+        // atomic replacement will refuse anyway. Partial scope explicitly
+        // excludes them; full scope must fail as a whole.
+        if (tableOrder.some(t => SECURITY_SENSITIVE_TABLES.has(t))) throw new Error('RESTORE_SECURITY_TABLE_BLOCKED');
+        if (tableOrder.some(t => ACCOUNT_SCRUB_TABLES.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+
+        // Persist decrypted work payload on R2 so the Durable Object can process the selected tables
         const workKey = `backups/restore-work/${jobId}.json`;
         if (!env.IMAGES) {
           await setRestoreJob(env, {
@@ -1574,99 +1852,85 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           });
           return;
         }
-        await env.IMAGES.put(workKey, JSON.stringify({ tables: payload.tables, exported_at: payload.exported_at }), {
+        const selectedTables = Object.fromEntries(tableOrder.map(t => [t, payload.tables[t]]));
+        await env.IMAGES.put(workKey, JSON.stringify({ tables: selectedTables, exported_at: payload.exported_at }), {
           httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' },
           customMetadata: { type: 'restore_work', job: jobId },
         });
   
         await setRestoreJob(env, {
           id: jobId, status: 'running',
-          message: `Démarrage — ${tableOrder.length} tables (une par une)…`,
+          message: `Démarrage — ${tableOrder.length} tables en transaction…`,
           progress: 20,
-          source_key: key || 'upload', safety_key: safetyKey, started_at: started,
+          source_key: key || 'upload', safety_key: safetyKey, safety_sha256: safetySha256, started_at: started,
           work_key: workKey, table_index: 0, table_order: tableOrder, tables: [], rows: 0,
+          restore_scope: scope, preserved_tables: preservedTables, unavailable_tables: unavailableTables, absent_business_tables: absentBusinessTables,
         });
   
-        // Hand off to RestoreHub DO — each alarm processes ONE table then schedules the next
+        // Hand off to RestoreHub for a bounded atomic replacement
         if (env.RESTORE_HUB) {
           try {
             const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
-            await stub.fetch('https://restore-hub/start', {
+            const startResponse = await stub.fetch('https://restore-hub/start', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 id: jobId,
                 status: 'running',
-                message: `Table 1/${tableOrder.length}…`,
+                message: 'Préparation de la restauration atomique…',
                 progress: 22,
                 source_key: key || 'upload',
                 safety_key: safetyKey,
+                safety_sha256: safetySha256,
                 started_at: started,
                 work_key: workKey,
                 table_index: 0,
                 table_order: tableOrder,
+                restore_scope: scope,
+                preserved_tables: preservedTables,
+                unavailable_tables: unavailableTables,
+                absent_business_tables: absentBusinessTables,
                 tables: [],
                 rows: 0,
                 start: true,
               }),
             });
-          } catch (e: any) {
-            console.error('restore_do_start_failed', String(e?.message || e));
-            // Fall through to single-shot batch restore below
-            const result = await restoreFromBackupPayload(env.DB, payload, async (info) => {
-              await setRestoreJob(env, {
-                id: jobId, status: 'running', message: info.message, progress: info.progress,
-                table: info.table, index: info.index, total: info.total, rows: info.rows,
-                source_key: key || 'upload', safety_key: safetyKey, started_at: started,
-              });
-            });
-            try { await afterBusinessMutation(env.CACHE); } catch { /* */ }
-            await setRestoreJob(env, {
-              id: jobId, status: 'ok',
-              message: `Terminé — ${result.tables.length} tables, ${result.rows} lignes`,
-              progress: 100, tables: result.tables, rows: result.rows,
-              source_key: key || 'upload', safety_key: safetyKey,
-              started_at: started, finished_at: new Date().toISOString(),
-            });
+            if (!startResponse.ok) throw new Error('restore start rejected');
+          } catch {
+            // A response may be lost after acceptance. Inspect the DO directly,
+            // never overwrite its state or launch a competing fallback restore.
+            let accepted = false;
+            try {
+              const stub = env.RESTORE_HUB.get(env.RESTORE_HUB.idFromName('restore:global'));
+              const status = await stub.fetch('https://restore-hub/status');
+              const data = status.ok ? (await status.json() as any)?.data : null;
+              accepted = data?.id === jobId && data?.start === true;
+            } catch { /* still uncertain */ }
+            if (!accepted && env.CACHE) {
+              try { await env.CACHE.put(`restore_handoff_uncertain:${jobId}`, '1', { expirationTtl: 3600 * 6 }); } catch { /* best effort */ }
+            }
             return;
           }
-        } else {
-          // Fallback: single-shot (may hit CPU limits on large DBs)
-          const result = await restoreFromBackupPayload(env.DB, payload, async (info) => {
-            await setRestoreJob(env, {
-              id: jobId, status: 'running', message: info.message, progress: info.progress,
-              table: info.table, index: info.index, total: info.total, rows: info.rows,
-              source_key: key || 'upload', safety_key: safetyKey, started_at: started,
-            });
-          });
-          try { await afterBusinessMutation(env.CACHE); } catch { /* */ }
-          await setRestoreJob(env, {
-            id: jobId, status: 'ok',
-            message: `Terminé — ${result.tables.length} tables, ${result.rows} lignes`,
-            progress: 100, tables: result.tables, rows: result.rows,
-            source_key: key || 'upload', safety_key: safetyKey,
-            started_at: started, finished_at: new Date().toISOString(),
-          });
         }
   
         try {
           await withBufferedJournal(env, () => writeAudit(env.DB, {
             username, role: 'owner', action: 'backup.restore', entity: 'backups',
             entity_id: (key || 'upload').split('/').pop() || 'upload',
-            detail: `Restauration démarrée (${tableOrder.length} tables)`,
+            detail: `Restauration démarrée (${tableOrder.length} tables, périmètre ${scope}, préservées: ${preservedTables.join(', ') || 'aucune'}, indisponibles: ${unavailableTables.join(', ') || 'aucune'})`,
             ip,
           }));
         } catch { console.error('audit_enqueue_failed_after_restore'); }
       } catch (e: any) {
         const msg = e?.message || 'Erreur restauration';
         await setRestoreJob(env, {
-          id: jobId, status: 'failed', message: msg, error: msg, progress: 100,
-          source_key: key || 'upload', started_at: started, finished_at: new Date().toISOString(),
+          id: jobId, status: 'failed', message: msg === 'RESTORE_START_UNCERTAIN' ? 'Démarrage incertain : la restauration peut avoir commencé. Vérifiez le job et les données avant de réessayer.' : msg, error: msg, progress: 100,
+          source_key: key || 'upload', safety_key: safetyKey, started_at: started, finished_at: new Date().toISOString(),
         });
       }
     };
   
-    // Bootstrap only (decrypt + hand off to DO). DO alarms do the heavy lifting table by table.
+    // Bootstrap only (decrypt + hand off to DO). the DO runs a bounded atomic replacement.
     try {
       const ctx = (c as any).executionCtx;
       if (ctx && typeof ctx.waitUntil === 'function') {
@@ -1680,7 +1944,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   
     return c.json({
       success: true,
-      message: 'Restauration démarrée — tables traitées une par une',
+      message: 'Restauration démarrée',
       data: { job_id: jobId, status: 'running' },
     });
   });
