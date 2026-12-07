@@ -98,7 +98,8 @@ skipping security data. As a result ordinary full backups containing these
 tables cannot currently be restored in full. The API offers an explicit partial
 scope, `business_preserving_security`, which preserves current security and
 account-scrubbed tables rather than restoring them. Send it as `scope` in the
-owner-authorized restore request; this is not yet exposed in the Settings UI.
+owner-authorized restore request, or explicitly select the business-only option
+in Settings for R2 or file restores. The default remains full scope.
 The job reports `restore_scope`, `preserved_tables` and `unavailable_tables`, and
 the success message identifies the operation as partial. Tables missing from
 the source are asserted absent inside the transaction if they are business

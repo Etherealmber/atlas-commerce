@@ -30,6 +30,8 @@ jobs:
       - name: Test synthetic backup and restore scenarios
         run: >-
           npx vitest run
+          src/__tests__/backup-restore-scope.test.ts
+          src/__tests__/backup-status-strip.test.ts
           worker/__tests__/restore-workerd-local.test.ts
           worker/__tests__/backup-consistent-d1-local.test.ts
           worker/__tests__/backup-publication-gate-local.test.ts

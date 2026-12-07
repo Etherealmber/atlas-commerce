@@ -1,3 +1,4 @@
+import BackupRestoreScope, { isSupportedAbk, restoreScopeExplanation, restoreScopeOption } from '../components/settings/BackupRestoreScope';
 import { DefaultAvatar } from '../components/ui/DefaultAvatar';
 import CatalogNames, { emptyCatalogNames } from '../components/settings/CatalogNames';
 import { langMeta, t as translateText, translate, useLang } from '../i18n/core';
@@ -234,6 +235,7 @@ export default function Settings() {
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('backups/latest.abk');
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(false);
   const [restoreJob, setRestoreJob] = useState<any>(null);
   const [restoreMsg, setRestoreMsg] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
@@ -3459,6 +3461,7 @@ if (needsCompanySettings && loading && !settings) return (
                 <p>Session admin suffisante (jeton serveur côté Worker). Une copie de sécurité chiffrée est créée avant chaque restauration.</p>
               </div>
             </div>
+          <BackupRestoreScope checked={restoreBusinessOnly} disabled={restoreBusy || backupBusy} onChange={setRestoreBusinessOnly} />
           <label className="bk-label" htmlFor="bk-restore-select">Point de restauration</label>
           <div className="bk-restore-row">
             <Select
@@ -3510,7 +3513,7 @@ if (needsCompanySettings && loading && !settings) return (
               onClick={async () => {
                                 const ok = await confirm({
                   title: 'Restaurer la sauvegarde',
-                  message: 'Une copie de sécurité chiffrée sera créée d’abord. L’opération peut prendre plusieurs minutes. Continuer ?',
+                  message: `${restoreScopeExplanation(restoreBusinessOnly)} Une copie de sécurité chiffrée sera créée d’abord. L’opération peut prendre plusieurs minutes. Continuer ?`,
                   confirmLabel: 'Restaurer',
                 });
                 if (!ok) return;
@@ -3549,7 +3552,8 @@ if (needsCompanySettings && loading && !settings) return (
                 // Fast poll while restore runs in background on the Worker
                 pollTimer = setInterval(() => { void poll(localStorage.getItem('atlas_restore_job_id') || undefined); }, 2500);
                 try {
-                  const r = await api.backupRestore({ key: selectedBackupKey });
+                  const body = { key: selectedBackupKey, ...restoreScopeOption(restoreBusinessOnly) };
+                  const r = await api.backupRestore(body);
                   const jid = r?.data?.job_id;
                   if (jid) {
                     localStorage.setItem('atlas_restore_job_id', jid);
@@ -3602,7 +3606,7 @@ if (needsCompanySettings && loading && !settings) return (
               if (!file) return;
                             const ok = await confirm({
                 title: 'Importer une sauvegarde',
-                message: `Restaurer depuis « ${file.name} » ? Une sauvegarde de sécurité chiffrée sera créée d’abord.`,
+                message: `Restaurer depuis « ${file.name} » ? ${restoreScopeExplanation(restoreBusinessOnly)} Une sauvegarde de sécurité chiffrée sera créée d’abord.`,
                 confirmLabel: 'Restaurer',
               });
               if (!ok) return;
@@ -3626,10 +3630,10 @@ if (needsCompanySettings && loading && !settings) return (
                 if (name.endsWith('.abk') || file.type === 'application/octet-stream') {
                   const buf = await file.arrayBuffer();
                   const u8 = new Uint8Array(buf);
-                  // magic ABK1
-                  const isAbk = u8.length > 16 && u8[0] === 0x41 && u8[1] === 0x42 && u8[2] === 0x4b && u8[3] === 0x31;
+                  // Binary ABK1 or compressed ABK2 envelope
+                  const isAbk = isSupportedAbk(u8);
                   if (!isAbk && !name.endsWith('.json')) {
-                    throw new Error('Fichier .abk invalide (format ABK1 attendu)');
+                    throw new Error('Fichier .abk invalide (format ABK1 ou ABK2 attendu)');
                   }
                   // send as base64 for worker decrypt
                   let binary = '';
@@ -3644,6 +3648,7 @@ if (needsCompanySettings && loading && !settings) return (
                   if (!isEnc && !isPlain) throw new Error('Fichier non compatible — sauvegarde Atlas uniquement');
                   body = { payload: parsed };
                 }
+                Object.assign(body, restoreScopeOption(restoreBusinessOnly));
                 setRestoreJob({ status: 'running', progress: 5, message: 'Démarrage de la restauration…' });
                 startAtlasLoading();
                 setAtlasLoading(5);
