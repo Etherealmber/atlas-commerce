@@ -1,3 +1,5 @@
+import { SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
+import { planTypedRestoreSnapshot, readTypedRestoreResults, typedRestoreStatements } from '../lib/typedRestoreSnapshot';
 import type { Hono } from 'hono';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { enqueue } from '../lib/job-queue';
@@ -529,9 +531,14 @@ export async function runDailyBackup(
       // rather than fall back to a mixed-time snapshot.
       const maxRows = opts.forceFull ? 5000 : 50000;
       const maxBytes = (opts.forceFull ? 8 : 32) * 1024 * 1024;
+      // Avoid reproducing account-scrubbed data or security credentials in the
+      // typed evidence. Those tables cannot use this future restore guard.
+      const typedNames = opts.recoveryKey ? names.filter(t => !ACCOUNT_SCRUB_TABLES.has(t) && !SECURITY_SENSITIVE_TABLES.has(t)) : [];
+      const typedPlans = await planTypedRestoreSnapshot(env.DB, typedNames);
       const stmts = names.map(t => env.DB.prepare(!opts.forceFull && LOG_CAPPED_BACKUP_TABLES.has(t)
         ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
         : `SELECT * FROM ${t} LIMIT ${maxRows + 1}`));
+      stmts.push(...typedRestoreStatements(env.DB, typedPlans, maxRows + 1));
       stmts.push(env.DB.prepare(opts.recoveryKey
         ? `SELECT name, sql FROM sqlite_master WHERE type = 'table'`
         : `SELECT name FROM sqlite_master WHERE type = 'table'`));
@@ -558,7 +565,8 @@ export async function runDailyBackup(
         if (total > maxRows) throw new Error('Backup snapshot exceeds row limit');
         receiptSnapshot.set(names[i], rows);
       }
-      if (new TextEncoder().encode(JSON.stringify({ tables: [...receiptSnapshot], schema: payload.d1_schema || {} })).length > maxBytes) throw new Error('Backup snapshot exceeds size limit');
+      if (opts.recoveryKey) payload.d1_typed = readTypedRestoreResults(typedPlans, results.slice(names.length, results.length - 1), receiptSnapshot);
+      if (new TextEncoder().encode(JSON.stringify({ tables: [...receiptSnapshot], schema: payload.d1_schema || {}, typed: payload.d1_typed || {} })).length > maxBytes) throw new Error('Backup snapshot exceeds size limit');
       const tombstoneRow = receiptSnapshot.get('app_config')?.find((row: any) => row?.key === DELETED_ACCOUNTS_CONFIG_KEY);
       if (tombstoneRow) {
         let parsed: unknown;
@@ -784,6 +792,8 @@ export async function createPreRestoreBackup(env: any, username: string, backup 
     if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || !result.snapshot_sha256 || await sha256TextHex(JSON.stringify(payload)) !== result.snapshot_sha256) throw new Error();
     const capturedTables = Object.keys(payload.tables).filter(name => Array.isArray(payload.tables[name]));
     if (capturedTables.length !== Object.keys(payload.d1_schema).length || capturedTables.some(name => typeof payload.d1_schema[name] !== 'string' || !payload.d1_schema[name])) throw new Error();
+    const typedNames = capturedTables.filter(name => !ACCOUNT_SCRUB_TABLES.has(name) && !SECURITY_SENSITIVE_TABLES.has(name));
+    if (!payload.d1_typed || typeof payload.d1_typed !== 'object' || Array.isArray(payload.d1_typed) || Object.keys(payload.d1_typed).length !== typedNames.length || typedNames.some(name => !Array.isArray(payload.d1_typed[name]?.columns) || !Array.isArray(payload.d1_typed[name]?.rows) || payload.d1_typed[name].rows.length !== payload.tables[name].length)) throw new Error();
     return key;
   } catch {
     throw new Error('PRE_RESTORE_BACKUP_FAILED');

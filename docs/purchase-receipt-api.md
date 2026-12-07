@@ -123,9 +123,13 @@ pinned workerd binary does not support the later date in `wrangler.jsonc`.
 
 A tested selected-table comparison primitive can reject a replacement if table
 rows or schema differ from a supplied captured snapshot. It is **not connected
-to RestoreHub yet**: safety copies now include authenticated table schema, but
-typed value evidence and the RestoreHub handoff are still needed. Consequently this primitive does not currently protect
-restore requests from concurrent writes.
-The primitive compares SQLite values; JSON capture can lose numeric storage-type
-information and precision, so additional typed snapshot design is required
-before it can be relied on as a production write fence.
+to RestoreHub yet**. Safety copies now include authenticated table schema and
+typed evidence for tables other than account-scrubbed or security-sensitive
+tables. Integers are recorded as decimal strings, text and blobs as hex bytes,
+and reals as SQLite's 26-significant-digit rendering. Typed evidence counts
+toward the same 8 MiB limit and can cause safety copies to fail on smaller data.
+It is excluded for account-scrubbed/security tables to avoid duplicating
+sensitive or deleted-account data. The current primitive still compares the
+ordinary JSON values and does not consume the typed evidence; float edge cases,
+privacy boundaries and the authenticated RestoreHub handoff need review before
+it can protect restore requests from concurrent writes.

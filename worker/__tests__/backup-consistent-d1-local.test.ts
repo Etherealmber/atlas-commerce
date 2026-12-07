@@ -62,7 +62,7 @@ it('isolates each verified recovery copy from latest and incremental backup obje
   ]);
   const store = new Map(original); let corrupt = false; let substitute: Uint8Array | null = null; let name = 'current';
   const db = {
-    prepare(sql: string) { return { sql, bind() { return this; }, async all() { return { results: sql.includes('sqlite_master') ? [{ name: 'clients', sql: 'CREATE TABLE clients(id INTEGER, name TEXT)' }] : [{ id: 1, name }] }; } }; },
+    prepare(sql: string) { return { sql, bind() { return this; }, async all() { return { results: sql.includes('sqlite_master') ? [{ name: 'clients', sql: 'CREATE TABLE clients(id INTEGER, name TEXT)' }] : sql.includes('pragma_table_xinfo') ? [{ name: 'id', hidden: 0 }, { name: 'name', hidden: 0 }] : sql.includes(' AS typed FROM') ? [{ typed: JSON.stringify([['integer', '1'], ['text', Buffer.from(name).toString('hex').toUpperCase()]]) }] : [{ id: 1, name }] }; } }; },
     async batch(stmts: { all(): Promise<any> }[]) { return Promise.all(stmts.map(s => s.all())); },
   };
   const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'snapshot-test', IMAGES: {
@@ -241,13 +241,12 @@ it('captures table DDL with safety rows and verifies it before accepting the rec
   try {
     const db = await mf.getD1Database('DB');
     await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT);\nINSERT INTO clients VALUES(1, "original");');
-    const store = new Map<string, Uint8Array>(); let mutateAfterBatch = true;
+    const store = new Map<string, Uint8Array>(); let batchCount = 0;
     const env = { BACKUP_ENCRYPTION_KEY: 'schema-safety-test', DB: {
       prepare: (sql: string) => db.prepare(sql),
       batch: async (statements: any[]) => {
         const result = await db.batch(statements);
-        if (mutateAfterBatch) {
-          mutateAfterBatch = false;
+        if (++batchCount === 2) {
           await db.batch([db.prepare('ALTER TABLE clients ADD COLUMN extra TEXT'), db.prepare("UPDATE clients SET name='later'")]);
         }
         return result;
@@ -279,3 +278,62 @@ it('does not publish a safety copy if captured DDL is missing', async () => {
   await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
   expect(store.size).toBe(0);
 });
+
+it('stores typed evidence, including large integers, without duplicating sensitive account data', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec(`CREATE TABLE clients(id INTEGER PRIMARY KEY, integer_value, real_value, text_value, blob_value, null_value);\nCREATE TABLE app_users(id INTEGER PRIMARY KEY, username TEXT);\nCREATE TABLE app_config(key TEXT PRIMARY KEY, value TEXT);\nINSERT INTO clients VALUES (1, 9007199254740993, 1.0, 'a' || char(0) || 'b', x'00ff', NULL);\nINSERT INTO app_users VALUES(1, 'deleted');\nINSERT INTO app_config VALUES ('deleted_accounts_tombstones', '["deleted"]');`);
+    const store = new Map<string, Uint8Array>();
+    const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'typed-safety-test', IMAGES: {
+      put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+      get: async (key: string) => store.has(key) ? { arrayBuffer: async () => store.get(key)!.slice().buffer } : null,
+      list: async () => ({ objects: [], truncated: false }),
+    } };
+    const key = await createPreRestoreBackup(env, 'owner');
+    const payload = await decryptBackupBytes(env, store.get(key)!);
+    expect(payload.d1_typed.clients.columns).toEqual(['id', 'integer_value', 'real_value', 'text_value', 'blob_value', 'null_value']);
+    expect(payload.d1_typed.clients.rows).toEqual([[['integer', '1'], ['integer', '9007199254740993'], ['real', '1.0'], ['text', '610062'], ['blob', '00FF'], ['null', null]]]);
+    expect(payload.d1_typed.app_users).toBeUndefined();
+    expect(payload.d1_typed.app_config).toBeUndefined();
+    expect(payload.tables.app_users).toEqual([]);
+  } finally { await mf.dispose(); }
+}, 30000);
+
+it('fails closed when table columns change after typed-schema discovery', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY);\nINSERT INTO clients VALUES(1);');
+    const store = new Map<string, Uint8Array>(); let batches = 0;
+    const env = { DB: { prepare: (sql: string) => db.prepare(sql), batch: async (stmts: any[]) => {
+      const result = await db.batch(stmts);
+      if (++batches === 1) await db.prepare('ALTER TABLE clients ADD COLUMN new_value TEXT').run();
+      return result;
+    } }, BACKUP_ENCRYPTION_KEY: 'typed-safety-test', IMAGES: {
+      put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+      get: async (key: string) => store.has(key) ? { arrayBuffer: async () => store.get(key)!.slice().buffer } : null,
+      list: async () => ({ objects: [], truncated: false }),
+    } };
+    await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+    expect(store.size).toBe(0);
+    expect(await db.prepare('SELECT id FROM clients').first()).toEqual({ id: 1 });
+  } finally { await mf.dispose(); }
+}, 30000);
+
+it('refuses a safety copy when typed evidence exceeds the combined byte limit', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, text_value TEXT);');
+    await db.prepare('INSERT INTO clients VALUES(1, ?)').bind('x'.repeat(3 * 1024 * 1024)).run();
+    const store = new Map<string, Uint8Array>();
+    const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'typed-safety-test', IMAGES: {
+      put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+      get: async (key: string) => store.has(key) ? { arrayBuffer: async () => store.get(key)!.slice().buffer } : null,
+      list: async () => ({ objects: [], truncated: false }),
+    } };
+    await expect(createPreRestoreBackup(env, 'owner')).rejects.toThrow('PRE_RESTORE_BACKUP_FAILED');
+    expect(store.size).toBe(0);
+  } finally { await mf.dispose(); }
+}, 30000);

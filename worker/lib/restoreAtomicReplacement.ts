@@ -11,7 +11,7 @@ const MAX_BYTES = 8 * 1024 * 1024;
 // A backup can predate revocations or contain old security settings. Triggers
 // are lazy-created and cannot be relied on to reject these tables by accident.
 // Never silently omit them from a requested replacement.
-const SECURITY_SENSITIVE_TABLES = new Set([
+export const SECURITY_SENSITIVE_TABLES: ReadonlySet<string> = new Set([
   'app_users', 'app_config', 'trusted_devices', 'webauthn_credentials',
   'api_keys', 'webhooks', 'push_tokens', 'idempotency_keys',
   'login_attempts', 'ip_reputation',

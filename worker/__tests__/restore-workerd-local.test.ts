@@ -76,6 +76,7 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     const recovered = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, await safety!.arrayBuffer());
     expect(recovered.tables.clients).toEqual([{ id: 1, name: 'current version' }]);
     expect(recovered.d1_schema.clients).toBe('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL)');
+    expect(recovered.d1_typed.clients).toEqual({ columns: ['id', 'name'], rows: [[['integer', '1'], ['text', '63757272656E742076657273696F6E']]] });
     expect(recovered.d1_schema.invoices).toBe('CREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id))');
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
 
