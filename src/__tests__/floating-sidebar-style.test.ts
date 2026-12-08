@@ -18,4 +18,15 @@ describe('shared floating navigation styling', () => {
     expect(css).toContain(':focus-visible');
     expect(css).toContain('html[dir="rtl"]');
   });
+  it('keeps the desktop primary rail compact and Settings at the bottom', () => {
+    const app = readFileSync('src/App.tsx', 'utf8');
+    const userMenu = readFileSync('src/components/shell/TopbarUserMenu.tsx', 'utf8');
+    expect(app).toContain('const sidebarCollapsed = !mobileNavOpen');
+    expect(app).not.toContain('setSidebarCollapsed');
+    expect(app).toContain('className="sidebar-settings-nav"');
+    expect(userMenu).toContain('ac-user-dropdown-settings-mobile');
+    expect(css).toContain('.ac-user-dropdown-settings-mobile { display: none !important; }');
+    expect(css).toContain('inset-inline-start: 72px !important');
+  });
+
 });

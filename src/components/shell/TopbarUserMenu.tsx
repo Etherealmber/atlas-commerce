@@ -183,7 +183,7 @@ export const TopbarUserMenu: FC<Props> = ({
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
                 </button>
                 <div className="ac-user-dropdown-sep" role="separator" />
-                {pathname !== '/settings' && <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/settings')}>
+                {pathname !== '/settings' && <button type="button" role="menuitem" className="ac-user-dropdown-item ac-user-dropdown-settings-mobile" onClick={() => go('/settings')}>
                   <span className="ac-user-dropdown-ico" aria-hidden>
                     <Settings size={16} strokeWidth={1.9} />
                   </span>

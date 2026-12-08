@@ -883,17 +883,9 @@ function DesktopShell() {
     api.getAlerts().then((r: any) => { if (!cancelled) setShellAlerts(r?.data || []); }).catch(() => { /* keep last */ });
     return () => { cancelled = true; };
   }, [shellNotifOpen, badges]);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try {
-      const v = localStorage.getItem('atlas-sidebar-collapsed');
-      // Default collapsed when unset (cleaner first paint / compact-friendly)
-      if (v === null || v === '') return true;
-      return v === '1';
-    } catch {
-      return true;
-    }
-  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // The desktop rail stays compact; the existing phone drawer keeps its labels.
+  const sidebarCollapsed = !mobileNavOpen;
   const shellOverlayOpen = shellNotifOpen || mobileNavOpen;
   useEffect(() => {
     document.documentElement.classList.toggle('atlas-overlay-open', shellOverlayOpen);
@@ -916,11 +908,6 @@ function DesktopShell() {
   useEffect(() => {
     setMobileNavOpen(false);
   }, [locPath]);
-  useEffect(() => {
-    try {
-      localStorage.setItem('atlas-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
-    } catch { /* ignore */ }
-  }, [sidebarCollapsed]);
   useEffect(() => startSessionGuard(), []);
 
   useEffect(() => {
@@ -1069,7 +1056,7 @@ function DesktopShell() {
           if (a) setMobileNavOpen(false);
         }}
       >
-        <div className="logo atlas-brand-host" title="Double-clic pour réduire / agrandir le menu" onDoubleClick={() => setSidebarCollapsed((v) => !v)} style={{ cursor: 'pointer' }}>
+        <div className="logo atlas-brand-host">
           {/* L — inline SVG sunburst lockup; "Atlas" retracts into the mark when the rail collapses. */}
           <SidebarBrandLogo
             isCollapsed={sidebarCollapsed && !mobileNavOpen}
@@ -1303,7 +1290,6 @@ function DesktopShell() {
               onClick={() => {
                 setMobileNavOpen((v) => {
                   const next = !v;
-                  if (next) setSidebarCollapsed(false); // always full labels in phone drawer
                   return next;
                 });
               }}

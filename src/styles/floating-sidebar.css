@@ -123,3 +123,16 @@ html[data-theme="dark"] .settings-surface { background: #19191b; border-color: #
   .settings-surface .atlas-focus-main { padding: 54px 16px 30px !important; }
   .settings-surface > .atlas-focus-layout { flex-direction: column; }
 }
+
+/* Desktop primary navigation is a permanently compact floating rail. */
+@media (min-width: 961px) {
+  .ac-user-dropdown-settings-mobile { display: none !important; }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar:not(#floating-sidebar-specificity) {
+    border-radius: 28px !important;
+    background: var(--ac-paper, #fff);
+    box-shadow: 0 14px 40px rgba(24, 24, 27, .12), 0 2px 8px rgba(24, 24, 27, .06) !important;
+  }
+  html body #root aside.sidebar.ac-sidebar nav a:not(#floating-sidebar-specificity) { border-radius: 16px !important; }
+  html body #root .settings-surface-overlay { inset-inline-start: 72px !important; width: auto !important; min-width: 0 !important; padding: 24px !important; }
+  html body #root .settings-surface { position: absolute; inset-inline: 24px; top: 50%; transform: translateY(-50%); width: auto !important; max-width: none !important; }
+}
