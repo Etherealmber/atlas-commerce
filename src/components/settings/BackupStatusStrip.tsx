@@ -36,7 +36,7 @@ function formatSize(bytes?: number): string {
  * v0.9.3 — summary of the R2 backups, computed only from the listing the
  * Settings page already loads (no extra request, no D1 read).
  */
-export default function BackupStatusStrip({ list, now = Date.now() }: { list: BackupItem[]; now?: number }) {
+export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready' }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error' }) {
   let latest: BackupItem | null = null;
   let latestAt = 0;
   for (const item of list) {
@@ -45,28 +45,29 @@ export default function BackupStatusStrip({ list, now = Date.now() }: { list: Ba
   }
   const snapshots = list.filter((x) => String(x.key || '').startsWith('backups/30m/')).length;
   const stale = latestAt > 0 && now - latestAt > 36 * 3600 * 1000;
-  const tone = !latestAt ? 'bk-dot--idle' : stale ? 'bk-dot--warn' : 'bk-dot--ok';
+  const tone = status !== 'ready' || !latestAt ? 'bk-dot--idle' : stale ? 'bk-dot--warn' : 'bk-dot--ok';
   return (
     <div className="bk-strip" role="status">
       <div className="bk-stat">
         <span className="bk-stat-label"><span className={`bk-dot ${tone}`} aria-hidden="true" />Dernière sauvegarde</span>
         <strong title={latestAt ? new Date(latestAt).toLocaleString('fr-FR') : undefined}>
-          {latestAt ? relative(latestAt, now) : list.length ? 'Disponible' : 'Aucune'}
+          {status === 'loading' ? 'Chargement…' : status === 'error' ? 'Indisponible' : latestAt ? relative(latestAt, now) : list.length ? 'Disponible' : 'Aucune'}
         </strong>
       </div>
       <div className="bk-stat">
         <span className="bk-stat-label">Taille</span>
-        <strong>{formatSize(latest?.size)}</strong>
+        <strong>{status === 'ready' ? formatSize(latest?.size) : '—'}</strong>
       </div>
       <div className="bk-stat">
         <span className="bk-stat-label">Points de restauration</span>
-        <strong>{snapshots || list.length || 0}</strong>
+        <strong>{status === 'ready' ? snapshots || list.length || 0 : '—'}</strong>
       </div>
       <div className="bk-stat bk-stat--chips">
         <span className="bk-chip">AES-256-GCM</span>
-        <span className="bk-chip">Toutes les 12 h</span>
+        <span className="bk-chip">Planification externe : 12 h</span>
         <span className="bk-chip">Rétention 7 j</span>
       </div>
+      <p className="bk-strip-note">{status === 'loading' ? 'Vérification de la liste des sauvegardes…' : status === 'error' ? 'Liste indisponible : actualisez pour vérifier les sauvegardes.' : !list.length ? 'Aucune sauvegarde détectée dans cette liste.' : stale ? 'Dernière sauvegarde détectée il y a plus de 36 heures. Vérifiez la planification externe.' : 'Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.'}</p>
     </div>
   );
 }

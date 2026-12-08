@@ -2976,5 +2976,16 @@
   "Export vide — aucun fichier à télécharger.": "التصدير فارغ — لا يوجد ملف للتنزيل.",
   "Téléchargé": "تم التنزيل",
   "Cet export est déjà en cours.": "هذا التصدير قيد التنفيذ بالفعل.",
-  "Export trop long. Réessayez.": "استغرق التصدير وقتاً طويلاً. يرجى المحاولة مجدداً."
+  "Export trop long. Réessayez.": "استغرق التصدير وقتاً طويلاً. يرجى المحاولة مجدداً.",
+  "Aucune sauvegarde disponible": "لا توجد نسخة احتياطية متاحة",
+  "Vérification de la liste des sauvegardes…": "جارٍ التحقق من قائمة النسخ الاحتياطية…",
+  "Liste indisponible : actualisez pour vérifier les sauvegardes.": "قائمة النسخ الاحتياطية غير متاحة: حدّث للتحقق منها.",
+  "Aucune sauvegarde détectée dans cette liste.": "لم يتم العثور على نسخة احتياطية في هذه القائمة.",
+  "Dernière sauvegarde détectée il y a plus de 36 heures. Vérifiez la planification externe.": "آخر نسخة احتياطية تم العثور عليها عمرها أكثر من 36 ساعة. تحقق من الجدولة الخارجية.",
+  "Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.": "القائمة متاحة. وجود الملف لا يؤكد إمكانية استعادته.",
+  "Planification externe : 12 h": "الجدولة الخارجية: ١٢ ساعة",
+  "Sauvegardes compressées et chiffrées (.abk). La planification dépend du service externe configuré.": "نسخ احتياطية مضغوطة ومشفرة (.abk). تعتمد الجدولة على الخدمة الخارجية المهيأة.",
+  "Création de la sauvegarde en cours. La progression exacte n’est pas disponible.": "جارٍ إنشاء النسخة الاحتياطية. التقدم الدقيق غير متاح.",
+  "La restauration peut modifier les données. Suivez son statut avant de réessayer.": "قد تؤدي الاستعادة إلى تغيير البيانات. تحقق من حالتها قبل إعادة المحاولة.",
+  "Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative.": "لا يمكن إلغاء الاستعادة الجارية هنا. تحقق من حالتها قبل إجراء محاولة أخرى."
 }

@@ -3027,5 +3027,16 @@
   "Export vide — aucun fichier à télécharger.": "Export vide — aucun fichier à télécharger.",
   "Téléchargé": "Téléchargé",
   "Cet export est déjà en cours.": "Cet export est déjà en cours.",
-  "Export trop long. Réessayez.": "Export trop long. Réessayez."
+  "Export trop long. Réessayez.": "Export trop long. Réessayez.",
+  "Aucune sauvegarde disponible": "Aucune sauvegarde disponible",
+  "Vérification de la liste des sauvegardes…": "Vérification de la liste des sauvegardes…",
+  "Liste indisponible : actualisez pour vérifier les sauvegardes.": "Liste indisponible : actualisez pour vérifier les sauvegardes.",
+  "Aucune sauvegarde détectée dans cette liste.": "Aucune sauvegarde détectée dans cette liste.",
+  "Dernière sauvegarde détectée il y a plus de 36 heures. Vérifiez la planification externe.": "Dernière sauvegarde détectée il y a plus de 36 heures. Vérifiez la planification externe.",
+  "Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.": "Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.",
+  "Planification externe : 12 h": "Planification externe : 12 h",
+  "Sauvegardes compressées et chiffrées (.abk). La planification dépend du service externe configuré.": "Sauvegardes compressées et chiffrées (.abk). La planification dépend du service externe configuré.",
+  "Création de la sauvegarde en cours. La progression exacte n’est pas disponible.": "Création de la sauvegarde en cours. La progression exacte n’est pas disponible.",
+  "La restauration peut modifier les données. Suivez son statut avant de réessayer.": "La restauration peut modifier les données. Suivez son statut avant de réessayer.",
+  "Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative.": "Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative."
 }

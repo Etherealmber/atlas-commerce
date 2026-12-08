@@ -246,3 +246,6 @@ html[data-theme="dark"] .bk-panel .bk-drop { background: #1b2635; border-color: 
 @media (prefers-reduced-motion: reduce) {
   .bk-panel .bk-card, .bk-panel .bk-drop { transition: none; }
 }
+
+.bk-strip-note { grid-column: 1 / -1; margin: 0; padding: 10px 14px; background: var(--surface, #fff); color: var(--muted, #71717a); font-size: 12px; line-height: 1.5; }
+html[data-theme="dark"] .bk-strip-note { background: #181a20; color: #a1a1aa; }

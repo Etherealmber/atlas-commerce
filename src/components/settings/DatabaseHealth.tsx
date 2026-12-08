@@ -58,7 +58,7 @@ export default function DatabaseHealth({ onNavigate }: { onNavigate?: (tab: stri
     {onNavigate && <section className="database-health__actions" aria-label="Gestion et diagnostic">
       <div><h3>Gestion et diagnostic</h3><p>Ouvrez les outils existants pour examiner ou gérer vos données. Aucune opération n’est lancée automatiquement.</p></div>
       <div className="database-health__action-buttons">
-        <button type="button" className="secondary" onClick={() => onNavigate('admin', 'backup')}>Sauvegarde et restauration</button>
+        <button type="button" className="secondary" onClick={() => onNavigate('database', 'backup')}>Sauvegarde et restauration</button>
         <button type="button" className="secondary" onClick={() => onNavigate('audit')}>Journal d’audit</button>
         <button type="button" className="secondary" onClick={() => onNavigate('agent')}>Paramètres Atlas Agent</button>
       </div>

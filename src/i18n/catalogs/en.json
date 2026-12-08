@@ -2976,5 +2976,16 @@
   "Export vide — aucun fichier à télécharger.": "Empty export — no file to download.",
   "Téléchargé": "Downloaded",
   "Cet export est déjà en cours.": "This export is already in progress.",
-  "Export trop long. Réessayez.": "Export timed out. Please try again."
+  "Export trop long. Réessayez.": "Export timed out. Please try again.",
+  "Aucune sauvegarde disponible": "No backup available",
+  "Vérification de la liste des sauvegardes…": "Checking the backup list…",
+  "Liste indisponible : actualisez pour vérifier les sauvegardes.": "Backup list unavailable: refresh to check backups.",
+  "Aucune sauvegarde détectée dans cette liste.": "No backup detected in this list.",
+  "Dernière sauvegarde détectée il y a plus de 36 heures. Vérifiez la planification externe.": "The most recent detected backup is over 36 hours old. Check the external schedule.",
+  "Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.": "List accessible. A file’s presence does not verify that it can be restored.",
+  "Planification externe : 12 h": "External schedule: 12 h",
+  "Sauvegardes compressées et chiffrées (.abk). La planification dépend du service externe configuré.": "Compressed and encrypted backups (.abk). Scheduling depends on the configured external service.",
+  "Création de la sauvegarde en cours. La progression exacte n’est pas disponible.": "Creating the backup. Exact progress is unavailable.",
+  "La restauration peut modifier les données. Suivez son statut avant de réessayer.": "A restore can change data. Check its status before retrying.",
+  "Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative.": "A restore in progress cannot be cancelled here. Check its status before attempting another."
 }

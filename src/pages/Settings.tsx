@@ -234,7 +234,8 @@ export default function Settings() {
     setSearchParams(next, { replace: true, state: location.state });
   };
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
-  const [selectedBackupKey, setSelectedBackupKey] = useState('backups/latest.abk');
+  const [selectedBackupKey, setSelectedBackupKey] = useState('');
+  const [backupListStatus, setBackupListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(false);
   const [restoreJob, setRestoreJob] = useState<any>(null);
@@ -250,9 +251,7 @@ export default function Settings() {
       document.documentElement.style.overflow = '';
     };
   }, [restoreBusy, backupBusy]);
-  const [backupPhase, setBackupPhase] = useState('');
-  const [backupPct, setBackupPct] = useState(0);
-  const [backupEtaSec, setBackupEtaSec] = useState<number | null>(null);
+  const backupListGeneration = useRef(0);
   const [opStartedAt, setOpStartedAt] = useState<number>(0);
   // secretaire never stays on admin tab
   const [isOwner, setIsOwner] = useState(false);
@@ -389,9 +388,13 @@ export default function Settings() {
 
 
   const loadBackupList = useCallback(async (quiet = false) => {
+    const generation = ++backupListGeneration.current;
+    setBackupListStatus('loading');
     try {
       const r = await api.backupList();
-      const raw = Array.isArray(r.data) ? r.data : [];
+      if (!Array.isArray(r.data)) throw new Error('Liste indisponible');
+      const raw = r.data;
+      if (generation !== backupListGeneration.current) return raw;
       // Only 30m snapshots + latest pointer — hide pre-revert safety copies from the UI
       const items = raw.filter(
         (x) =>
@@ -399,14 +402,12 @@ export default function Settings() {
           String(x.key || '').startsWith('backups/30m/')
       );
       setBackupList(items);
-      // Prefer latest.abk when present
-      if (items.some((x) => x.key === 'backups/latest.abk')) {
-        setSelectedBackupKey('backups/latest.abk');
-      } else if (items[0]?.key) {
-        setSelectedBackupKey(items[0].key);
-      }
+      setSelectedBackupKey(current => items.some(item => item.key === current) ? current : (items.find(item => item.key === 'backups/latest.abk')?.key || items[0]?.key || ''));
+      setBackupListStatus('ready');
       return items;
     } catch (e: any) {
+      if (generation !== backupListGeneration.current) return [];
+      setBackupListStatus('error');
       if (!quiet) toast(e?.message || 'Liste indisponible', 'error');
       return [];
     }
@@ -414,7 +415,7 @@ export default function Settings() {
 
   const backupLoaded = useRef(false);
   useEffect(() => {
-    if (activeTab === 'admin' && (canAccessAdminSettings() || isOwner) && !backupLoaded.current) {
+    if (activeTab === 'database' && (canAccessAdminSettings() || isOwner) && !backupLoaded.current) {
       backupLoaded.current = true;
       void loadBackupList(true);
     }
@@ -3310,70 +3311,19 @@ if (needsCompanySettings && loading && !settings) return (
       )}
 
       
-{activeTab === 'admin' && (canAccessAdminSettings() || isOwner) && (
-        <div>
-      <div className="ac-panel">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ minWidth: 0, flex: '1 1 260px' }}>
-            <strong style={{ fontSize: 15 }}>Page d’ouverture</strong>
-            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12.8, lineHeight: 1.55 }}>
-              Où arriver après la connexion — et en ouvrant « / » — sur cet appareil.
-              Réglage local : chaque personne choisit la sienne.
-            </p>
-          </div>
-          <Select
-            value={startPagePref}
-            onChange={(e) => {
-              setStartPagePref(e.target.value);
-              setStartPage(e.target.value);
-              setStartPageSaved(true);
-            }}
-            style={{ minWidth: 220 }}
-            aria-label="Page d'ouverture après connexion"
-          >
-            {START_PAGES.map((sp) => (
-              <option key={sp.value} value={sp.value}>{sp.label}</option>
-            ))}
-          </Select>
-        </div>
-        {startPageSaved && (
-          <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
-            Enregistré sur cet appareil — appliqué dès la prochaine connexion.
-          </p>
-        )}
-      </div>
-        <div className="ac-panel">
+{activeTab === 'database' && adminSettings && (
+        <div className="ac-panel bk-panel" data-settings-anchor="backup">
           <div className="ac-settings-panel-head">
             <div>
-              <h2>Guide d’accueil</h2>
+              <h2>Sauvegarde &amp; restauration</h2>
               <span className="ac-settings-panel-sub">
-                Revoir l’assistant interactif de démarrage pour ce navigateur.
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              resetWelcome();
-              window.location.assign('/welcome');
-            }}
-          >
-            Revoir le guide d’accueil
-          </button>
-        </div>
-        <div className="ac-panel bk-panel">
-          <div className="ac-settings-panel-head">
-            <div>
-              <h2 data-settings-anchor="backup">Sauvegarde &amp; restauration</h2>
-              <span className="ac-settings-panel-sub">
-                Snapshot incrémental compressé &amp; chiffré (.abk) — planification 12 h et rétention 7 jours.
+                Sauvegardes compressées et chiffrées (.abk). La planification dépend du service externe configuré.
               </span>
             </div>
           </div>
           {/* v0.9.3 — status strip built from the R2 listing already loaded
               (no extra request, no D1 read). */}
-          <BackupStatusStrip list={backupList} />
+          <BackupStatusStrip list={backupList} status={backupListStatus} />
           <div className="bk-grid">
           <section className="bk-card" aria-labelledby="bk-now-title">
             <div className="bk-card-head">
@@ -3387,48 +3337,15 @@ if (needsCompanySettings && loading && !settings) return (
             </div>
           <div className="bk-actions">
             <button type="button" className="bk-main-btn" disabled={restoreBusy || backupBusy} onClick={async () => {
-              const t0 = Date.now();
-              setOpStartedAt(t0);
               setBackupBusy(true);
-              setBackupPct(5);
-              setBackupPhase('Vérification R2 et secrets…');
-              setBackupEtaSec(45);
-              const tick = window.setInterval(() => {
-                setBackupPct((p) => {
-                  const next = Math.min(88, p + (p < 30 ? 8 : p < 60 ? 5 : 2));
-                  const elapsed = (Date.now() - t0) / 1000;
-                  if (next > 5) {
-                    const totalEst = elapsed / (next / 100);
-                    setBackupEtaSec(Math.max(1, Math.round(totalEst - elapsed)));
-                  }
-                  return next;
-                });
-                setBackupPhase((ph) => {
-                  if (ph.startsWith('Vérif')) return 'Lecture des tables D1…';
-                  if (ph.startsWith('Lecture')) return 'Chiffrement AES-256-GCM…';
-                  if (ph.startsWith('Chiff')) return 'Écriture sur R2 (backups/30m)…';
-                  return 'Finalisation…';
-                });
-              }, 700);
               try {
                 const r = await api.backupNow();
-                window.clearInterval(tick);
-                setBackupPct(100);
-                setBackupPhase('Terminé');
-                setBackupEtaSec(0);
                 toast(r.message || 'Sauvegarde OK', 'success');
                 await loadBackupList(true);
               } catch (e: any) {
-                window.clearInterval(tick);
-                setBackupPhase('Échec');
                 toast(e?.message || 'Échec sauvegarde', 'error');
               } finally {
-                window.setTimeout(() => {
-                  setBackupBusy(false);
-                  setBackupPct(0);
-                  setBackupPhase('');
-                  setBackupEtaSec(null);
-                }, 800);
+                setBackupBusy(false);
               }
             }}>Sauvegarder maintenant</button>
             <button type="button" className="secondary" disabled={restoreBusy || backupBusy} onClick={async () => {
@@ -3465,12 +3382,11 @@ if (needsCompanySettings && loading && !settings) return (
             <Select
               id="bk-restore-select"
               value={selectedBackupKey}
+              disabled={backupListStatus !== 'ready' || !backupList.length || restoreBusy || backupBusy}
               onChange={(e) => setSelectedBackupKey(e.target.value)}
             >
-              {(backupList.length
-                ? backupList
-                : [{ key: 'backups/latest.abk', uploaded: null as string | null }]
-              ).map((b) => {
+              {!backupList.length && <option value="">{backupListStatus === 'loading' ? 'Chargement…' : backupListStatus === 'error' ? 'Liste indisponible' : 'Aucune sauvegarde disponible'}</option>}
+              {backupList.map((b) => {
                 const fmtBackupLabel = () => {
                   if (b.key === 'backups/latest.abk') {
                     if (b.uploaded) {
@@ -3507,9 +3423,9 @@ if (needsCompanySettings && loading && !settings) return (
             <button
               type="button"
               className="secondary"
-              disabled={restoreBusy}
+              disabled={restoreBusy || backupBusy || backupListStatus !== 'ready' || !selectedBackupKey}
               onClick={async () => {
-                                const ok = await confirm({
+                const ok = await confirm({
                   title: 'Restaurer la sauvegarde',
                   message: `${restoreScopeExplanation(restoreBusinessOnly)} Une copie de sécurité chiffrée sera créée d’abord. L’opération peut prendre plusieurs minutes. Continuer ?`,
                   confirmLabel: 'Restaurer',
@@ -3547,8 +3463,6 @@ if (needsCompanySettings && loading && !settings) return (
                     }
                   } catch { /* keep polling */ }
                 };
-                // Fast poll while restore runs in background on the Worker
-                pollTimer = setInterval(() => { void poll(localStorage.getItem('atlas_restore_job_id') || undefined); }, 2500);
                 try {
                   const body = { key: selectedBackupKey, ...restoreScopeOption(restoreBusinessOnly) };
                   const r = await api.backupRestore(body);
@@ -3562,6 +3476,7 @@ if (needsCompanySettings && loading && !settings) return (
                       message: r.message || prev?.message || 'Restauration en cours…',
                       progress: Math.max(5, Number(prev?.progress) || 5),
                     }));
+                    pollTimer = setInterval(() => { void poll(jid); }, 2500);
                     void poll(jid);
                   } else {
                     stopped = true;
@@ -3597,7 +3512,7 @@ if (needsCompanySettings && loading && !settings) return (
           <input
             type="file"
             accept=".abk,application/json,.json,application/octet-stream" title="JSON Atlas uniquement"
-            disabled={restoreBusy}
+            disabled={restoreBusy || backupBusy}
             onChange={async (e) => {
               const file = e.target.files?.[0];
               e.target.value = '';
@@ -3674,11 +3589,12 @@ if (needsCompanySettings && loading && !settings) return (
                     }
                   } catch { /* */ }
                 };
-                pollTimer = setInterval(() => { void poll(localStorage.getItem('atlas_restore_job_id') || undefined); }, 2500);
                 const r = await api.backupRestore(body, fileToken || undefined);
                 const jid = r?.data?.job_id;
                 if (jid) {
                   localStorage.setItem('atlas_restore_job_id', jid);
+                  setRestoreJob((prev: any) => ({ ...prev, id: jid }));
+                  pollTimer = setInterval(() => { void poll(jid); }, 2500);
                   void poll(jid);
                 } else {
                   stopped = true;
@@ -3702,8 +3618,10 @@ if (needsCompanySettings && loading && !settings) return (
           )}
         </div>
 
-        {/* Progress overlay — backup or restore */}
-        {(restoreBusy || backupBusy) && typeof document !== 'undefined' && createPortal(
+      )}
+
+      {/* Progress overlay — backup or restore */}
+      {adminSettings && (restoreBusy || backupBusy) && typeof document !== 'undefined' && createPortal(
           <div
             className="atlas-restore-overlay"
             role="dialog"
@@ -3726,7 +3644,7 @@ if (needsCompanySettings && loading && !settings) return (
               </h3>
               <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.45, minHeight: 40 }}>
                 {backupBusy
-                  ? (backupPhase || 'Préparation…')
+                  ? 'Création de la sauvegarde en cours. La progression exacte n’est pas disponible.'
                   : (restoreJob?.message || 'Ne fermez pas l’onglet. Un rafraîchissement réaffichera cette fenêtre jusqu’à la fin.')}
               </p>
               {!backupBusy && (
@@ -3737,13 +3655,9 @@ if (needsCompanySettings && loading && !settings) return (
                   {!restoreJob?.table && !restoreJob?.rows && restoreJob?.message?.includes('sécurité') ? 'Point de sécurité…' : null}
                 </p>
               )}
-              {(() => {
-                const pct = backupBusy
-                  ? backupPct
-                  : Math.min(100, Math.max(0, Number(restoreJob?.progress) || 0));
-                const eta = backupBusy
-                  ? backupEtaSec
-                  : (opStartedAt && pct > 8
+              {!backupBusy && (() => {
+                const pct = Math.min(100, Math.max(0, Number(restoreJob?.progress) || 0));
+                const eta = (opStartedAt && pct > 8
                     ? Math.max(1, Math.round(((Date.now() - opStartedAt) / 1000) / (pct / 100) - (Date.now() - opStartedAt) / 1000))
                     : null);
                 return (
@@ -3769,33 +3683,65 @@ if (needsCompanySettings && loading && !settings) return (
               <p style={{ fontSize: 12, color: 'var(--muted)', margin: '14px 0 0' }}>
                 {backupBusy
                   ? 'Création du fichier .abk chiffré sur R2.'
-                  : 'Fusion intelligente (lignes déjà présentes ignorées). En cas d’échec l’app reste utilisable.'}
+                  : 'La restauration peut modifier les données. Suivez son statut avant de réessayer.'}
               </p>
-              {!backupBusy && (
-                <button
-                  type="button"
-                  className="secondary"
-                  style={{ marginTop: 16, width: '100%' }}
-                  onClick={async () => {
-                    const jid = localStorage.getItem('atlas_restore_job_id') || restoreJob?.id;
-                    try {
-                      await api.backupRestoreCancel(jid || undefined);
-                    } catch { /* ignore */ }
-                    localStorage.removeItem('atlas_restore_job_id');
-                    setRestoreBusy(false);
-                    setRestoreJob(null);
-                    setRestoreMsg('');
-                    doneAtlasLoading();
-                    toast('Restauration fermée — vous pouvez réessayer plus tard', 'success');
-                  }}
-                >
-                  Fermer / Annuler
-                </button>
-              )}
+              {!backupBusy && <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12 }}>Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative.</p>}
             </div>
           </div>
         , document.body)}
 
+      {activeTab === 'admin' && (canAccessAdminSettings() || isOwner) && (
+        <div>
+      <div className="ac-panel">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ minWidth: 0, flex: '1 1 260px' }}>
+            <strong style={{ fontSize: 15 }}>Page d’ouverture</strong>
+            <p className="muted" style={{ margin: '4px 0 0', fontSize: 12.8, lineHeight: 1.55 }}>
+              Où arriver après la connexion — et en ouvrant « / » — sur cet appareil.
+              Réglage local : chaque personne choisit la sienne.
+            </p>
+          </div>
+          <Select
+            value={startPagePref}
+            onChange={(e) => {
+              setStartPagePref(e.target.value);
+              setStartPage(e.target.value);
+              setStartPageSaved(true);
+            }}
+            style={{ minWidth: 220 }}
+            aria-label="Page d'ouverture après connexion"
+          >
+            {START_PAGES.map((sp) => (
+              <option key={sp.value} value={sp.value}>{sp.label}</option>
+            ))}
+          </Select>
+        </div>
+        {startPageSaved && (
+          <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>
+            Enregistré sur cet appareil — appliqué dès la prochaine connexion.
+          </p>
+        )}
+      </div>
+        <div className="ac-panel">
+          <div className="ac-settings-panel-head">
+            <div>
+              <h2>Guide d’accueil</h2>
+              <span className="ac-settings-panel-sub">
+                Revoir l’assistant interactif de démarrage pour ce navigateur.
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              resetWelcome();
+              window.location.assign('/welcome');
+            }}
+          >
+            Revoir le guide d’accueil
+          </button>
+        </div>
           <div className="ac-panel">
             <div className="ac-settings-panel-head">
               <div>
