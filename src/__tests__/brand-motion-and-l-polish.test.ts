@@ -83,7 +83,7 @@ describe('audit journal, tables and D1 target', () => {
   it('audit controls live in one toolbar above the search; no duplicate range select', () => {
     const s = read('src/pages/Settings.tsx');
     expect(s).toContain('journal-toolbar');
-    expect(s).toContain('<TopPageActions>');
+    expect(s).toContain('<TopPageActions enabled={false}>');
     expect(s).toContain('<ApiLogPanel key={`${journalView}:${journalReset}`} range={auditRange} dockActions={journalView === \'api\'} supabase={journalMode === \'supabase\'} />');
     expect(s).toContain("useState<'all' | 'audit' | 'api'>('all')");
     expect(s).toContain("journalView !== 'api'");
