@@ -83,7 +83,7 @@ export default function Settings() {
 
   const [uiDensity, setUiDensity] = useState<Density>(() => getDensity());
   const [editProfileOpen, setEditProfileOpen] = useState(false);
-  const [qrFabOpen, setQrFabOpen] = useState(false);
+  const [qrSectionOpen, setQrSectionOpen] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
   // Filled from GET /api/auth/me (database); no local-only copy any more.
   const [profileData, setProfileData] = useState<ProfileData>(() => profileDataFromServer({}, null));
@@ -555,15 +555,6 @@ export default function Settings() {
     }
   };
 
-
-  useEffect(() => {
-    if (!qrFabOpen) return undefined;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setQrFabOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [qrFabOpen]);
 
   useEffect(() => {
     if (!justSaved) return undefined;
@@ -1134,10 +1125,16 @@ if (needsCompanySettings && loading && !settings) return (
         )}
 
 
-      {activeTab === 'database' && adminSettings && <Suspense fallback={panelLoading}><DatabaseHealth /></Suspense>}
+      {activeTab === 'database' && adminSettings && <Suspense fallback={panelLoading}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>}
 
       {activeTab === 'profile' && (
         <div>
+          <section className="ac-panel profile-qr-section" aria-labelledby="profile-qr-title">
+            <div className="profile-qr-heading"><div><h2 id="profile-qr-title">Connexion par QR</h2><p>Connectez un téléphone avec un code à usage unique.</p></div>
+              <button type="button" className="secondary" aria-expanded={qrSectionOpen} aria-controls="profile-qr-content" onClick={() => setQrSectionOpen(open => !open)}>{qrSectionOpen ? 'Fermer' : 'Ouvrir'}</button>
+            </div>
+            <div id="profile-qr-content">{qrSectionOpen && <QrLoginPanel />}</div>
+          </section>
           {!isFeatureEnabled('editProfileModal') && (
         <div className="ac-panel">
             <div className="ac-settings-panel-head">
@@ -4312,38 +4309,6 @@ if (needsCompanySettings && loading && !settings) return (
           if (pendingAction) await pendingAction(password);
         }}
       />
-
-{createPortal(
-      <button
-        type="button"
-        className={`qr-fab${qrFabOpen ? ' is-open' : ''}`}
-        aria-label="Connexion par QR"
-        aria-expanded={qrFabOpen}
-        onClick={() => setQrFabOpen((v) => !v)}
-      >
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-          <rect x="3" y="3" width="7" height="7" rx="1" />
-          <rect x="14" y="3" width="7" height="7" rx="1" />
-          <rect x="3" y="14" width="7" height="7" rx="1" />
-          <path d="M14 14h3v3M21 14v3h-3M14 21h3" strokeLinecap="round" />
-        </svg>
-        <span>QR</span>
-      </button>,
-        document.body,
-      )}
-      {qrFabOpen ? createPortal(
-        <div className="qr-fab-layer" role="dialog" aria-modal="true" aria-label="Connexion par QR">
-          <div className="qr-fab-backdrop" role="presentation" aria-hidden onClick={() => setQrFabOpen(false)} />
-          <div className="qr-fab-panel">
-            <div className="qr-fab-head">
-              <strong>Connexion par QR</strong>
-              <button type="button" className="qr-fab-x" aria-label="Fermer" onClick={() => setQrFabOpen(false)}>×</button>
-            </div>
-            <QrLoginPanel />
-          </div>
-        </div>,
-        document.body,
-      ) : null}
 
       <div className="ac-settings-subbox" style={{ marginTop: 14 }}>
         <strong>Sécurité :</strong> Le mot de passe administrateur est géré de façon sécurisée côté serveur et n&apos;est jamais stocké dans la base de données ni affiché dans cette interface.

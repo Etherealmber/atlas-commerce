@@ -24,3 +24,11 @@ html[data-theme="dark"] body .database-health { background: #18181b !important; 
 html[data-theme="dark"] body .database-health__card { background: #202024 !important; border-color: #3f3f46 !important; }
 html[data-theme="dark"] body .database-health p { color: #a1a1aa !important; }
 html[data-theme="dark"] body .database-health__card-head strong { background: #3f3f46 !important; color: #f4f4f5 !important; }
+.database-health__controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin-top: 18px; padding: 14px; border: 1px solid var(--border, #e3e6ed); border-radius: 12px; }
+.database-health__controls label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 650; }
+.database-health__controls span { color: var(--muted, #64748b); font-size: 12px; }
+.database-health__actions { margin-top: 16px; padding: 16px; border: 1px solid var(--border, #e3e6ed); border-radius: 12px; }
+.database-health__actions h3 { margin: 0; font-size: 15px; }
+.database-health__actions p { margin: 4px 0 12px; }
+.database-health__action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+html[data-theme="dark"] body .database-health__controls, html[data-theme="dark"] body .database-health__actions { border-color: #3f3f46; }

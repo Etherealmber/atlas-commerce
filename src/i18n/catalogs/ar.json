@@ -2938,5 +2938,21 @@
   "Traductions proposées. Vérifiez-les avant d’enregistrer.": "اقتُرحت الترجمات. تحقق منها قبل الحفظ.",
   "Au moins un nom est obligatoire.": "يجب إدخال اسم واحد على الأقل.",
   "Proposer les traductions": "اقتراح الترجمات",
-  "Traduction en cours…": "جارٍ الترجمة…"
+  "Traduction en cours…": "جارٍ الترجمة…",
+  "Navigation bureau : barre latérale compacte et flottante, libellés immédiats au survol et icône active plus lisible.": "التنقل على سطح المكتب: شريط جانبي عائم ومدمج، وتسميات فورية عند التحويم، وأيقونة نشطة أوضح.",
+  "Paramètres, nouveautés et pages légales : fenêtres superposées qui conservent la page et les brouillons en arrière-plan.": "الإعدادات والمستجدات والصفحات القانونية: نوافذ تحافظ على الصفحة والمسودات في الخلفية.",
+  "Profil et base de données : connexion par QR dans le profil, formulaire modernisé et accès aux outils de diagnostic et de sauvegarde.": "الملف الشخصي وقاعدة البيانات: تسجيل الدخول برمز QR من الملف، ونموذج مُحدّث، والوصول إلى أدوات التشخيص والنسخ الاحتياطي.",
+  "Affichage : couleurs cohérentes dans les paramètres, polices Mona Sans et Noto Sans Arabic et améliorations de la disposition arabe.": "المظهر: ألوان متناسقة في الإعدادات، وخطا Mona Sans وNoto Sans Arabic، وتحسينات لتخطيط العربية.",
+  "Sauvegarde et restauration : copies de sécurité chiffrées, restauration par étapes et garde-fous pour les opérations simultanées.": "النسخ الاحتياطي والاستعادة: نسخ أمان مشفرة، واستعادة على مراحل، وضمانات للعمليات المتزامنة.",
+  "Fiabilité : meilleure attente de l’initialisation du schéma et nouvelle tentative des lectures sans répéter les écritures.": "الموثوقية: تحسين انتظار تهيئة المخطط وإعادة محاولة القراءة دون تكرار عمليات الكتابة.",
+  "Nouveautés : dates relatives avec date et heure disponibles au survol, synchronisées avec l’horloge du serveur.": "المستجدات: تواريخ نسبية مع عرض التاريخ والوقت عند التحويم، متزامنة مع ساعة الخادم.",
+  "MON COMPTE": "حسابي",
+  "Vos informations personnelles et préférences.": "معلوماتك الشخصية وتفضيلاتك.",
+  "Connectez un téléphone avec un code à usage unique.": "وصّل هاتفاً باستخدام رمز لمرة واحدة.",
+  "Gestion et diagnostic": "الإدارة والتشخيص",
+  "Ouvrez les outils existants pour examiner ou gérer vos données. Aucune opération n’est lancée automatiquement.": "افتح الأدوات المتاحة لفحص بياناتك أو إدارتها. لا تُبدأ أي عملية تلقائياً.",
+  "Actualiser toutes les minutes pendant l’ouverture": "التحديث كل دقيقة أثناء الفتح",
+  "Les contrôles restent en lecture seule ; le réglage ne s’applique qu’à cette page.": "تبقى الفحوصات للقراءة فقط؛ وينطبق هذا الإعداد على هذه الصفحة فقط.",
+  "Sauvegarde et restauration": "النسخ الاحتياطي والاستعادة",
+  "Paramètres Atlas Agent": "إعدادات Atlas Agent"
 }

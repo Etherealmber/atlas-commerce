@@ -219,7 +219,7 @@ export const EditProfile: FC<Props> = ({ isOpen, onClose, initialData, onSave })
                 onClick={(e) => e.stopPropagation()}
               >
                 <header className="ac-edit-profile-head">
-                  <h2 id="ac-edit-profile-title">Modifier le profil</h2>
+                  <div><p className="ac-edit-profile-eyebrow">MON COMPTE</p><h2 id="ac-edit-profile-title">Modifier le profil</h2><p className="ac-edit-profile-subtitle">Vos informations personnelles et préférences.</p></div>
                   <button type="button" className="ac-edit-profile-close secondary" onClick={onClose} aria-label="Fermer">
                     <X size={18} />
                   </button>
@@ -268,6 +268,7 @@ export const EditProfile: FC<Props> = ({ isOpen, onClose, initialData, onSave })
                       onClick={() => fileRef.current?.click()}
                       disabled={cropBusy}
                       title="Changer la photo"
+                      aria-label="Changer la photo de profil"
                     >
                       {formData.avatarUrl ? (
                         <img src={formData.avatarUrl} alt="" className="ac-edit-profile-avatar" />

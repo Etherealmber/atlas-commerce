@@ -48,6 +48,14 @@ export const UPCOMING_RELEASE_096: Release = {
       { id: '096i2', platforms: ['web'], text: 'Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.' },
       { id: '096i3', platforms: ['web'], text: 'Nouveautés : les informations publiques de versions et de contributeurs sont réutilisées pendant cinq minutes.' },
       { id: '096i4', platforms: ['web'], text: 'Sécurité hors ligne : les anciennes réponses API ne sont plus partagées entre comptes ; les données API nécessitent une connexion.' },
+      { id: '096i5', platforms: ['web'], text: 'Navigation bureau : barre latérale compacte et flottante, libellés immédiats au survol et icône active plus lisible.' },
+      { id: '096i6', platforms: ['web'], text: 'Paramètres, nouveautés et pages légales : fenêtres superposées qui conservent la page et les brouillons en arrière-plan.' },
+      { id: '096i7', platforms: ['web'], text: 'Profil et base de données : connexion par QR dans le profil, formulaire modernisé et accès aux outils de diagnostic et de sauvegarde.' },
+      { id: '096i8', platforms: ['web'], text: 'Affichage : couleurs cohérentes dans les paramètres, polices Mona Sans et Noto Sans Arabic et améliorations de la disposition arabe.' },
+      { id: '096i9', platforms: ['web', 'server'], text: 'Sauvegarde et restauration : copies de sécurité chiffrées, restauration par étapes et garde-fous pour les opérations simultanées.' },
+      { id: '096i10', platforms: ['web', 'server'], text: 'Fiabilité : meilleure attente de l’initialisation du schéma et nouvelle tentative des lectures sans répéter les écritures.' },
+      { id: '096i11', platforms: ['web', 'server'], text: 'Nouveautés : dates relatives avec date et heure disponibles au survol, synchronisées avec l’horloge du serveur.' },
+
     ] },
   ],
 };

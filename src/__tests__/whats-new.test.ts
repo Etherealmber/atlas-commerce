@@ -16,6 +16,8 @@ describe('WhatsNew releases', () => {
     expect(UPCOMING_RELEASE_096.date).toBe('9 décembre 2026');
     expect(UPCOMING_RELEASE_096.ownerPublishedAt).toBe('2026-12-08T16:00:00Z');
     expect(UPCOMING_RELEASE_096.preparedAt).toBeUndefined();
+    const notes = UPCOMING_RELEASE_096.sections.flatMap(section => section.items).map(item => item.text).join(' ');
+    for (const topic of ['Navigation bureau', 'brouillons', 'connexion par QR', 'polices', 'restauration', 'schéma']) expect(notes.toLowerCase()).toContain(topic.toLowerCase());
   });
   it('publishes translated 0.9.5 notes', () => {
     expect(UPCOMING_RELEASE_095.date).toBe('1 décembre 2026');
