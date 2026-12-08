@@ -232,3 +232,8 @@ html[dir="rtl"] .atlas-brand-row { gap: 6px; }
 
 /* Translation preview note can grow in either direction without clipping. */
 .ac-lang-preview-note { margin: 4px 0 12px; padding: 10px 12px; border-inline-start: 3px solid #52525b; line-height: 1.5; font-size: 13px; }
+
+/* Keep the default demo indicator clear of the compact desktop rail in RTL. */
+@media (min-width: 961px) {
+  html[dir="rtl"] body:has(.layout.sidebar-collapsed > aside.sidebar) .demo-chip:not(.is-moved):not(#rtl-g):not(#rtl-h) { right: 88px !important; }
+}

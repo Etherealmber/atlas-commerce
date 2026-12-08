@@ -56,6 +56,7 @@ import PageSkeleton, { AtlasAgentShimmerBody, type PageSkeletonVariant } from '.
 import OfflineBanner from './components/OfflineBanner';
 import CookieConsent from './components/CookieConsent';
 import { TopbarUserMenu } from './components/shell/TopbarUserMenu';
+import { RailTooltip } from './components/shell/RailTooltip';
 import { invalidateAvatarCache } from './lib/avatarCache';
 import { useProfileWarm, useProfileTick } from './lib/useProfileWarm';
 import { DemoProvider } from './context/DemoContext';
@@ -885,6 +886,7 @@ function DesktopShell() {
     return () => { cancelled = true; };
   }, [shellNotifOpen, badges]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const primaryRailRef = useRef<HTMLElement>(null);
   // The desktop rail stays compact; the existing phone drawer keeps its labels.
   const sidebarCollapsed = !mobileNavOpen;
   const shellOverlayOpen = shellNotifOpen || mobileNavOpen;
@@ -1050,6 +1052,7 @@ function DesktopShell() {
       </nav>
 
       <aside
+        ref={primaryRailRef}
         className={`sidebar ac-sidebar${sidebarCollapsed ? ' is-collapsed' : ''}${mobileNavOpen ? ' mobile-open' : ''}`}
         aria-expanded={!sidebarCollapsed || mobileNavOpen}
         onClick={(e) => {
@@ -1067,42 +1070,42 @@ function DesktopShell() {
                 <nav>
           <div className="nav-section">Vue d&apos;ensemble</div>
           {canOfficeWork() && (
-          <NavLink to="/dashboard" end className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Tableau de bord" title="Tableau de bord">
+          <NavLink to="/dashboard" end className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Tableau de bord" aria-label="Tableau de bord">
             <span className="nav-main"><NavIcon d="M4 10.5L12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1v-9.5z" /><span className="nav-label">Tableau de bord</span></span>
           </NavLink>
           )}
           <div className="nav-section">Catalogue</div>
 {canManageStock() && (
-          <NavLink to="/products" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Produits & stock" title="Produits & stock">
+          <NavLink to="/products" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Produits & stock" aria-label="Produits & stock">
             <span className="nav-main"><NavIcon d="M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8" /><span className="nav-label">Produits &amp; stock</span></span>
           </NavLink>
           )}
           {canOfficeWork() && (
           <>
           <div className="nav-section">Relation client</div>
-          <NavLink to="/clients" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Clients" title="Clients">
+          <NavLink to="/clients" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Clients" aria-label="Clients">
             <span className="nav-main"><NavIcon paths={['M17 18a2 2 0 0 0-2-2H9a2 2 0 0 0-2 2', 'M12 14a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M16 2v4', 'M14 4h4']} /><span className="nav-label">Clients</span></span>
           </NavLink>
           <div className="nav-section">Équipe</div>
-          <NavLink to="/employees" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Employés" title="Employés">
+          <NavLink to="/employees" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Employés" aria-label="Employés">
             <span className="nav-main"><NavIcon paths={['M16 20V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v15', 'M2 10h20v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8z', 'M6 10V8a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2']} /><span className="nav-label">Employés</span></span>
           </NavLink>
           
-          <NavLink to="/attendance" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Présence" title="Présence">
+          <NavLink to="/attendance" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Présence" aria-label="Présence">
             <span className="nav-main"><NavIcon d="M12 6v6l4 2M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z"/><span className="nav-label">Présence</span></span>
           </NavLink>
-<NavLink to="/quotes" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Devis" title="Devis">
+<NavLink to="/quotes" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Devis" aria-label="Devis">
             <span className="nav-main"><NavIcon d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2M9 2h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1zM8 11h8M8 15h6" /><span className="nav-label">Devis</span></span>
           </NavLink>
-          <NavLink to="/quick-sale" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Vente rapide" title="Vente rapide">
+          <NavLink to="/quick-sale" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Vente rapide" aria-label="Vente rapide">
             <span className="nav-main"><NavIcon d="M3 4h2l2.2 10.2a2 2 0 0 0 2 1.6h7.6a2 2 0 0 0 2-1.6L20 7H7M9 19a1.5 1.5 0 1 0 0.01 0M17 19a1.5 1.5 0 1 0 0.01 0" /><span className="nav-label">Vente rapide</span></span></NavLink>
-          <NavLink to="/invoices" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Factures de vente" title="Factures de vente">
+          <NavLink to="/invoices" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Factures de vente" aria-label="Factures de vente">
             <span className="nav-main"><NavIcon d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8" /><span className="nav-label">Factures de vente</span></span>
           </NavLink>
-          <NavLink to="/reimbursements" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Remboursements" title="Remboursements">
+          <NavLink to="/reimbursements" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Remboursements" aria-label="Remboursements">
             <span className="nav-main"><NavIcon d="M3 12a9 9 0 1 0 9-9M3 4v5h5M12 8v4l3 2" /><span className="nav-label">Remboursements</span></span>
           </NavLink>
-          <NavLink to="/receipts" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Reçus" title="Reçus">
+          <NavLink to="/receipts" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Reçus" aria-label="Reçus">
             <span className="nav-main"><NavIcon d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21V3zM9 8h6M9 12h6" /><span className="nav-label">Reçus</span></span>
           </NavLink>
           </>
@@ -1110,10 +1113,10 @@ function DesktopShell() {
           {canOfficeWork() && (
           <>
           <div className="nav-section">Achats</div>
-          <NavLink to="/vendors" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Fournisseurs" title="Fournisseurs">
+          <NavLink to="/vendors" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Fournisseurs" aria-label="Fournisseurs">
             <span className="nav-main"><NavIcon d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" /><span className="nav-label">Fournisseurs</span></span>
           </NavLink>
-          <NavLink to="/bills" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Factures d'achat" title="Factures d'achat">
+          <NavLink to="/bills" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Factures d'achat" aria-label="Factures d'achat">
             <span className="nav-main"><NavIcon d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M12 18v-6M9 15h6" /><span className="nav-label">Factures d&apos;achat</span></span>
             <NavCount n={Math.max(badges.bills_unpaid, badges.bills_receive)} tone="warn" />
           </NavLink>
@@ -1122,36 +1125,36 @@ function DesktopShell() {
           {canOfficeWork() && (
           <>
           <div className="nav-section">Finance</div>
-          <NavLink to="/balance" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Solde & recettes" title="Solde & recettes">
+          <NavLink to="/balance" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Solde & recettes" aria-label="Solde & recettes">
             <span className="nav-main"><NavIcon d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /><span className="nav-label">Solde &amp; recettes</span></span>
           </NavLink>
-          <NavLink to="/cash-shifts" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Clôtures de caisse" title="Clôtures de caisse">
+          <NavLink to="/cash-shifts" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Clôtures de caisse" aria-label="Clôtures de caisse">
             <span className="nav-main"><NavIcon paths={['M3 10h18v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9z', 'M6 10V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5', 'M7 15h4', 'M15 15h2']} /><span className="nav-label">Clôtures de caisse</span></span>
           </NavLink>
           {canManagePayroll() && (
-          <NavLink to="/payroll" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Paie CNSS / AMO" title="Paie CNSS / AMO">
+          <NavLink to="/payroll" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Paie CNSS / AMO" aria-label="Paie CNSS / AMO">
             <span className="nav-main"><NavIcon paths={['M2 6h20v12H2z', 'M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', 'M6 12h.01', 'M18 12h.01']} /><span className="nav-label">Paie CNSS / AMO</span></span>
           </NavLink>
           )}
-          <NavLink to="/reports" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Rapports & clôture" title="Rapports & clôture">
+          <NavLink to="/reports" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Rapports & clôture" aria-label="Rapports & clôture">
             <span className="nav-main"><NavIcon d="M3 3v18h18M7 14l4-4 3 3 5-6" /><span className="nav-label">Rapports &amp; clôture</span></span>
           </NavLink>
           </>
           )}
           {canAccessInventoryOps() && (
-          <NavLink to="/inventory-ops" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Ops stock" title="Ops stock">
+          <NavLink to="/inventory-ops" className={({ isActive }) => (isActive ? 'active' : '')} data-tooltip="Ops stock" aria-label="Ops stock">
             <span className="nav-main"><NavIcon paths={['M8 3L4 7l4 4', 'M4 7h16', 'M16 21l4-4-4-4', 'M20 17H4']} /><span className="nav-label">Ops stock</span></span>
           </NavLink>
           )}
         </nav>
         <nav className="sidebar-settings-nav" aria-label="Paramètres">
-          <NavLink to="/settings" state={focusOverlayState(location)} title="Paramètres" data-tooltip="Paramètres" className={({ isActive }) => (isActive ? 'active' : '')}>
+          <NavLink to="/settings" state={focusOverlayState(location)} aria-label="Paramètres" data-tooltip="Paramètres" className={({ isActive }) => (isActive ? 'active' : '')}>
             <span className="nav-main"><NavIcon d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 12a7.4 7.4 0 0 0-.12-1.3l2.1-1.6-2-3.5-2.45 1a7.4 7.4 0 0 0-2.2-1.3L14.3 2.6h-4l-.43 2.7a7.4 7.4 0 0 0-2.2 1.3l-2.45-1-2 3.5 2.1 1.6a7.4 7.4 0 0 0 0 2.6l-2.1 1.6 2 3.5 2.45-1a7.4 7.4 0 0 0 2.2 1.3l.43 2.7h4l.43-2.7a7.4 7.4 0 0 0 2.2-1.3l2.45 1 2-3.5-2.1-1.6c.08-.43.12-.86.12-1.3z" /><span className="nav-label">Paramètres</span></span>
           </NavLink>
         </nav>
         {/* collapse: double-clic logo or bouton topbar */}
       </aside>
-      
+      <RailTooltip rail={primaryRailRef} />
 
         {sidebarCollapsed && (
           <div className="atlas-collapsed-alerts" aria-label="Alertes">
@@ -1660,16 +1663,18 @@ function AppRouteViews() {
   const location = useLocation();
   const isPhone = useIsPhoneShell();
   const overlay = !isPhone && isFocusOverlayPath(location.pathname) && isLoggedIn() && isWelcomeCompleted();
-  const state = location.state as { backgroundLocation?: typeof location } | null;
+  const state = location.state as { backgroundLocation?: typeof location; restoredFocusLocation?: typeof location } | null;
   const saved = state?.backgroundLocation;
   const backgroundLocation = overlay
     ? saved && typeof saved.pathname === 'string' && saved.pathname.startsWith('/') && !saved.pathname.startsWith('//') && !isFocusOverlayPath(saved.pathname)
       ? saved
       : { pathname: '/dashboard', search: '', hash: '', state: null, key: 'focus-background' }
     : undefined;
+  const restored = state?.restoredFocusLocation;
+  const stableLocation = !overlay && restored && restored.pathname === location.pathname && restored.search === location.search && restored.hash === location.hash && typeof restored.key === 'string' ? restored : location;
   const title = location.pathname === '/about' ? 'À propos' : location.pathname === '/whats-new' ? 'Nouveautés' : 'Paramètres';
   return <>
-          <Routes location={backgroundLocation || location}>
+          <Routes location={backgroundLocation || stableLocation}>
             <Route path="/login" element={<LoginGate />} />
             <Route path="/login/desktop" element={<Suspense fallback={null}><LoginDesktop /></Suspense>} />
             <Route path="/login/desktop-challenge" element={<Suspense fallback={null}><DesktopChallengePilot /></Suspense>} />
@@ -1698,7 +1703,7 @@ function AppRouteViews() {
             <Route path="/dashboard/*" element={<Protected><Shell /></Protected>} />
             <Route path="/*" element={<Protected><Shell /></Protected>} />
           </Routes>
-    {overlay && <SettingsSurface title={title} returnTo={backgroundLocation!.pathname + backgroundLocation!.search + backgroundLocation!.hash}>
+    {overlay && <SettingsSurface title={title} returnTo={backgroundLocation!.pathname + backgroundLocation!.search + backgroundLocation!.hash} restoredLocation={backgroundLocation}>
       <div className="atlas-focus-layout">
         <FocusSidebar authenticated forceExpanded />
         <div className="atlas-focus-main">
