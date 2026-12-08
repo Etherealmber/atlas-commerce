@@ -2970,5 +2970,8 @@
   "Impossible de charger les demandes. Réessayez.": "Unable to load requests. Please try again.",
   "Impossible de rejeter la demande. Réessayez.": "Unable to reject the request. Please try again.",
   "Chargement des demandes…": "Loading requests…",
-  "Aucune demande en attente.": "No pending requests."
+  "Aucune demande en attente.": "No pending requests.",
+  "Export en cours…": "Exporting…",
+  "Export impossible. Réessayez.": "Export failed. Please try again.",
+  "Export vide — aucun fichier à télécharger.": "Empty export — no file to download."
 }

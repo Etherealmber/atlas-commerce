@@ -4,11 +4,11 @@ import { BASE } from '../api';
 import { uiToast } from '../components/AppDialogs';
 
 /** Download a CSV export (Excel-friendly: UTF-8 BOM + ; separator from API). */
-export async function downloadExport(path: string, filename: string) {
+export async function downloadExport(path: string, filename: string): Promise<boolean> {
   const token = getToken();
   if (!token) {
     uiToast('Session expirée. Reconnectez-vous.', 'error');
-    return;
+    return false;
   }
   const fp = await getCachedFingerprint();
   let res: Response;
@@ -22,12 +22,12 @@ export async function downloadExport(path: string, filename: string) {
     });
   } catch {
     uiToast('Réseau indisponible. Réessayez.', 'error');
-    return;
+    return false;
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     uiToast((err as any).error || `Export impossible (${res.status})`, 'error');
-    return;
+    return false;
   }
   // Prefer server filename (with date) when present
   const cd = res.headers.get('Content-Disposition') || '';
@@ -36,8 +36,8 @@ export async function downloadExport(path: string, filename: string) {
 
   const blob = await res.blob();
   if (!blob || blob.size < 3) {
-    uiToast('Export vide — aucun produit à exporter.', 'error');
-    return;
+    uiToast('Export vide — aucun fichier à télécharger.', 'error');
+    return false;
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -48,4 +48,5 @@ export async function downloadExport(path: string, filename: string) {
   a.remove();
   URL.revokeObjectURL(url);
   uiToast(`Fichier téléchargé : ${finalName}`, 'success');
+  return true;
 }

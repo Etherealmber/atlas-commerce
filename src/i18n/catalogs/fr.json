@@ -3021,5 +3021,8 @@
   "Impossible de charger les demandes. Réessayez.": "Impossible de charger les demandes. Réessayez.",
   "Impossible de rejeter la demande. Réessayez.": "Impossible de rejeter la demande. Réessayez.",
   "Chargement des demandes…": "Chargement des demandes…",
-  "Aucune demande en attente.": "Aucune demande en attente."
+  "Aucune demande en attente.": "Aucune demande en attente.",
+  "Export en cours…": "Export en cours…",
+  "Export impossible. Réessayez.": "Export impossible. Réessayez.",
+  "Export vide — aucun fichier à télécharger.": "Export vide — aucun fichier à télécharger."
 }
