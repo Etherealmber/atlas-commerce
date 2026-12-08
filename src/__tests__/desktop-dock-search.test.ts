@@ -5,12 +5,21 @@ import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 
 vi.mock('../pages/Dashboard', () => ({ default: () => null }));
-vi.mock('../pages/Products', () => ({ default: () => null }));
+vi.mock('../pages/Products', () => ({ default: () => createElement('input', { 'data-testid': 'product-filter', defaultValue: '' }) }));
 vi.mock('../pages/Quotes', () => ({ default: () => null }));
 vi.mock('../pages/ProductHistory', () => ({ default: () => null }));
 vi.mock('../components/AtlasAgent', () => ({ default: () => null }));
+// Keep the real keyed PageTransition, but avoid happy-dom's rejected native animations.
+vi.mock('motion/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('motion/react')>();
+  const components = new Map<string, any>();
+  const motion = new Proxy({}, { get: (_target, tag: string) => {
+    if (!components.has(tag)) components.set(tag, ({ children, initial, animate, transition, ...props }: any) => createElement(tag, props, children));
+    return components.get(tag);
+  } });
+  return { ...actual, motion };
+});
 vi.mock('../components/WhatsNewModal', () => ({ default: () => null }));
-vi.mock('../components/PageTransition', () => ({ default: ({ children }: { children: React.ReactNode }) => children }));
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -135,6 +144,9 @@ it('does not show the removed search in the desktop dock while keeping its other
     expect(host.querySelector('.ac-dock-expand')?.textContent?.trim()).toBe('Produits & stock');
     expect(host.querySelector('.ac-desktop-top-row > a.ac-home-pill')).toBeNull();
     const background = host.querySelector('main.content');
+    const productFilter = host.querySelector<HTMLInputElement>('[data-testid="product-filter"]')!;
+    expect(productFilter).not.toBeNull();
+    productFilter.value = 'marble draft';
     await act(async () => host.querySelector<HTMLAnchorElement>('.sidebar-settings-nav a[href="/settings"]')!.click());
     for (let i = 0; i < 60 && !host.querySelector('.settings-surface'); i++) {
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
@@ -146,6 +158,8 @@ it('does not show the removed search in the desktop dock while keeping its other
     await act(async () => close.click());
     expect(host.querySelector('main.content')).toBe(background);
     expect(host.querySelector('.settings-surface')).toBeNull();
+    expect(host.querySelector('[data-testid="product-filter"]')).toBe(productFilter);
+    expect(productFilter.value).toBe('marble draft');
     expect(host.querySelector('.ac-dock-expand')?.textContent?.trim()).toBe('Produits & stock');
   } finally {
     if (originalScroll) Object.defineProperty(window, 'scrollY', originalScroll);

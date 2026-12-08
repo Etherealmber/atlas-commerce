@@ -1,10 +1,10 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, type Location } from 'react-router-dom';
 import { X } from 'lucide-react';
 
 /** Route-backed settings dialog; CSS adapts it without remounting the form. */
-export default function SettingsSurface({ children, title = 'Paramètres', returnTo: returnTarget }: { children: ReactNode; title?: string; returnTo?: string }) {
+export default function SettingsSurface({ children, title = 'Paramètres', returnTo: returnTarget, restoredLocation }: { children: ReactNode; title?: string; returnTo?: string; restoredLocation?: Location }) {
   const location = useLocation();
   const candidate = returnTarget ?? (location.state as { settingsReturnTo?: unknown } | null)?.settingsReturnTo;
   const returnTo = useRef(typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//') && !candidate.includes('\\') && !Array.from(candidate).some(char => char.charCodeAt(0) < 32) && !/^\/settings(?:[/?#]|$)/.test(candidate) ? candidate : '/dashboard');
@@ -37,7 +37,7 @@ export default function SettingsSurface({ children, title = 'Paramètres', retur
   return createPortal(
     <div className="settings-surface-overlay">
       <div ref={panel} className="settings-surface" data-settings-surface role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
-        <Link ref={close} className="settings-surface-close" to={returnTo.current} aria-label={title === 'Paramètres' ? 'Fermer les paramètres' : `Fermer ${title}`} title={title === 'Paramètres' ? 'Fermer les paramètres' : `Fermer ${title}`}><X size={20} aria-hidden="true" /></Link>
+        <Link ref={close} className="settings-surface-close" to={returnTo.current} state={restoredLocation ? { restoredFocusLocation: restoredLocation } : undefined} aria-label={title === 'Paramètres' ? 'Fermer les paramètres' : `Fermer ${title}`} title={title === 'Paramètres' ? 'Fermer les paramètres' : `Fermer ${title}`}><X size={20} aria-hidden="true" /></Link>
         {children}
       </div>
     </div>, root,

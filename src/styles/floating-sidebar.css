@@ -210,3 +210,43 @@ html[data-theme="dark"] .settings-surface { background: #19191b; border-color: #
   /* Background utilities remain mounted, but cannot float above a modal. */
   body:has(.settings-surface-overlay) :is(.demo-chip, .atlas-agent-fab, .atlas-agent-panel, .atlas-agent-mascot-hint) { visibility: hidden !important; }
 }
+
+/* Immediate viewport-level rail labels, including the active item and RTL. */
+@media (min-width: 961px) {
+  html body #root .sidebar.is-collapsed nav a[data-tooltip]::after { display: none !important; }
+  .desktop-rail-tooltip {
+    position: fixed; z-index: 95; transform: translateY(-50%); pointer-events: none;
+    padding: 8px 12px; max-width: min(260px, calc(100vw - 100px));
+    border: 1px solid rgba(255,255,255,.1); border-radius: 10px;
+    color: #fff; background: #20242d; box-shadow: 0 8px 24px rgba(0,0,0,.2);
+    font-family: var(--font, 'Mona Sans', sans-serif); font-size: 13px; font-weight: 600; line-height: 1.3;
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  .desktop-rail-tooltip.is-rtl { transform: translate(-100%, -50%); }
+  html[dir="rtl"] .desktop-rail-tooltip { font-family: 'Noto Sans Arabic', 'Mona Sans', sans-serif; }
+}
+
+/* Consistent neutral cards across Settings; inputs and status colors stay distinct. */
+@media (min-width: 961px) {
+  html body #root .settings-surface .ac-settings-bento:not(#settings-tone-a):not(#settings-tone-b) {
+    background: #f3f4f6 !important;
+  }
+  html body #root .settings-surface .ac-settings-bento :is(.ac-metric, .ac-panel, .settings-panel, .card, .ac-settings-profile-bar, .ac-settings-density-row):not(#settings-tone-a):not(#settings-tone-b):not(#settings-tone-c) {
+    background: #fff !important; background-color: #fff !important;
+  }
+  html[data-theme="dark"] body #root .settings-surface .ac-settings-bento:not(#settings-tone-a):not(#settings-tone-b) {
+    background: #121215 !important;
+  }
+  html[data-theme="dark"] body #root .settings-surface .ac-settings-bento :is(.ac-metric, .ac-panel, .settings-panel, .card, .ac-settings-profile-bar, .ac-settings-density-row):not(#settings-tone-a):not(#settings-tone-b):not(#settings-tone-c) {
+    background: #18181b !important; background-color: #18181b !important;
+  }
+  html body #root .settings-surface .ac-settings-bento :is(button, input, select, textarea) { font-family: inherit; }
+}
+@media (min-width: 961px) {
+  html body #root .settings-surface .atlas-focus-main:has(.ac-settings-bento):not(#settings-tone-a):not(#settings-tone-b) { background: #f3f4f6 !important; }
+  html[data-theme="dark"] body #root .settings-surface .atlas-focus-main:has(.ac-settings-bento):not(#settings-tone-a):not(#settings-tone-b) { background: #121215 !important; }
+}
+@media (min-width: 961px) {
+  html body #root .settings-surface .ac-settings-bento :is(.settings-shell, .settings-main):not(#settings-tone-a):not(#settings-tone-b):not(#settings-tone-c) { background: #f3f4f6 !important; }
+  html[data-theme="dark"] body #root .settings-surface .ac-settings-bento :is(.settings-shell, .settings-main):not(#settings-tone-a):not(#settings-tone-b):not(#settings-tone-c) { background: #121215 !important; }
+}
