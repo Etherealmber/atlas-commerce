@@ -59,6 +59,9 @@ describe('desktop settings surface', () => {
   });
   it('keeps Settings actions and the floating save prompt in the dialog', () => {
     const source = readFileSync('src/pages/Settings.tsx', 'utf8');
+    expect(source).not.toContain('className={`qr-fab');
+    expect(source).toContain("activeTab === 'profile'");
+    expect(source).toContain('{qrSectionOpen && <QrLoginPanel />}');
     expect(source).not.toContain('<TopPageActions>');
     expect(source).toContain('<TopPageActions enabled={false}>');
     expect(source).toContain("document.querySelector('[data-settings-surface]') || document.body");

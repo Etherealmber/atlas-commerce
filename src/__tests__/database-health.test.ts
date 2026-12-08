@@ -31,3 +31,30 @@ it('does not claim health when checks fail', async () => {
  try { await act(async()=>root.render(createElement(DatabaseHealth))); expect(host.textContent).toContain('État partiel'); expect(host.textContent).toContain('indisponible'); }
  finally { await act(async()=>root.unmount()); host.remove(); }
 });
+it('offers safe navigation and an opt-in refresh without launching management actions', async () => {
+ (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+ vi.spyOn(api,'assistStatus').mockResolvedValue({data:{configured:true}});
+ const health = vi.spyOn(api,'getSystemHealth').mockResolvedValue({data:{d1:true}});
+ vi.spyOn(api,'getJournalMode').mockResolvedValue({data:{mode:'r2'}});
+ vi.spyOn(api,'probeAgentStorage').mockResolvedValue({data:{key_self_test:'pass',read_rpc:'pass',list_rpc:'pass',selected_storage:'supabase',storage_mode_changed:false,write_test_performed:false}});
+ const navigate = vi.fn<(tab: string, id?: string) => void>(); const host=document.createElement('div'); document.body.appendChild(host); const root=createRoot(host);
+ try {
+  await act(async()=>root.render(createElement(DatabaseHealth, { onNavigate:navigate })));
+  expect(health).toHaveBeenCalledTimes(1);
+  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.database-health__action-buttons button'));
+  await act(async()=>buttons[0].click());
+  expect(navigate).toHaveBeenCalledWith('admin', 'backup');
+  expect(health).toHaveBeenCalledTimes(1);
+  const checkbox=host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+  expect(checkbox.checked).toBe(false);
+  vi.useFakeTimers();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  await act(async()=>checkbox.click());
+  expect(checkbox.checked).toBe(true);
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000); });
+  expect(health).toHaveBeenCalledTimes(2);
+  await act(async()=>checkbox.click());
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000); });
+  expect(health).toHaveBeenCalledTimes(2);
+ } finally { await act(async()=>root.unmount()); host.remove(); vi.useRealTimers(); }
+});
