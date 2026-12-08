@@ -2973,5 +2973,8 @@
   "Aucune demande en attente.": "No pending requests.",
   "Export en cours…": "Exporting…",
   "Export impossible. Réessayez.": "Export failed. Please try again.",
-  "Export vide — aucun fichier à télécharger.": "Empty export — no file to download."
+  "Export vide — aucun fichier à télécharger.": "Empty export — no file to download.",
+  "Téléchargé": "Downloaded",
+  "Cet export est déjà en cours.": "This export is already in progress.",
+  "Export trop long. Réessayez.": "Export timed out. Please try again."
 }

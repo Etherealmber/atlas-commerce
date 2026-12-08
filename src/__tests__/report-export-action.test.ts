@@ -46,8 +46,54 @@ it('reports unsuccessful and empty downloads rather than signalling success', as
 it('returns success only after a non-empty file is handed to the browser', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('a;b\n1;2', { headers: { 'Content-Disposition': 'attachment; filename="tva.csv"' } })));
   vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: vi.fn(() => 'blob:test'), revokeObjectURL: vi.fn() }));
-  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   expect(await downloadExport('/api/reports/tva.csv', 'fallback.csv')).toBe(true);
   expect(toast).toHaveBeenCalledWith('Fichier téléchargé : tva.csv', 'success');
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test');
+  expect(click).toHaveBeenCalledOnce();
+  const anchor = click.mock.instances[0] as HTMLAnchorElement;
+  expect(anchor.getAttribute('href')).toBe('blob:test');
+  expect(anchor.download).toBe('tva.csv');
+});
+
+
+it('blocks a duplicate across remounts while allowing unrelated exports and retries after timeout', async () => {
+  vi.useFakeTimers();
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>(resolve => { finish = resolve; });
+  const fetchMock = vi.fn().mockReturnValueOnce(delayed).mockImplementation(async () => new Response('abc'));
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: vi.fn(() => 'blob:test'), revokeObjectURL: vi.fn() }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    const first = downloadExport('/api/reports/tva.csv', 'tva.csv');
+    expect(await downloadExport('/api/reports/tva.csv', 'tva.csv')).toBe(false);
+    expect(toast).toHaveBeenCalledWith('Cet export est déjà en cours.', 'error');
+    expect(await downloadExport('/api/reports/aging.csv', 'aging.csv')).toBe(true);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await first).toBe(false);
+    expect(toast).toHaveBeenCalledWith('Export trop long. Réessayez.', 'error');
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal?.aborted).toBe(true);
+    finish(new Response('late file'));
+    await Promise.resolve(); await Promise.resolve();
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(await downloadExport('/api/reports/tva.csv', 'tva.csv')).toBe(true);
+    expect(click).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it('times out a stalled response body without downloading it later', async () => {
+  vi.useFakeTimers();
+  let finish!: (blob: Blob) => void;
+  const body = new Promise<Blob>(resolve => { finish = resolve; });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, headers: new Headers(), blob: () => body }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    const pending = downloadExport('/api/reports/tva.csv', 'tva.csv');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await pending).toBe(false);
+    finish(new Blob(['late data']));
+    await Promise.resolve(); await Promise.resolve();
+    expect(click).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
