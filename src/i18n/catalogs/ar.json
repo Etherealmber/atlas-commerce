@@ -2987,5 +2987,18 @@
   "Sauvegardes compressées et chiffrées (.abk). La planification dépend du service externe configuré.": "نسخ احتياطية مضغوطة ومشفرة (.abk). تعتمد الجدولة على الخدمة الخارجية المهيأة.",
   "Création de la sauvegarde en cours. La progression exacte n’est pas disponible.": "جارٍ إنشاء النسخة الاحتياطية. التقدم الدقيق غير متاح.",
   "La restauration peut modifier les données. Suivez son statut avant de réessayer.": "قد تؤدي الاستعادة إلى تغيير البيانات. تحقق من حالتها قبل إعادة المحاولة.",
-  "Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative.": "لا يمكن إلغاء الاستعادة الجارية هنا. تحقق من حالتها قبل إجراء محاولة أخرى."
+  "Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative.": "لا يمكن إلغاء الاستعادة الجارية هنا. تحقق من حالتها قبل إجراء محاولة أخرى.",
+  "Dernière vérification enregistrée": "آخر تحقق مسجل",
+  "Le dernier fichier date de plus de 36 heures. Une vérification sans changement ne crée pas de nouveau fichier ; vérifiez aussi la planification externe.": "عمر أحدث ملف أكثر من 36 ساعة. لا ينشئ التحقق ملفاً جديداً عندما لا توجد تغييرات؛ تحقق أيضاً من الجدولة الخارجية.",
+  "Statut des sauvegardes indisponible.": "حالة النسخ الاحتياطية غير متاحة.",
+  "Cette sauvegarde contient des comptes ou des paramètres de sécurité. Choisissez la restauration des données métier pour les conserver.": "تحتوي هذه النسخة على حسابات أو إعدادات أمان. اختر استعادة بيانات العمل للحفاظ عليها.",
+  "La sauvegarde contient des données ou colonnes incompatibles avec la base actuelle.": "تحتوي النسخة على بيانات أو أعمدة غير متوافقة مع قاعدة البيانات الحالية.",
+  "Une table de la sauvegarde est absente de la base actuelle.": "جدول في النسخة الاحتياطية غير موجود في قاعدة البيانات الحالية.",
+  "Le point de sécurité est indisponible ou ne correspond pas aux données actuelles.": "نسخة الأمان غير متاحة أو لا تطابق البيانات الحالية.",
+  "Les données de réception de cette sauvegarde sont incomplètes.": "بيانات الاستلام في هذه النسخة غير مكتملة.",
+  "La sauvegarde ou la base dépasse la limite de restauration prise en charge.": "تتجاوز النسخة أو قاعدة البيانات حد الاستعادة المدعوم.",
+  "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.": "رفض فحص الأمان أو قيد قاعدة البيانات المعاملة. لم تُنشر تغييرات جزئية.",
+  "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.": "النسخة غير قابلة للقراءة أو مفتاح تشفيرها غير مطابق.",
+  "La sauvegarde ne contient aucune table exploitable.": "لا تحتوي النسخة على جداول قابلة للاستخدام.",
+  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "تم رفض الاستعادة. تحقق من النسخة الاحتياطية ونسخة الأمان."
 }

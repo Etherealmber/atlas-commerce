@@ -1,4 +1,5 @@
 import { hashCanonicalPayload } from './idempotency';
+import { restoreAbsentTableAssertions } from './restoreSnapshotGuard';
 import {
   restorePartialReceiptGuard, restoreSchemaGuardStatement, restoreTableColumns, restoreTailStatements,
   validateRestoreSelection, validatedRestoreRow,
@@ -85,7 +86,7 @@ export async function restoreStagedReplacement(
   const limits = options.limits || DEFAULT_LIMITS;
   const receipt = validateRestoreSelection(jobId, order, tables, allowed);
   const absent = options.absent || [];
-  if (!Array.isArray(absent) || absent.length > 100 || absent.some(t => typeof t !== 'string' || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(t) || order.includes(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+  if (!Array.isArray(absent) || absent.length > 100 || new Set(absent).size !== absent.length || absent.some(t => typeof t !== 'string' || !allowed.has(t) || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(t) || order.includes(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
   assertStagedRestoreSize(order, tables, limits);
   const rows = order.reduce((n, t) => n + (tables[t] as unknown[]).length, 0);
   const hash = await hashCanonicalPayload({ order, tables });
@@ -153,11 +154,7 @@ export async function restoreStagedReplacement(
         OR (SELECT coalesce(sum(length(CAST(s.vals AS BLOB))), 0) FROM restore_stage_rows s WHERE s.job_id = ? AND s.table_name = json_extract(e.value, '$[0]')) != json_extract(e.value, '$[2]'))
       THEN 1 ELSE 0 END`).bind(`${jobId}:stage`, jobId, rows, JSON.stringify(expectedStage), jobId, jobId));
   stmts.push(db.prepare(`DELETE FROM restore_atomic_assertions WHERE marker = ?`).bind(`${jobId}:stage`));
-  if (absent.length) {
-    stmts.push(db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN NOT EXISTS
-      (SELECT 1 FROM sqlite_master WHERE type='table' AND name IN (SELECT value FROM json_each(?))) THEN 1 ELSE 0 END`).bind(`${jobId}:absent`, JSON.stringify(absent)));
-    stmts.push(db.prepare(`DELETE FROM restore_atomic_assertions WHERE marker = ?`).bind(`${jobId}:absent`));
-  }
+  if (absent.length) stmts.push(...await restoreAbsentTableAssertions(db, jobId, absent));
   // Capture the current rows in this same transaction. The DDL must still be
   // the one used to plan the typed expressions and column lists.
   for (const plan of plans) {

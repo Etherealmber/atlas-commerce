@@ -131,3 +131,24 @@ it('keeps a staged job running and its pre-image in D1 until the export is verif
   expect(exported.tables.clients).toEqual([{ id: 1, name: 'live', tier: 'standard' }]);
   expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'restored' });
 });
+
+it('accepts an empty table absent from an old snapshot, but rejects a concurrent row', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(schema + `INSERT INTO clients(id, name) VALUES (1, 'live');`);
+  const tables = { clients: [{ id: 1, name: 'backup' }] };
+  const db = dbFor(sqlite);
+  expect(await restoreStagedReplacement(db, 'empty-new', ['clients'], tables, allowed, { absent: ['invoices'] })).toMatchObject({ alreadyApplied: false });
+  sqlite.exec("UPDATE clients SET name='current';");
+  let insert = true;
+  const racing = dbFor(sqlite, { failBatch: sqls => {
+    if (insert && sqls.some(s => s.includes('INSERT INTO restore_atomic_commits'))) {
+      sqlite.exec('INSERT INTO invoices VALUES(9, 1)'); insert = false;
+    }
+    return false;
+  } });
+  await expect(restoreStagedReplacement(racing, 'racing-new', ['clients'], tables, allowed, { absent: ['invoices'] })).rejects.toThrow('RESTORE_BATCH_FAILED');
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'current' });
+  expect(sqlite.prepare('SELECT * FROM invoices').all()).toEqual([{ id: 9, client_id: 1 }]);
+  expect(sqlite.prepare("SELECT count(*) AS n FROM restore_atomic_commits WHERE job_id='racing-new'").get()).toMatchObject({ n: 0 });
+  sqlite.close();
+});

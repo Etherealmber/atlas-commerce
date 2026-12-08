@@ -2,21 +2,20 @@ import { type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { motion } from 'motion/react';
 
-const spring = { type: 'spring' as const, duration: 0.35, bounce: 0 };
 
 /**
- * Route enter — short opacity + lift (interruptible feel via spring).
+ * Keep route content visible immediately; overlays retain the mounted page.
  */
-export default function PageTransition({ children, disabled = false }: { children: ReactNode; disabled?: boolean }) {
+export default function PageTransition({ children }: { children: ReactNode; disabled?: boolean }) {
   const location = useLocation();
   return (
     <motion.div
-      key={location.key}
+      key={location.pathname}
       className="page-anim"
       data-path={location.pathname}
-      initial={disabled ? false : { opacity: 0, y: 10 }}
+      initial={false}
       animate={{ opacity: 1, y: 0 }}
-      transition={disabled ? { duration: 0 } : spring}
+      transition={{ duration: 0 }}
     >
       {children}
     </motion.div>

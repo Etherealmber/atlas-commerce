@@ -1,3 +1,4 @@
+import { describeRestoreFailure } from '../lib/restoreFeedback';
 import BackupRestoreScope, { isSupportedAbk, restoreScopeExplanation, restoreScopeOption } from '../components/settings/BackupRestoreScope';
 import { DefaultAvatar } from '../components/ui/DefaultAvatar';
 import CatalogNames, { emptyCatalogNames } from '../components/settings/CatalogNames';
@@ -235,6 +236,7 @@ export default function Settings() {
   };
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('');
+  const [backupCheckedAt, setBackupCheckedAt] = useState<string | null>(null);
   const [backupListStatus, setBackupListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(false);
@@ -390,6 +392,8 @@ export default function Settings() {
   const loadBackupList = useCallback(async (quiet = false) => {
     const generation = ++backupListGeneration.current;
     setBackupListStatus('loading');
+    setBackupCheckedAt(null);
+    void api.backupStatus().then(check => { if (generation === backupListGeneration.current) setBackupCheckedAt(check.data?.last_checked || null); }).catch(() => {});
     try {
       const r = await api.backupList();
       if (!Array.isArray(r.data)) throw new Error('Liste indisponible');
@@ -408,6 +412,7 @@ export default function Settings() {
     } catch (e: any) {
       if (generation !== backupListGeneration.current) return [];
       setBackupListStatus('error');
+      setBackupCheckedAt(null);
       if (!quiet) toast(e?.message || 'Liste indisponible', 'error');
       return [];
     }
@@ -438,9 +443,9 @@ export default function Settings() {
           if (job.status === 'ok' || job.status === 'failed') {
             localStorage.removeItem('atlas_restore_job_id');
                         doneAtlasLoading();
-            setRestoreMsg(job.message || (job.status === 'ok' ? 'Restauration terminée' : 'Échec'));
+            setRestoreMsg(job.status === 'failed' ? describeRestoreFailure(job) : (job.message || 'Restauration terminée'));
             if (job.status === 'ok') toast(job.message || 'Restauration OK', 'success');
-            else toast(job.message || 'Restauration échouée — réessayez', 'error');
+            else toast(describeRestoreFailure(job), 'error');
           } else {
             timer = setTimeout(tick, 2500);
           }
@@ -3323,7 +3328,7 @@ if (needsCompanySettings && loading && !settings) return (
           </div>
           {/* v0.9.3 — status strip built from the R2 listing already loaded
               (no extra request, no D1 read). */}
-          <BackupStatusStrip list={backupList} status={backupListStatus} />
+          <BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} />
           <div className="bk-grid">
           <section className="bk-card" aria-labelledby="bk-now-title">
             <div className="bk-card-head">
@@ -3446,7 +3451,7 @@ if (needsCompanySettings && loading && !settings) return (
                     const job = st?.data;
                     if (job) {
                       setRestoreJob(job);
-                      setRestoreMsg(job.message || '');
+                      setRestoreMsg(job.status === 'failed' ? describeRestoreFailure(job) : (job.message || ''));
                       const prog = Number(job.progress);
                       if (Number.isFinite(prog)) setAtlasLoading(prog);
                       if (job.status === 'ok' || job.status === 'failed') {
@@ -3455,9 +3460,9 @@ if (needsCompanySettings && loading && !settings) return (
                         setRestoreBusy(false);
                         localStorage.removeItem('atlas_restore_job_id');
                         doneAtlasLoading();
-                        setRestoreMsg(job.message || '');
+                        setRestoreMsg(job.status === 'failed' ? describeRestoreFailure(job) : (job.message || ''));
                         if (job.status === 'ok') toast(job.message || 'Restauration terminée', 'success');
-                        else toast(job.message || 'Échec — vous pouvez réessayer', 'error');
+                        else toast(describeRestoreFailure(job), 'error');
                         return;
                       }
                     }
@@ -3574,7 +3579,7 @@ if (needsCompanySettings && loading && !settings) return (
                     const job = st?.data;
                     if (job) {
                       setRestoreJob(job);
-                      setRestoreMsg(job.message || '');
+                      setRestoreMsg(job.status === 'failed' ? describeRestoreFailure(job) : (job.message || ''));
                       const prog = Number(job.progress);
                       if (Number.isFinite(prog)) setAtlasLoading(prog);
                       if (job.status === 'ok' || job.status === 'failed') {
@@ -3584,7 +3589,7 @@ if (needsCompanySettings && loading && !settings) return (
                         localStorage.removeItem('atlas_restore_job_id');
                         doneAtlasLoading();
                         if (job.status === 'ok') toast(job.message || 'Restauration terminée', 'success');
-                        else toast(job.message || 'Échec', 'error');
+                        else toast(describeRestoreFailure(job), 'error');
                       }
                     }
                   } catch { /* */ }

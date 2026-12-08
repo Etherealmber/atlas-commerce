@@ -32,11 +32,8 @@ function formatSize(bytes?: number): string {
   return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
 }
 
-/**
- * v0.9.3 — summary of the R2 backups, computed only from the listing the
- * Settings page already loads (no extra request, no D1 read).
- */
-export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready' }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error' }) {
+/** Summarizes the R2 listing and the separately recorded last backup check. */
+export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready', checkedAt = null }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error'; checkedAt?: string | null }) {
   let latest: BackupItem | null = null;
   let latestAt = 0;
   for (const item of list) {
@@ -44,6 +41,8 @@ export default function BackupStatusStrip({ list, now = Date.now(), status = 're
     if (at > latestAt || (!latest && item.key === 'backups/latest.abk')) { latest = item; latestAt = at; }
   }
   const snapshots = list.filter((x) => String(x.key || '').startsWith('backups/30m/')).length;
+  const checkTime = checkedAt ? Date.parse(checkedAt) : 0;
+  const hasCheck = Number.isFinite(checkTime) && checkTime > 0;
   const stale = latestAt > 0 && now - latestAt > 36 * 3600 * 1000;
   const tone = status !== 'ready' || !latestAt ? 'bk-dot--idle' : stale ? 'bk-dot--warn' : 'bk-dot--ok';
   return (
@@ -62,12 +61,16 @@ export default function BackupStatusStrip({ list, now = Date.now(), status = 're
         <span className="bk-stat-label">Points de restauration</span>
         <strong>{status === 'ready' ? snapshots || list.length || 0 : '—'}</strong>
       </div>
+      <div className="bk-stat">
+        <span className="bk-stat-label">Dernière vérification enregistrée</span>
+        <strong title={hasCheck ? new Date(checkTime).toLocaleString('fr-FR') : undefined}>{status === 'ready' && hasCheck ? relative(checkTime, now) : '—'}</strong>
+      </div>
       <div className="bk-stat bk-stat--chips">
         <span className="bk-chip">AES-256-GCM</span>
         <span className="bk-chip">Planification externe : 12 h</span>
         <span className="bk-chip">Rétention 7 j</span>
       </div>
-      <p className="bk-strip-note">{status === 'loading' ? 'Vérification de la liste des sauvegardes…' : status === 'error' ? 'Liste indisponible : actualisez pour vérifier les sauvegardes.' : !list.length ? 'Aucune sauvegarde détectée dans cette liste.' : stale ? 'Dernière sauvegarde détectée il y a plus de 36 heures. Vérifiez la planification externe.' : 'Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.'}</p>
+      <p className="bk-strip-note">{status === 'loading' ? 'Vérification de la liste des sauvegardes…' : status === 'error' ? 'Liste indisponible : actualisez pour vérifier les sauvegardes.' : !list.length ? 'Aucune sauvegarde détectée dans cette liste.' : stale ? 'Le dernier fichier date de plus de 36 heures. Une vérification sans changement ne crée pas de nouveau fichier ; vérifiez aussi la planification externe.' : 'Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.'}</p>
     </div>
   );
 }

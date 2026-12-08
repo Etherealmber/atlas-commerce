@@ -111,6 +111,7 @@ export function restorePartialReceiptGuard(db: D1Database, jobId: string): D1Pre
 /** A bounded replacement of every selected table in one D1 transaction. */
 export async function restoreAtomicReplacement(db: D1Database, jobId: string, order: string[], tables: Record<string, unknown>, allowed: ReadonlySet<string>, expected?: { tables: Record<string, unknown>; schema: Record<string, string> } | { typed: Record<string, TypedRestoreTable>; schema: Record<string, string>; absent?: string[] }): Promise<{ rows: number; alreadyApplied: boolean }> {
   const { touchedReceiptGroup, completeReceiptGroup } = validateRestoreSelection(jobId, order, tables, allowed);
+  if (expected && 'typed' in expected && expected.absent?.some(t => !allowed.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
   const rows = order.reduce((n, t) => n + (tables[t] as unknown[]).length, 0);
   assertAtomicRestoreSize(order, tables);
   const hash = await hashCanonicalPayload({ order, tables });

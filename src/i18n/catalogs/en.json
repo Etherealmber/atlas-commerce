@@ -2987,5 +2987,18 @@
   "Sauvegardes compressées et chiffrées (.abk). La planification dépend du service externe configuré.": "Compressed and encrypted backups (.abk). Scheduling depends on the configured external service.",
   "Création de la sauvegarde en cours. La progression exacte n’est pas disponible.": "Creating the backup. Exact progress is unavailable.",
   "La restauration peut modifier les données. Suivez son statut avant de réessayer.": "A restore can change data. Check its status before retrying.",
-  "Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative.": "A restore in progress cannot be cancelled here. Check its status before attempting another."
+  "Une restauration en cours ne peut pas être annulée ici. Vérifiez son statut avant toute nouvelle tentative.": "A restore in progress cannot be cancelled here. Check its status before attempting another.",
+  "Dernière vérification enregistrée": "Last recorded check",
+  "Le dernier fichier date de plus de 36 heures. Une vérification sans changement ne crée pas de nouveau fichier ; vérifiez aussi la planification externe.": "The latest file is over 36 hours old. A check with no changes does not create a new file; also check the external schedule.",
+  "Statut des sauvegardes indisponible.": "Backup status unavailable.",
+  "Cette sauvegarde contient des comptes ou des paramètres de sécurité. Choisissez la restauration des données métier pour les conserver.": "This backup contains accounts or security settings. Choose the business-data restore to preserve them.",
+  "La sauvegarde contient des données ou colonnes incompatibles avec la base actuelle.": "The backup contains data or columns incompatible with the current database.",
+  "Une table de la sauvegarde est absente de la base actuelle.": "A table in the backup is absent from the current database.",
+  "Le point de sécurité est indisponible ou ne correspond pas aux données actuelles.": "The safety copy is unavailable or does not match the current data.",
+  "Les données de réception de cette sauvegarde sont incomplètes.": "Receipt data in this backup is incomplete.",
+  "La sauvegarde ou la base dépasse la limite de restauration prise en charge.": "The backup or database exceeds the supported restore limit.",
+  "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.": "A safety check or database constraint rejected the transaction. No partial changes were published.",
+  "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.": "The backup is unreadable or its encryption key does not match.",
+  "La sauvegarde ne contient aucune table exploitable.": "The backup contains no usable tables.",
+  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restore rejected. Check the backup and safety copy."
 }

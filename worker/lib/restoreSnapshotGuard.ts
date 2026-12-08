@@ -47,6 +47,29 @@ export async function restoreSnapshotAssertions(
   return statements;
 }
 
+/** Tables absent from an old snapshot may exist now, but only an empty table
+ * can be left untouched. Check the schema and emptiness in the publication
+ * transaction, so a concurrent insert still rejects the entire restore. */
+export async function restoreAbsentTableAssertions(db: D1Database, jobId: string, absent: string[]): Promise<D1PreparedStatement[]> {
+  const rows = await db.prepare("SELECT name, sql FROM sqlite_master WHERE type='table' AND name IN (SELECT value FROM json_each(?))").bind(JSON.stringify(absent)).all();
+  if ((rows as { success: boolean }).success === false || !Array.isArray(rows.results)) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+  const found = new Map(rows.results.map((row: any) => [String(row.name), row.sql]));
+  const statements: D1PreparedStatement[] = [];
+  for (const table of absent) {
+    if (!IDENT.test(table)) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    const schema = found.get(table);
+    const marker = `${jobId}:absent:${table}`;
+    if (schema !== undefined) {
+      if (typeof schema !== 'string' || !schema) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+      statements.push(db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name=? AND sql=?) AND NOT EXISTS (SELECT 1 FROM "${table}") THEN 1 ELSE 0 END`).bind(marker, table, schema));
+    } else {
+      statements.push(db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name=?) THEN 1 ELSE 0 END`).bind(marker, table));
+    }
+    statements.push(db.prepare('DELETE FROM restore_atomic_assertions WHERE marker = ?').bind(marker));
+  }
+  return statements;
+}
+
 /** Prototype comparison for typed evidence captured alongside the safety copy.
  * The caller must authenticate it and supply the exact captured schema. */
 export async function restoreTypedSnapshotAssertions(
@@ -58,12 +81,7 @@ export async function restoreTypedSnapshotAssertions(
   const stmts: D1PreparedStatement[] = [];
   const absent = expected.absent || [];
   if (!Array.isArray(absent) || absent.length > 100 || new Set(absent).size !== absent.length || absent.some(t => typeof t !== 'string' || !IDENT.test(t) || order.includes(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
-  if (absent.length) {
-    const marker = `${jobId}:absent`;
-    stmts.push(db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN NOT EXISTS
-      (SELECT 1 FROM sqlite_master WHERE type='table' AND name IN (SELECT value FROM json_each(?))) THEN 1 ELSE 0 END`).bind(marker, JSON.stringify(absent)));
-    stmts.push(db.prepare('DELETE FROM restore_atomic_assertions WHERE marker = ?').bind(marker));
-  }
+  if (absent.length) stmts.push(...await restoreAbsentTableAssertions(db, jobId, absent));
   for (const table of order) {
     const snapshot = expected.typed[table];
     if (!IDENT.test(table) || typeof expected.schema[table] !== 'string' || !expected.schema[table] || !Array.isArray(snapshot.columns) || snapshot.columns.some(c => typeof c !== 'string') || snapshot.rows.some(row => !validTypedRestoreRow(row, snapshot.columns.length))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');

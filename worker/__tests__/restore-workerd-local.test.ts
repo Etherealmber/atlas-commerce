@@ -82,6 +82,9 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id));\nINSERT INTO clients VALUES (1, "backup version");\nINSERT INTO invoices VALUES (1, 1);');
     const backup = await mf.dispatchFetch('https://local.test/api/admin/backup-now', { method: 'POST' });
     expect(backup.status).toBe(200);
+    const statusBefore = await (await mf.dispatchFetch('https://local.test/api/admin/backup-status')).json() as any;
+    expect(statusBefore.data.has_latest).toBe(true);
+    expect(statusBefore.data.last_checked).toBeTruthy();
     const latest = new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer());
     await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('current version').run();
     const response = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
@@ -222,7 +225,13 @@ it('supports an explicit business-only restore while preserving live account, se
     expect(await db.prepare('SELECT secret FROM api_keys').first()).toEqual({ secret: 'rotated' });
     expect(await db.prepare('SELECT username, entity FROM audit_log').first()).toEqual({ username: 'active', entity: 'current-audit' });
     expect(result.unavailable_tables).toContain('categories');
-    await db.exec('CREATE TABLE categories(id INTEGER PRIMARY KEY, name TEXT);\nINSERT INTO categories VALUES(1, "newer business data");\nUPDATE clients SET name="after restore";');
+    // An old snapshot can omit a business table introduced later. An empty
+    // live table is harmless; rows added later must still block replacement.
+    await db.exec('CREATE TABLE categories(id INTEGER PRIMARY KEY, name TEXT);\nUPDATE clients SET name="before empty restore";');
+    const emptyNewTable = await startAndWait({ key: 'backups/latest.abk', scope: 'business_preserving_security' });
+    expect(emptyNewTable).toMatchObject({ status: 'ok' });
+    expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'backup' });
+    await db.exec('INSERT INTO categories VALUES(1, "newer business data");\nUPDATE clients SET name="after restore";');
     const missingBusiness = await startAndWait({ key: 'backups/latest.abk', scope: 'business_preserving_security' });
     expect(missingBusiness).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
     expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'after restore' });
