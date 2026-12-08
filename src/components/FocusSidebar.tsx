@@ -48,6 +48,7 @@ import {
 import { openConsentSettings } from '../lib/cookieConsent';
 import { resetWelcome } from '../lib/welcome';
 import { hasUnreadWhatsNew } from '../lib/whatsNew';
+import { focusOverlayState, isFocusOverlayPath } from '../lib/focusOverlay';
 
 type IconCmp = ComponentType<{ size?: number; strokeWidth?: number; className?: string; 'aria-hidden'?: boolean }>;
 
@@ -75,6 +76,7 @@ type FocusSidebarProps = {
   onCloseMobile?: () => void;
   /** True when user is inside authenticated DesktopShell */
   authenticated?: boolean;
+  forceExpanded?: boolean;
 };
 
 const STORAGE_KEY = 'atlas-focus-sidebar-collapsed';
@@ -91,6 +93,7 @@ export default function FocusSidebar({
   onOpenMobile,
   onCloseMobile,
   authenticated,
+  forceExpanded = false,
 }: FocusSidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -212,7 +215,7 @@ export default function FocusSidebar({
       window.location.assign(to);
       return;
     }
-    navigate(to, to === '/settings' && !isSettings ? { state: { settingsReturnTo: location.pathname + location.search + location.hash } } : undefined);
+    navigate(to, loggedIn && isFocusOverlayPath(to.split('?')[0]) ? { state: focusOverlayState(location) } : undefined);
   };
 
   const goSettingsTab = (tab: string) => {
@@ -620,7 +623,7 @@ export default function FocusSidebar({
 
   // The phone drawer always shows labels: the desktop « rail » state (icons
   // only) made it a wide panel of lone icons.
-  const railCollapsed = collapsed && !mobileOpen;
+  const railCollapsed = !forceExpanded && collapsed && !mobileOpen;
 
   return (
     <>
@@ -649,7 +652,7 @@ export default function FocusSidebar({
         aria-label={`Navigation ${sidebarTitle}`}
       >
         <div className="atlas-focus-sidebar-head">
-          <button
+          {!forceExpanded && <button
             type="button"
             className="atlas-focus-collapse-btn"
             onClick={() => (mobileOpen ? onCloseMobile?.() : setCollapsed((v) => !v))}
@@ -658,7 +661,7 @@ export default function FocusSidebar({
             aria-expanded={mobileOpen ? true : !railCollapsed}
           >
             {railCollapsed ? <PanelLeftOpen size={17} strokeWidth={1.9} /> : <PanelLeftClose size={17} strokeWidth={1.9} />}
-          </button>
+          </button>}
           {!railCollapsed && <span className="atlas-focus-sidebar-title">{sidebarTitle}</span>}
         </div>
 

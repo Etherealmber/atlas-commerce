@@ -4,6 +4,8 @@ export const APP_TAGLINE = 'Stock · Caisse · Facturation';
 export const APP_VERSION = '0.9.6-beta';
 /* v0.7 — date toujours à jour (demande user) : date du jour UTC. */
 export const APP_BUILD_DATE = '2026-10-20';
+/** Owner-specified 0.9.6 publication: midnight in China. */
+export const RELEASE_096_PUBLISHED_AT = '2026-12-08T16:00:00Z';
 export const APP_CHANNEL = 'beta' as const;
 /** Historical planning date; publication time is sourced from GitHub. */
 export const PLANNED_RELEASE_DATE = '2026-10-20';

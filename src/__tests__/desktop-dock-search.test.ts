@@ -26,7 +26,7 @@ it('does not show the removed search in the desktop dock while keeping its other
   localStorage.setItem('atlas-whats-new-seen', '0.9.4');
   window.history.replaceState({}, '', '/dashboard?mode=pc');
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, data: [] }), { headers: { 'Content-Type': 'application/json' } })));
-  host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
+  host = document.createElement('div'); host.id = 'root'; document.body.appendChild(host); root = createRoot(host);
   await Promise.all([import('../pages/Dashboard'), import('../pages/Products'), import('../pages/Quotes'), import('../pages/ProductHistory'), import('../components/AtlasAgent'), import('../components/WhatsNewModal')]);
   await act(async () => { root.render(createElement(App)); });
   const dock = host.querySelector<HTMLElement>('.ac-desktop-dock')!;
@@ -134,19 +134,19 @@ it('does not show the removed search in the desktop dock while keeping its other
     await act(async () => back!.click()); // opened directly (no in-app history) → the list
     expect(host.querySelector('.ac-dock-expand')?.textContent?.trim()).toBe('Produits & stock');
     expect(host.querySelector('.ac-desktop-top-row > a.ac-home-pill')).toBeNull();
-    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/settings"]')!.click());
-    // Settings is a lazy chunk: the navigation commits once it has loaded.
-    for (let i = 0; i < 60 && !host.querySelector('.layout--focus'); i++) {
+    const background = host.querySelector('main.content');
+    await act(async () => host.querySelector<HTMLAnchorElement>('.sidebar-settings-nav a[href="/settings"]')!.click());
+    for (let i = 0; i < 60 && !host.querySelector('.settings-surface'); i++) {
       await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
     }
-    const home = host.querySelector<HTMLAnchorElement>('.ac-desktop-top-row > a.ac-home-pill');
-    expect(home?.getAttribute('href')).toBe('/dashboard');
-    expect(home?.getAttribute('aria-label')).toBe('Retour au tableau de bord');
-    expect(home?.querySelector('svg')).not.toBeNull();
-    expect(home?.querySelector('.ac-home-pill-label')?.textContent).toBe('Tableau de bord');
-    await act(async () => home!.click());
-    expect(host.querySelector('.ac-dock-expand')?.textContent?.trim()).toBe('Tableau de bord');
     expect(host.querySelector('.ac-desktop-top-row > a.ac-home-pill')).toBeNull();
+    expect(host.querySelector('main.content')).toBe(background);
+    const close = host.querySelector<HTMLAnchorElement>('.settings-surface-close')!;
+    expect(close?.getAttribute('href')).toBe('/products');
+    await act(async () => close.click());
+    expect(host.querySelector('main.content')).toBe(background);
+    expect(host.querySelector('.settings-surface')).toBeNull();
+    expect(host.querySelector('.ac-dock-expand')?.textContent?.trim()).toBe('Produits & stock');
   } finally {
     if (originalScroll) Object.defineProperty(window, 'scrollY', originalScroll);
     else Reflect.deleteProperty(window, 'scrollY');
