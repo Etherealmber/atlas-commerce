@@ -16,6 +16,18 @@ import { getApiBase, isNativeApp } from './config';
 import { uiToast } from './components/AppDialogs';
 import { dedupedGet, invalidateGetCache, peekFreshGet } from './lib/perf';
 
+/** Only fixed, bounded diagnostic values from the server are reported. */
+export function schemaInitializingStack(details: any): string {
+  const allowed = (value: unknown, values: string[]) => values.includes(String(value)) ? String(value) : 'unknown';
+  const migration = allowed(details?.migration, ['auto_sql_migrations_0013_0020', 'offline_ops_schema_v20']);
+  const phase = allowed(details?.phase, ['starting', 'offline', 'cash', 'attendance', 'payroll', 'accounting', 'dunning', 'dgi']);
+  const age = allowed(details?.age, ['under_10s', '10s_to_1m', '1m_to_5m', 'over_5m']);
+  const ms = details?.waiterLimitMs;
+  const limit = typeof ms === 'number' && Number.isInteger(ms) && ms >= 1000 && ms <= 60000 ? `${ms / 1000}s` : 'unknown';
+  return `SCHEMA_INITIALIZING: migration=${migration}; phase=${phase}; age=${age}; waiter_limit=${limit}. Observation côté isolate, pas preuve de cause.`;
+}
+let lastSchemaWaitNotice = 0;
+
 /** Resolve on each use so Capacitor native is detected reliably */
 export function getBase(): string {
   return getApiBase();
@@ -120,6 +132,10 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
         if (code === 'SERVICE_UNAVAILABLE' && body.details?.reason === 'SCHEMA_INITIALIZING' && retryAfter) {
           const seconds = Number(retryAfter);
           if (attempt === 0 && Number.isFinite(seconds) && seconds > 0 && seconds <= 3) {
+            if (!options?.silent && Date.now() - lastSchemaWaitNotice > 10_000) {
+              lastSchemaWaitNotice = Date.now();
+              try { uiToast('Initialisation en cours. Nouvelle tentative dans quelques instants…', 'info'); } catch { /* */ }
+            }
             await new Promise((r) => setTimeout(r, seconds * 1000));
             continue;
           }
@@ -294,12 +310,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
         (data.details?.reason === 'SCHEMA_INITIALIZING' || data.error === 'Initialisation en cours. Réessayez dans quelques instants.')) {
       // These values are allowlisted: never include paths, query strings, SQL,
       // database errors or arbitrary server-supplied text in issue diagnostics.
-      const details = data.details || {};
-      const allowed = (value: unknown, values: string[]) => values.includes(String(value)) ? String(value) : 'unknown';
-      const migration = allowed(details.migration, ['auto_sql_migrations_0013_0020', 'offline_ops_schema_v20']);
-      const phase = allowed(details.phase, ['starting', 'offline', 'cash', 'attendance', 'payroll', 'accounting', 'dunning', 'dgi']);
-      const age = allowed(details.age, ['under_10s', '10s_to_1m', '1m_to_5m', 'over_5m']);
-      const componentStack = `SCHEMA_INITIALIZING: migration=${migration}; phase=${phase}; age=${age}; waiter_limit=3s. Observation côté isolate, pas preuve de cause.`;
+      const componentStack = schemaInitializingStack(data.details);
       reportCrash(new Error('Initialisation du schéma indisponible après attente'), { route: '/application', componentStack });
     }
     let msg = data.error || `Erreur (${res.status})`;

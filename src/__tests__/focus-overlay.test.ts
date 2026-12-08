@@ -15,7 +15,7 @@ describe('focus dialog background', () => {
     expect(about.settingsReturnTo).toBe(first.settingsReturnTo);
   });
   it('recognizes only the intended focus routes', () => {
-    expect(['/settings', '/settings/profile', '/about', '/whats-new'].every(isFocusOverlayPath)).toBe(true);
-    expect(['/products', '/settings-other', '/about-us', '/privacy'].some(isFocusOverlayPath)).toBe(false);
+    expect(['/settings', '/settings/profile', '/about', '/whats-new', '/privacy', '/terms', '/licenses'].every(isFocusOverlayPath)).toBe(true);
+    expect(['/products', '/settings-other', '/about-us', '/privacy-policy'].some(isFocusOverlayPath)).toBe(false);
   });
 });

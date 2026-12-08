@@ -1,6 +1,8 @@
 import { scopedKey } from './dataScope';
 import { AppError } from './errors';
 
+export const SCHEMA_WAITER_LIMIT_MS = 10_000;
+
 export class SchemaBusyError extends AppError {
   constructor(readonly migration: string = 'unknown', readonly phase: string = 'unknown', readonly age: string = 'unknown') {
     super('SERVICE_UNAVAILABLE', 'Initialisation en cours. Réessayez dans quelques instants.');
@@ -65,7 +67,7 @@ export async function schemaOnceForDb(db: D1Database, key: string, fn: () => Pro
     // Wait using timers owned by this request, never the other request's I/O.
     // A bounded wait avoids hanging forever if the initializing request died;
     // fail closed rather than overlap a potentially destructive rebuild.
-    for (let i = 0; active.has(key) && i < 150; i++) {
+    for (let i = 0; active.has(key) && i < SCHEMA_WAITER_LIMIT_MS / 20; i++) {
       await new Promise<void>(resolve => setTimeout(resolve, 20));
     }
     if (_dbSchemaDone.get(root)?.has(key)) return;

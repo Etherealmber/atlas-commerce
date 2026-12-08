@@ -250,3 +250,15 @@ html[data-theme="dark"] .settings-surface { background: #19191b; border-color: #
   html body #root .settings-surface .ac-settings-bento :is(.settings-shell, .settings-main):not(#settings-tone-a):not(#settings-tone-b):not(#settings-tone-c) { background: #f3f4f6 !important; }
   html[data-theme="dark"] body #root .settings-surface .ac-settings-bento :is(.settings-shell, .settings-main):not(#settings-tone-a):not(#settings-tone-b):not(#settings-tone-c) { background: #121215 !important; }
 }
+
+@media (min-width: 961px) {
+  /* Icon colors must follow the selected capsule, despite global SVG rules. */
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar nav a.active svg:not(#rail-active-a):not(#rail-active-b) { color: #fff !important; stroke: currentColor !important; }
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar nav a.active svg:not(#rail-active-a):not(#rail-active-b) { color: #111217 !important; }
+  /* The menu remains scrollable with a wheel or keyboard without a second bar. */
+  html body #root .settings-surface .atlas-focus-sidebar-scroll { scrollbar-width: none; }
+  html body #root .settings-surface .atlas-focus-sidebar-scroll::-webkit-scrollbar { display: none; }
+}
+@media (min-width: 961px) {
+  html:not(.phone-shell) body:has(.settings-surface-overlay) button.atlas-agent-fab.atlas-agent-fab-premium:not(#focus-hidden-agent) { visibility: hidden !important; }
+}

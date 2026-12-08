@@ -1,6 +1,6 @@
 import { useLang } from '../i18n/core';
 import { ArabicTerms } from '../components/ArabicLegal';
-import { Link } from 'react-router-dom';
+import { FocusLegalLink as Link } from '../components/FocusLegalLink';
 import { APP_NAME } from '../version';
 
 export default function Terms() {

@@ -32,7 +32,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { APP_VERSION } from '../version';
 import { createPortal } from 'react-dom';
 import { api, BASE, peekCachedSettings } from '../api';
@@ -76,6 +76,7 @@ const panelLoading = <p role="status">Chargement de la section…</p>;
 
 export default function Settings() {
   const navigate = useNavigate();
+  const location = useLocation();
   // v0.7.6 — préférence « page d'ouverture » (localStorage, par appareil)
   const [startPagePref, setStartPagePref] = useState<string>(() => getStartPage());
   const [startPageSaved, setStartPageSaved] = useState(false);
@@ -167,12 +168,12 @@ export default function Settings() {
           JSON.stringify({ id: id || '', tab: tab || '' }),
         );
       } catch { /* */ }
-      if (tab) setSearchParams({ tab }, { replace: true });
+      if (tab) setSearchParams({ tab }, { replace: true, state: location.state });
       scrollWithRetry(id, tab);
     };
     window.addEventListener('atlas-settings-go-anchor', onGo as EventListener);
     return () => window.removeEventListener('atlas-settings-go-anchor', onGo as EventListener);
-  }, [setSearchParams]);
+  }, [setSearchParams, location.state]);
 
 
 
@@ -230,7 +231,7 @@ export default function Settings() {
   const setActiveTab = (id: string) => {
     const next = new URLSearchParams(searchParams);
     next.set('tab', id);
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, state: location.state });
   };
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('backups/latest.abk');
@@ -4151,7 +4152,7 @@ if (needsCompanySettings && loading && !settings) return (
                 className="secondary"
                 onClick={() => {
                   setActiveTab('audit');
-                  try { setSearchParams({ tab: 'audit' }, { replace: true }); } catch { /* */ }
+                  try { setSearchParams({ tab: 'audit' }, { replace: true, state: location.state }); } catch { /* */ }
                 }}
               >
                 Voir le journal d’audit
