@@ -3024,5 +3024,8 @@
   "Aucune demande en attente.": "Aucune demande en attente.",
   "Export en cours…": "Export en cours…",
   "Export impossible. Réessayez.": "Export impossible. Réessayez.",
-  "Export vide — aucun fichier à télécharger.": "Export vide — aucun fichier à télécharger."
+  "Export vide — aucun fichier à télécharger.": "Export vide — aucun fichier à télécharger.",
+  "Téléchargé": "Téléchargé",
+  "Cet export est déjà en cours.": "Cet export est déjà en cours.",
+  "Export trop long. Réessayez.": "Export trop long. Réessayez."
 }

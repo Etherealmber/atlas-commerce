@@ -2973,5 +2973,8 @@
   "Aucune demande en attente.": "لا توجد طلبات معلّقة.",
   "Export en cours…": "جارٍ التصدير…",
   "Export impossible. Réessayez.": "تعذر التصدير. يرجى المحاولة مجدداً.",
-  "Export vide — aucun fichier à télécharger.": "التصدير فارغ — لا يوجد ملف للتنزيل."
+  "Export vide — aucun fichier à télécharger.": "التصدير فارغ — لا يوجد ملف للتنزيل.",
+  "Téléchargé": "تم التنزيل",
+  "Cet export est déjà en cours.": "هذا التصدير قيد التنفيذ بالفعل.",
+  "Export trop long. Réessayez.": "استغرق التصدير وقتاً طويلاً. يرجى المحاولة مجدداً."
 }
