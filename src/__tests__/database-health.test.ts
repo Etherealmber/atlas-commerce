@@ -47,7 +47,14 @@ it('offers safe navigation and an opt-in refresh without launching management ac
   expect(health).toHaveBeenCalledTimes(1);
   const checkbox=host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
   expect(checkbox.checked).toBe(false);
+  vi.useFakeTimers();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   await act(async()=>checkbox.click());
   expect(checkbox.checked).toBe(true);
- } finally { await act(async()=>root.unmount()); host.remove(); }
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000); });
+  expect(health).toHaveBeenCalledTimes(2);
+  await act(async()=>checkbox.click());
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000); });
+  expect(health).toHaveBeenCalledTimes(2);
+ } finally { await act(async()=>root.unmount()); host.remove(); vi.useRealTimers(); }
 });
