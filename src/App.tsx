@@ -1,7 +1,7 @@
 import MobileBottomNav from './components/erp/MobileBottomNav';
 import { useEffect, useLayoutEffect, useState, useRef, lazy, Suspense } from 'react';
 import { detailBackTarget } from './lib/detailBack';
-import { ArrowLeft, ArrowRight, Bell, ChevronRight, ClipboardCheck, FileText, LayoutDashboard, Package, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, ChevronRight, ClipboardCheck, FileText, Package, Users } from 'lucide-react';
 import { canOpenPhoneBalance, canOpenPhoneEmployees } from './mobile/PhoneDock';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { SidebarBrandLogo } from './components/brand/SidebarBrandLogo';
@@ -16,6 +16,7 @@ import { isLoggedIn, getToken, clearToken, startSessionGuard, getDisplayInitials
 import { PublicSettingsTopbar } from './components/PublicChrome';
 import FocusSidebar from './components/FocusSidebar';
 import SettingsSurface from './components/SettingsSurface';
+import { focusOverlayState, isFocusOverlayPath } from './lib/focusOverlay';
 import GlobalSearchPanel from './components/GlobalSearchPanel';
 import { startDestination } from './lib/startPage';
 import { desktopLoginReturn } from './lib/desktopApproval';
@@ -1144,7 +1145,7 @@ function DesktopShell() {
           )}
         </nav>
         <nav className="sidebar-settings-nav" aria-label="Paramètres">
-          <NavLink to="/settings" state={{ settingsReturnTo: location.pathname + location.search + location.hash }} title="Paramètres" data-tooltip="Paramètres" className={({ isActive }) => (isActive ? 'active' : '')}>
+          <NavLink to="/settings" state={focusOverlayState(location)} title="Paramètres" data-tooltip="Paramètres" className={({ isActive }) => (isActive ? 'active' : '')}>
             <span className="nav-main"><NavIcon d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 12a7.4 7.4 0 0 0-.12-1.3l2.1-1.6-2-3.5-2.45 1a7.4 7.4 0 0 0-2.2-1.3L14.3 2.6h-4l-.43 2.7a7.4 7.4 0 0 0-2.2 1.3l-2.45-1-2 3.5 2.1 1.6a7.4 7.4 0 0 0 0 2.6l-2.1 1.6 2 3.5 2.45-1a7.4 7.4 0 0 0 2.2 1.3l.43 2.7h4l.43-2.7a7.4 7.4 0 0 0 2.2-1.3l2.45 1 2-3.5-2.1-1.6c.08-.43.12-.86.12-1.3z" /><span className="nav-label">Paramètres</span></span>
           </NavLink>
         </nav>
@@ -1189,12 +1190,6 @@ function DesktopShell() {
 
         <div className="ac-main-column">
         <div className="ac-desktop-top-row">
-        {isFocusRoute && (
-          <Link className={`ac-home-pill${actionsCompact ? '' : ' is-expanded'}`} to="/dashboard" aria-label="Retour au tableau de bord" title="Retour au tableau de bord">
-            <LayoutDashboard size={16} strokeWidth={2} aria-hidden="true" />
-            <span className="ac-home-pill-label">Tableau de bord</span>
-          </Link>
-        )}
         {!isFocusRoute && detailBack && (
           <Link
             className={`ac-home-pill ac-back-pill${actionsCompact ? '' : ' is-expanded'}`}
@@ -1661,23 +1656,20 @@ function PageTitleSync() {
   return null;
 }
 
-export default function App() {
-  // v0.7 — theme (html[data-theme]) must exist on EVERY route, login included:
-  // the login brand pair and dark surfaces key off it (before, only the
-  // DesktopShell mounted useTheme → login fell back to the black lockup).
-  useTheme();
-  useEffect(() => {
-    //Chunks loaded fine on this boot → arm the one-shot reload again.
-    try { sessionStorage.removeItem('atlas-chunk-reload'); } catch { /* */ }
-  }, []);
-  return (
-    <BrowserRouter>
-      <AppDialogsProvider>
-        <DemoProvider>
-          <PageTitleSync />
-          {/* v0.7.7 — panneau recherche dispo sur TOUTES les routes (publiques comprises) */}
-          <GlobalSearchPanel />
-          <Routes>
+function AppRouteViews() {
+  const location = useLocation();
+  const isPhone = useIsPhoneShell();
+  const overlay = !isPhone && isFocusOverlayPath(location.pathname) && isLoggedIn() && isWelcomeCompleted();
+  const state = location.state as { backgroundLocation?: typeof location } | null;
+  const saved = state?.backgroundLocation;
+  const backgroundLocation = overlay
+    ? saved && typeof saved.pathname === 'string' && saved.pathname.startsWith('/') && !saved.pathname.startsWith('//') && !isFocusOverlayPath(saved.pathname)
+      ? saved
+      : { pathname: '/dashboard', search: '', hash: '', state: null, key: 'focus-background' }
+    : undefined;
+  const title = location.pathname === '/about' ? 'À propos' : location.pathname === '/whats-new' ? 'Nouveautés' : 'Paramètres';
+  return <>
+          <Routes location={backgroundLocation || location}>
             <Route path="/login" element={<LoginGate />} />
             <Route path="/login/desktop" element={<Suspense fallback={null}><LoginDesktop /></Suspense>} />
             <Route path="/login/desktop-challenge" element={<Suspense fallback={null}><DesktopChallengePilot /></Suspense>} />
@@ -1706,6 +1698,36 @@ export default function App() {
             <Route path="/dashboard/*" element={<Protected><Shell /></Protected>} />
             <Route path="/*" element={<Protected><Shell /></Protected>} />
           </Routes>
+    {overlay && <SettingsSurface title={title} returnTo={backgroundLocation!.pathname + backgroundLocation!.search + backgroundLocation!.hash}>
+      <div className="atlas-focus-layout">
+        <FocusSidebar authenticated forceExpanded />
+        <div className="atlas-focus-main">
+          <Suspense fallback={<PageSkeleton variant={location.pathname === '/about' ? 'about' : location.pathname === '/whats-new' ? 'changelog' : 'settings'} />}>
+            {location.pathname === '/about' ? <About /> : location.pathname === '/whats-new' ? <WhatsNew /> : <Settings />}
+          </Suspense>
+        </div>
+      </div>
+    </SettingsSurface>}
+  </>;
+}
+
+export default function App() {
+  // v0.7 — theme (html[data-theme]) must exist on EVERY route, login included:
+  // the login brand pair and dark surfaces key off it (before, only the
+  // DesktopShell mounted useTheme → login fell back to the black lockup).
+  useTheme();
+  useEffect(() => {
+    //Chunks loaded fine on this boot → arm the one-shot reload again.
+    try { sessionStorage.removeItem('atlas-chunk-reload'); } catch { /* */ }
+  }, []);
+  return (
+    <BrowserRouter>
+      <AppDialogsProvider>
+        <DemoProvider>
+          <PageTitleSync />
+          {/* v0.7.7 — panneau recherche dispo sur TOUTES les routes (publiques comprises) */}
+          <GlobalSearchPanel />
+          <AppRouteViews />
           <CookieConsent />
         </DemoProvider>
       </AppDialogsProvider>

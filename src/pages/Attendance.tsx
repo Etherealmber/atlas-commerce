@@ -17,7 +17,8 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { focusOverlayState } from '../lib/focusOverlay';
 import { api, BASE } from '../api';
 import { getToken } from '../auth';
 import DatePicker, { MonthPicker } from '../components/DatePicker';
@@ -112,6 +113,7 @@ function statusLabel(s: string) {
 }
 
 export default function Attendance() {
+  const location = useLocation();
   const [date, setDate] = useState(todayMA());
   const [rows, setRows] = useState<Row[]>([]);
   const [page, setPage] = useState(0);
@@ -496,7 +498,7 @@ export default function Attendance() {
               <Clock size={16} aria-hidden="true" />
               <span className="tpa-label">Activer maintenant</span>
             </button>
-            <Link to="/settings?tab=attendance" className="btn secondary ac-disabled-module-cta">
+            <Link to="/settings?tab=attendance" state={focusOverlayState(location)} className="btn secondary ac-disabled-module-cta">
               <Settings size={16} aria-hidden="true" />
               <span className="tpa-label">Ouvrir les paramètres Présence</span>
             </Link>

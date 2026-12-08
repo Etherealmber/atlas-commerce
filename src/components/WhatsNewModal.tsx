@@ -1,3 +1,4 @@
+import { focusOverlayState } from '../lib/focusOverlay';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Heart } from 'lucide-react';
@@ -66,7 +67,7 @@ export default function WhatsNewModal() {
     } catch { /* */ }
     if (goFull) {
       markWhatsNewSeen();
-      navigate('/whats-new');
+      navigate('/whats-new', { state: focusOverlayState(location) });
     }
   };
 

@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { AvatarImage } from '../ui/AvatarImage';
 import { listSavedAccounts, getUsername, clearToken, type SavedAccount } from '../../auth';
 import { SavedAccountItem } from './SavedAccountItem';
+import { focusOverlayState, isFocusOverlayPath } from '../../lib/focusOverlay';
 
 type Props = {
   displayName: string;
@@ -97,7 +98,7 @@ export const TopbarUserMenu: FC<Props> = ({
 
   const go = (path: string) => {
     setOpen(false);
-    navigate(path, path === '/settings' ? { state: { settingsReturnTo: location.pathname + location.search + location.hash } } : undefined);
+    navigate(path, isFocusOverlayPath(path) ? { state: focusOverlayState(location) } : undefined);
   };
 
   const avatarFallback = (

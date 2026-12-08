@@ -136,3 +136,77 @@ html[data-theme="dark"] .settings-surface { background: #19191b; border-color: #
   html body #root .settings-surface-overlay { inset-inline-start: 72px !important; width: auto !important; min-width: 0 !important; padding: 24px !important; }
   html body #root .settings-surface { position: absolute; inset-inline: 24px; top: 50%; transform: translateY(-50%); width: auto !important; max-width: none !important; }
 }
+
+/* One full-page focus dialog; the workspace remains mounted beneath it. */
+@media (min-width: 961px) {
+  html body #root .settings-surface-overlay {
+    inset: 0 !important; width: auto !important; min-width: 0 !important;
+    padding: 16px !important; background: rgba(10, 12, 16, .58);
+  }
+  html body #root .settings-surface {
+    position: absolute; inset: 16px !important; transform: none !important;
+    width: auto !important; max-width: none !important; height: auto !important;
+    border-radius: 24px; box-shadow: 0 28px 90px rgba(0, 0, 0, .32);
+  }
+  html body #root .settings-surface > .atlas-focus-layout { display: flex; height: 100%; width: 100%; padding: 0 !important; }
+  html body #root .settings-surface aside.atlas-focus-sidebar:not(#focus-a):not(#focus-b):not(#focus-c):not(#focus-d) {
+    position: relative !important; inset: auto !important; transform: none !important;
+    flex: 0 0 276px !important; width: 276px !important; height: 100% !important;
+    max-height: none !important; padding: 28px 16px 18px !important;
+    border-radius: 0 !important; box-shadow: none !important;
+  }
+  html body #root .settings-surface .atlas-focus-sidebar-title { font-size: 19px; font-weight: 750; }
+  html body #root .settings-surface .atlas-focus-sidebar-head { padding: 0 8px 18px; }
+  html body #root .settings-surface .atlas-focus-main { flex: 1; min-width: 0; height: 100%; overflow-y: auto; padding: 64px 42px 42px !important; }
+  html body #root .settings-surface .atlas-focus-nav-item:not(.is-active) { background: transparent !important; box-shadow: none !important; }
+  html body #root .settings-surface .atlas-focus-nav-item.is-active { font-weight: 750 !important; }
+  html body #root .settings-surface .atlas-focus-nav-item.is-active .atlas-focus-nav-ico { color: inherit; }
+
+  /* The logo is its own floating capsule, followed by a separate centered rail. */
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar:not(#rail-a):not(#rail-b) {
+    background: transparent !important; border: 0 !important; box-shadow: none !important;
+    overflow: visible !important; gap: 7px; padding: 0 !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar .logo:not(#rail-a):not(#rail-b) {
+    flex: 0 0 56px; width: 56px !important; height: 56px !important; padding: 0 !important; margin: 0 !important;
+    background: var(--ac-sidebar, #fff) !important; border: 1px solid var(--ac-sidebar-border, #e5e7eb) !important;
+    border-radius: 50% !important; box-shadow: 0 8px 24px rgba(0,0,0,.1);
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar > nav:not(#rail-a):not(#rail-b) {
+    background: var(--ac-sidebar, #fff) !important; border-inline: 1px solid var(--ac-sidebar-border, #e5e7eb) !important;
+    padding: 4px 0 !important; margin: 0 !important; gap: 0 !important; scrollbar-width: none;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar > nav:first-of-type:not(#rail-a):not(#rail-b) {
+    flex: 1 1 auto; min-height: 0; border-top: 1px solid var(--ac-sidebar-border, #e5e7eb) !important;
+    border-radius: 28px 28px 0 0 !important; overflow-y: auto;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar > nav.sidebar-settings-nav:not(#rail-a):not(#rail-b) {
+    flex: 0 0 auto; border-top: 0 !important; border-bottom: 1px solid var(--ac-sidebar-border, #e5e7eb) !important;
+    border-radius: 0 0 28px 28px !important; margin-top: -7px !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar nav::-webkit-scrollbar { display: none; }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar nav a:not(#rail-a):not(#rail-b) {
+    height: clamp(30px, calc((100dvh - 145px) / 17), 44px) !important;
+    min-height: clamp(30px, calc((100dvh - 145px) / 17), 44px) !important;
+    flex: 0 0 auto; width: 42px !important; border-radius: 15px !important;
+    background: transparent !important; box-shadow: none !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar nav a.active:not(#rail-a):not(#rail-b) {
+    background: #171b25 !important; color: #fff !important; box-shadow: 0 3px 10px rgba(0,0,0,.2) !important;
+  }
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar nav a.active:not(#rail-a):not(#rail-b) {
+    background: #f5f5f6 !important; color: #111217 !important;
+  }
+}
+@media (min-width: 961px) {
+  html body #root .settings-surface aside.atlas-focus-sidebar button.atlas-focus-nav-item:not(#focus-a):not(#focus-b) {
+    min-height: 30px !important; padding: 3px 9px !important; border-radius: 10px !important;
+  }
+  html body #root .settings-surface .atlas-focus-group-items { gap: 0; }
+  html body #root .settings-surface .atlas-focus-divider { margin-block: 3px; }
+  html body #root .settings-surface .atlas-focus-sidebar-scroll { scrollbar-width: thin; }
+}
+@media (min-width: 961px) {
+  /* Background utilities remain mounted, but cannot float above a modal. */
+  body:has(.settings-surface-overlay) :is(.demo-chip, .atlas-agent-fab, .atlas-agent-panel, .atlas-agent-mascot-hint) { visibility: hidden !important; }
+}

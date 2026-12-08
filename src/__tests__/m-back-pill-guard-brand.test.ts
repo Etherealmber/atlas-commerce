@@ -24,9 +24,9 @@ describe('detail pages: back pill target', () => {
     }
   });
 
-  it('only renders the dashboard pill on focus routes, and the back pill elsewhere', () => {
+  it('removes the dashboard pill and retains detail-page back navigation', () => {
     const app = read('src/App.tsx');
-    expect(app).toMatch(/\{isFocusRoute && \(\s*<Link className=\{`ac-home-pill\$\{actionsCompact \? '' : ' is-expanded'\}`\}/);
+    expect(app).not.toContain('aria-label="Retour au tableau de bord"');
     expect(app).toMatch(/!isFocusRoute && detailBack && \(/);
     expect(app).toContain('ac-back-pill');
   });

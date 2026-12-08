@@ -129,10 +129,10 @@ describe('page actions, home pill and Nouveautés layout', () => {
     expect(enter).not.toMatch(/onPointerEnter=\{[\s\S]*?setActionsCompact\(false\)[\s\S]*?onPointerLeave/);
   });
 
-  it('replaces the dock back arrow with an icon-only home pill that expands on hover', () => {
+  it('removes the dashboard pill while retaining the detail back pill styling', () => {
     const app = readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
     expect(app).not.toMatch(/ac-dock-back/);
-    expect(app).toMatch(/\{isFocusRoute && \(\s*<Link className=\{`ac-home-pill\$\{actionsCompact \? '' : ' is-expanded'\}`\} to="\/dashboard"/);
+    expect(app).not.toContain('aria-label="Retour au tableau de bord"');
     expect(shell).toMatch(/a\.ac-home-pill > \.ac-home-pill-label[^{]*\{[^}]*max-width: 0/);
     expect(shell).toMatch(/a\.ac-home-pill:is\(:hover, :focus-visible, \.is-expanded\) > \.ac-home-pill-label[^{]*\{[^}]*opacity: 1/);
   });

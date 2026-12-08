@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Wrench, AlertCircle, ArrowUpCircle, Heart, Users } from 'lucide-react';
-import { RELEASE_VISIBLE_CAP, semverAtMost } from '../version';
+import { RELEASE_VISIBLE_CAP, RELEASE_096_PUBLISHED_AT, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
 import { fetchGithubReleaseTimes } from '../lib/releaseClock';
 import { useReleaseNow } from '../lib/useReleaseNow';
@@ -42,7 +42,7 @@ type Release = {
 
 // Publication time specified by the project owner: midnight in China (UTC+8).
 export const UPCOMING_RELEASE_096: Release = {
-  version: '0.9.6', date: '9 décembre 2026', ownerPublishedAt: '2026-12-08T16:00:00Z', sections: [
+  version: '0.9.6', date: '9 décembre 2026', ownerPublishedAt: RELEASE_096_PUBLISHED_AT, sections: [
     { kind: 'improvements', items: [
       { id: '096i1', platforms: ['web'], text: 'Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.' },
       { id: '096i2', platforms: ['web'], text: 'Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.' },

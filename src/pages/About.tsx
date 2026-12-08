@@ -1,9 +1,10 @@
+import { focusOverlayState } from '../lib/focusOverlay';
 /**
  * About — Dashboard Bento redesign: product identity, metrics, support/infra,
  * bug reporting, capabilities, creator & GitHub showcase.
  */
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   BarChart3,
   Bot,
@@ -34,19 +35,13 @@ import {
   APP_TEAM_GITHUB,
   APP_INSTAGRAM,
   APP_DESCRIPTION,
-  APP_BUILD_DATE,
+  RELEASE_096_PUBLISHED_AT,
 } from '../version';
 import { api } from '../api';
 import { isLoggedIn } from '../auth';
 import { useLang } from '../i18n/core';
-
-/** « 25 novembre 2026 » from APP_BUILD_DATE (noon UTC so no timezone shifts the day). */
-const RELEASE_DATE_LABEL = (() => {
-  const d = new Date(`${APP_BUILD_DATE}T12:00:00Z`);
-  return Number.isNaN(d.getTime())
-    ? APP_BUILD_DATE
-    : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-})();
+import ReleaseTimestamp from '../components/ReleaseTimestamp';
+import { useReleaseNow } from '../lib/useReleaseNow';
 
 type GhUser = {
   name: string | null;
@@ -258,7 +253,9 @@ function ReportProblemForm() {
 }
 
 export default function About() {
+  const location = useLocation();
   const lang = useLang();
+  const releaseNow = useReleaseNow();
   const [year] = useState(() => new Date().getFullYear());
   const [user, setUser] = useState<GhUser | null>(null);
   const [repos, setRepos] = useState<GhRepo[]>([]);
@@ -362,7 +359,7 @@ export default function About() {
           </div>
         </div>
         <div className="ac-dash-hero-side">
-          <Link to="/whats-new" className="secondary ac-about-pill-btn">
+          <Link to="/whats-new" state={focusOverlayState(location)} className="secondary ac-about-pill-btn">
             <Sparkles size={14} strokeWidth={2} aria-hidden="true" />
             Voir les nouveautés
           </Link>
@@ -374,7 +371,7 @@ export default function About() {
         <article className="ac-metric">
           <span className="ac-metric-label">Version active</span>
           <strong className="ac-metric-val">v{APP_VERSION}</strong>
-          <span className="ac-metric-meta">{lang === 'ar' ? `نُشر في ${new Date(`${APP_BUILD_DATE}T12:00:00Z`).toLocaleDateString('ar-MA-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}` : lang === 'en' ? `Published ${new Date(`${APP_BUILD_DATE}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}` : `Publiée le ${RELEASE_DATE_LABEL}`}</span>
+          <span className="ac-metric-meta"><ReleaseTimestamp ownerPublishedAt={RELEASE_096_PUBLISHED_AT} noteDate="9 décembre 2026" lang={lang} now={releaseNow} /></span>
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Modules métier</span>
