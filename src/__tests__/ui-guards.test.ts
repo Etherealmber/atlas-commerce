@@ -155,7 +155,7 @@ describe('UI guards: Rapports modal close button & floating pill stability', () 
     expect(dropdown!.querySelector('.ac-user-dropdown-role')?.textContent).toBe('Propriétaire');
 
     const items = Array.from(dropdown!.querySelectorAll<HTMLButtonElement>('button.ac-user-dropdown-item'));
-    expect(items.length).toBeGreaterThanOrEqual(5);
+    expect(items.length).toBeGreaterThanOrEqual(4);
     for (const item of items) {
       expect(item.classList.contains('secondary')).toBe(false);
       expect(item.querySelector('.ac-user-dropdown-ico')).toBeTruthy();
@@ -167,9 +167,7 @@ describe('UI guards: Rapports modal close button & floating pill stability', () 
     expect(dropdown!.querySelectorAll('.ac-user-dropdown-sep').length).toBeGreaterThanOrEqual(2);
   });
 
-  it.each([
-    ['/whats-new', 'Nouveautés'], ['/about', 'À propos'], ['/settings?tab=audit', 'Paramètres'], ['/dashboard', 'Tableau de bord'],
-  ])('hides only the current destination from the user menu on %s', async (route, current) => {
+  it.each(['/dashboard', '/products', '/about'])('keeps navigation destinations out of the user menu on %s', async (route) => {
     await act(async () => {
       root.render(createElement(MemoryRouter, { initialEntries: [route] }, createElement(TopbarUserMenu, {
         displayName: 'Atlas', roleLabel: 'Owner', initials: 'AT', onLogout: () => {}, showDashboardLink: true,
@@ -177,9 +175,11 @@ describe('UI guards: Rapports modal close button & floating pill stability', () 
     });
     await act(async () => { host.querySelector<HTMLButtonElement>('.ac-topbar-user-btn')!.click(); });
     const names = Array.from(document.body.querySelectorAll('.ac-user-dropdown-item b')).map(el => el.textContent);
-    expect(names).not.toContain(current);
+    for (const removed of ['Nouveautés', 'À propos', 'Paramètres']) expect(names).not.toContain(removed);
     expect(names).toContain('Langue');
-    for (const other of ['Nouveautés', 'À propos', 'Paramètres', 'Tableau de bord'].filter(item => item !== current)) expect(names).toContain(other);
+    expect(names).toContain('Copier mon identifiant');
+    expect(names).toContain('Préférences cookies');
+    expect(names.includes('Tableau de bord')).toBe(route !== '/dashboard');
   });
 
   it('scopes desktop hover micro-animations away from mobile shell and keeps mobile theme transitions unified', () => {

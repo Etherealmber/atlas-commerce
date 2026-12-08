@@ -24,7 +24,7 @@ describe('shared floating navigation styling', () => {
     expect(app).toContain('const sidebarCollapsed = !mobileNavOpen');
     expect(app).not.toContain('setSidebarCollapsed');
     expect(app).toContain('className="sidebar-settings-nav"');
-    expect(userMenu).toContain('ac-user-dropdown-settings-mobile');
+    expect(userMenu).not.toContain('ac-user-dropdown-settings-mobile');
     expect(css).toContain('.ac-user-dropdown-settings-mobile { display: none !important; }');
     expect(css).toContain('inset-inline-start: 72px !important');
   });

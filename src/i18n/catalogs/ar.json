@@ -2955,5 +2955,20 @@
   "Les contrôles restent en lecture seule ; le réglage ne s’applique qu’à cette page.": "تبقى الفحوصات للقراءة فقط؛ وينطبق هذا الإعداد على هذه الصفحة فقط.",
   "Sauvegarde et restauration": "النسخ الاحتياطي والاستعادة",
   "Paramètres Atlas Agent": "إعدادات Atlas Agent",
-  "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.": "Atlas Agent: حماية حجوزات الحصة أثناء الطلبات المتزامنة مع الاحتفاظ بالحجوزات غير المؤكدة."
+  "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.": "Atlas Agent: حماية حجوزات الحصة أثناء الطلبات المتزامنة مع الاحتفاظ بالحجوزات غير المؤكدة.",
+  "Copier mon identifiant": "نسخ اسم المستخدم",
+  "Identifiant du compte actuel": "اسم مستخدم الحساب الحالي",
+  "Identifiant copié": "تم نسخ اسم المستخدم",
+  "Copie impossible sur cet appareil": "تعذر النسخ على هذا الجهاز",
+  "Gérer mes choix": "إدارة خياراتي",
+  "SCAN MOBILE": "المسح بالهاتف",
+  "Scannez depuis votre téléphone": "امسح باستخدام هاتفك",
+  "Le scanner est disponible dans l’application mobile ou sur le site ouvert depuis votre téléphone. Connectez-vous au même compte, puis ouvrez Scan.": "الماسح متاح في تطبيق الهاتف أو على الموقع من هاتفك. سجّل الدخول بالحساب نفسه ثم افتح المسح.",
+  "Découvrir l’application": "اكتشف التطبيق",
+  "Voir les produits": "عرض المنتجات",
+  "Retrouvez ici les demandes envoyées depuis le scan mobile.": "اعثر هنا على الطلبات المرسلة من المسح بالهاتف.",
+  "Impossible de charger les demandes. Réessayez.": "تعذر تحميل الطلبات. يرجى المحاولة مجدداً.",
+  "Impossible de rejeter la demande. Réessayez.": "تعذر رفض الطلب. يرجى المحاولة مجدداً.",
+  "Chargement des demandes…": "جارٍ تحميل الطلبات…",
+  "Aucune demande en attente.": "لا توجد طلبات معلّقة."
 }

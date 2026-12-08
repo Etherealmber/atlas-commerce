@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FC } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { LogOut, Sparkles, Settings, Info, Plus, ChevronRight, LayoutDashboard, Languages } from 'lucide-react';
+import { LogOut, Plus, ChevronRight, LayoutDashboard, Languages, Copy, Cookie } from 'lucide-react';
 import { LanguageSoonDialog } from '../LanguageSoonDialog';
 import { langMeta, useLang } from '../../i18n/core';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -9,6 +9,7 @@ import { AvatarImage } from '../ui/AvatarImage';
 import { listSavedAccounts, getUsername, clearToken, type SavedAccount } from '../../auth';
 import { SavedAccountItem } from './SavedAccountItem';
 import { focusOverlayState, isFocusOverlayPath } from '../../lib/focusOverlay';
+import { openConsentSettings } from '../../lib/cookieConsent';
 
 type Props = {
   displayName: string;
@@ -34,6 +35,7 @@ export const TopbarUserMenu: FC<Props> = ({
   const [langOpen, setLangOpen] = useState(false);
   const uiLang = useLang();
   const [logoutAsk, setLogoutAsk] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('');
   const [accounts, setAccounts] = useState<SavedAccount[]>([]);
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -41,7 +43,7 @@ export const TopbarUserMenu: FC<Props> = ({
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (open) setAccounts(listSavedAccounts());
+    if (open) { setAccounts(listSavedAccounts()); setCopyStatus(''); }
   }, [open]);
 
   useEffect(() => {
@@ -184,13 +186,6 @@ export const TopbarUserMenu: FC<Props> = ({
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
                 </button>
                 <div className="ac-user-dropdown-sep" role="separator" />
-                {pathname !== '/settings' && <button type="button" role="menuitem" className="ac-user-dropdown-item ac-user-dropdown-settings-mobile" onClick={() => go('/settings')}>
-                  <span className="ac-user-dropdown-ico" aria-hidden>
-                    <Settings size={16} strokeWidth={1.9} />
-                  </span>
-                  <span><b>Paramètres</b><i>Compte et préférences</i></span>
-                  <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
-                </button>}
                 <button
                   type="button"
                   role="menuitem"
@@ -203,20 +198,19 @@ export const TopbarUserMenu: FC<Props> = ({
                   <span><b>Langue</b><i className="notranslate" lang={uiLang} dir={langMeta(uiLang).dir}>{langMeta(uiLang).native}</i></span>
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
                 </button>
-                {pathname !== '/whats-new' && <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/whats-new')}>
-                  <span className="ac-user-dropdown-ico" aria-hidden>
-                    <Sparkles size={16} strokeWidth={1.9} />
-                  </span>
-                  <span><b>Nouveautés</b><i>Journal des versions</i></span>
+                <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={async () => {
+                  try { await navigator.clipboard.writeText(getUsername()); setCopyStatus('Identifiant copié'); }
+                  catch { setCopyStatus('Copie impossible sur cet appareil'); }
+                }}>
+                  <span className="ac-user-dropdown-ico" aria-hidden><Copy size={16} strokeWidth={1.9} /></span>
+                  <span><b>Copier mon identifiant</b><i>Identifiant du compte actuel</i></span>
+                </button>
+                <span className="ac-user-dropdown-copy-status" role="status">{copyStatus}</span>
+                <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => { setOpen(false); openConsentSettings(); }}>
+                  <span className="ac-user-dropdown-ico" aria-hidden><Cookie size={16} strokeWidth={1.9} /></span>
+                  <span><b>Préférences cookies</b><i>Gérer mes choix</i></span>
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
-                </button>}
-                {pathname !== '/about' && <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/about')}>
-                  <span className="ac-user-dropdown-ico" aria-hidden>
-                    <Info size={16} strokeWidth={1.9} />
-                  </span>
-                  <span><b>À propos</b><i>Version et légal</i></span>
-                  <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
-                </button>}
+                </button>
                 <div className="ac-user-dropdown-sep" role="separator" />
                 <button type="button" role="menuitem" className="ac-user-dropdown-item ac-user-dropdown-item--danger ac-user-dropdown-logout" onClick={() => { setOpen(false); setLogoutAsk(true); }}>
                   <span className="ac-user-dropdown-ico" aria-hidden>

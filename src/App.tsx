@@ -110,7 +110,7 @@ function NavCount({ n, tone = 'default' }: { n: number; tone?: 'default' | 'warn
 const Dashboard = lazyRetry(() => import('./pages/Dashboard'));
 const ProductHistory = lazyRetry(() => import('./pages/ProductHistory'));
 const Products = lazyRetry(() => import('./pages/Products'));
-const Scan = lazyRetry(() => import('./pages/Scan'));
+const DesktopScanHandoff = lazyRetry(() => import('./pages/DesktopScanHandoff'));
 const LoginQr = lazyRetry(() => import('./pages/LoginQr'));
 const LoginDesktop = lazyRetry(() => import('./pages/LoginDesktop'));
 const LoginDesktopPhone = lazyRetry(() => import('./pages/LoginDesktopPhone'));
@@ -1491,7 +1491,7 @@ function DesktopShell() {
               <Route path="/" element={<Dashboard />} />
               <Route path="/actions" element={<Actions />} />
               <Route path="/products" element={<Products />} />
-              <Route path="/scan" element={<RoleGate allow={canManageStock()}><Scan /></RoleGate>} />
+              <Route path="/scan" element={<RoleGate allow={canManageStock()}><DesktopScanHandoff /></RoleGate>} />
               <Route path="/products/:id/historique" element={<ProductHistory />} />
               <Route path="/clients" element={<RoleGate allow={canOfficeWork()}><Clients /></RoleGate>} />
               <Route path="/employees" element={<RoleGate allow={canOfficeWork()}><Employees /></RoleGate>} />
