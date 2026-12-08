@@ -269,7 +269,10 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(appSrc).toContain('path="/supprot"');
     expect(appSrc).toContain('PublicLegalOutlet');
     expect(appSrc).toContain('layout--focus');
-    expect(appSrc).toContain('{!isFocusRoute && (');
+    expect(appSrc).toContain('sidebar ac-sidebar');
+    expect(appSrc).toContain('<SettingsSurfaceOrPage');
+    const floatingCss = readFileSync(path.resolve(process.cwd(), 'src/styles/floating-sidebar.css'), 'utf8');
+    expect(floatingCss).toContain('.layout.layout--focus > .ac-main-column');
   });
 
   it('keeps FocusSidebar, Bento metrics, CookieConsent, and split download CTAs properly styled', () => {

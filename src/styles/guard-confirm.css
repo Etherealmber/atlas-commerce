@@ -20,7 +20,7 @@ html body .ac-guard-confirm-card:not(#gc-g):not(#gc-h):not(#gc-i) {
   color: var(--ac-ink, #0f1115);
   -webkit-text-fill-color: currentColor;
   box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22), 0 4px 12px rgba(15, 23, 42, 0.08);
-  font-family: var(--font, 'DM Sans', system-ui, sans-serif);
+  font-family: var(--font, 'Mona Sans', system-ui, sans-serif);
   animation: ac-gc-pop 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 html body .ac-guard-confirm-card h3:not(#gc-g):not(#gc-h):not(#gc-i) {

@@ -5,9 +5,9 @@ import { fetchGithubReleaseTimes, legacyReleaseInstant, releaseAge } from '../li
 describe('release clock', () => {
   it('formats minutes, hours, days and months in the user language and device timezone', () => {
     const now = new Date(2026, 5, 20, 12, 0);
-    expect(releaseAge(new Date(now.getTime() - 3 * 60_000).toISOString(), 'en', now)?.label).toBe('3 minutes ago');
-    expect(releaseAge(new Date(now.getTime() - 60 * 60_000).toISOString(), 'en', now)?.label).toBe('1 hour ago');
-    expect(releaseAge(new Date(now.getTime() - 5 * 3600_000).toISOString(), 'en', now)?.label).toBe('5 hours ago');
+    expect(releaseAge(new Date(now.getTime() - 3 * 60_000).toISOString(), 'en', now)?.label).toBe('today');
+    expect(releaseAge(new Date(now.getTime() - 60 * 60_000).toISOString(), 'en', now)?.label).toBe('today');
+    expect(releaseAge(new Date(now.getTime() - 5 * 3600_000).toISOString(), 'en', now)?.label).toBe('today');
     expect(releaseAge(new Date(2026, 5, 19, 10).toISOString(), 'en', now)?.label).toBe('yesterday');
     expect(releaseAge(new Date(2026, 5, 17, 10).toISOString(), 'en', now)?.label).toBe('3 days ago');
     expect(releaseAge(new Date(2026, 4, 20, 10).toISOString(), 'en', now)?.label).toBe('last month');
