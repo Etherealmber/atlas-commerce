@@ -6,7 +6,7 @@
    ========================================================================== */
 
 html[dir="rtl"] body {
-  font-family: "Noto Sans Arabic", "Segoe UI", Tahoma, "Geeza Pro", "Arial", var(--ac-font, system-ui), sans-serif;
+  font-family: "Noto Sans Arabic", "Mona Sans", "Segoe UI", Tahoma, sans-serif;
   text-align: start;
 }
 html[dir="rtl"] :is(code, pre, kbd, samp, .mono, [class*="mono"]) {

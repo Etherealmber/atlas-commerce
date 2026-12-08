@@ -17,6 +17,9 @@ it('ships Mona Sans locally with its license and preserves the RTL font stack', 
   expect(readFileSync('index.html', 'utf8')).toContain('href="/fonts/mona-sans/MonaSans-variable.woff2" as="font"');
   expect(theme).toMatch(/html\[dir="rtl"\] \{[^}]*--font-ui: var\(--font\)/);
   expect(rtl).toContain('"Noto Sans Arabic"');
+  expect(readFileSync('public/fonts/noto-sans-arabic/noto-sans-arabic-arabic-wght-normal.woff2').subarray(0, 4).toString()).toBe('wOF2');
+  expect(readFileSync('public/fonts/noto-sans-arabic/OFL.txt', 'utf8')).toContain('SIL OPEN FONT LICENSE');
+  expect(css).toContain('/fonts/noto-sans-arabic/noto-sans-arabic-arabic-wght-normal.woff2');
   expect(theme).toContain('html[dir="rtl"] .settings-main');
   expect(theme).toContain(':focus-visible');
 });

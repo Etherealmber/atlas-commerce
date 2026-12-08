@@ -4,6 +4,7 @@ import { KIND_META, PLAT_LABEL, RELEASES } from '../pages/WhatsNew';
 import { RELEASE_VISIBLE_CAP, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
 import { fetchGithubReleaseTimes } from '../lib/releaseClock';
+import { useReleaseNow } from '../lib/useReleaseNow';
 import ReleaseTimestamp from '../components/ReleaseTimestamp';
 import { useLang } from '../i18n/core';
 import {
@@ -15,8 +16,7 @@ import {
 
 export default function PhoneWhatsNew() {
   const lang = useLang();
-  const [clock, setClock] = useState(() => new Date());
-  useEffect(() => { const timer = window.setInterval(() => setClock(new Date()), 60_000); return () => window.clearInterval(timer); }, []);
+  const clock = useReleaseNow();
   const [times, setTimes] = useState<Record<string, string>>({});
   useEffect(() => { let alive = true; void fetchGithubReleaseTimes().then(value => { if (alive) setTimes(value); }); return () => { alive = false; }; }, []);
   const [contributors, setContributors] = useState<Contributor[]>(REPO_CONTRIBUTORS);
@@ -66,7 +66,7 @@ export default function PhoneWhatsNew() {
         <section className="ph-settings-card ph-release-card" key={release.version}>
           <h2>Atlas Commerce {release.version}</h2>
           <div className="ph-release-badges"><span>{release.version}</span>{index === 0 && <span>Dernière</span>}</div>
-          <small><ReleaseTimestamp publishedAt={githubTime} preparedAt={release.preparedAt} noteDate={release.date} lang={lang} now={clock} /></small><hr />
+          <small><ReleaseTimestamp publishedAt={githubTime} preparedAt={release.preparedAt} ownerPublishedAt={release.ownerPublishedAt} noteDate={release.date} lang={lang} now={clock} /></small><hr />
           {release.sections.map((section, i) => {
             const meta = KIND_META[section.kind];
             const Icon = meta.icon;

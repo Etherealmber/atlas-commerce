@@ -19,7 +19,7 @@
  *      first (outside / Escape also bounce). « Abandonner » then closes it for real.
  */
 
-const DIALOG_SEL = '.modal, .modal-card, .ia-modal, [role="dialog"]:not(.ac-dp-pop)';
+const DIALOG_SEL = '.modal, .modal-card, .ia-modal, [role="dialog"]:not(.ac-dp-pop):not([data-settings-surface])';
 const BACKDROP_SEL = '[class*="backdrop"], [class*="overlay"]';
 const POPOVER_OPEN_SEL = '.ac-dp-pop, [role="listbox"]';
 const DIRTY_ATTR = 'data-ac-dirty';

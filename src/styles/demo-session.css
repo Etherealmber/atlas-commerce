@@ -13,7 +13,7 @@
   border-radius: 999px;
   background: #0f172a;
   color: #f8fafc;
-  font: 600 12.5px/1 var(--font-sans, 'DM Sans', system-ui, sans-serif);
+  font: 600 12.5px/1 var(--font, 'Mona Sans', system-ui, sans-serif);
   box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
   user-select: none;
 }
@@ -47,7 +47,7 @@
   justify-content: center;
   height: 26px;
   border-radius: 999px;
-  font: 600 12px/1 var(--font-sans, 'DM Sans', system-ui, sans-serif);
+  font: 600 12px/1 var(--font, 'Mona Sans', system-ui, sans-serif);
   color: #e2e8f0;
   background: rgba(255, 255, 255, 0.08);
   transition: background 0.18s ease;
@@ -92,7 +92,7 @@ body:has(.phone-tabbar) .demo-chip {
   background: #ffffff;
   color: #0f172a;
   box-shadow: 0 30px 80px -24px rgba(15, 23, 42, 0.45);
-  font-family: var(--font-sans, 'DM Sans', system-ui, sans-serif);
+  font-family: var(--font, 'Mona Sans', system-ui, sans-serif);
   animation: demoRise 0.32s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .demo-intro-badge {
@@ -158,7 +158,7 @@ body:has(.phone-tabbar) .demo-chip {
   border-radius: 999px;
   background: #0a0a0a;
   color: #fff;
-  font: 700 15px/1 var(--font-sans, 'DM Sans', system-ui, sans-serif);
+  font: 700 15px/1 var(--font, 'Mona Sans', system-ui, sans-serif);
   transition: transform 0.15s ease, background 0.18s ease;
 }
 .demo-intro .demo-intro-go:hover { background: #262626; }
@@ -196,7 +196,7 @@ html body .demo-chip button:is(.demo-chip-info, .demo-chip-exit):not(#sm-g1):not
   box-shadow: none !important;
   color: #e2e8f0 !important;
   -webkit-text-fill-color: #e2e8f0 !important;
-  font: 600 12px/1 var(--font-sans, 'DM Sans', system-ui, sans-serif) !important;
+  font: 600 12px/1 var(--font, 'Mona Sans', system-ui, sans-serif) !important;
   transform: none !important;
 }
 html body .demo-chip button.demo-chip-info:not(#sm-g1):not(#sm-g2):not(#sm-g3) {
@@ -235,7 +235,7 @@ html body .demo-intro button.demo-intro-go:not(#sm-g1):not(#sm-g2):not(#sm-g3) {
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
   box-shadow: none !important;
-  font: 700 15px/1 var(--font-sans, 'DM Sans', system-ui, sans-serif) !important;
+  font: 700 15px/1 var(--font, 'Mona Sans', system-ui, sans-serif) !important;
 }
 html[data-theme='dark'] body .demo-intro button.demo-intro-go:not(#sm-g1):not(#sm-g2):not(#sm-g3) {
   background: #fafafa !important;

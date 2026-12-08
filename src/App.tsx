@@ -15,6 +15,7 @@ import { HttpErrorPage } from './pages/AccessPage';
 import { isLoggedIn, getToken, clearToken, startSessionGuard, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
 import { PublicSettingsTopbar } from './components/PublicChrome';
 import FocusSidebar from './components/FocusSidebar';
+import SettingsSurface from './components/SettingsSurface';
 import GlobalSearchPanel from './components/GlobalSearchPanel';
 import { startDestination } from './lib/startPage';
 import { desktopLoginReturn } from './lib/desktopApproval';
@@ -632,6 +633,10 @@ function useTheme() {
   };
 }
 
+function SettingsSurfaceOrPage({ isSettings, children }: { isSettings: boolean; children: React.ReactNode }) {
+  return isSettings ? <SettingsSurface>{children}</SettingsSurface> : <>{children}</>;
+}
+
 /** Full PC desk — all ERP modules + action inbox */
 function DesktopShell() {
   const navigate = useNavigate();
@@ -878,17 +883,9 @@ function DesktopShell() {
     api.getAlerts().then((r: any) => { if (!cancelled) setShellAlerts(r?.data || []); }).catch(() => { /* keep last */ });
     return () => { cancelled = true; };
   }, [shellNotifOpen, badges]);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try {
-      const v = localStorage.getItem('atlas-sidebar-collapsed');
-      // Default collapsed when unset (cleaner first paint / compact-friendly)
-      if (v === null || v === '') return true;
-      return v === '1';
-    } catch {
-      return true;
-    }
-  });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // The desktop rail stays compact; the existing phone drawer keeps its labels.
+  const sidebarCollapsed = !mobileNavOpen;
   const shellOverlayOpen = shellNotifOpen || mobileNavOpen;
   useEffect(() => {
     document.documentElement.classList.toggle('atlas-overlay-open', shellOverlayOpen);
@@ -911,11 +908,6 @@ function DesktopShell() {
   useEffect(() => {
     setMobileNavOpen(false);
   }, [locPath]);
-  useEffect(() => {
-    try {
-      localStorage.setItem('atlas-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
-    } catch { /* ignore */ }
-  }, [sidebarCollapsed]);
   useEffect(() => startSessionGuard(), []);
 
   useEffect(() => {
@@ -992,7 +984,7 @@ function DesktopShell() {
       <div className={`layout${sidebarCollapsed ? ' sidebar-collapsed' : ''}${mobileNavOpen ? ' mobile-nav-open' : ''}${isFocusRoute ? ' layout--focus' : ''}`}>
       <OfflineBanner />
 
-      {!isFocusRoute && (
+      {(
       <>
       <button
         type="button"
@@ -1064,7 +1056,7 @@ function DesktopShell() {
           if (a) setMobileNavOpen(false);
         }}
       >
-        <div className="logo atlas-brand-host" title="Double-clic pour réduire / agrandir le menu" onDoubleClick={() => setSidebarCollapsed((v) => !v)} style={{ cursor: 'pointer' }}>
+        <div className="logo atlas-brand-host">
           {/* L — inline SVG sunburst lockup; "Atlas" retracts into the mark when the rail collapses. */}
           <SidebarBrandLogo
             isCollapsed={sidebarCollapsed && !mobileNavOpen}
@@ -1150,6 +1142,11 @@ function DesktopShell() {
             <span className="nav-main"><NavIcon paths={['M8 3L4 7l4 4', 'M4 7h16', 'M16 21l4-4-4-4', 'M20 17H4']} /><span className="nav-label">Ops stock</span></span>
           </NavLink>
           )}
+        </nav>
+        <nav className="sidebar-settings-nav" aria-label="Paramètres">
+          <NavLink to="/settings" state={{ settingsReturnTo: location.pathname + location.search + location.hash }} title="Paramètres" data-tooltip="Paramètres" className={({ isActive }) => (isActive ? 'active' : '')}>
+            <span className="nav-main"><NavIcon d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 12a7.4 7.4 0 0 0-.12-1.3l2.1-1.6-2-3.5-2.45 1a7.4 7.4 0 0 0-2.2-1.3L14.3 2.6h-4l-.43 2.7a7.4 7.4 0 0 0-2.2 1.3l-2.45-1-2 3.5 2.1 1.6a7.4 7.4 0 0 0 0 2.6l-2.1 1.6 2 3.5 2.45-1a7.4 7.4 0 0 0 2.2 1.3l.43 2.7h4l.43-2.7a7.4 7.4 0 0 0 2.2-1.3l2.45 1 2-3.5-2.1-1.6c.08-.43.12-.86.12-1.3z" /><span className="nav-label">Paramètres</span></span>
+          </NavLink>
         </nav>
         {/* collapse: double-clic logo or bouton topbar */}
       </aside>
@@ -1293,7 +1290,6 @@ function DesktopShell() {
               onClick={() => {
                 setMobileNavOpen((v) => {
                   const next = !v;
-                  if (next) setSidebarCollapsed(false); // always full labels in phone drawer
                   return next;
                 });
               }}
@@ -1460,6 +1456,7 @@ function DesktopShell() {
         <ErrorBoundary label="desktop">
           <Suspense fallback={<DelayedRouteSkeleton variant={skeletonVariantForPath(location.pathname)} />}>
             {isFocusRoute ? (
+              <SettingsSurfaceOrPage isSettings={location.pathname === '/settings' || location.pathname.startsWith('/settings/')}>
               <div className={`atlas-focus-layout${location.pathname === '/whats-new' ? ' atlas-focus-layout--centered' : ''}`}>
                 <FocusSidebar
                   mobileOpen={focusSidebarOpen}
@@ -1485,6 +1482,7 @@ function DesktopShell() {
                   </PageTransition>
                 </div>
               </div>
+              </SettingsSurfaceOrPage>
             ) : (
             <PageTransition>
             <Routes>

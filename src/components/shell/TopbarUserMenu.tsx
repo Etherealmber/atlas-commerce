@@ -27,7 +27,8 @@ export const TopbarUserMenu: FC<Props> = ({
   showDashboardLink = false,
 }) => {
   const navigate = useNavigate();
-  const pathname = useLocation().pathname.replace(/\/+$/, '') || '/';
+  const location = useLocation();
+  const pathname = location.pathname.replace(/\/+$/, '') || '/';
   const [open, setOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const uiLang = useLang();
@@ -96,7 +97,7 @@ export const TopbarUserMenu: FC<Props> = ({
 
   const go = (path: string) => {
     setOpen(false);
-    navigate(path);
+    navigate(path, path === '/settings' ? { state: { settingsReturnTo: location.pathname + location.search + location.hash } } : undefined);
   };
 
   const avatarFallback = (
@@ -182,7 +183,7 @@ export const TopbarUserMenu: FC<Props> = ({
                   <ChevronRight className="ac-user-dropdown-chev" size={14} aria-hidden />
                 </button>
                 <div className="ac-user-dropdown-sep" role="separator" />
-                {pathname !== '/settings' && <button type="button" role="menuitem" className="ac-user-dropdown-item" onClick={() => go('/settings')}>
+                {pathname !== '/settings' && <button type="button" role="menuitem" className="ac-user-dropdown-item ac-user-dropdown-settings-mobile" onClick={() => go('/settings')}>
                   <span className="ac-user-dropdown-ico" aria-hidden>
                     <Settings size={16} strokeWidth={1.9} />
                   </span>

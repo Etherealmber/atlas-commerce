@@ -6,12 +6,12 @@ export function releaseAge(iso: string, lang: string, now = new Date()): { label
   if (!Number.isFinite(date.getTime())) return null;
   const locale = lang === 'ar' ? 'ar' : lang === 'en' ? 'en' : 'fr';
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
-  const delta = date.getTime() - now.getTime();
   const days = Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
   let label: string;
-  if (Math.abs(delta) < 3600000) label = relative.format(Math.trunc(delta / 60000), 'minute');
-  else if (Math.abs(delta) < 24 * 3600000) label = relative.format(Math.trunc(delta / 3600000), 'hour');
-  else if (days === 0) label = relative.format(0, 'day');
+  const until = date.getTime() - now.getTime();
+  if (days === 0 && until > 0) {
+    label = until < 3600000 ? relative.format(Math.ceil(until / 60000), 'minute') : relative.format(Math.ceil(until / 3600000), 'hour');
+  } else if (days === 0) label = relative.format(0, 'day');
   else if (Math.abs(days) <= 1) label = relative.format(days, 'day');
   else if (Math.abs(days) < 30) label = relative.format(days, 'day');
   else if (Math.abs(days) < 365) label = relative.format(Math.trunc(days / 30), 'month');

@@ -16,6 +16,16 @@
   font-display: swap;
 }
 
+/* Arabic companion to Mona Sans, self-hosted under the SIL OFL. */
+@font-face {
+  font-family: 'Noto Sans Arabic';
+  src: url('/fonts/noto-sans-arabic/noto-sans-arabic-arabic-wght-normal.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-089F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
+}
+
 /* ERP compatibility tokens (PC desk pages) */
 :root {
   --ink: #0f1b2d;
