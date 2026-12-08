@@ -72,7 +72,7 @@ import { recordApiJournal } from './lib/journalSink';
 import { canMutateBusiness, normalizeRole } from './lib/rbac';
 import { apiFail, apiOk } from './lib/api-response';
 import { toClientError } from './lib/errors';
-import { SchemaBusyError } from './lib/schema';
+import { SchemaBusyError, SCHEMA_WAITER_LIMIT_MS } from './lib/schema';
 import { repairProductSearchIndex } from './lib/reliability';
 import { androidReleaseRouter, serveAppUpdatesAsset } from './routes/androidRelease';
 import { desktopReleaseRouter } from './routes/desktopRelease';
@@ -1352,7 +1352,7 @@ app.onError(async (err, c) => {
   }
   if (err instanceof SchemaBusyError) {
     c.header('Retry-After', '3');
-    return apiFail(c, err.message, 'SERVICE_UNAVAILABLE', { reason: 'SCHEMA_INITIALIZING', migration: err.migration, phase: err.phase, age: err.age });
+    return apiFail(c, err.message, 'SERVICE_UNAVAILABLE', { reason: 'SCHEMA_INITIALIZING', migration: err.migration, phase: err.phase, age: err.age, waiterLimitMs: SCHEMA_WAITER_LIMIT_MS });
   }
   // Authentication errors may contain request secrets; never log their raw exceptions.
   try { if (!errPath.startsWith('/api/reports/') && !errPath.startsWith('/api/auth/') && !errPath.startsWith(EMBEDDED_CHALLENGE_PATH) && !errPath.startsWith(V3_WEBVIEW_CHALLENGE_PATH) && !errPath.startsWith(V3_BROWSER_CHALLENGE_PATH)) console.error('[onError]', c.get('requestId') || '-', c.req.method, errPath, String((err as any)?.stack || err || '').slice(0, 500)); } catch { /* */ }

@@ -1660,9 +1660,11 @@ function PageTitleSync() {
 }
 
 function AppRouteViews() {
+  const [focusDrawerOpen, setFocusDrawerOpen] = useState(false);
   const location = useLocation();
   const isPhone = useIsPhoneShell();
   const overlay = !isPhone && isFocusOverlayPath(location.pathname) && isLoggedIn() && isWelcomeCompleted();
+  useEffect(() => { if (!overlay) setFocusDrawerOpen(false); }, [overlay]);
   const state = location.state as { backgroundLocation?: typeof location; restoredFocusLocation?: typeof location } | null;
   const saved = state?.backgroundLocation;
   const backgroundLocation = overlay
@@ -1672,7 +1674,7 @@ function AppRouteViews() {
     : undefined;
   const restored = state?.restoredFocusLocation;
   const stableLocation = !overlay && restored && restored.pathname === location.pathname && restored.search === location.search && restored.hash === location.hash && typeof restored.key === 'string' ? restored : location;
-  const title = location.pathname === '/about' ? 'À propos' : location.pathname === '/whats-new' ? 'Nouveautés' : 'Paramètres';
+  const title = location.pathname === '/about' ? 'À propos' : location.pathname === '/whats-new' ? 'Nouveautés' : location.pathname === '/privacy' ? 'Confidentialité' : location.pathname === '/terms' ? 'Conditions' : location.pathname === '/licenses' ? 'Licences' : 'Paramètres';
   return <>
           <Routes location={backgroundLocation || stableLocation}>
             <Route path="/login" element={<LoginGate />} />
@@ -1705,10 +1707,10 @@ function AppRouteViews() {
           </Routes>
     {overlay && <SettingsSurface title={title} returnTo={backgroundLocation!.pathname + backgroundLocation!.search + backgroundLocation!.hash} restoredLocation={backgroundLocation}>
       <div className="atlas-focus-layout">
-        <FocusSidebar authenticated forceExpanded />
+        <FocusSidebar authenticated forceExpanded mobileOpen={focusDrawerOpen} onOpenMobile={() => setFocusDrawerOpen(true)} onCloseMobile={() => setFocusDrawerOpen(false)} />
         <div className="atlas-focus-main">
           <Suspense fallback={<PageSkeleton variant={location.pathname === '/about' ? 'about' : location.pathname === '/whats-new' ? 'changelog' : 'settings'} />}>
-            {location.pathname === '/about' ? <About /> : location.pathname === '/whats-new' ? <WhatsNew /> : <Settings />}
+            {location.pathname === '/about' ? <About /> : location.pathname === '/whats-new' ? <WhatsNew /> : location.pathname === '/privacy' ? <Privacy /> : location.pathname === '/terms' ? <Terms /> : location.pathname === '/licenses' ? <Licenses /> : <Settings />}
           </Suspense>
         </div>
       </div>

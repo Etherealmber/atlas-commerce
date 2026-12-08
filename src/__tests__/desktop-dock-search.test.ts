@@ -153,6 +153,15 @@ it('does not show the removed search in the desktop dock while keeping its other
     }
     expect(host.querySelector('.ac-desktop-top-row > a.ac-home-pill')).toBeNull();
     expect(host.querySelector('main.content')).toBe(background);
+    const buttonNamed = (name: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('.atlas-focus-sidebar button')).find(button => button.textContent?.trim() === name);
+    await act(async () => buttonNamed('À propos')!.click());
+    for (let i = 0; i < 60 && !buttonNamed('Confidentialité'); i++) await act(async () => { await new Promise(r => setTimeout(r, 50)); });
+    await act(async () => buttonNamed('Confidentialité')!.click());
+    for (let i = 0; i < 60 && !host.querySelector('.privacy-foot a[href="/terms"]'); i++) await act(async () => { await new Promise(r => setTimeout(r, 50)); });
+    await act(async () => host.querySelector<HTMLAnchorElement>('.privacy-foot a[href="/terms"]')!.click());
+    expect(host.querySelector('.settings-surface')).not.toBeNull();
+    expect(host.querySelector('[data-testid="product-filter"]')).toBe(productFilter);
+    expect(buttonNamed('Support')).toBeUndefined();
     const close = host.querySelector<HTMLAnchorElement>('.settings-surface-close')!;
     expect(close?.getAttribute('href')).toBe('/products');
     await act(async () => close.click());

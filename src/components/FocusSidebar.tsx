@@ -19,7 +19,6 @@ import {
   Github,
   Info,
   Layers,
-  LifeBuoy,
   Link2,
   ListFilter,
   Menu,
@@ -606,12 +605,6 @@ export default function FocusSidebar({
       onClick: () => go('/about', { hard: !loggedIn }),
     });
   }
-  footerItems.push({
-    id: 'go-support',
-    label: 'Support',
-    icon: LifeBuoy,
-    onClick: () => go('/support'),
-  });
   if (loggedIn && !isSettings) {
     footerItems.push({
       id: 'go-settings',

@@ -27,7 +27,7 @@ describe('request-owned initialization', () => {
       const first = schemaOnceForDb(database, 'offline_ops_schema_v20', () => new Promise<void>(resolve => { release = resolve; }));
       const second = schemaOnceForDb(database, 'offline_ops_schema_v20', async () => {});
       const rejected = expect(second).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE', status: 503 });
-      await vi.advanceTimersByTimeAsync(3100);
+      await vi.advanceTimersByTimeAsync(10100);
       await rejected; release(); await first;
     } finally { vi.useRealTimers(); }
   });
@@ -65,7 +65,21 @@ it('reports the active phase and bounded age without clearing or overlapping a s
     const other = vi.fn(async () => {});
     const second = schemaOnceForDb(database, 'auto_sql_migrations_0013_0020', other);
     const rejected = expect(second).rejects.toMatchObject({ migration: 'auto_sql_migrations_0013_0020', phase: 'payroll', age: '1m_to_5m' });
-    await vi.advanceTimersByTimeAsync(3100); await rejected;
+    await vi.advanceTimersByTimeAsync(10100); await rejected;
     expect(other).not.toHaveBeenCalled(); release(); await first;
+  } finally { vi.useRealTimers(); }
+});
+
+ it('allows a slow migration to finish without starting a competing initializer', async () => {
+  vi.useFakeTimers();
+  try {
+    const database = db(); let release!: () => void;
+    const first = schemaOnceForDb(database, 'auto_sql_migrations_0013_0020', () => new Promise<void>(resolve => { release = resolve; }));
+    const other = vi.fn(async () => {});
+    const second = schemaOnceForDb(database, 'auto_sql_migrations_0013_0020', other);
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(other).not.toHaveBeenCalled();
+    release(); await first; await vi.advanceTimersByTimeAsync(20); await second;
+    expect(other).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });

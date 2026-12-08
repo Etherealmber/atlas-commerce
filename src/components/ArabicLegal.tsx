@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { FocusLegalLink as Link } from './FocusLegalLink';
 import { openConsentSettings } from '../lib/cookieConsent';
 
 /** Arabic versions of the public legal notices. Keep the meaning aligned with the French originals. */

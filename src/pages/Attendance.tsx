@@ -261,6 +261,15 @@ export default function Attendance() {
     }
   }, [viewMode, enabled, loadMonthly]);
 
+  useEffect(() => {
+    const refresh = () => {
+      void load(true);
+      if (viewMode === 'monthly' && enabled) void loadMonthly();
+    };
+    window.addEventListener('atlas-focus-overlay-closed', refresh);
+    return () => window.removeEventListener('atlas-focus-overlay-closed', refresh);
+  }, [load, loadMonthly, viewMode, enabled]);
+
   const handleBadgeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const code = badgeInput.trim();

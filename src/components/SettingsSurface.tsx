@@ -12,7 +12,11 @@ export default function SettingsSurface({ children, title = 'Paramètres', retur
   const close = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    close.current?.focus();
+    const bodyOverflow = document.body.style.overflow;
+    const htmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    close.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       const surface = panel.current;
       if (!surface) return;
@@ -20,7 +24,10 @@ export default function SettingsSurface({ children, title = 'Paramètres', retur
       const nested = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"]'))
         .some(el => el !== surface && el.getClientRects().length > 0);
       if (nested) return;
-      if (event.key === 'Escape') { event.preventDefault(); close.current?.click(); return; }
+      if (event.key === 'Escape') {
+        if (surface.querySelector('.atlas-focus-sidebar.is-mobile-open')) return;
+        event.preventDefault(); close.current?.click(); return;
+      }
       if (event.key !== 'Tab') return;
       const items = Array.from(surface.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter(el => el.getClientRects().length > 0);
       if (!items.length) { event.preventDefault(); surface.focus(); return; }
@@ -29,7 +36,7 @@ export default function SettingsSurface({ children, title = 'Paramètres', retur
       else if (!event.shiftKey && (document.activeElement === last || !surface.contains(document.activeElement))) { event.preventDefault(); first.focus(); }
     };
     document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('keydown', onKey); if (previous?.isConnected) previous.focus(); };
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = bodyOverflow; document.documentElement.style.overflow = htmlOverflow; if (previous?.isConnected) previous.focus({ preventScroll: true }); window.dispatchEvent(new Event('atlas-focus-overlay-closed')); };
   }, []);
   if (typeof document === 'undefined') return <>{children}</>;
   const root = document.getElementById('root');

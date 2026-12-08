@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('../fingerprint', () => ({ getCachedFingerprint: async () => 'device' }));
 vi.mock('../lib/crashReporter', () => ({ reportCrash: vi.fn() }));
-import { api } from '../api';
+import { api, schemaInitializingStack } from '../api';
 import { setToken, clearToken } from '../auth';
 import { reportCrash } from '../lib/crashReporter';
 
@@ -52,4 +52,9 @@ it('allowlists diagnostic metadata rather than forwarding attacker-controlled va
   const ctx = vi.mocked(reportCrash).mock.calls[0][1]!;
   expect(ctx.componentStack).toContain('migration=auto_sql_migrations_0013_0020; phase=payroll; age=over_5m');
   expect(JSON.stringify(ctx)).not.toContain('private');
+});
+
+it('formats only bounded numeric waiter limits in diagnostics', () => {
+  expect(schemaInitializingStack({ waiterLimitMs: 10000 })).toContain('waiter_limit=10s');
+  expect(schemaInitializingStack({ waiterLimitMs: 'private' })).toContain('waiter_limit=unknown');
 });

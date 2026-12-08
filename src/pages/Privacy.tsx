@@ -1,6 +1,6 @@
 import { useLang } from '../i18n/core';
 import { ArabicPrivacy } from '../components/ArabicLegal';
-import { Link } from 'react-router-dom';
+import { FocusLegalLink as Link } from '../components/FocusLegalLink';
 import { Cookie } from 'lucide-react';
 import { APP_NAME } from '../version';
 import { openConsentSettings } from '../lib/cookieConsent';

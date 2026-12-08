@@ -1,7 +1,7 @@
 import type { Location } from 'react-router-dom';
 
 export function isFocusOverlayPath(path: string): boolean {
-  return path === '/settings' || path.startsWith('/settings/') || path === '/about' || path === '/whats-new';
+  return path === '/settings' || path.startsWith('/settings/') || path === '/about' || path === '/whats-new' || path === '/privacy' || path === '/terms' || path === '/licenses';
 }
 
 /** Carry the original page through changes between sections of the overlay. */
