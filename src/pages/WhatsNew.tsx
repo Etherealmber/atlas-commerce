@@ -5,6 +5,7 @@ import { Sparkles, Wrench, AlertCircle, ArrowUpCircle, Heart, Users } from 'luci
 import { RELEASE_VISIBLE_CAP, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
 import { fetchGithubReleaseTimes } from '../lib/releaseClock';
+import { useReleaseNow } from '../lib/useReleaseNow';
 import ReleaseTimestamp from '../components/ReleaseTimestamp';
 import { useLang } from '../i18n/core';
 import {
@@ -34,13 +35,14 @@ type Release = {
   version: string;
   date: string;
   preparedAt?: string;
+  publishedDateOnly?: boolean;
   sections: Section[];
 };
 
 
-// Prepared build timestamp, not a claim that a GitHub release has been published.
+// Publication date explicitly set by the project owner; the time is unknown.
 export const UPCOMING_RELEASE_096: Release = {
-  version: '0.9.6', date: '20 octobre 2026', preparedAt: '2026-10-20T06:30:00Z', sections: [
+  version: '0.9.6', date: '20 octobre 2026', publishedDateOnly: true, sections: [
     { kind: 'improvements', items: [
       { id: '096i1', platforms: ['web'], text: 'Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.' },
       { id: '096i2', platforms: ['web'], text: 'Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.' },
@@ -1436,8 +1438,7 @@ export const KIND_META: Record<
 export default function WhatsNew() {
   const [params] = useSearchParams();
   const lang = useLang();
-  const [clock, setClock] = useState(() => new Date());
-  useEffect(() => { const timer = window.setInterval(() => setClock(new Date()), 60_000); return () => window.clearInterval(timer); }, []);
+  const clock = useReleaseNow();
   const [releaseTimes, setReleaseTimes] = useState<Record<string, string>>({});
   useEffect(() => {
     let alive = true;
@@ -1543,7 +1544,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version} <span className="wn-ver-date">— <ReleaseTimestamp publishedAt={githubTime} preparedAt={rel.preparedAt} noteDate={rel.date} lang={lang} now={clock} /></span>
+              {rel.version} <span className="wn-ver-date">— <ReleaseTimestamp publishedAt={githubTime} preparedAt={rel.preparedAt} publishedDateOnly={rel.publishedDateOnly} noteDate={rel.date} lang={lang} now={clock} /></span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];

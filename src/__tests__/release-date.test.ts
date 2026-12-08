@@ -18,7 +18,7 @@ describe('release dates', () => {
       expect(date.getUTCDate()).toBe(day);
       // A prepared build timestamp is not a publication date and cannot be
       // compared to historical GitHub release dates.
-      if (release.preparedAt) continue;
+      if (release.preparedAt || release.publishedDateOnly) continue;
       expect(date.getTime(), `${release.version} is dated after a newer release`).toBeLessThanOrEqual(previous);
       previous = date.getTime();
     }

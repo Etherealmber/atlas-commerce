@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Heart } from 'lucide-react';
 import { APP_CHANNEL, WHATS_NEW_VERSION } from '../version';
 import { fetchGithubReleaseTimes } from '../lib/releaseClock';
+import { useReleaseNow } from '../lib/useReleaseNow';
 import ReleaseTimestamp from './ReleaseTimestamp';
 import { useLang } from '../i18n/core';
 import { RELEASES } from '../pages/WhatsNew';
@@ -23,8 +24,7 @@ export default function WhatsNewModal() {
   const [open, setOpen] = useState(false);
   const [times, setTimes] = useState<Record<string, string>>({});
   const lang = useLang();
-  const [clock, setClock] = useState(() => new Date());
-  useEffect(() => { const timer = window.setInterval(() => setClock(new Date()), 60_000); return () => window.clearInterval(timer); }, []);
+  const clock = useReleaseNow();
   useEffect(() => { if (!open) return; let alive = true; void fetchGithubReleaseTimes().then(value => { if (alive) setTimes(value); }); return () => { alive = false; }; }, [open]);
 
   useEffect(() => {
@@ -84,7 +84,7 @@ export default function WhatsNewModal() {
           Atlas Commerce {release.version}
         </h2>
         <p className="muted" style={{ margin: '0 0 16px', lineHeight: 1.45 }}>
-          Canal <strong>{APP_CHANNEL}</strong> · <ReleaseTimestamp publishedAt={githubTime} preparedAt={release.preparedAt} noteDate={release.date} lang={lang} now={clock} />.
+          Canal <strong>{APP_CHANNEL}</strong> · <ReleaseTimestamp publishedAt={githubTime} preparedAt={release.preparedAt} publishedDateOnly={release.publishedDateOnly} noteDate={release.date} lang={lang} now={clock} />.
         </p>
         <ul className="whats-new-modal-bullets">
           {release.sections.flatMap((s) => s.items)
