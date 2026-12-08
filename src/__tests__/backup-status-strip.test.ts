@@ -29,9 +29,35 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     expect(host.textContent).toContain('Aucune');
     await act(async () => root.unmount());
   });
+  it('distinguishes an unavailable listing from an empty list and warns about old backups', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+    const list = [{ key: 'backups/latest.abk', uploaded: '2026-10-17T00:00:00Z' }];
+    try {
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, status: 'error' })));
+      expect(host.textContent).toContain('Indisponible');
+      expect(host.textContent).not.toContain('Aucune sauvegarde détectée');
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, status: 'ready', now: Date.parse('2026-10-20T00:00:00Z') })));
+      expect(host.querySelector('.bk-dot--warn')).toBeTruthy();
+      expect(host.textContent).toContain('plus de 36 heures');
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list: [], status: 'ready' })));
+      expect(host.textContent).toContain('Aucune sauvegarde détectée');
+    } finally { await act(async () => root.unmount()); host.remove(); }
+  });
+  it('places backup management under database and never clears a running restore from the overlay', () => {
+    const src = readFileSync('src/pages/Settings.tsx', 'utf8');
+    const search = readFileSync('src/lib/settingsSearch.ts', 'utf8');
+    expect(src).toMatch(/activeTab === 'database' && adminSettings && \(\s*<div className="ac-panel bk-panel"/);
+    expect(src).toContain("activeTab === 'database' && (canAccessAdminSettings() || isOwner) && !backupLoaded.current");
+    expect(src).toContain("disabled={restoreBusy || backupBusy || backupListStatus !== 'ready' || !selectedBackupKey}");
+    expect(src).not.toContain('api.backupRestoreCancel(');
+    expect(src).not.toContain('Fermer / Annuler');
+    expect(search).toContain("id: 'backup', tab: 'database'");
+  });
+
   it('the Settings panel keeps its handlers and adds no new backup endpoint', () => {
     const src = readFileSync('src/pages/Settings.tsx', 'utf8');
-    expect(src).toContain('<BackupStatusStrip list={backupList} />');
+    expect(src).toContain('<BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} />');
     for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupRestore(body)']) expect(src).toContain(call);
     const strip = readFileSync('src/components/settings/BackupStatusStrip.tsx', 'utf8');
     expect(strip).not.toMatch(/\bapi\.|fetch\(/);

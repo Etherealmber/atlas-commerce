@@ -1504,12 +1504,15 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const gate = await verifyBackupAccess(c, { requireBackupToken: false });
     if (!gate.ok) return gate.response;
     try {
+      if (!c.env.IMAGES) throw new Error('R2 unavailable');
       const obj = await c.env.IMAGES.head('backups/latest.abk');
+      const lastCheckedAt = await lastBackupRunAt(c.env);
       const meta = ((obj as any)?.customMetadata || {}) as Record<string, string>;
       return c.json({
         success: true,
         data: {
           has_latest: !!obj,
+          last_checked: lastCheckedAt ? new Date(lastCheckedAt).toISOString() : null,
           uploaded: (obj as any)?.uploaded?.toString?.() || null,
           size: (obj as any)?.size || null,
           raw_size: meta.raw_bytes ? Number(meta.raw_bytes) : null,
@@ -1520,7 +1523,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         },
       });
     } catch {
-      return c.json({ success: true, data: { has_latest: false } });
+      return c.json({ success: false, error: 'Statut des sauvegardes indisponible.' }, 503);
     }
   });
   

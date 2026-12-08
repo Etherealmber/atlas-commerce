@@ -43,7 +43,7 @@ it('offers safe navigation and an opt-in refresh without launching management ac
   expect(health).toHaveBeenCalledTimes(1);
   const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.database-health__action-buttons button'));
   await act(async()=>buttons[0].click());
-  expect(navigate).toHaveBeenCalledWith('admin', 'backup');
+  expect(navigate).toHaveBeenCalledWith('database', 'backup');
   expect(health).toHaveBeenCalledTimes(1);
   const checkbox=host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
   expect(checkbox.checked).toBe(false);

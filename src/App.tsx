@@ -385,14 +385,9 @@ function skeletonVariantForPath(pathname: string): PageSkeletonVariant {
   return 'table-only';
 }
 
-// Avoid flashing a full page placeholder for route chunks that resolve quickly.
+// Show immediate feedback while a lazy page chunk loads.
 function DelayedRouteSkeleton({ variant }: { variant: PageSkeletonVariant }) {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(true), 180);
-    return () => window.clearTimeout(timer);
-  }, []);
-  return visible ? <PageSkeleton variant={variant} /> : <span className="sr-only" role="status" aria-label="Chargement" />;
+  return <PageSkeleton variant={variant} />;
 }
 
 function AtlasAgentDesktopFallback() {

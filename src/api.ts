@@ -676,7 +676,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ invoice_id: invoiceId }),
     }),
-  backupStatus: () => request<{ data: { has_latest?: boolean; uploaded?: string | null; size?: number | null } }>('/api/admin/backup-status'),
+  backupStatus: () => request<{ data: { has_latest?: boolean; uploaded?: string | null; size?: number | null; last_checked?: string | null } }>('/api/admin/backup-status'),
   backupList: () => request<{ data: { key: string; size?: number; uploaded?: string | null }[] }>('/api/admin/backups'),
   backupRestoreStatus: (id?: string) =>
     request<{ data: any }>(`/api/admin/backups/restore-status${id ? `?id=${encodeURIComponent(id)}` : ''}`),
