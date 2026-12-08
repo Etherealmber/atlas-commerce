@@ -2955,5 +2955,20 @@
   "Les contrôles restent en lecture seule ; le réglage ne s’applique qu’à cette page.": "Checks remain read-only; this setting applies only while this page is open.",
   "Sauvegarde et restauration": "Backup and restore",
   "Paramètres Atlas Agent": "Atlas Agent settings",
-  "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.": "Atlas Agent: quota reservations are protected during concurrent calls; uncertain reservations remain held."
+  "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.": "Atlas Agent: quota reservations are protected during concurrent calls; uncertain reservations remain held.",
+  "Copier mon identifiant": "Copy my username",
+  "Identifiant du compte actuel": "Current account username",
+  "Identifiant copié": "Username copied",
+  "Copie impossible sur cet appareil": "Unable to copy on this device",
+  "Gérer mes choix": "Manage my choices",
+  "SCAN MOBILE": "MOBILE SCAN",
+  "Scannez depuis votre téléphone": "Scan from your phone",
+  "Le scanner est disponible dans l’application mobile ou sur le site ouvert depuis votre téléphone. Connectez-vous au même compte, puis ouvrez Scan.": "The scanner is available in the mobile app or on the website opened on your phone. Sign in to the same account, then open Scan.",
+  "Découvrir l’application": "Explore the app",
+  "Voir les produits": "View products",
+  "Retrouvez ici les demandes envoyées depuis le scan mobile.": "Find requests sent from mobile scanning here.",
+  "Impossible de charger les demandes. Réessayez.": "Unable to load requests. Please try again.",
+  "Impossible de rejeter la demande. Réessayez.": "Unable to reject the request. Please try again.",
+  "Chargement des demandes…": "Loading requests…",
+  "Aucune demande en attente.": "No pending requests."
 }

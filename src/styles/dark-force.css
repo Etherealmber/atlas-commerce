@@ -3735,7 +3735,7 @@ html[data-theme="dark"] body a.btn:active {
   -webkit-text-fill-color: #f4f4f5 !important;
   border-color: #52525b !important;
 }
-html[data-theme="dark"] body .ac-topbar-icon:focus,
+html[data-theme="dark"] body .ac-topbar-icon:focus-visible,
 html[data-theme="dark"] body .icon-refresh-btn:focus,
 html[data-theme="dark"] body .ac-seg-btn:focus,
 html[data-theme="dark"] body .atlas-agent-iconbtn:focus,
@@ -4119,7 +4119,7 @@ html[data-theme="dark"] body .wn-ver .wn-ver-date { color: #a1a1aa !important; }
 
 /* v248.2 — tapped/focused buttons NEVER turn white in dark */
 html[data-theme="dark"] body button:active:not(.active):not(.is-active):not(.danger):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.modal-x):not(.modal-close),
-html[data-theme="dark"] body button:focus:not(.active):not(.is-active):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.modal-x):not(.modal-close),
+html[data-theme="dark"] body button:focus:not(.ac-topbar-theme):not(.active):not(.is-active):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.modal-x):not(.modal-close),
 html[data-theme="dark"] body button:focus-visible:not(.active):not(.is-active):not(.ac-seg-btn):not(.atlas-focus-nav-item):not(.atlas-focus-collapse-btn):not(.settings-topbar-burger):not(.wn-filter):not(.ac-fluid-tab):not(.desktop-product-zoom-btn):not(.ac-image-preview-btn):not(.scan-requests-photo-btn):not(.step-wizard__step-btn):not(.modal-x):not(.modal-close) {
   background-color: #3f3f46 !important;
   background-image: none !important;
@@ -8224,4 +8224,18 @@ html[data-theme="dark"] body .balance-page .bal-tx-icon svg:not(#bal-a):not(#bal
   color: inherit !important;
   stroke: currentColor !important;
   fill: none !important;
+}
+
+/* Theme switch returns to the dock's resting appearance after pointer release. */
+html[data-theme="dark"] body .ac-desktop-dock button.ac-topbar-theme:not(:hover):not(:active):not(:focus-visible) {
+  background: #202024 !important;
+  border-color: rgba(255,255,255,.1) !important;
+  box-shadow: none !important;
+}
+@media (hover: none) {
+  html[data-theme="dark"] body .ac-desktop-dock button.ac-topbar-theme:hover:not(:active):not(:focus-visible) {
+    background: #202024 !important;
+    border-color: rgba(255,255,255,.1) !important;
+    box-shadow: none !important;
+  }
 }

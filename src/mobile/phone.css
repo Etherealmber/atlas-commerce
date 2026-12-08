@@ -2,7 +2,7 @@
   min-height: 100dvh;
   background: #f5f2eb;
   color: #141822;
-  font-family: 'DM Sans', system-ui, sans-serif;
+  font-family: var(--font, 'Mona Sans', system-ui, sans-serif);
   padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
 }
 .phone-topbar {

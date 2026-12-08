@@ -5,6 +5,7 @@
    and sets an Arabic-capable font stack. Imported last (after dark-force).
    ========================================================================== */
 
+html[dir="rtl"] { --font: "Noto Sans Arabic", "Mona Sans", sans-serif; --font-ui: "Noto Sans Arabic", "Mona Sans", sans-serif; --display: "Noto Sans Arabic", "Mona Sans", sans-serif; }
 html[dir="rtl"] body {
   font-family: "Noto Sans Arabic", "Mona Sans", "Segoe UI", Tahoma, sans-serif;
   text-align: start;

@@ -3006,5 +3006,20 @@
   "Les contrôles restent en lecture seule ; le réglage ne s’applique qu’à cette page.": "Les contrôles restent en lecture seule ; le réglage ne s’applique qu’à cette page.",
   "Sauvegarde et restauration": "Sauvegarde et restauration",
   "Paramètres Atlas Agent": "Paramètres Atlas Agent",
-  "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.": "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées."
+  "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.": "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.",
+  "Copier mon identifiant": "Copier mon identifiant",
+  "Identifiant du compte actuel": "Identifiant du compte actuel",
+  "Identifiant copié": "Identifiant copié",
+  "Copie impossible sur cet appareil": "Copie impossible sur cet appareil",
+  "Gérer mes choix": "Gérer mes choix",
+  "SCAN MOBILE": "SCAN MOBILE",
+  "Scannez depuis votre téléphone": "Scannez depuis votre téléphone",
+  "Le scanner est disponible dans l’application mobile ou sur le site ouvert depuis votre téléphone. Connectez-vous au même compte, puis ouvrez Scan.": "Le scanner est disponible dans l’application mobile ou sur le site ouvert depuis votre téléphone. Connectez-vous au même compte, puis ouvrez Scan.",
+  "Découvrir l’application": "Découvrir l’application",
+  "Voir les produits": "Voir les produits",
+  "Retrouvez ici les demandes envoyées depuis le scan mobile.": "Retrouvez ici les demandes envoyées depuis le scan mobile.",
+  "Impossible de charger les demandes. Réessayez.": "Impossible de charger les demandes. Réessayez.",
+  "Impossible de rejeter la demande. Réessayez.": "Impossible de rejeter la demande. Réessayez.",
+  "Chargement des demandes…": "Chargement des demandes…",
+  "Aucune demande en attente.": "Aucune demande en attente."
 }
