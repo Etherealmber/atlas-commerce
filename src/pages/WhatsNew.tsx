@@ -52,9 +52,10 @@ export const UPCOMING_RELEASE_096: Release = {
       { id: '096i6', platforms: ['web'], text: 'Paramètres, nouveautés et pages légales : fenêtres superposées qui conservent la page et les brouillons en arrière-plan.' },
       { id: '096i7', platforms: ['web'], text: 'Profil et base de données : connexion par QR dans le profil, formulaire modernisé et accès aux outils de diagnostic et de sauvegarde.' },
       { id: '096i8', platforms: ['web'], text: 'Affichage : couleurs cohérentes dans les paramètres, polices Mona Sans et Noto Sans Arabic et améliorations de la disposition arabe.' },
-      { id: '096i9', platforms: ['web', 'server'], text: 'Sauvegarde et restauration : copies de sécurité chiffrées, restauration par étapes et garde-fous pour les opérations simultanées.' },
+      { id: '096i9', platforms: ['web', 'server'], text: 'Sauvegarde et restauration : archives compressées, copies de sécurité chiffrées, restauration par étapes et garde-fous pour les opérations simultanées.' },
       { id: '096i10', platforms: ['web', 'server'], text: 'Fiabilité : meilleure attente de l’initialisation du schéma et nouvelle tentative des lectures sans répéter les écritures.' },
       { id: '096i11', platforms: ['web', 'server'], text: 'Nouveautés : dates relatives avec date et heure disponibles au survol, synchronisées avec l’horloge du serveur.' },
+      { id: '096i12', platforms: ['server'], text: 'Atlas Agent : réservations de quota mieux protégées lors des appels concurrents et récupération des réservations non démarrées.' },
 
     ] },
   ],
