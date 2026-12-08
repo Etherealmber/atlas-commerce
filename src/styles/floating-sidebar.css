@@ -290,3 +290,4 @@ html[dir="rtl"] body .ac-edit-profile-modal { font-family: 'Noto Sans Arabic', '
 .profile-qr-heading h2 { margin: 0; font-size: 16px; }
 .profile-qr-heading p { margin: 5px 0 0; color: var(--ac-muted, #64748b); font-size: 13px; }
 .profile-qr-section .qr-login-panel { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--ac-line, #e5e7eb); }
+.profile-qr-section .qr-login-head h3 { display: none; }
