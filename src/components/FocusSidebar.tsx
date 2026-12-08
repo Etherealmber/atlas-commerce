@@ -212,7 +212,7 @@ export default function FocusSidebar({
       window.location.assign(to);
       return;
     }
-    navigate(to);
+    navigate(to, to === '/settings' && !isSettings ? { state: { settingsReturnTo: location.pathname + location.search + location.hash } } : undefined);
   };
 
   const goSettingsTab = (tab: string) => {

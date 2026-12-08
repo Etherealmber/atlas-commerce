@@ -11,10 +11,10 @@ import { APP_VERSION, DISPLAY_VERSION, PLANNED_RELEASE_DATE, RELEASE_VISIBLE_CAP
  * so the "Nouveautés" badge pointed at an empty section).
  */
 describe('WhatsNew releases', () => {
-  it('records the owner-confirmed date of 0.9.6 without inventing a time', () => {
+  it('records the owner-specified China publication instant for 0.9.6', () => {
     expect(RELEASES[0]).toBe(UPCOMING_RELEASE_096);
-    expect(UPCOMING_RELEASE_096.date).toBe('20 octobre 2026');
-    expect(UPCOMING_RELEASE_096.publishedDateOnly).toBe(true);
+    expect(UPCOMING_RELEASE_096.date).toBe('9 décembre 2026');
+    expect(UPCOMING_RELEASE_096.ownerPublishedAt).toBe('2026-12-08T16:00:00Z');
     expect(UPCOMING_RELEASE_096.preparedAt).toBeUndefined();
   });
   it('publishes translated 0.9.5 notes', () => {

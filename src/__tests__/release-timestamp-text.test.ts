@@ -12,13 +12,11 @@ describe('release date text', () => {
     expect(html).not.toContain('<button');
     expect(html).toContain('préparation');
   });
-  it('shows the owner-confirmed publication date without fabricating a time', () => {
-    const today = renderToStaticMarkup(createElement(ReleaseTimestamp, { noteDate: '20 octobre 2026', publishedDateOnly: true, lang: 'en', now: new Date(2026, 9, 20, 12) }));
-    const later = renderToStaticMarkup(createElement(ReleaseTimestamp, { noteDate: '20 octobre 2026', publishedDateOnly: true, lang: 'en', now: new Date(2026, 9, 23, 12) }));
-    expect(today).toContain('today');
-    expect(later).toContain('3 days ago');
-    expect(today).toContain('Publication date; time unknown');
-    expect(today).not.toContain('06:30');
+  it('uses the owner-specified instant, not another GitHub timestamp', () => {
+    const html = renderToStaticMarkup(createElement(ReleaseTimestamp, { noteDate: '9 décembre 2026', ownerPublishedAt: '2026-12-08T16:00:00Z', publishedAt: '2026-12-01T09:20:00Z', lang: 'en', now: new Date('2026-12-08T16:01:00Z') }));
+    expect(html).toContain('2026-12-08T16:00:00Z');
+    expect(html).toContain('Publication date');
+    expect(html).not.toContain('2026-12-01T09:20:00Z');
   });
   it('does not invent a time for a date-only historical entry', () => {
     const html = renderToStaticMarkup(createElement(ReleaseTimestamp, { noteDate: '17 octobre 2026', lang: 'en', now: new Date('2026-10-20T12:00:00Z') }));

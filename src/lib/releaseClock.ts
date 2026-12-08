@@ -8,7 +8,10 @@ export function releaseAge(iso: string, lang: string, now = new Date()): { label
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
   const days = Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
   let label: string;
-  if (days === 0) label = relative.format(0, 'day');
+  const until = date.getTime() - now.getTime();
+  if (days === 0 && until > 0) {
+    label = until < 3600000 ? relative.format(Math.ceil(until / 60000), 'minute') : relative.format(Math.ceil(until / 3600000), 'hour');
+  } else if (days === 0) label = relative.format(0, 'day');
   else if (Math.abs(days) <= 1) label = relative.format(days, 'day');
   else if (Math.abs(days) < 30) label = relative.format(days, 'day');
   else if (Math.abs(days) < 365) label = relative.format(Math.trunc(days / 30), 'month');

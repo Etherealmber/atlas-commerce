@@ -1,13 +1,14 @@
 import { legacyReleaseInstant, releaseAge } from '../lib/releaseClock';
 
-type Props = { publishedAt?: string; preparedAt?: string; publishedDateOnly?: boolean; noteDate: string; lang: string; now: Date };
+type Props = { publishedAt?: string; preparedAt?: string; ownerPublishedAt?: string; noteDate: string; lang: string; now: Date };
 
 /** Show a relative age; the hover/focus title never invents a publication time. */
-export default function ReleaseTimestamp({ publishedAt, preparedAt, publishedDateOnly, noteDate, lang, now }: Props) {
+export default function ReleaseTimestamp({ publishedAt, preparedAt, ownerPublishedAt, noteDate, lang, now }: Props) {
   const locale = lang === 'ar' ? 'ar' : lang === 'en' ? 'en' : 'fr';
   const validInstant = (value?: string) => value && Number.isFinite(Date.parse(value)) ? value : undefined;
-  const published = publishedDateOnly ? undefined : validInstant(publishedAt);
-  const prepared = publishedDateOnly ? undefined : validInstant(preparedAt);
+  const ownerPublished = validInstant(ownerPublishedAt);
+  const published = ownerPublished || validInstant(publishedAt);
+  const prepared = validInstant(preparedAt);
   const legacy = legacyReleaseInstant(noteDate);
   const value = published || prepared || legacy;
   if (!value) return <>{lang === 'en' ? 'Publication date unavailable' : lang === 'ar' ? 'تاريخ النشر غير متاح' : 'Date de publication indisponible'}</>;
@@ -15,8 +16,8 @@ export default function ReleaseTimestamp({ publishedAt, preparedAt, publishedDat
   const dateOnly = !published && !prepared;
   const dateLabel = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric', ...(dateOnly ? { timeZone: 'UTC' } : {}) }).format(date);
   const timeLabel = published || prepared ? ` · ${new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).format(date)}` : '';
-  const source = publishedDateOnly
-    ? (lang === 'en' ? 'Publication date; time unknown' : lang === 'ar' ? 'تاريخ النشر؛ الوقت غير معروف' : 'Date de publication ; heure inconnue')
+  const source = ownerPublished
+    ? (lang === 'en' ? 'Publication date' : lang === 'ar' ? 'تاريخ النشر' : 'Date de publication')
     : published
     ? (lang === 'en' ? 'GitHub publication date' : lang === 'ar' ? 'تاريخ النشر على GitHub' : 'Date de publication GitHub')
     : prepared

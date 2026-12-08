@@ -156,37 +156,31 @@ describe('release dates when GitHub is unavailable', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
     await render(createElement(WhatsNew), '/whats-new');
     const date = host.querySelector('.wn-release .wn-ver-date time');
-    expect(date?.getAttribute('datetime')).toBe('2026-10-20T06:30:00Z');
-    expect(date?.getAttribute('title')).toContain('Date de préparation');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-08T16:00:00Z');
+    expect(date?.getAttribute('title')).toContain('Date de publication');
     expect(host.querySelector('.wn-release .wn-ver-date')?.textContent).not.toContain('indisponible');
   });
   it('uses the same fallback on the mobile release history', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
     await render(createElement(PhoneWhatsNew));
     const date = host.querySelector('.ph-release-card time');
-    expect(date?.getAttribute('datetime')).toBe('2026-10-20T06:30:00Z');
-    expect(date?.getAttribute('title')).toContain('Date de préparation');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-08T16:00:00Z');
+    expect(date?.getAttribute('title')).toContain('Date de publication');
   });
   it('uses the same approximate fallback in the popup', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
     await render(createElement(WhatsNewModal));
     const date = host.querySelector('[role="dialog"] time');
-    expect(date?.getAttribute('datetime')).toBe('2026-10-20T06:30:00Z');
-    expect(date?.getAttribute('title')).toContain('Date de préparation');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-08T16:00:00Z');
+    expect(date?.getAttribute('title')).toContain('Date de publication');
   });
-  it('prefers the real GitHub publication instant when available', async () => {
+  it('uses the owner-specified publication instant even if GitHub has another timestamp', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json([{ tag_name: 'v0.9.6-beta', published_at: '2026-12-01T09:20:00Z', draft: false }])));
     await render(createElement(WhatsNew), '/whats-new');
     const date = host.querySelector('.wn-release .wn-ver-date time');
-    expect(date?.getAttribute('datetime')).toBe('2026-12-01T09:20:00Z');
-    expect(date?.getAttribute('title')).toContain('publication GitHub');
-    expect(date?.getAttribute('title')).toContain('1 décembre 2026 · 09:20 UTC');
-    expect(date?.textContent).not.toContain('2026');
-    const toggle = date?.closest('button');
-    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
-    await act(async () => toggle?.click());
-    expect(toggle?.getAttribute('aria-expanded')).toBe('true');
-    expect(toggle?.parentElement?.textContent).toContain('1 décembre 2026 · 09:20 UTC');
+    expect(date?.getAttribute('datetime')).toBe('2026-12-08T16:00:00Z');
+    expect(date?.getAttribute('title')).toContain('Date de publication');
+    expect(date?.closest('button')).toBeNull();
   });
   it('shows absolute dates for older entries without inventing a publication time', async () => {
     await render(createElement(WhatsNew), '/whats-new');

@@ -1157,7 +1157,7 @@ function DesktopShell() {
           )}
         </nav>
         <nav className="sidebar-settings-nav" aria-label="Paramètres">
-          <NavLink to="/settings" title="Paramètres" data-tooltip="Paramètres" className={({ isActive }) => (isActive ? 'active' : '')}>
+          <NavLink to="/settings" state={{ settingsReturnTo: location.pathname + location.search + location.hash }} title="Paramètres" data-tooltip="Paramètres" className={({ isActive }) => (isActive ? 'active' : '')}>
             <span className="nav-main"><NavIcon d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM19.4 12a7.4 7.4 0 0 0-.12-1.3l2.1-1.6-2-3.5-2.45 1a7.4 7.4 0 0 0-2.2-1.3L14.3 2.6h-4l-.43 2.7a7.4 7.4 0 0 0-2.2 1.3l-2.45-1-2 3.5 2.1 1.6a7.4 7.4 0 0 0 0 2.6l-2.1 1.6 2 3.5 2.45-1a7.4 7.4 0 0 0 2.2 1.3l.43 2.7h4l.43-2.7a7.4 7.4 0 0 0 2.2-1.3l2.45 1 2-3.5-2.1-1.6c.08-.43.12-.86.12-1.3z" /><span className="nav-label">Paramètres</span></span>
           </NavLink>
         </nav>

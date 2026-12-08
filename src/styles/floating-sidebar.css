@@ -104,3 +104,12 @@ html body #root .settings-surface aside.atlas-focus-sidebar:not(#float-a):not(#f
 html[data-theme="dark"] .settings-surface { background: #19191b; border-color: #38383b; }
 @keyframes settings-surface-fade { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .settings-surface-overlay { animation: none; } }
+
+/* Keep the default demo indicator away from the pinned Settings shortcut.
+   A user-dragged chip keeps its chosen position. */
+@media (min-width: 961px) {
+  html:not([dir="rtl"]) body:has(.layout > aside.sidebar) .demo-chip:not(.is-moved) { left: calc(var(--sidebar-w, 280px) + 16px); }
+  html:not([dir="rtl"]) body:has(.layout.sidebar-collapsed > aside.sidebar) .demo-chip:not(.is-moved) { left: 88px; }
+  html[dir="rtl"] body:has(.layout > aside.sidebar) .demo-chip:not(.is-moved) { left: auto; right: calc(var(--sidebar-w, 280px) + 16px); }
+  html[dir="rtl"] body:has(.layout.sidebar-collapsed > aside.sidebar) .demo-chip:not(.is-moved) { right: 88px; }
+}

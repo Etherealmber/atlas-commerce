@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { X } from 'lucide-react';
 
 /** Desktop settings uses a route-backed dialog; narrow layouts keep their existing page. */
 export default function SettingsSurface({ children }: { children: ReactNode }) {
   const [desktop, setDesktop] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 961px)').matches);
+  const location = useLocation();
+  const candidate = (location.state as { settingsReturnTo?: unknown } | null)?.settingsReturnTo;
+  const returnTo = useRef(typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//') && !candidate.includes('\\') && !Array.from(candidate).some(char => char.charCodeAt(0) < 32) && !/^\/settings(?:[/?#]|$)/.test(candidate) ? candidate : '/dashboard');
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
@@ -42,7 +45,7 @@ export default function SettingsSurface({ children }: { children: ReactNode }) {
   return createPortal(
     <div className="settings-surface-overlay">
       <div ref={panel} className="settings-surface" data-settings-surface role="dialog" aria-modal="true" aria-label="Paramètres" tabIndex={-1}>
-        <Link ref={close} className="settings-surface-close" to="/dashboard" aria-label="Fermer les paramètres" title="Fermer les paramètres"><X size={20} aria-hidden="true" /></Link>
+        <Link ref={close} className="settings-surface-close" to={returnTo.current} aria-label="Fermer les paramètres" title="Fermer les paramètres"><X size={20} aria-hidden="true" /></Link>
         {children}
       </div>
     </div>, root,

@@ -35,14 +35,14 @@ type Release = {
   version: string;
   date: string;
   preparedAt?: string;
-  publishedDateOnly?: boolean;
+  ownerPublishedAt?: string;
   sections: Section[];
 };
 
 
-// Publication date explicitly set by the project owner; the time is unknown.
+// Publication time specified by the project owner: midnight in China (UTC+8).
 export const UPCOMING_RELEASE_096: Release = {
-  version: '0.9.6', date: '20 octobre 2026', publishedDateOnly: true, sections: [
+  version: '0.9.6', date: '9 décembre 2026', ownerPublishedAt: '2026-12-08T16:00:00Z', sections: [
     { kind: 'improvements', items: [
       { id: '096i1', platforms: ['web'], text: 'Chargement : les fichiers partagés de l’interface sont réutilisés et la connexion se charge à la demande.' },
       { id: '096i2', platforms: ['web'], text: 'Cache : les données récentes sont conservées en mémoire par session et les requêtes identiques sont regroupées.' },
@@ -1544,7 +1544,7 @@ export default function WhatsNew() {
             transition={{ delay: Math.min(ri * 0.02, 0.4), duration: 0.28 }}
           >
             <h2 className="wn-ver" id={`v-${rel.version}`}>
-              {rel.version} <span className="wn-ver-date">— <ReleaseTimestamp publishedAt={githubTime} preparedAt={rel.preparedAt} publishedDateOnly={rel.publishedDateOnly} noteDate={rel.date} lang={lang} now={clock} /></span>
+              {rel.version} <span className="wn-ver-date">— <ReleaseTimestamp publishedAt={githubTime} preparedAt={rel.preparedAt} ownerPublishedAt={rel.ownerPublishedAt} noteDate={rel.date} lang={lang} now={clock} /></span>
             </h2>
             {rel.sections.map((sec) => {
               const meta = KIND_META[sec.kind];

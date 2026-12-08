@@ -84,7 +84,7 @@ export default function WhatsNewModal() {
           Atlas Commerce {release.version}
         </h2>
         <p className="muted" style={{ margin: '0 0 16px', lineHeight: 1.45 }}>
-          Canal <strong>{APP_CHANNEL}</strong> · <ReleaseTimestamp publishedAt={githubTime} preparedAt={release.preparedAt} publishedDateOnly={release.publishedDateOnly} noteDate={release.date} lang={lang} now={clock} />.
+          Canal <strong>{APP_CHANNEL}</strong> · <ReleaseTimestamp publishedAt={githubTime} preparedAt={release.preparedAt} ownerPublishedAt={release.ownerPublishedAt} noteDate={release.date} lang={lang} now={clock} />.
         </p>
         <ul className="whats-new-modal-bullets">
           {release.sections.flatMap((s) => s.items)

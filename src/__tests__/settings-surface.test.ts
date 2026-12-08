@@ -19,4 +19,22 @@ describe('desktop settings surface', () => {
       expect(panel?.querySelector('a[aria-label="Fermer les paramètres"]')?.getAttribute('href')).toBe('/dashboard');
     } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
   });
+  it('returns to the originating route and rejects an external return target', async () => {
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    const host = document.createElement('div'); host.id = 'root'; document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      const render = (target: string) => createElement(MemoryRouter, { initialEntries: [{ pathname: '/settings', state: { settingsReturnTo: target } }] }, createElement(SettingsSurface, null, 'Settings'));
+      await act(async () => root.render(render('/products?q=example#table')));
+      expect(host.querySelector('a[aria-label="Fermer les paramètres"]')?.getAttribute('href')).toBe('/products?q=example#table');
+      await act(async () => root.unmount());
+      const second = createRoot(host);
+      try {
+        await act(async () => second.render(render('//example.com')));
+        expect(host.querySelector('a[aria-label="Fermer les paramètres"]')?.getAttribute('href')).toBe('/dashboard');
+      } finally { await act(async () => second.unmount()); }
+    } finally { host.remove(); vi.unstubAllGlobals(); }
+  });
+
 });

@@ -27,7 +27,8 @@ export const TopbarUserMenu: FC<Props> = ({
   showDashboardLink = false,
 }) => {
   const navigate = useNavigate();
-  const pathname = useLocation().pathname.replace(/\/+$/, '') || '/';
+  const location = useLocation();
+  const pathname = location.pathname.replace(/\/+$/, '') || '/';
   const [open, setOpen] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
   const uiLang = useLang();
@@ -96,7 +97,7 @@ export const TopbarUserMenu: FC<Props> = ({
 
   const go = (path: string) => {
     setOpen(false);
-    navigate(path);
+    navigate(path, path === '/settings' ? { state: { settingsReturnTo: location.pathname + location.search + location.hash } } : undefined);
   };
 
   const avatarFallback = (
