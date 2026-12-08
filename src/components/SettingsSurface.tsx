@@ -1,24 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import { X } from 'lucide-react';
 
-/** Desktop settings uses a route-backed dialog; narrow layouts keep their existing page. */
+/** Route-backed settings dialog; CSS adapts it without remounting the form. */
 export default function SettingsSurface({ children }: { children: ReactNode }) {
-  const [desktop, setDesktop] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 961px)').matches);
   const location = useLocation();
   const candidate = (location.state as { settingsReturnTo?: unknown } | null)?.settingsReturnTo;
   const returnTo = useRef(typeof candidate === 'string' && candidate.startsWith('/') && !candidate.startsWith('//') && !candidate.includes('\\') && !Array.from(candidate).some(char => char.charCodeAt(0) < 32) && !/^\/settings(?:[/?#]|$)/.test(candidate) ? candidate : '/dashboard');
   const panel = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
-    const query = window.matchMedia('(min-width: 961px)');
-    const update = () => setDesktop(query.matches);
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  useEffect(() => {
-    if (!desktop) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     close.current?.focus();
     const onKey = (event: KeyboardEvent) => {
@@ -38,8 +30,8 @@ export default function SettingsSurface({ children }: { children: ReactNode }) {
     };
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('keydown', onKey); if (previous?.isConnected) previous.focus(); };
-  }, [desktop]);
-  if (!desktop || typeof document === 'undefined') return <>{children}</>;
+  }, []);
+  if (typeof document === 'undefined') return <>{children}</>;
   const root = document.getElementById('root');
   if (!root) return <>{children}</>;
   return createPortal(

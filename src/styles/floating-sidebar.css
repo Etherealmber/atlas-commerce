@@ -99,7 +99,9 @@ html[data-theme="dark"] body #root aside.sidebar.ac-sidebar nav.sidebar-settings
 .settings-surface-close:hover { background: var(--ac-nav-hover, #f1f5f9); }
 .settings-surface-close:focus-visible { outline: 2px solid #aa8959; outline-offset: 2px; }
 .settings-surface > .atlas-focus-layout { height: 100%; width: 100%; padding: 0 !important; gap: 0; margin: 0; }
-html body #root .settings-surface aside.atlas-focus-sidebar:not(#float-a):not(#float-b):not(#float-c):not(#float-d) { position: relative !important; inset: auto !important; transform: none !important; top: auto !important; flex-shrink: 0; max-height: none; height: 100%; border-radius: 0 !important; box-shadow: none !important; border-block: 0 !important; border-inline-start: 0 !important; }
+@media (min-width: 961px) {
+  html body #root .settings-surface aside.atlas-focus-sidebar:not(#float-a):not(#float-b):not(#float-c):not(#float-d) { position: relative !important; inset: auto !important; transform: none !important; top: auto !important; flex-shrink: 0; max-height: none; height: 100%; border-radius: 0 !important; box-shadow: none !important; border-block: 0 !important; border-inline-start: 0 !important; }
+}
 .settings-surface .atlas-focus-main { height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 54px 40px 40px !important; }
 html[data-theme="dark"] .settings-surface { background: #19191b; border-color: #38383b; }
 @keyframes settings-surface-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -112,4 +114,12 @@ html[data-theme="dark"] .settings-surface { background: #19191b; border-color: #
   html:not([dir="rtl"]) body:has(.layout.sidebar-collapsed > aside.sidebar) .demo-chip:not(.is-moved) { left: 88px; }
   html[dir="rtl"] body:has(.layout > aside.sidebar) .demo-chip:not(.is-moved) { left: auto; right: calc(var(--sidebar-w, 280px) + 16px); }
   html[dir="rtl"] body:has(.layout.sidebar-collapsed > aside.sidebar) .demo-chip:not(.is-moved) { right: 88px; }
+}
+
+/* Keep the same mounted form when the desktop shell crosses its drawer breakpoint. */
+@media (max-width: 960px) {
+  .settings-surface-overlay { padding: 0; }
+  .settings-surface { width: 100%; max-width: 100%; height: 100dvh; border-radius: 0; }
+  .settings-surface .atlas-focus-main { padding: 54px 16px 30px !important; }
+  .settings-surface > .atlas-focus-layout { flex-direction: column; }
 }

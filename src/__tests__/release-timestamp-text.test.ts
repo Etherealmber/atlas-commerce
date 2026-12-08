@@ -5,7 +5,7 @@ import ReleaseTimestamp from '../components/ReleaseTimestamp';
 
 describe('release date text', () => {
   it('uses plain text with a tooltip, not a button', () => {
-    const html = renderToStaticMarkup(createElement(ReleaseTimestamp, { preparedAt: '2026-10-20T06:30:00Z', noteDate: '20 octobre 2026', lang: 'fr', now: new Date('2026-10-20T12:00:00Z') }));
+    const html = renderToStaticMarkup(createElement(ReleaseTimestamp, { preparedAt: new Date(2026, 9, 20, 6, 30).toISOString(), noteDate: '20 octobre 2026', lang: 'fr', now: new Date(2026, 9, 20, 12) }));
     expect(html).toContain('aujourd’hui');
     expect(html).toContain('<time');
     expect(html).toContain('title=');
@@ -19,7 +19,7 @@ describe('release date text', () => {
     expect(html).not.toContain('2026-12-01T09:20:00Z');
   });
   it('does not invent a time for a date-only historical entry', () => {
-    const html = renderToStaticMarkup(createElement(ReleaseTimestamp, { noteDate: '17 octobre 2026', lang: 'en', now: new Date('2026-10-20T12:00:00Z') }));
+    const html = renderToStaticMarkup(createElement(ReleaseTimestamp, { noteDate: '17 octobre 2026', lang: 'en', now: new Date(2026, 9, 20, 12) }));
     expect(html).toContain('3 days ago');
     expect(html).toContain('publication time unknown');
     expect(html).not.toContain('12:00');

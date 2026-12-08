@@ -977,7 +977,7 @@ if (needsCompanySettings && loading && !settings) return (
       <h1 className="sr-only">{TAB_TITLES[activeTab] || 'Paramètres'}</h1>
       {canSaveSection && (
         <div className="page-header ac-page-header dock-page-header settings-page-actions">
-          <TopPageActions>
+          <TopPageActions enabled={false}>
             {settingsDirty && (
               <button type="button" className="secondary settings-top-discard" data-unsaved-allow disabled={saving} onClick={discardSettings} title="Annuler les modifications">
                 <RotateCcw size={15} aria-hidden="true" /><span className="tpa-label">Annuler</span>
@@ -2898,7 +2898,7 @@ if (needsCompanySettings && loading && !settings) return (
         return (
           <div className="audit-panel settings-audit-full ac-audit-stack">
             {journalView !== 'api' && <div className="page-header ac-page-header dock-page-header">
-              <TopPageActions>
+              <TopPageActions enabled={false}>
                 <button type="button" className="secondary" title="Actualiser" aria-label="Actualiser" disabled={auditLoading} onClick={() => void loadAuditPage(null, auditQ, true)}><RefreshCw size={15} aria-hidden="true" /><span className="tpa-label">Actualiser</span></button>
                 <button type="button" className="secondary" title="Export CSV" aria-label="Export CSV" disabled={auditLoading || journalMode === 'supabase'} onClick={async () => { try { await api.exportAuditLog('csv', 500); flash('Export CSV téléchargé.'); } catch (e: any) { flash(e?.message || 'Échec export', 'error'); } }}><Download size={15} aria-hidden="true" /><span className="tpa-label">Export CSV</span></button>
               </TopPageActions>
@@ -4296,7 +4296,7 @@ if (needsCompanySettings && loading && !settings) return (
             </div>
           ) : null}
         </div>,
-        document.body,
+        document.querySelector('[data-settings-surface]') || document.body,
       )}
 
       <LanguageSoonDialog open={langOpen} onClose={() => setLangOpen(false)} />
