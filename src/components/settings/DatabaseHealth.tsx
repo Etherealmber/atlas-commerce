@@ -5,7 +5,7 @@ import './database-health.css';
 
 type State = { d1: string; d1Detail: string; journal: string; journalDetail: string; agent: string; agentDetail: string; checked: string };
 const initial: State = { d1:'Vérification…', d1Detail:'', journal:'Vérification…', journalDetail:'', agent:'Vérification…', agentDetail:'', checked:'' };
-export default function DatabaseHealth({ onNavigate }: { onNavigate?: (tab: string, id?: string) => void } = {}) {
+export default function DatabaseHealth({ onNavigate }: { onNavigate?: (tab: string, id?: string) => void }) {
   const [state, setState] = useState<State>(initial);
   const [busy, setBusy] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
