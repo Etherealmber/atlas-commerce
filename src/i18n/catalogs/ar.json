@@ -2955,5 +2955,5 @@
   "Les contrôles restent en lecture seule ; le réglage ne s’applique qu’à cette page.": "تبقى الفحوصات للقراءة فقط؛ وينطبق هذا الإعداد على هذه الصفحة فقط.",
   "Sauvegarde et restauration": "النسخ الاحتياطي والاستعادة",
   "Paramètres Atlas Agent": "إعدادات Atlas Agent",
-  "Atlas Agent : réservations de quota mieux protégées lors des appels concurrents et récupération des réservations non démarrées.": "Atlas Agent: حماية أفضل لحجوزات الحصة أثناء الطلبات المتزامنة واستعادة الحجوزات التي لم تبدأ."
+  "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.": "Atlas Agent: حماية حجوزات الحصة أثناء الطلبات المتزامنة مع الاحتفاظ بالحجوزات غير المؤكدة."
 }

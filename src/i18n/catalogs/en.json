@@ -2955,5 +2955,5 @@
   "Les contrôles restent en lecture seule ; le réglage ne s’applique qu’à cette page.": "Checks remain read-only; this setting applies only while this page is open.",
   "Sauvegarde et restauration": "Backup and restore",
   "Paramètres Atlas Agent": "Atlas Agent settings",
-  "Atlas Agent : réservations de quota mieux protégées lors des appels concurrents et récupération des réservations non démarrées.": "Atlas Agent: better protected quota reservations for concurrent calls and recovery of unstarted reservations."
+  "Atlas Agent : réservations de quota protégées lors des appels concurrents ; les réservations incertaines restent conservées.": "Atlas Agent: quota reservations are protected during concurrent calls; uncertain reservations remain held."
 }
