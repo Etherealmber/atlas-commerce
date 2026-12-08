@@ -29,4 +29,9 @@ describe('shared floating navigation styling', () => {
     expect(css).toContain('inset-inline-start: 72px !important');
   });
 
+  it('centers the separate settings control and keeps it still on hover', () => {
+    expect(css).toMatch(/nav\.sidebar-settings-nav:not\(#rail-a\):not\(#rail-b\) \{[^}]*align-items: center !important; justify-content: center !important;/);
+    expect(css).toMatch(/nav\.sidebar-settings-nav a:not\(#rail-a\):not\(#rail-b\):hover \{ transform: none !important;/);
+  });
+
 });
