@@ -37,7 +37,7 @@ it('offers safe navigation and an opt-in refresh without launching management ac
  const health = vi.spyOn(api,'getSystemHealth').mockResolvedValue({data:{d1:true}});
  vi.spyOn(api,'getJournalMode').mockResolvedValue({data:{mode:'r2'}});
  vi.spyOn(api,'probeAgentStorage').mockResolvedValue({data:{key_self_test:'pass',read_rpc:'pass',list_rpc:'pass',selected_storage:'supabase',storage_mode_changed:false,write_test_performed:false}});
- const navigate = vi.fn(); const host=document.createElement('div'); document.body.appendChild(host); const root=createRoot(host);
+ const navigate = vi.fn<(tab: string, id?: string) => void>(); const host=document.createElement('div'); document.body.appendChild(host); const root=createRoot(host);
  try {
   await act(async()=>root.render(createElement(DatabaseHealth, { onNavigate:navigate })));
   expect(health).toHaveBeenCalledTimes(1);
