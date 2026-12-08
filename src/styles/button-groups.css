@@ -364,3 +364,10 @@ html body .dl-support-actions > .support-cta-btn:not(#grp-g):not(#grp-h):not(#gr
 html body .dl-support-actions:not(#grp-g):not(#grp-h):not(#grp-i):not(#grp-j) {
   align-items: center !important;
 }
+
+/* Report export buttons size to their real translated label, not an estimated width. */
+.ac-run-action { display: inline-flex; max-width: 100%; }
+.ac-run-action-btn[aria-disabled="true"] { cursor: wait; }
+.ac-run-action-spinner { animation: ac-run-action-spin 1s linear infinite; }
+@keyframes ac-run-action-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ac-run-action-spinner { animation: none; } }

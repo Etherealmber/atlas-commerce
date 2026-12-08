@@ -2970,5 +2970,8 @@
   "Impossible de charger les demandes. Réessayez.": "تعذر تحميل الطلبات. يرجى المحاولة مجدداً.",
   "Impossible de rejeter la demande. Réessayez.": "تعذر رفض الطلب. يرجى المحاولة مجدداً.",
   "Chargement des demandes…": "جارٍ تحميل الطلبات…",
-  "Aucune demande en attente.": "لا توجد طلبات معلّقة."
+  "Aucune demande en attente.": "لا توجد طلبات معلّقة.",
+  "Export en cours…": "جارٍ التصدير…",
+  "Export impossible. Réessayez.": "تعذر التصدير. يرجى المحاولة مجدداً.",
+  "Export vide — aucun fichier à télécharger.": "التصدير فارغ — لا يوجد ملف للتنزيل."
 }

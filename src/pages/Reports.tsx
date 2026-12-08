@@ -20,7 +20,7 @@ import { api } from '../api';
 import { useUi } from '../components/AppDialogs';
 import { friendlyError } from '../lib/errors';
 import { downloadExport } from '../lib/export';
-import { RunActionButton, EXPORT_REPORT_STEPS } from '../components/ui';
+import { RunActionButton } from '../components/ui';
 import { draftReorderMessage, demandHint } from '../lib/assist';
 import { canAccessCompanySettings, getRole } from '../auth';
 import RefreshIconButton from '../components/RefreshIconButton';
@@ -284,9 +284,8 @@ export default function Reports() {
               icon={FileSpreadsheet}
               idleLabel="Excel / CSV"
               doneLabel="Téléchargé"
-              steps={EXPORT_REPORT_STEPS}
               onRun={async () => {
-                await downloadExport('/api/reports/aging.csv', `balance-agee-${aging?.as_of || 'export'}.csv`);
+                return downloadExport('/api/reports/aging.csv', `balance-agee-${aging?.as_of || 'export'}.csv`);
               }}
             />
           </div>
@@ -377,13 +376,12 @@ export default function Reports() {
                 icon={FileSpreadsheet}
                 idleLabel="CSV"
                 doneLabel="Téléchargé"
-                steps={EXPORT_REPORT_STEPS}
-                onRun={async () => {
+                  onRun={async () => {
                   const q = new URLSearchParams();
                   if (from) q.set('from', from);
                   if (to) q.set('to', to);
                   const s = q.toString();
-                  await downloadExport(`/api/reports/tva.csv${s ? `?${s}` : ''}`, `tva-${from || 'debut'}_${to || 'fin'}.csv`);
+                  return downloadExport(`/api/reports/tva.csv${s ? `?${s}` : ''}`, `tva-${from || 'debut'}_${to || 'fin'}.csv`);
                 }}
               />
             </div>
