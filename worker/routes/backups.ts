@@ -193,6 +193,8 @@ export async function lastBackupRunAt(env: any): Promise<number> {
   return Math.max(await uploaded(V5_INDEX_KEY), await uploaded(V5_CHECKED_KEY));
 }
 const V5_TABLE_PREFIX = 'backups/v5/tables/';
+// These tables are archived but never selected for the current restore.
+const ARCHIVE_ONLY_TABLES = new Set(['employees', 'employee_payments', 'employee_attendance', 'payroll_settings', 'payroll_runs', 'payroll_lines', 'cash_shifts', 'cash_shift_movements']);
 const LOG_CAPPED_BACKUP_TABLES = new Set([
   'login_attempts',
   'ip_reputation',
@@ -510,7 +512,7 @@ async function runDailyBackupUncoordinated(
       'trusted_devices', 'webauthn_credentials',
       // security noise optional but kept for full restore
       'login_attempts', 'ip_reputation',
-    ];
+    ].filter(t => !opts?.recoveryKey || !ARCHIVE_ONLY_TABLES.has(t));
     let tombstones = opts?.consistent ? [] : await loadDeletedAccountTombstones(env.DB);
     let prevIndex: V5BackupIndex | null = null;
     if (!opts?.forceFull) {

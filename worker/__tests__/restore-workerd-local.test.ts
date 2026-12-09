@@ -262,5 +262,14 @@ it('archives personnel, payroll and cash tables without replacing them in busine
     expect(job.status).toBe('ok');
     expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'old' });
     for (const name of names) expect(await db.prepare(`SELECT value FROM ${name}`).first()).toEqual({ value: 'current' });
+    // Archive-only data must not exhaust the bounded pre-restore safety copy,
+    // because these tables are never replaced by this restore mode.
+    await db.exec("WITH RECURSIVE n(i) AS (SELECT 2 UNION ALL SELECT i+1 FROM n WHERE i < 5100) INSERT INTO employee_attendance(id,value) SELECT i,'history' FROM n;");
+    const safetyResponse = await mf.dispatchFetch('https://local.test/test/safety');
+    expect(safetyResponse.status).toBe(200);
+    const safety = await safetyResponse.json() as { key: string };
+    const safetyPayload = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, await (await r2.get(safety.key))!.arrayBuffer());
+    expect(safetyPayload.tables.employee_attendance).toBeUndefined();
+    expect(safetyPayload.tables.clients).toEqual([{ id: 1, name: 'old' }]);
   } finally { await mf.dispose(); }
 }, 60000);
