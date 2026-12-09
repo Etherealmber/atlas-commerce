@@ -52,7 +52,7 @@ it('publishes a large staged payload in one transaction and captures the previou
 it('rolls back live tables, the marker and the pre-image when publication fails', async () => {
   const sqlite = new DatabaseSync(':memory:'); sqlite.exec('PRAGMA foreign_keys=ON;' + schema + `INSERT INTO clients(id, name) VALUES (1, 'live'); INSERT INTO invoices VALUES (1, 1);`);
   const db = dbFor(sqlite);
-  await expect(restoreStagedReplacement(db, 'bad', ['clients', 'invoices'], { clients: [{ id: 2, name: 'new' }], invoices: [{ id: 2, client_id: 404 }] }, allowed)).rejects.toThrow('RESTORE_BATCH_FAILED');
+  await expect(restoreStagedReplacement(db, 'bad', ['clients', 'invoices'], { clients: [{ id: 2, name: 'new' }], invoices: [{ id: 2, client_id: 404 }] }, allowed)).rejects.toThrow('RESTORE_FOREIGN_KEY_CONSTRAINT');
   await expect(restoreStagedReplacement(db, 'null', ['clients'], { clients: [{ id: 2, name: null }] }, allowed)).rejects.toThrow('RESTORE_BATCH_FAILED');
   expect(sqlite.prepare('SELECT id, name FROM clients').all()).toEqual([{ id: 1, name: 'live' }]);
   expect(sqlite.prepare('SELECT * FROM invoices').all()).toEqual([{ id: 1, client_id: 1 }]);
@@ -75,7 +75,7 @@ it('rejects tampered staging and treats a lost response by its committed marker'
   const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id, name) VALUES (1, 'live');`);
   let tamper = true;
   const db = dbFor(sqlite, { failBatch: sqls => {
-    if (tamper && sqls.some(s => s.includes('INSERT INTO restore_atomic_commits'))) { sqlite.exec(`UPDATE restore_stage_rows SET vals = '[1,"forged"]'`); tamper = false; }
+    if (tamper && sqls.some(s => s.includes('INSERT INTO restore_atomic_commits'))) { sqlite.exec(`UPDATE restore_stage_rows SET vals = '[1,"forgery"]'`); tamper = false; }
     return false;
   } });
   await expect(restoreStagedReplacement(db, 'tamper', ['clients'], { clients: [{ id: 1, name: 'genuine' }] }, allowed)).rejects.toThrow('RESTORE_BATCH_FAILED');
@@ -86,6 +86,21 @@ it('rejects tampered staging and treats a lost response by its committed marker'
   const lost = { ...real, async batch(stmts: any[]) { const r = await real.batch(stmts); if (stmts.some((s: any) => s.sql.includes('INSERT INTO restore_atomic_commits'))) throw new Error('lost'); return r; } };
   expect(await restoreStagedReplacement(lost, 'lost', ['clients'], { clients: [{ id: 1, name: 'restored' }] }, allowed)).toEqual({ rows: 1, alreadyApplied: true });
   expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'restored' });
+});
+
+it('rejects equal-length reordered staged values without publishing', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(schema + `INSERT INTO clients(id, name) VALUES (9, 'live');`);
+  let tamper = true;
+  const db = dbFor(sqlite, { failBatch: sqls => {
+    if (tamper && sqls.some(s => s.includes('INSERT INTO restore_atomic_commits'))) {
+      sqlite.exec(`UPDATE restore_stage_rows SET vals = CASE seq WHEN 0 THEN '[2,"b"]' ELSE '[1,"a"]' END`);
+      tamper = false;
+    }
+    return false;
+  } });
+  await expect(restoreStagedReplacement(db, 'reordered', ['clients'], { clients: [{ id: 1, name: 'a' }, { id: 2, name: 'b' }] }, allowed)).rejects.toThrow('RESTORE_BATCH_FAILED');
+  expect(sqlite.prepare('SELECT id, name FROM clients').all()).toEqual([{ id: 9, name: 'live' }]);
 });
 
 it('round-trips large incompressible backups through gzip without stream deadlock', async () => {

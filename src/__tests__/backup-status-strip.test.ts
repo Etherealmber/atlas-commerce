@@ -53,6 +53,7 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     expect(src).toContain("activeTab === 'database' && (canAccessAdminSettings() || isOwner) && !backupLoaded.current");
     expect(src).toContain("disabled={restoreBusy || backupBusy || backupListStatus !== 'ready' || !selectedBackupKey}");
     expect(src).toContain('const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true)');
+    expect(src).toContain('ne sont pas une copie complète de la base');
     expect(src).not.toContain('api.backupRestoreCancel(');
     expect(src).not.toContain('Fermer / Annuler');
     expect(search).toContain("id: 'backup', tab: 'database'");

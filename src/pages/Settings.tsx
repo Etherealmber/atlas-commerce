@@ -3383,6 +3383,7 @@ if (needsCompanySettings && loading && !settings) return (
                 <p>Session admin suffisante (jeton serveur côté Worker). Une copie de sécurité chiffrée est créée avant chaque restauration.</p>
               </div>
             </div>
+          <p>Ces sauvegardes ne couvrent pas notamment les employés, le pointage, la paie et les caisses ; elles ne sont pas une copie complète de la base.</p>
           <BackupRestoreScope checked={restoreBusinessOnly} disabled={restoreBusy || backupBusy} onChange={setRestoreBusinessOnly} />
           <label className="bk-label" htmlFor="bk-restore-select">Point de restauration</label>
           <div className="bk-restore-row">
