@@ -441,6 +441,7 @@ export default function Settings() {
         const job = r?.data;
         if (!alive) return;
         if (job) {
+          if (job.status === 'running' || job.status === 'pending') reportBackupDiagnostic('restore', job.error);
           setRestoreJob(job);
           setRestoreBusy(job.status === 'running' || job.status === 'pending');
           if (job.status === 'ok' || job.status === 'failed') {
@@ -3454,6 +3455,7 @@ if (needsCompanySettings && loading && !settings) return (
                     const st = await api.backupRestoreStatus(jid);
                     const job = st?.data;
                     if (job) {
+                      if (job.status === 'running' || job.status === 'pending') reportBackupDiagnostic('restore', job.error);
                       setRestoreJob(job);
                       setRestoreMsg(job.status === 'failed' ? describeRestoreFailure(job) : (job.message || ''));
                       const prog = Number(job.progress);
@@ -3582,6 +3584,7 @@ if (needsCompanySettings && loading && !settings) return (
                     const st = await api.backupRestoreStatus(jid);
                     const job = st?.data;
                     if (job) {
+                      if (job.status === 'running' || job.status === 'pending') reportBackupDiagnostic('restore', job.error);
                       setRestoreJob(job);
                       setRestoreMsg(job.status === 'failed' ? describeRestoreFailure(job) : (job.message || ''));
                       const prog = Number(job.progress);
