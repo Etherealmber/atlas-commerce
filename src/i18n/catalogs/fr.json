@@ -1,4 +1,10 @@
 {
+  "Dernière tâche planifiée": "Dernière tâche planifiée",
+  "Statut inconnu": "Statut inconnu",
+  "Terminée sans nouveau fichier": "Terminée sans nouveau fichier",
+  "Terminée": "Terminée",
+  "En attente ou en cours": "En attente ou en cours",
+  "Une table métier absente de cette ancienne sauvegarde contient des données actuelles. La restauration est refusée pour éviter une perte ou une incohérence ; utilisez une sauvegarde plus récente.": "Une table métier absente de cette ancienne sauvegarde contient des données actuelles. La restauration est refusée pour éviter une perte ou une incohérence ; utilisez une sauvegarde plus récente.",
   "Requêtes enregistrées, y compris les échecs ; les vérifications QR en attente et certaines sondes sont exclues. Conservation : {n} jours.": "Requêtes enregistrées, y compris les échecs ; les vérifications QR en attente et certaines sondes sont exclues. Conservation : {n} jours.",
   "Impossible de charger les paramètres. Réessayez.": "Impossible de charger les paramètres. Réessayez.",
   "Chargement des catégories et unités…": "Chargement des catégories et unités…",

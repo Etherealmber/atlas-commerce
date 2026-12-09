@@ -1,4 +1,10 @@
 {
+  "Dernière tâche planifiée": "Last scheduled job",
+  "Statut inconnu": "Status unknown",
+  "Terminée sans nouveau fichier": "Completed without a new file",
+  "Terminée": "Completed",
+  "En attente ou en cours": "Queued or running",
+  "Une table métier absente de cette ancienne sauvegarde contient des données actuelles. La restauration est refusée pour éviter une perte ou une incohérence ; utilisez une sauvegarde plus récente.": "A business table missing from this older backup contains current data. Restore was refused to prevent loss or inconsistency; use a newer backup.",
   "Requêtes enregistrées, y compris les échecs ; les vérifications QR en attente et certaines sondes sont exclues. Conservation : {n} jours.": "Recorded requests, including failures; pending QR checks and some probes are excluded. Retention: {n} days.",
   "Impossible de charger les paramètres. Réessayez.": "Unable to load settings. Try again.",
   "Chargement des catégories et unités…": "Loading categories and units…",

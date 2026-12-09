@@ -233,7 +233,7 @@ it('supports an explicit business-only restore while preserving live account, se
     expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'backup' });
     await db.exec('INSERT INTO categories VALUES(1, "newer business data");\nUPDATE clients SET name="after restore";');
     const missingBusiness = await startAndWait({ key: 'backups/latest.abk', scope: 'business_preserving_security' });
-    expect(missingBusiness).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
+    expect(missingBusiness).toMatchObject({ status: 'failed', error: 'RESTORE_OMITTED_TABLE_NOT_EMPTY' });
     expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'after restore' });
     expect(await db.prepare('SELECT name FROM categories').first()).toEqual({ name: 'newer business data' });
     const malformed = await startAndWait({ scope: 'business_preserving_security', payload: { app: 'atlas-commerce', tables: { clients: {}, app_users: [] } } });

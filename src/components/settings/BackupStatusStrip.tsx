@@ -33,7 +33,7 @@ function formatSize(bytes?: number): string {
 }
 
 /** Summarizes the R2 listing and the separately recorded last backup check. */
-export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready', checkedAt = null }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error'; checkedAt?: string | null }) {
+export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready', checkedAt = null, cronJob = null }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error'; checkedAt?: string | null; cronJob?: { status: string; finished_at: string | null; skipped: boolean | null } | null }) {
   let latest: BackupItem | null = null;
   let latestAt = 0;
   for (const item of list) {
@@ -64,6 +64,10 @@ export default function BackupStatusStrip({ list, now = Date.now(), status = 're
       <div className="bk-stat">
         <span className="bk-stat-label">Dernière vérification enregistrée</span>
         <strong title={hasCheck ? new Date(checkTime).toLocaleString('fr-FR') : undefined}>{status === 'ready' && hasCheck ? relative(checkTime, now) : '—'}</strong>
+      </div>
+      <div className="bk-stat">
+        <span className="bk-stat-label">Dernière tâche planifiée</span>
+        <strong title={cronJob?.finished_at ? new Date(cronJob.finished_at).toLocaleString('fr-FR') : undefined}>{!cronJob ? 'Statut inconnu' : cronJob.status === 'failed' ? 'Échec' : cronJob.status === 'ok' ? (cronJob.skipped ? 'Terminée sans nouveau fichier' : 'Terminée') : 'En attente ou en cours'}</strong>
       </div>
       <div className="bk-stat bk-stat--chips">
         <span className="bk-chip">AES-256-GCM</span>

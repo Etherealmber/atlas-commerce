@@ -1,4 +1,10 @@
 {
+  "Dernière tâche planifiée": "آخر مهمة مجدولة",
+  "Statut inconnu": "الحالة غير معروفة",
+  "Terminée sans nouveau fichier": "اكتملت دون ملف جديد",
+  "Terminée": "اكتملت",
+  "En attente ou en cours": "في الانتظار أو قيد التنفيذ",
+  "Une table métier absente de cette ancienne sauvegarde contient des données actuelles. La restauration est refusée pour éviter une perte ou une incohérence ; utilisez une sauvegarde plus récente.": "يحتوي جدول أعمال غير موجود في هذه النسخة القديمة على بيانات حالية. رُفض الاسترجاع لمنع فقد البيانات أو عدم اتساقها؛ استخدم نسخة أحدث.",
   "Requêtes enregistrées, y compris les échecs ; les vérifications QR en attente et certaines sondes sont exclues. Conservation : {n} jours.": "الطلبات المسجلة، بما فيها الإخفاقات؛ تُستثنى فحوصات QR المعلقة وبعض فحوصات الخدمة. مدة الاحتفاظ: {n} يوماً.",
   "Impossible de charger les paramètres. Réessayez.": "تعذر تحميل الإعدادات. حاول مجدداً.",
   "Chargement des catégories et unités…": "جارٍ تحميل الفئات والوحدات…",
