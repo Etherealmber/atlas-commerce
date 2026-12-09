@@ -99,7 +99,7 @@ it('rejects oversized and incomplete receipt snapshots before any replacement', 
 it('rolls back all selected tables when a deferred foreign key fails at commit', async () => {
   const sqlite = new DatabaseSync(':memory:'); sqlite.exec("PRAGMA foreign_keys=ON; CREATE TABLE clients(id INTEGER PRIMARY KEY); CREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id)); INSERT INTO clients VALUES(1); INSERT INTO invoices VALUES(1,1);");
   const { hub, store } = hubFor(dbFor(sqlite), { clients: [{ id: 2 }], invoices: [{ id: 3, client_id: 99 }] }, ['clients', 'invoices']);
-  await hub.alarm(); expect(store.get('job')).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
+  await hub.alarm(); expect(store.get('job')).toMatchObject({ status: 'failed', error: 'RESTORE_FOREIGN_KEY_CONSTRAINT' });
   expect(sqlite.prepare('SELECT id FROM clients').get()).toMatchObject({ id: 1 });
   expect(sqlite.prepare('SELECT client_id FROM invoices').get()).toMatchObject({ client_id: 1 });
 });
