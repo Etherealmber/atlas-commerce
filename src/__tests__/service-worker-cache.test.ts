@@ -8,7 +8,7 @@ function harness() {
   const open = vi.fn(async (name: string) => {
     if (!stores.has(name)) stores.set(name, new Map());
     const store = stores.get(name)!;
-    return { match: async (request: Request) => store.get(request.url)?.clone(), put: async (request: Request, response: Response) => { store.set(request.url, response.clone()); }, keys: async () => [...store.keys()].map(url => new Request(url)), delete: async (request: Request) => store.delete(request.url) };
+    return { match: async (request: Request | string) => store.get(typeof request === 'string' ? new URL(request, 'https://atlas.test').href : request.url)?.clone(), put: async (request: Request, response: Response) => { store.set(request.url, response.clone()); }, keys: async () => [...store.keys()].map(url => new Request(url)), delete: async (request: Request) => store.delete(request.url) };
   });
   const caches = { open, keys: async () => [...stores.keys()], delete: vi.fn(async (key: string) => stores.delete(key)), match: vi.fn(async (): Promise<Response | undefined> => undefined) };
   const network = vi.fn(async (_request: Request): Promise<Response> => new Response('bundle', { headers: { 'content-type': 'application/javascript', 'cache-control': 'public, max-age=31536000, immutable' } }));
@@ -16,6 +16,7 @@ function harness() {
   runInNewContext(readFileSync('public/sw.js', 'utf8'), { self, URL, Response, Request, caches, fetch: network });
   async function send(path: string, init?: RequestInit) {
     const request = new Request(`https://atlas.test${path}`, init);
+    if (path.startsWith('/navigate-test')) Object.defineProperty(request, 'mode', { value: 'navigate' });
     let response!: Promise<Response>;
     const pending: Promise<unknown>[] = [];
     listeners.fetch({ request, respondWith(p: Promise<Response>) { response = p; }, waitUntil(p: Promise<unknown>) { pending.push(p); } });
@@ -41,7 +42,7 @@ describe('service worker shared assets and private data', () => {
     h.network.mockResolvedValueOnce(new Response('private', { headers: { 'content-type': 'application/javascript', 'cache-control': 'private' } }));
     await h.send('/assets/app-Ab12Cd_3.js');
     await h.send('/assets/app-Ab12Cd_3.js', { cache: 'no-store' });
-    expect(h.stores.get('atlas-assets-v11')?.size).toBe(0);
+    expect(h.stores.get('atlas-assets-v12')?.size).toBe(0);
     await h.send('/assets/app-Ab12Cd_3.js');
     expect(h.network).toHaveBeenCalledTimes(4);
   });
@@ -51,7 +52,7 @@ describe('service worker shared assets and private data', () => {
     await h.send('/assets/app-Ab12Cd_3.js', { cache: 'reload' });
     expect(h.network).toHaveBeenCalledTimes(2);
     for (let i = 0; i < 260; i++) await h.send(`/assets/chunk-${String(i).padStart(8, '0')}.js`);
-    expect(h.stores.get('atlas-assets-v11')?.size).toBe(256);
+    expect(h.stores.get('atlas-assets-v12')?.size).toBe(256);
   });
   it('only reads unversioned static assets from the shell cache while revalidating', async () => {
     const h = harness();
@@ -60,7 +61,7 @@ describe('service worker shared assets and private data', () => {
     h.caches.match.mockResolvedValue(new Response('wrong'));
     expect(await (await h.send('/logo.svg')).text()).toBe('bundle');
     expect(h.caches.match).not.toHaveBeenCalled();
-    h.stores.set('atlas-shell-v11', new Map([[url, new Response('shell')]]));
+    h.stores.set('atlas-shell-v12', new Map([[url, new Response('shell')]]));
     expect(await (await h.send('/logo.svg')).text()).toBe('shell');
     expect(h.network).toHaveBeenCalledTimes(2);
   });
@@ -82,10 +83,33 @@ describe('service worker shared assets and private data', () => {
     expect(res.status).toBe(503); expect(((await res.json()) as { code: string }).code).toBe('OFFLINE');
     expect(h.caches.match).not.toHaveBeenCalled();
   });
+  it('never falls back to another application cache for navigation', async () => {
+    const h = harness();
+    h.caches.match.mockResolvedValue(new Response('poisoned'));
+    h.network.mockRejectedValueOnce(new Error('offline'));
+    const missing = await h.send('/navigate-test');
+    expect(missing.status).toBe(503);
+    expect(h.caches.match).not.toHaveBeenCalled();
+    h.stores.set('atlas-shell-v12', new Map([['https://atlas.test/', new Response('known shell')]]));
+    h.network.mockRejectedValueOnce(new Error('offline'));
+    expect(await (await h.send('/navigate-test')).text()).toBe('known shell');
+  });
+  it('does not store a redirect or private document as the offline shell', async () => {
+    const h = harness();
+    const redirected = new Response('wrong', { headers: { 'content-type': 'text/html' } });
+    Object.defineProperties(redirected, { redirected: { value: true }, url: { value: 'https://atlas.test/login' } });
+    h.network.mockResolvedValueOnce(redirected);
+    await h.send('/navigate-test');
+    const privateDoc = new Response('private', { headers: { 'content-type': 'text/html', 'cache-control': 'private' } });
+    Object.defineProperty(privateDoc, 'url', { value: 'https://atlas.test/navigate-test' });
+    h.network.mockResolvedValueOnce(privateDoc);
+    await h.send('/navigate-test');
+    expect(h.stores.get('atlas-shell-v12')?.size || 0).toBe(0);
+  });
   it('purges old Atlas caches but leaves unrelated application caches alone', async () => {
     const h = harness();
-    for (const key of ['atlas-api-v10', 'atlas-shell-v10', 'another-app', 'atlas-shell-v11']) h.stores.set(key, new Map());
+    for (const key of ['atlas-api-v10', 'atlas-shell-v10', 'another-app', 'atlas-shell-v12']) h.stores.set(key, new Map());
     await h.activate();
-    expect([...h.stores.keys()]).toEqual(['another-app', 'atlas-shell-v11']);
+    expect([...h.stores.keys()]).toEqual(['another-app', 'atlas-shell-v12']);
   });
 });

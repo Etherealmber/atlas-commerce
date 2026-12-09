@@ -1,3 +1,4 @@
+import { privateApiCacheHeaders } from './lib/privateApiCache';
 import { registerBankStatementMatchRoutes } from './routes/bankStatementMatches';
 import { registerAgentDataRequestRoutes } from './routes/agentDataRequest';
 import { classifyScheduledJob } from './lib/agentCronRouting';
@@ -348,6 +349,9 @@ const app = new Hono<{
     user?: { username?: string; role?: string };
   };
 }>();
+
+// Do not permit shared HTTP caches to retain authenticated API responses.
+app.use('/api/*', privateApiCacheHeaders);
 
 // Initialize compiled Rust/WASM finance core once per Worker isolate if bundled.
 initWorkerFinanceWasm();

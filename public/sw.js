@@ -4,8 +4,8 @@
 /* v10 — shell/navigations bypass the HTTP cache entirely: after a deploy the
  * next activation serves the fresh index.html immediately (stale HTTP-cache
  * copies of index.html used to survive deploys and re-poison the precache). */
-const CACHE_SHELL = 'atlas-shell-v11';
-const CACHE_ASSETS = 'atlas-assets-v11';
+const CACHE_SHELL = 'atlas-shell-v12';
+const CACHE_ASSETS = 'atlas-assets-v12';
 const MAX_ASSETS = 256;
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg', '/logo.svg', '/logo-mark.svg'];
 const OUTBOX_TAG = 'atlas-outbox-sync';
@@ -68,6 +68,22 @@ async function putCache(cacheName, request, response) {
   } catch {
     /* ignore */
   }
+}
+
+async function readCachedShell() {
+  try {
+    const cache = await caches.open(CACHE_SHELL);
+    return (await cache.match('/')) || (await cache.match('/index.html')) || null;
+  } catch { return null; }
+}
+
+function safeNavigationShell(response) {
+  if (!response || !response.ok || response.redirected || !response.url) return false;
+  try {
+    if (new URL(response.url).origin !== self.location.origin) return false;
+  } catch { return false; }
+  const policy = (response.headers.get('cache-control') || '').toLowerCase();
+  return (response.headers.get('content-type') || '').toLowerCase().includes('text/html') && !/\b(?:private|no-store)\b/.test(policy);
 }
 
 self.addEventListener('fetch', (event) => {
@@ -189,17 +205,12 @@ self.addEventListener('fetch', (event) => {
         try {
           const res = await fetch(req, { cache: 'no-store' });
           if (res.ok) {
-            await putCache(CACHE_SHELL, '/', res);
+            if (safeNavigationShell(res)) await putCache(CACHE_SHELL, '/', res);
             return res;
           }
-          const hit = (await caches.match('/')) || (await caches.match('/index.html'));
-          return hit || res;
+          return (await readCachedShell()) || res;
         } catch {
-          return (
-            (await caches.match('/')) ||
-            (await caches.match('/index.html')) ||
-            new Response('Offline', { status: 503 })
-          );
+          return (await readCachedShell()) || new Response('Offline', { status: 503 });
         }
       })()
     );

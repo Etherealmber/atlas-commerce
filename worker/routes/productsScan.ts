@@ -234,10 +234,12 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     sql += ` ORDER BY name LIMIT ?`;
     binds.push(limit);
     let results: any[] = [];
+    let fallbackUsed = false;
     try {
       const r = await c.env.DB.prepare(sql).bind(...binds).all();
       results = r.results || [];
     } catch (e) {
+      fallbackUsed = true;
       console.warn('[products-list] query failed, simple fallback', e);
       // Safe fallback: no FTS, basic active products
       try {
@@ -251,7 +253,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
         return apiFail(c, 'Impossible de charger les produits', 'INTERNAL');
       }
     }
-    if (cacheable) {
+    if (cacheable && !fallbackUsed) {
       await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, prodCacheSlug, results, light ? Math.max(prodTtl, 180) : prodTtl);
     }
     // v0.7.1 — inventory privacy: omit price/cost fields server-side per role.
