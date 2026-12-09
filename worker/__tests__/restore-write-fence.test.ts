@@ -45,3 +45,19 @@ describe('durable restore write-fence primitive', () => {
     expect((await h.call('status')).status).toBe(503);
   });
 });
+
+it('keeps a lost permit and a disconnected restore owner fenced until explicitly reconciled', async () => {
+  const h = harness();
+  const admitted = await h.call('enter', {});
+  const { permit } = await admitted.json() as { permit: string };
+  await h.call('begin', { owner: 'restore-1' });
+  // Simulate a lost client response: no timeout or new object handler can
+  // infer that the external writer has actually stopped.
+  expect((await h.call('end', { owner: 'restore-1' })).status).toBe(409);
+  expect((await h.call('begin', { owner: 'restore-2' })).status).toBe(409);
+  expect((await h.call('enter', {})).status).toBe(503);
+  expect((await h.call('leave', { permit: crypto.randomUUID() })).status).toBe(409);
+  expect(await (await h.call('status')).json()).toMatchObject({ closed: true, active: 1 });
+  expect((await h.call('leave', { permit })).status).toBe(200);
+  expect((await h.call('end', { owner: 'restore-1' })).status).toBe(200);
+});

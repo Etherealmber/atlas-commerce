@@ -5,7 +5,7 @@ import type { MiddlewareHandler } from 'hono';
 export const privateApiCacheHeaders: MiddlewareHandler = async (c, next) => {
   try { await next(); } finally {
     if (c.req.header('Authorization') || c.req.header('Cookie') || c.req.header('X-Api-Key')) {
-      c.res.headers.set('Cache-Control', 'private, no-store');
+      c.res.headers.set('Cache-Control', 'no-store');
       c.res.headers.set('CDN-Cache-Control', 'no-store');
       c.res.headers.set('Cloudflare-CDN-Cache-Control', 'no-store');
       const vary = c.res.headers.get('Vary') || '';

@@ -120,6 +120,9 @@ it('uses a read-only PR signal and trusted follow-up without pull_request_target
     expect(workflow).toContain('github.event.workflow_run.path ==');
   }
   expect(auto).toContain('pr-label-signal.yml');
+  expect(auto).not.toContain('labels[]=automerge');
+  expect(auto).toContain('has no automerge label');
+  expect(readFileSync('.github/workflows/pr-label-signal.yml', 'utf8')).toContain('types: [labeled]');
   expect(readFileSync('.github/workflows/pr-label-signal.yml', 'utf8')).not.toContain('edited');
   expect(issue).toContain('pr-signal.yml');
   expect(issue).toContain('ref: ${{ github.event.repository.default_branch }}');

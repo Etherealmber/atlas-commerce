@@ -10,12 +10,12 @@ describe('authenticated API cache isolation', () => {
   it('prevents browser and shared caching for bearer, cookie and API-key requests', async () => {
     for (const headers of [{ Authorization: 'Bearer test' }, { Cookie: 'session=test' }, { 'X-Api-Key': 'test' }] as Record<string, string>[]) {
       const response = await app.request('/api/data', { headers });
-      expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(response.headers.get('Cache-Control')).toBe('no-store');
       expect(response.headers.get('CDN-Cache-Control')).toBe('no-store');
       expect(response.headers.get('Cloudflare-CDN-Cache-Control')).toBe('no-store');
       expect(response.headers.get('Vary')).toBe('Origin, Authorization, Cookie, X-Api-Key');
     }
-    expect((await app.request('/api/fail', { headers: { Authorization: 'Bearer test' } })).headers.get('Cache-Control')).toBe('private, no-store');
+    expect((await app.request('/api/fail', { headers: { Authorization: 'Bearer test' } })).headers.get('Cache-Control')).toBe('no-store');
   });
   it('does not disable intentional public caching on unauthenticated requests', async () => {
     expect((await app.request('/api/data')).headers.get('Cache-Control')).toBe('public, max-age=300');

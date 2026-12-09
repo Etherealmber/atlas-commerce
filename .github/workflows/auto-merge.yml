@@ -1,19 +1,7 @@
 name: Auto-merge verified PRs
 
-# Policy: every PR is merged automatically, but ONLY once every check on its
-# head commit says ok. Two jobs:
-#
-#  1. label  — every newly opened (non-draft) PR gets the `automerge` label,
-#              so the opt-out is explicit (remove the label to hold a PR).
-#  2. merge  — on check_suite completion, the PR for that commit is merged
-#              only when: it is open, not a draft, carries `automerge`,
-#              is mergeable, AND every check run on the head commit is
-#              completed with a success/skipped/neutral conclusion (at least
-#              one check must exist — never merge "unverified").
-#
-# A short grace delay protects against the race where one guard workflow
-# finishes before another one has registered its check runs.
-
+# Opt in by manually applying the `automerge` label. Never add the label
+# automatically. A labeled PR is merged only after all checks are green.
 on:
   workflow_run:
     workflows: ["PR auto-merge label signal"]
@@ -28,37 +16,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  label:
-    name: automerge-label
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-label-signal.yml'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      pull-requests: write
-      # Required by the labels API (gh label create) — without it the label
-      # cannot be created and `gh pr edit --add-label` fails on a fresh repo.
-      issues: write
-      contents: read
-    steps:
-      - name: Add automerge label
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          # REST only: `gh pr edit --add-label` goes through GraphQL
-          # (projectCards), which GITHUB_TOKEN cannot query → spurious exit 1.
-          gh api "repos/$REPO/labels" -f name=automerge -f color=0E8A16 -f description="Merge automatically once all checks pass" >/dev/null 2>&1 || true
-          gh api "repos/$REPO/commits/$SHA/pulls" --paginate --jq '.[].number' | while read -r PR; do
-            META=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, (.draft|tostring), .head.sha] | join(" ")')
-            if [ "$META" != "open false $SHA" ]; then continue; fi
-            gh api -X POST "repos/$REPO/issues/$PR/labels" -f 'labels[]=automerge' >/dev/null
-            echo "PR #$PR queued for auto-merge once all checks are green."
-          done
-
   merge:
     name: automerge-merge
-    if: github.event_name == 'check_suite'
+    if: github.event_name == 'check_suite' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-label-signal.yml')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -70,7 +30,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          SHA: ${{ github.event.check_suite.head_sha }}
+          SHA: ${{ github.event.check_suite.head_sha || github.event.workflow_run.head_sha }}
         run: |
           # Grace period: let late-starting workflows register their check runs
           # so we never merge while a guard is still queued.
