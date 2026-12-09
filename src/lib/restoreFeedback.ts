@@ -11,6 +11,7 @@ export function describeRestoreFailure(job: { error?: unknown; message?: unknown
     RESTORE_RECEIPT_GROUP_INCOMPLETE: 'Les données de réception de cette sauvegarde sont incomplètes.',
     RESTORE_TOO_LARGE: 'La sauvegarde ou la base dépasse la limite de restauration prise en charge.',
     RESTORE_OMITTED_TABLE_NOT_EMPTY: 'Une table métier absente de cette ancienne sauvegarde contient des données actuelles. La restauration est refusée pour éviter une perte ou une incohérence ; utilisez une sauvegarde plus récente.',
+    RESTORE_FOREIGN_KEY_CONSTRAINT: 'La sauvegarde ou les données conservées contiennent une relation incompatible entre tables. La restauration a été annulée sans modification partielle.',
     RESTORE_BATCH_FAILED: 'Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.',
     BACKUP_INVALID: 'La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.',
     BACKUP_EMPTY: 'La sauvegarde ne contient aucune table exploitable.',

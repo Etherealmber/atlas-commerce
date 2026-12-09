@@ -350,7 +350,7 @@ export class RestoreHub {
         : await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { ...expected!, absent });
     } catch (error: unknown) {
       const code = String((error as Error)?.message || 'RESTORE_FAILED');
-      if (code === 'RESTORE_COMMIT_UNCERTAIN' || (job.commit_started && code !== 'RESTORE_BATCH_FAILED')) {
+      if (code === 'RESTORE_COMMIT_UNCERTAIN' || (job.commit_started && code !== 'RESTORE_BATCH_FAILED' && code !== 'RESTORE_FOREIGN_KEY_CONSTRAINT')) {
         // Do not report failure or repeat a possibly committed restore without
         // reading its marker. The scheduled alarm may check again safely.
         await this.putJob({ ...commitJob, status: 'running', commit_started: true, error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : vérification avant toute nouvelle tentative.', progress: 90 });

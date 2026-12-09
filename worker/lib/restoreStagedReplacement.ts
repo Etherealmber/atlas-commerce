@@ -1,7 +1,7 @@
 import { hashCanonicalPayload } from './idempotency';
 import { restoreAbsentTableAssertions } from './restoreSnapshotGuard';
 import {
-  restorePartialReceiptGuard, restoreSchemaGuardStatement, restoreTableColumns, restoreTailStatements,
+  restoreBatchFailure, restorePartialReceiptGuard, restoreSchemaGuardStatement, restoreTableColumns, restoreTailStatements,
   validateRestoreSelection, validatedRestoreRow,
 } from './restoreAtomicReplacement';
 import { planTypedRestoreSnapshot, typedRestoreRowExpression } from './typedRestoreSnapshot';
@@ -120,15 +120,18 @@ export async function restoreStagedReplacement(
     db.prepare(`DELETE FROM restore_preimage_tables WHERE job_id = ?`).bind(jobId),
   ]);
   const expectedStage: [string, number, number][] = [];
+  const expectedChunks: { table: string; from: number; values: string }[] = [];
   for (const table of order) {
     const vals = staged.get(table)!;
     let bytes = 0;
     let chunk: string[] = []; let chunkBytes = 0; let from = 0;
     const flush = async () => {
       if (!chunk.length) return;
+      const values = JSON.stringify(chunk);
       const result: any = await db.prepare(`INSERT INTO restore_stage_rows(job_id, table_name, seq, vals) SELECT ?, ?, ? + CAST(key AS INTEGER), value FROM json_each(?)`)
-        .bind(jobId, table, from, JSON.stringify(chunk)).run();
+        .bind(jobId, table, from, values).run();
       if (result?.success === false || (typeof result?.meta?.changes === 'number' && result.meta.changes !== chunk.length)) throw new Error('RESTORE_STAGE_FAILED');
+      expectedChunks.push({ table, from, values });
       from += chunk.length; chunk = []; chunkBytes = 0;
     };
     for (const v of vals) {
@@ -154,6 +157,19 @@ export async function restoreStagedReplacement(
         OR (SELECT coalesce(sum(length(CAST(s.vals AS BLOB))), 0) FROM restore_stage_rows s WHERE s.job_id = ? AND s.table_name = json_extract(e.value, '$[0]')) != json_extract(e.value, '$[2]'))
       THEN 1 ELSE 0 END`).bind(`${jobId}:stage`, jobId, rows, JSON.stringify(expectedStage), jobId, jobId));
   stmts.push(db.prepare(`DELETE FROM restore_atomic_assertions WHERE marker = ?`).bind(`${jobId}:stage`));
+  // Counts and lengths alone cannot detect equal-length changes or reordered
+  // rows. Compare each staged value and its sequence with the original payload
+  // inside the publication transaction. The global count above rejects extras.
+  for (let i = 0; i < expectedChunks.length; i++) {
+    const chunk = expectedChunks[i];
+    const marker = `${jobId}:stage-content:${i}`;
+    stmts.push(db.prepare(`INSERT INTO restore_atomic_assertions(marker, ok) SELECT ?, CASE WHEN NOT EXISTS (
+      SELECT 1 FROM json_each(?) e LEFT JOIN restore_stage_rows s
+        ON s.job_id = ? AND s.table_name = ? AND s.seq = ? + CAST(e.key AS INTEGER)
+      WHERE s.seq IS NULL OR s.vals COLLATE BINARY != e.value COLLATE BINARY
+      ) THEN 1 ELSE 0 END`).bind(marker, chunk.values, jobId, chunk.table, chunk.from));
+    stmts.push(db.prepare(`DELETE FROM restore_atomic_assertions WHERE marker = ?`).bind(marker));
+  }
   if (absent.length) stmts.push(...await restoreAbsentTableAssertions(db, jobId, absent));
   // Capture the current rows in this same transaction. The DDL must still be
   // the one used to plan the typed expressions and column lists.
@@ -184,7 +200,7 @@ export async function restoreStagedReplacement(
     if (marker?.payload_hash === hash) { await cleanupRestoreStage(db, jobId); return { rows, alreadyApplied: true }; }
     if (marker) throw new Error('RESTORE_JOB_CONFLICT', { cause: error });
     await cleanupRestoreStage(db, jobId);
-    throw new Error('RESTORE_BATCH_FAILED', { cause: error });
+    throw restoreBatchFailure(error);
   }
   await cleanupRestoreStage(db, jobId);
   return { rows, alreadyApplied: false };
