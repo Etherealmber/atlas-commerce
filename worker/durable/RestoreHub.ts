@@ -1,3 +1,4 @@
+import { handleRestoreWriteFence } from '../lib/restoreWriteFence';
 import { recordBackupRunHistory } from '../lib/backupRunHistory';
 import type { Env } from '../env';
 import type { CronBackupJob } from '../routes/backups';
@@ -77,6 +78,9 @@ export class RestoreHub {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    // Internal coordination primitive; application write paths are not yet enrolled.
+    if (path.startsWith('/write-fence/')) return handleRestoreWriteFence(this.state, request);
 
     // ── Background cron backup (instance « cron-backup ») ──────────────────
     if (path === '/cron-backup/status') {
