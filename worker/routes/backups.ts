@@ -705,6 +705,10 @@ async function runDailyBackupUncoordinated(
       }
     }
 
+    // A table can disappear from the schema. It is absent from nextIndex,
+    // so count that as a change rather than reusing an obsolete full snapshot.
+    if (prevIndex) changedTables += Object.keys(prevIndex.tables).filter(t => !Object.hasOwn(nextIndex.tables, t)).length;
+
     // If receipt tables were first created during the separate reads, a
     // receipt may have landed between them. Reject rather than publish a mixed
     // snapshot. Once the schema existed at the start, the group read is batched.

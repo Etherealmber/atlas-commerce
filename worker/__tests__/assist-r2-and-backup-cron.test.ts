@@ -115,6 +115,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     ];
     const queries: string[] = [];
     let failLatest = false;
+    let includeMovements = true;
 
     const env = {
       BACKUP_ENCRYPTION_KEY: 'bkp-secret-incremental',
@@ -142,7 +143,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
           const exec = (binds: any[] = []) => ({
             all: async () => {
               if (sql.includes(`sqlite_master`)) {
-                return { results: [{ name: 'products' }, { name: 'stock_movements' }, { name: 'app_config' }] };
+                return { results: [{ name: 'products' }, ...(includeMovements ? [{ name: 'stock_movements' }] : []), { name: 'app_config' }] };
               }
               if (sql.includes('FROM stock_movements WHERE id > ?')) {
                 const afterId = Number(binds[0] || 0);
@@ -213,6 +214,11 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(retry.skipped).toBe(false);
     const restored = await decryptBackupBytes(env, r2Store.get('backups/latest.abk')!.bytes);
     expect(restored.tables.stock_movements.map((r: any) => r.id)).toEqual([2, 3]);
+    includeMovements = false;
+    const schemaChange = await runDailyBackup(env);
+    expect(schemaChange).toMatchObject({ ok: true, skipped: false, changed_tables: 1 });
+    const afterDrop = await decryptBackupBytes(env, r2Store.get('backups/latest.abk')!.bytes);
+    expect(afterDrop.tables.stock_movements).toEqual({ error: 'table_missing_or_skip' });
   });
 
   it('purgeDeletedAccountFromBackups scrubs deleted users from existing backups and blocks restore resurrection', async () => {
