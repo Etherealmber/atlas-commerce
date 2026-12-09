@@ -58,3 +58,9 @@ newly supported table. Verify ordering, content and relationships atomically,
 for both bounded and staged paths, and test failure rollback and old backups.
 The existing pre-restore safety copy deliberately excludes archive-only tables;
 it is not sufficient protection if those tables become restorable.
+
+## Platform references
+
+- [Durable Object state](https://developers.cloudflare.com/durable-objects/api/state/): `blockConcurrencyWhile` blocks event delivery but has a 30-second timeout and an uncaught callback error resets the object. Keep the critical section short and never wait for external services inside it.
+- [D1 batch API](https://developers.cloudflare.com/d1/worker-api/d1-database/): a failed batched statement rolls back the batch; that database transaction does not include R2 or other services.
+- [Durable Object alarms](https://developers.cloudflare.com/durable-objects/api/alarms/): alarm execution is at least once and uncaught failures can be retried. Future background integrations must tolerate duplicate execution.
