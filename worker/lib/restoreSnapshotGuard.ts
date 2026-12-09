@@ -47,6 +47,20 @@ export async function restoreSnapshotAssertions(
   return statements;
 }
 
+/** Advisory diagnosis before a restore starts. The transactional guard below
+ * remains authoritative against inserts or schema changes after this read. */
+export async function diagnoseNonemptyOmittedTables(db: D1Database, absent: string[]): Promise<void> {
+  if (absent.some(t => !IDENT.test(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+  const found = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN (SELECT value FROM json_each(?))").bind(JSON.stringify(absent)).all();
+  if ((found as { success: boolean }).success === false || !Array.isArray(found.results)) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+  for (const row of found.results as { name: string }[]) {
+    if (!absent.includes(row.name) || !IDENT.test(row.name)) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    const result = await db.prepare(`SELECT 1 AS present FROM "${row.name}" LIMIT 1`).all();
+    if ((result as { success: boolean }).success === false || !Array.isArray(result.results)) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+    if (result.results.length) throw new Error('RESTORE_OMITTED_TABLE_NOT_EMPTY');
+  }
+}
+
 /** Tables absent from an old snapshot may exist now, but only an empty table
  * can be left untouched. Check the schema and emptiness in the publication
  * transaction, so a concurrent insert still rejects the entire restore. */

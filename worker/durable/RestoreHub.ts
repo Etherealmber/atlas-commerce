@@ -331,6 +331,10 @@ export class RestoreHub {
       const expected = staged ? null : await readPreRestoreBackupEvidence(this.env, job.safety_key || '', job.safety_sha256 || '');
       const absent = job.restore_scope === 'business_preserving_security' ? job.absent_business_tables : [];
       if (!Array.isArray(absent) || absent.some(t => typeof t !== 'string' || !ALLOWED_RESTORE_TABLES.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
+      if (!job.commit_started && absent.length) {
+        const { diagnoseNonemptyOmittedTables } = await import('../lib/restoreSnapshotGuard');
+        await diagnoseNonemptyOmittedTables(db, absent);
+      }
       const hash = await hashCanonicalPayload({ order: job.table_order || [], tables });
       if (job.commit_started && job.commit_payload_hash && job.commit_payload_hash !== hash) throw new Error('RESTORE_COMMIT_UNCERTAIN');
       if (!job.commit_started) {

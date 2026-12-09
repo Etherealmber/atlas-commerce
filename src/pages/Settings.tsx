@@ -237,9 +237,10 @@ export default function Settings() {
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('');
   const [backupCheckedAt, setBackupCheckedAt] = useState<string | null>(null);
+  const [backupCronJob, setBackupCronJob] = useState<{ status: string; finished_at: string | null; skipped: boolean | null } | null>(null);
   const [backupListStatus, setBackupListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [restoreBusy, setRestoreBusy] = useState(false);
-  const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(false);
+  const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true);
   const [restoreJob, setRestoreJob] = useState<any>(null);
   const [restoreMsg, setRestoreMsg] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
@@ -393,7 +394,8 @@ export default function Settings() {
     const generation = ++backupListGeneration.current;
     setBackupListStatus('loading');
     setBackupCheckedAt(null);
-    void api.backupStatus().then(check => { if (generation === backupListGeneration.current) setBackupCheckedAt(check.data?.last_checked || null); }).catch(() => {});
+    setBackupCronJob(null);
+    void api.backupStatus().then(check => { if (generation === backupListGeneration.current) { setBackupCheckedAt(check.data?.last_checked || null); setBackupCronJob(check.data?.cron_job || null); } }).catch(() => {});
     try {
       const r = await api.backupList();
       if (!Array.isArray(r.data)) throw new Error('Liste indisponible');
@@ -3328,7 +3330,7 @@ if (needsCompanySettings && loading && !settings) return (
           </div>
           {/* v0.9.3 — status strip built from the R2 listing already loaded
               (no extra request, no D1 read). */}
-          <BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} />
+          <BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />
           <div className="bk-grid">
           <section className="bk-card" aria-labelledby="bk-now-title">
             <div className="bk-card-head">

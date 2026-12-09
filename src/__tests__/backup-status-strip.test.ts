@@ -40,6 +40,8 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, status: 'ready', now: Date.parse('2026-10-20T00:00:00Z') })));
       expect(host.querySelector('.bk-dot--warn')).toBeTruthy();
       expect(host.textContent).toContain('plus de 36 heures');
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: { status: 'failed', finished_at: null, skipped: null } })));
+      expect(host.textContent).toContain('Échec');
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list: [], status: 'ready' })));
       expect(host.textContent).toContain('Aucune sauvegarde détectée');
     } finally { await act(async () => root.unmount()); host.remove(); }
@@ -50,6 +52,7 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     expect(src).toMatch(/activeTab === 'database' && adminSettings && \(\s*<div className="ac-panel bk-panel"/);
     expect(src).toContain("activeTab === 'database' && (canAccessAdminSettings() || isOwner) && !backupLoaded.current");
     expect(src).toContain("disabled={restoreBusy || backupBusy || backupListStatus !== 'ready' || !selectedBackupKey}");
+    expect(src).toContain('const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true)');
     expect(src).not.toContain('api.backupRestoreCancel(');
     expect(src).not.toContain('Fermer / Annuler');
     expect(search).toContain("id: 'backup', tab: 'database'");
@@ -57,7 +60,7 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
 
   it('the Settings panel keeps its handlers and adds no new backup endpoint', () => {
     const src = readFileSync('src/pages/Settings.tsx', 'utf8');
-    expect(src).toContain('<BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} />');
+    expect(src).toContain('<BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />');
     for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupRestore(body)']) expect(src).toContain(call);
     const strip = readFileSync('src/components/settings/BackupStatusStrip.tsx', 'utf8');
     expect(strip).not.toMatch(/\bapi\.|fetch\(/);

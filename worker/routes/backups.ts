@@ -705,6 +705,10 @@ async function runDailyBackupUncoordinated(
       }
     }
 
+    // A table can disappear from the schema. It is absent from nextIndex,
+    // so count that as a change rather than reusing an obsolete full snapshot.
+    if (prevIndex) changedTables += Object.keys(prevIndex.tables).filter(t => !Object.hasOwn(nextIndex.tables, t)).length;
+
     // If receipt tables were first created during the separate reads, a
     // receipt may have landed between them. Reject rather than publish a mixed
     // snapshot. Once the schema existed at the start, the group read is batched.
@@ -1508,11 +1512,23 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       const obj = await c.env.IMAGES.head('backups/latest.abk');
       const lastCheckedAt = await lastBackupRunAt(c.env);
       const meta = ((obj as any)?.customMetadata || {}) as Record<string, string>;
+      // Job details are deliberately limited: errors may contain private paths or data.
+      let cronJob: { status: string; finished_at: string | null; skipped: boolean | null } | null = null;
+      try {
+        const hub = cronHub(c.env);
+        const response = hub && await hub.fetch('https://cron-backup/cron-backup/status');
+        if (response?.ok) {
+          const result = await response.json() as { success?: boolean; data?: CronBackupJob };
+          const job = result.success && result.data;
+          if (job && ['queued', 'running', 'ok', 'failed'].includes(job.status)) cronJob = { status: job.status, finished_at: job.finished_at || null, skipped: typeof job.result?.skipped === 'boolean' ? job.result.skipped : null };
+        }
+      } catch { /* unknown, not a successful job */ }
       return c.json({
         success: true,
         data: {
           has_latest: !!obj,
           last_checked: lastCheckedAt ? new Date(lastCheckedAt).toISOString() : null,
+          cron_job: cronJob,
           uploaded: (obj as any)?.uploaded?.toString?.() || null,
           size: (obj as any)?.size || null,
           raw_size: meta.raw_bytes ? Number(meta.raw_bytes) : null,
@@ -2117,7 +2133,10 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ force, skip_backup: unchanged }),
         });
-        const j = (await r.json().catch(() => ({}))) as { data?: CronBackupJob; already_running?: boolean };
+        const j = (await r.json().catch(() => ({}))) as { success?: boolean; data?: CronBackupJob; already_running?: boolean };
+        if (!r.ok || j.success !== true || !j.data?.id || !['queued', 'running'].includes(j.data.status)) {
+          return c.json({ success: false, code: 'BACKUP_QUEUE_UNAVAILABLE', error: 'Impossible de confirmer la mise en file de la sauvegarde.' }, 503);
+        }
         enqueue(ctx, () => purgeAgentSafe(c.env));
         return c.json({
           success: true,
