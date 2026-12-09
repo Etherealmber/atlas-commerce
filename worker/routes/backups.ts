@@ -172,6 +172,23 @@ export async function decryptBackupBytes(env: any, data: ArrayBuffer | Uint8Arra
   }
 }
 
+/** Encrypt temporary restore work and bind it to a single restore job. */
+export async function encryptRestoreWork(env: any, jobId: string, tables: Record<string, unknown>, exportedAt: unknown): Promise<Uint8Array> {
+  const encrypted = await encryptBackupBody(env, JSON.stringify({ kind: 'restore_work_v1', job_id: jobId, tables, exported_at: exportedAt }));
+  if (!encrypted.ok) throw new Error('RESTORE_WORK_ENCRYPTION_UNAVAILABLE');
+  return encrypted.bytes;
+}
+
+/** Do not accept the legacy plaintext format for newly encrypted work objects. */
+export async function decryptRestoreWork(env: any, jobId: string, bytes: ArrayBuffer): Promise<Record<string, unknown>> {
+  const data = new Uint8Array(bytes);
+  const magic = new TextDecoder().decode(data.slice(0, 4));
+  if (magic !== 'ABK1' && magic !== 'ABK2') throw new Error('RESTORE_PAYLOAD_INVALID');
+  const payload = await decryptBackupBytes(env, data);
+  if (payload?.kind !== 'restore_work_v1' || payload.job_id !== jobId || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) throw new Error('RESTORE_PAYLOAD_INVALID');
+  return payload.tables;
+}
+
 /** @deprecated name kept for callers */
 async function decryptBackupBody(env: any, raw: string): Promise<any | null> {
   return decryptBackupBytes(env, raw);
@@ -1937,8 +1954,8 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         if (tableOrder.some(t => SECURITY_SENSITIVE_TABLES.has(t))) throw new Error('RESTORE_SECURITY_TABLE_BLOCKED');
         if (tableOrder.some(t => ACCOUNT_SCRUB_TABLES.has(t))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
 
-        // Persist decrypted work payload on R2 so the Durable Object can process the selected tables
-        const workKey = `backups/restore-work/${jobId}.json`;
+        // Persist selected tables as encrypted, job-bound temporary work in R2.
+        const workKey = `backups/restore-work/${jobId}.abk`;
         if (!env.IMAGES) {
           await setManagedRestoreJob({
             id: jobId, status: 'failed', message: 'R2 indisponible pour le travail de restauration',
@@ -1964,8 +1981,9 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           safetyKey = safety.key;
           safetySha256 = safety.sha256;
         }
-        await env.IMAGES.put(workKey, JSON.stringify({ tables: selectedTables, exported_at: payload.exported_at }), {
-          httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' },
+        const encryptedWork = await encryptRestoreWork(env, jobId, selectedTables, payload.exported_at);
+        await env.IMAGES.put(workKey, encryptedWork, {
+          httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
           customMetadata: { type: 'restore_work', job: jobId },
         });
   

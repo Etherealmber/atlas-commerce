@@ -324,8 +324,8 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     r2Store.set('backups/30m/atlas-3.abk', { bytes: new Uint8Array([3]), uploaded: new Date(now - 9 * 86400_000) });
     r2Store.set('backups/30m/atlas-4.abk', { bytes: new Uint8Array([4]), uploaded: new Date(now - 8 * 86400_000) });
     r2Store.set('backups/pre-revert/old.abk', { bytes: new Uint8Array([5]), uploaded: new Date(now - 9 * 86400_000) });
-    r2Store.set('backups/restore-work/stale.json', { bytes: new Uint8Array([6]), uploaded: new Date(now - 36 * 3600_000) });
-    r2Store.set('backups/restore-work/active.json', { bytes: new Uint8Array([7]), uploaded: new Date(now - 2 * 3600_000) });
+    r2Store.set('backups/restore-work/stale.abk', { bytes: new Uint8Array([6]), uploaded: new Date(now - 36 * 3600_000) });
+    r2Store.set('backups/restore-work/active.abk', { bytes: new Uint8Array([7]), uploaded: new Date(now - 2 * 3600_000) });
 
     const env = {
       BACKUP_ENCRYPTION_KEY: 'bkp-abk2-test',
@@ -360,7 +360,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(purgeRes.deleted).toBe(4); // atlas-1, atlas-2, pre-revert/old, restore-work/stale
     expect(r2Store.has('backups/30m/atlas-3.abk')).toBe(true);
     expect(r2Store.has('backups/30m/atlas-4.abk')).toBe(true);
-    expect(r2Store.has('backups/restore-work/active.json')).toBe(true);
+    expect(r2Store.has('backups/restore-work/active.abk')).toBe(true);
 
     const snap = await runDailyBackup(env, { forceFull: true });
     expect(snap.ok).toBe(true);
@@ -484,9 +484,11 @@ it('reads the selected latest snapshot before creating the pre-restore backup', 
   const response = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
   expect(response.status).toBe(200);
   const workKey = [...r2.keys()].find(k => k.startsWith('backups/restore-work/'))!;
-  expect(workKey).toBeTruthy();
-  const work = JSON.parse(new TextDecoder().decode(r2.get(workKey)));
-  expect(work.tables.products).toEqual([{ id: 1, name: 'old' }]);
+  expect(workKey).toMatch(/^backups\/restore-work\/.+\.abk$/);
+  const { decryptRestoreWork } = await import('../routes/backups');
+  const jobId = workKey.slice('backups/restore-work/'.length, -'.abk'.length);
+  const work = await decryptRestoreWork(env, jobId, r2.get(workKey)!.slice().buffer);
+  expect(work.products).toEqual([{ id: 1, name: 'old' }]);
 
   // A lost reservation response is reconciled by its own job ID, not
   // mistaken for a conflicting reservation or launched a second time.

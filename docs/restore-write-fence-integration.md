@@ -59,6 +59,10 @@ for both bounded and staged paths, and test failure rollback and old backups.
 The existing pre-restore safety copy deliberately excludes archive-only tables;
 it is not sufficient protection if those tables become restorable.
 
+## Temporary restore payload confidentiality
+
+New restore work objects are stored as binary encrypted `.abk` payloads using the configured backup key. Their authenticated content includes the restore job ID; the Durable Object rejects plaintext, tampered data, and objects copied from another job before issuing D1 replacement statements. For rolling-upgrade compatibility only, jobs already handed off with the legacy `.json` key format can still be read as plaintext. Existing legacy objects are not retroactively encrypted and remain subject to the stale-work cleanup window.
+
 ## Platform references
 
 - [Durable Object state](https://developers.cloudflare.com/durable-objects/api/state/): `blockConcurrencyWhile` blocks event delivery but has a 30-second timeout and an uncaught callback error resets the object. Keep the critical section short and never wait for external services inside it.

@@ -31,7 +31,7 @@ type RestoreJobState = {
   finished_at?: string;
   tables?: string[];
   rows?: number;
-  /** R2 key of decrypted work payload JSON */
+  /** R2 key of encrypted work payload (legacy jobs may refer to plaintext JSON). */
   work_key?: string | null;
   /** Next table index to process */
   table_index?: number;
@@ -334,9 +334,16 @@ export class RestoreHub {
     try {
       const obj = await images.get(job.work_key);
       if (!obj) throw new Error('missing');
-      const payload = await obj.json();
-      if (!payload?.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) throw new Error('invalid');
-      tables = payload.tables;
+      if (job.work_key.endsWith('.abk')) {
+        const { decryptRestoreWork } = await import('../routes/backups');
+        tables = await decryptRestoreWork(this.env, job.id, await obj.arrayBuffer());
+      } else {
+        // Finish jobs handed off by an older deployment; never use this path
+        // for new encrypted work objects.
+        const payload = await obj.json();
+        if (!payload?.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) throw new Error('invalid');
+        tables = payload.tables;
+      }
     } catch {
       if (job.commit_started) {
         await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : payload indisponible ; nouvelle vérification programmée.' });

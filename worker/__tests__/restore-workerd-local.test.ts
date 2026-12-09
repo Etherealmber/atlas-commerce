@@ -1,7 +1,7 @@
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { expect, it, vi } from 'vitest';
-import { decryptBackupBytes, readPreRestoreBackupEvidence } from '../routes/backups';
+import { decryptBackupBytes, encryptRestoreWork, readPreRestoreBackupEvidence } from '../routes/backups';
 
 it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async () => {
   const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
@@ -24,6 +24,20 @@ it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async (
     expect(await start('success', { clients: [{ id: 2, name: 'backup' }], invoices: [{ id: 2, client_id: 2 }] }, ['clients', 'invoices'])).toMatchObject({ status: 'ok' });
     expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 2, name: 'backup' }]);
     expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual([{ id: 2, client_id: 2 }]);
+    // A substituted, corrupt or plaintext work object must never reach D1.
+    const workEnv = { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' };
+    for (const kind of ['swapped', 'tampered', 'plaintext']) {
+      const id = `invalid-work-${kind}`;
+      const key = `backups/restore-work/${id}.abk`;
+      const validForJob = await encryptRestoreWork(workEnv, id, { clients: [{ id: 9, name: 'wrong' }] }, null);
+      const wrongJob = kind === 'swapped' ? await encryptRestoreWork(workEnv, 'other-job', { clients: [{ id: 9, name: 'wrong' }] }, null) : validForJob;
+      const bytes = kind === 'plaintext' ? new TextEncoder().encode(JSON.stringify({ tables: { clients: [] } })) : (kind === 'swapped' ? wrongJob : validForJob).slice();
+      if (kind === 'tampered') bytes[bytes.length - 1] ^= 1;
+      await r2.put(key, bytes);
+      const response = await mf.dispatchFetch('https://local.test/start', { method: 'POST', body: JSON.stringify({ id, status: 'running', start: true, work_key: key, table_order: ['clients'], table_index: 0 }) });
+      expect((await response.json() as any).data).toMatchObject({ status: 'failed', error: 'RESTORE_PAYLOAD_INVALID' });
+      expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 2, name: 'backup' }]);
+    }
     const staleSafety = await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
     await db.prepare('UPDATE clients SET name=? WHERE id=2').bind('concurrent edit').run();
     expect(await start('stale', { clients: [{ id: 2, name: 'old' }] }, ['clients'], staleSafety)).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
@@ -145,7 +159,7 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     expect(exported).toMatchObject({ kind: 'staged_restore_preimage', restore_job_id: staged.jobId, lossy_tables: [] });
     expect(exported.tables.clients).toEqual([{ id: 1, name: 'backup version' }]);
     expect(exported.tables.invoices).toEqual([{ id: 1, client_id: 1 }]);
-    expect(await r2.get(`backups/restore-work/${staged.jobId}.json`)).toBeNull();
+    expect(await r2.get(`backups/restore-work/${staged.jobId}.abk`)).toBeNull();
     for (const table of ['restore_stage_rows', 'restore_preimage_rows', 'restore_preimage_tables']) expect(await db.prepare(`SELECT count(*) AS n FROM ${table}`).first()).toEqual({ n: 0 });
 
     // A failing staged publication rolls back the entire transaction.
@@ -173,7 +187,7 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     // Beyond the staged limit nothing is written.
     const tooBig = await restoreAndWait({ payload: { app: 'atlas-commerce', version: 2, tables: { clients: Array.from({ length: 50001 }, (_, index) => ({ id: index + 1 })) } }, scope: 'business_preserving_security' });
     expect(tooBig.job).toMatchObject({ status: 'failed', error: 'RESTORE_TOO_LARGE' });
-    expect(await r2.get(`backups/restore-work/${tooBig.jobId}.json`)).toBeNull();
+    expect(await r2.get(`backups/restore-work/${tooBig.jobId}.abk`)).toBeNull();
     expect(await db.prepare('SELECT count(*) AS n FROM clients').first()).toEqual({ n: 1 });
   } finally { await mf.dispose(); }
 }, 60000);
