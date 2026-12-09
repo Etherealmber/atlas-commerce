@@ -2187,6 +2187,19 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     }
   });
 
+  /** Sanitized scheduled backup history; no backup contents or error details. */
+  app.get('/api/cron/backup-history', async (c) => {
+    const denied = cronAuth(c);
+    if (denied) return denied;
+    try {
+      const rows = await c.env.DB.prepare(`SELECT source, started_at, finished_at, outcome, changed_tables, bytes FROM backup_run_history ORDER BY finished_at DESC, id DESC LIMIT 50`).all();
+      if (rows.success === false) throw new Error('history unavailable');
+      return c.json({ success: true, data: rows.results || [] });
+    } catch {
+      return c.json({ success: false, code: 'BACKUP_HISTORY_UNAVAILABLE' }, 503);
+    }
+  });
+
   /** Status of the last background cron backup (same CRON_SECRET auth). */
   app.get('/api/cron/backup-status', async (c) => {
     const denied = cronAuth(c);

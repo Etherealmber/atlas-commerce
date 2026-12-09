@@ -1,3 +1,4 @@
+import { recordBackupRunHistory } from '../lib/backupRunHistory';
 import type { Env } from '../env';
 import type { CronBackupJob } from '../routes/backups';
 import { ensureBankStatementMatchSchema } from '../routes/bankStatementMatches';
@@ -221,23 +222,27 @@ export class RestoreHub {
     try {
       const { executeCronBackup } = await import('../routes/backups');
       const result = await executeCronBackup(this.env, { force: cron.force, skipBackup: cron.skip_backup });
+      const finishedAt = new Date().toISOString();
       await this.state.storage.put('cron_job', {
         ...running,
         status: result.success ? 'ok' : 'failed',
-        finished_at: new Date().toISOString(),
+        finished_at: finishedAt,
         result: { ...result, data: undefined },
         error: result.success ? undefined : String(result.error || 'Backup failed').slice(0, 300),
       } satisfies CronBackupJob);
+      await recordBackupRunHistory(this.env.DB, { source: 'scheduled', startedAt: running.started_at!, finishedAt, success: result.success, cooldown: Boolean(cron.skip_backup), result });
       if (!result.success) await this.reportCronFailure();
     } catch (e: unknown) {
       // Never rethrow: a throwing alarm is retried by the runtime, which would
       // re-read the whole database several times in a row.
+      const finishedAt = new Date().toISOString();
       await this.state.storage.put('cron_job', {
         ...running,
         status: 'failed',
-        finished_at: new Date().toISOString(),
+        finished_at: finishedAt,
         error: String((e as Error)?.message || e).slice(0, 300),
       } satisfies CronBackupJob);
+      await recordBackupRunHistory(this.env.DB, { source: 'scheduled', startedAt: running.started_at!, finishedAt, success: false, cooldown: Boolean(cron.skip_backup) });
       await this.reportCronFailure();
     }
   }

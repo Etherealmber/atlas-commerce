@@ -1,0 +1,59 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { recordBackupRunHistory } from '../lib/backupRunHistory';
+const { DatabaseSync } = await import(['node:', 'sqlite'].join('')) as { DatabaseSync: new (path: string) => any };
+
+function database() {
+  const sql = new DatabaseSync(':memory:');
+  sql.exec(readFileSync(new URL('../../migrations/0025_backup_run_history.sql', import.meta.url), 'utf8'));
+  const db = { prepare(query: string) { let args: unknown[] = []; const stmt = { bind(...values: unknown[]) { args = values; return stmt; }, async run() { sql.prepare(query).run(...args); return { success: true }; } }; return stmt; } } as unknown as D1Database;
+  return { sql, db };
+}
+
+describe('scheduled backup operational history', () => {
+  it('records distinct outcomes and safe numeric metadata, never raw errors, keys or data', async () => {
+    const { sql, db } = database();
+    const base = { source: 'scheduled' as const, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(), success: true, cooldown: false };
+    await recordBackupRunHistory(db, { ...base, result: { changed_tables: 3, bytes: 42, backup_id: 'secret-key', data: 'private' } });
+    await recordBackupRunHistory(db, { ...base, result: { skipped: true, bytes: -1 } });
+    await recordBackupRunHistory(db, { ...base, cooldown: true, result: { skipped: true } });
+    await recordBackupRunHistory(db, { ...base, success: false, result: { error: 'private exception' } });
+    const rows = sql.prepare('SELECT * FROM backup_run_history ORDER BY id').all();
+    expect(rows.map((r: any) => r.outcome)).toEqual(['created', 'unchanged', 'cooldown', 'failed']);
+    expect(rows[0]).toMatchObject({ changed_tables: 3, bytes: 42 });
+    expect(rows[1].bytes).toBeNull();
+    expect(JSON.stringify(rows)).not.toMatch(/secret-key|private/);
+    sql.close();
+  });
+  it('prunes old history and cannot change the backup result when recording fails', async () => {
+    const { sql, db } = database();
+    sql.exec("INSERT INTO backup_run_history(source,started_at,finished_at,outcome) VALUES ('scheduled','2000-01-01T00:00:00.000Z','2000-01-01T00:00:00.000Z','failed')");
+    const now = new Date().toISOString();
+    expect(await recordBackupRunHistory(db, { source: 'scheduled', startedAt: now, finishedAt: now, success: true, cooldown: false })).toBe(true);
+    expect(sql.prepare('SELECT count(*) AS n FROM backup_run_history').get().n).toBe(1);
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    sql.close();
+    expect(await recordBackupRunHistory(db, { source: 'scheduled', startedAt: now, finishedAt: now, success: false, cooldown: false })).toBe(false);
+    expect(log).toHaveBeenCalledWith('backup_history_write_unavailable');
+    log.mockRestore();
+  });
+});
+
+it('protects history with cron authentication and returns only selected fields', async () => {
+  const { Hono } = await import('hono');
+  const { registerBackupRoutes } = await import('../routes/backups');
+  const app = new Hono<{ Bindings: any }>();
+  registerBackupRoutes(app, { requireOwner: () => ({ ok: false, response: new Response(null, { status: 403 }) }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const statements: string[] = [];
+  const env = { CRON_SECRET: 'test-secret', DB: { prepare(query: string) { statements.push(query); return { all: async () => ({ success: true, results: [{ outcome: 'failed' }] }) }; } } };
+  expect((await app.request('/api/cron/backup-history', {}, env)).status).toBe(401);
+  const res = await app.request('/api/cron/backup-history', { headers: { Authorization: 'Bearer test-secret' } }, env);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ success: true, data: [{ outcome: 'failed' }] });
+  expect(statements[0]).toContain('LIMIT 50');
+  expect(statements[0]).not.toContain('SELECT *');
+  const badEnv = { ...env, DB: { prepare() { throw new Error('secret detail'); } } };
+  const failure = await app.request('/api/cron/backup-history', { headers: { Authorization: 'Bearer test-secret' } }, badEnv);
+  expect(failure.status).toBe(503);
+  expect(await failure.text()).not.toContain('secret detail');
+});
