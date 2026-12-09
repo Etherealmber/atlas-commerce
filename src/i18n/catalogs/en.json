@@ -1,4 +1,5 @@
 {
+  "Les nouvelles sauvegardes peuvent contenir les employés, le pointage, la paie et les caisses, mais leur restauration automatique n’est pas encore prise en charge. Les anciennes sauvegardes peuvent ne pas contenir ces données. Les sauvegardes ne sont pas une copie complète de la base.": "New backups can contain employees, attendance, payroll and cash shifts, but automatic restoration for these is not yet supported. Older backups may not contain this data. Backups are not a complete database copy.",
   "Ces sauvegardes ne couvrent pas notamment les employés, le pointage, la paie et les caisses ; elles ne sont pas une copie complète de la base.": "These backups do not include employees, attendance, payroll, or cash shifts, among other data; they are not a complete database copy.",
   "La sauvegarde ou les données conservées contiennent une relation incompatible entre tables. La restauration a été annulée sans modification partielle.": "The backup or preserved data contains an incompatible relationship between tables. The restore was rolled back without partial changes.",
   "Dernière tâche planifiée": "Last scheduled job",

@@ -201,6 +201,20 @@ export class RestoreHub {
     return Response.json({ success: false, error: 'Not found' }, { status: 404 });
   }
 
+  /** Best effort: send a fixed, non-sensitive signal to the existing deduped
+   * crash/AI triage pipeline even when no owner has the Settings page open. */
+  private async reportCronFailure(): Promise<void> {
+    try {
+      const { ensureReportTables, reportCrash } = await import('../lib/reports');
+      await ensureReportTables(this.env.DB);
+      await reportCrash(this.env.DB, this.env, {
+        message: 'Database backup diagnostic: BACKUP_SCHEDULED_JOB_FAILED',
+        stack: '', componentStack: 'Scheduled database backup failed. Inspect the background job and storage state; do not include backup contents or credentials.',
+        route: '/settings', platform: 'web', version: '', ua: '',
+      }, 'backup-scheduler');
+    } catch { /* reporting must never alter the backup result */ }
+  }
+
   private async runCronBackup(cron: CronBackupJob): Promise<void> {
     const running: CronBackupJob = { ...cron, status: 'running', started_at: new Date().toISOString(), attempts: (cron.attempts || 0) + 1 };
     await this.state.storage.put('cron_job', running);
@@ -214,6 +228,7 @@ export class RestoreHub {
         result: { ...result, data: undefined },
         error: result.success ? undefined : String(result.error || 'Backup failed').slice(0, 300),
       } satisfies CronBackupJob);
+      if (!result.success) await this.reportCronFailure();
     } catch (e: unknown) {
       // Never rethrow: a throwing alarm is retried by the runtime, which would
       // re-read the whole database several times in a row.
@@ -223,6 +238,7 @@ export class RestoreHub {
         finished_at: new Date().toISOString(),
         error: String((e as Error)?.message || e).slice(0, 300),
       } satisfies CronBackupJob);
+      await this.reportCronFailure();
     }
   }
 

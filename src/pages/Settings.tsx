@@ -1,3 +1,4 @@
+import { reportBackupDiagnostic } from '../lib/backupDiagnostics';
 import { describeRestoreFailure } from '../lib/restoreFeedback';
 import BackupRestoreScope, { isSupportedAbk, restoreScopeExplanation, restoreScopeOption } from '../components/settings/BackupRestoreScope';
 import { DefaultAvatar } from '../components/ui/DefaultAvatar';
@@ -395,7 +396,7 @@ export default function Settings() {
     setBackupListStatus('loading');
     setBackupCheckedAt(null);
     setBackupCronJob(null);
-    void api.backupStatus().then(check => { if (generation === backupListGeneration.current) { setBackupCheckedAt(check.data?.last_checked || null); setBackupCronJob(check.data?.cron_job || null); } }).catch(() => {});
+    void api.backupStatus().then(check => { if (generation === backupListGeneration.current) { setBackupCheckedAt(check.data?.last_checked || null); setBackupCronJob(check.data?.cron_job || null); if (check.data?.cron_job?.status === 'failed') reportBackupDiagnostic('cron'); } }).catch(() => {});
     try {
       const r = await api.backupList();
       if (!Array.isArray(r.data)) throw new Error('Liste indisponible');
@@ -447,7 +448,7 @@ export default function Settings() {
                         doneAtlasLoading();
             setRestoreMsg(job.status === 'failed' ? describeRestoreFailure(job) : (job.message || 'Restauration terminée'));
             if (job.status === 'ok') toast(job.message || 'Restauration OK', 'success');
-            else toast(describeRestoreFailure(job), 'error');
+            else { reportBackupDiagnostic('restore', job.error); toast(describeRestoreFailure(job), 'error'); }
           } else {
             timer = setTimeout(tick, 2500);
           }
@@ -3383,7 +3384,7 @@ if (needsCompanySettings && loading && !settings) return (
                 <p>Session admin suffisante (jeton serveur côté Worker). Une copie de sécurité chiffrée est créée avant chaque restauration.</p>
               </div>
             </div>
-          <p>Ces sauvegardes ne couvrent pas notamment les employés, le pointage, la paie et les caisses ; elles ne sont pas une copie complète de la base.</p>
+          <p>Les nouvelles sauvegardes peuvent contenir les employés, le pointage, la paie et les caisses, mais leur restauration automatique n’est pas encore prise en charge. Les anciennes sauvegardes peuvent ne pas contenir ces données. Les sauvegardes ne sont pas une copie complète de la base.</p>
           <BackupRestoreScope checked={restoreBusinessOnly} disabled={restoreBusy || backupBusy} onChange={setRestoreBusinessOnly} />
           <label className="bk-label" htmlFor="bk-restore-select">Point de restauration</label>
           <div className="bk-restore-row">
@@ -3465,7 +3466,7 @@ if (needsCompanySettings && loading && !settings) return (
                         doneAtlasLoading();
                         setRestoreMsg(job.status === 'failed' ? describeRestoreFailure(job) : (job.message || ''));
                         if (job.status === 'ok') toast(job.message || 'Restauration terminée', 'success');
-                        else toast(describeRestoreFailure(job), 'error');
+                        else { reportBackupDiagnostic('restore', job.error); toast(describeRestoreFailure(job), 'error'); }
                         return;
                       }
                     }
@@ -3592,7 +3593,7 @@ if (needsCompanySettings && loading && !settings) return (
                         localStorage.removeItem('atlas_restore_job_id');
                         doneAtlasLoading();
                         if (job.status === 'ok') toast(job.message || 'Restauration terminée', 'success');
-                        else toast(describeRestoreFailure(job), 'error');
+                        else { reportBackupDiagnostic('restore', job.error); toast(describeRestoreFailure(job), 'error'); }
                       }
                     }
                   } catch { /* */ }

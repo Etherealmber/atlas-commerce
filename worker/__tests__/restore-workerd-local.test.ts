@@ -241,3 +241,26 @@ it('supports an explicit business-only restore while preserving live account, se
     expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'after restore' });
   } finally { await mf.dispose(); }
 }, 60000);
+
+it('archives personnel, payroll and cash tables without replacing them in business restore', async () => {
+  const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'], d1Databases: ['DB'], r2Buckets: ['IMAGES'], durableObjects: { RESTORE_HUB: 'RestoreHub' }, bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' } }));
+  try {
+    const db = await mf.getD1Database('DB');
+    const names = ['employees', 'employee_payments', 'employee_attendance', 'payroll_settings', 'payroll_runs', 'payroll_lines', 'cash_shifts', 'cash_shift_movements'];
+    await db.exec(["CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT);", "INSERT INTO clients VALUES(1,'old');", ...names.flatMap(name => [`CREATE TABLE ${name}(id INTEGER PRIMARY KEY, value TEXT);`, `INSERT INTO ${name} VALUES(1,'archived');`])].join('\n'));
+    expect((await mf.dispatchFetch('https://local.test/api/admin/backup-now', { method: 'POST' })).status).toBe(200);
+    const r2 = await mf.getR2Bucket('IMAGES');
+    const backup = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, await (await r2.get('backups/latest.abk'))!.arrayBuffer());
+    for (const name of names) expect(backup.tables[name]).toEqual([{ id: 1, value: 'archived' }]);
+    await db.exec(["UPDATE clients SET name='live';", ...names.map(name => `UPDATE ${name} SET value='current';`)].join('\n'));
+    const started = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk', scope: 'business_preserving_security' }) });
+    expect(started.status).toBe(200);
+    const id = (await started.json() as any).data.job_id;
+    let job: any;
+    await vi.waitFor(async () => { job = (await (await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${id}`)).json() as any).data; expect(['ok', 'failed']).toContain(job?.status); }, { timeout: 15000, interval: 100 });
+    expect(job.status).toBe('ok');
+    expect(await db.prepare('SELECT name FROM clients').first()).toEqual({ name: 'old' });
+    for (const name of names) expect(await db.prepare(`SELECT value FROM ${name}`).first()).toEqual({ value: 'current' });
+  } finally { await mf.dispose(); }
+}, 60000);
