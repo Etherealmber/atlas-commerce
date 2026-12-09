@@ -1,16 +1,19 @@
 import { expect, it, vi } from 'vitest';
-import { AGENT_CLEANUP_CRON, DAILY_BUSINESS_CRON, classifyScheduledJob } from '../lib/agentCronRouting';
+import { AGENT_CLEANUP_CRON, DATABASE_BACKUP_CRON, DAILY_BUSINESS_CRON, classifyScheduledJob } from '../lib/agentCronRouting';
 import { runScheduledAgentCleanup } from '../lib/agentCleanupScheduled';
 import { readFileSync } from 'node:fs';
 
 it('routes frequent Agent cleanup separately from the daily business jobs', () => {
   expect(classifyScheduledJob(AGENT_CLEANUP_CRON)).toBe('agent-cleanup');
   expect(classifyScheduledJob(DAILY_BUSINESS_CRON)).toBe('daily-business');
+  expect(classifyScheduledJob(DATABASE_BACKUP_CRON)).toBe('database-backup');
   expect(classifyScheduledJob('0 * * * *')).toBe('unknown');
   expect(classifyScheduledJob(undefined)).toBe('unknown');
   const config = readFileSync('wrangler.jsonc', 'utf8');
   expect(config).toContain(`"${AGENT_CLEANUP_CRON}"`);
   expect(config).toContain(`"${DAILY_BUSINESS_CRON}"`);
+  expect(config).toContain(`"${DATABASE_BACKUP_CRON}"`);
+  expect(readFileSync('worker/index.ts', 'utf8')).toContain("job === 'database-backup'");
 });
 
 it('the frequent pass performs no storage calls before the opt-in', async () => {

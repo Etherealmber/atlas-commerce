@@ -18,9 +18,9 @@ interface BackupRouteDeps {
   purgeAgentConversationsOlderThan: (env: any, days?: number) => Promise<{ deleted: number }>;
 }
 
-/** D1 snapshot → R2 every 12 hours (external cron → POST /api/cron/backup-execute), 7-day retention. */
+/** D1 snapshot → R2 every 12 hours (native Cron Trigger plus external HTTP fallback), 7-day retention. */
 const BACKUP_RETENTION_DAYS = 7;
-const BACKUP_CRON_COOLDOWN_SEC = 11.5 * 3600; // 41400s for 12-hour cron cadence
+export const BACKUP_CRON_COOLDOWN_SEC = 11.5 * 3600; // 41400s for 12-hour cron cadence
 const MIN_KEEP_SNAPSHOTS = 2;
 const RESTORE_WORK_MAX_AGE_MS = 24 * 3600_000;
 
@@ -1014,6 +1014,24 @@ export type CronBackupJob = {
   result?: Record<string, unknown>;
   error?: string;
 };
+
+/** Shared enqueue path for the HTTP scheduler and Cloudflare Cron Triggers. */
+export async function enqueueCronBackup(env: any, hub: DurableObjectStub, force = false): Promise<{
+  job: CronBackupJob; skipped: boolean; alreadyRunning: boolean;
+}> {
+  const lastRunAt = force ? 0 : await lastBackupRunAt(env);
+  const skipBackup = !force && lastRunAt > 0 && Date.now() - lastRunAt < BACKUP_CRON_COOLDOWN_SEC * 1000;
+  let response: Response;
+  try {
+    response = await hub.fetch('https://cron-backup/cron-backup/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force, skip_backup: skipBackup }),
+    });
+  } catch { throw new Error('BACKUP_QUEUE_UNAVAILABLE'); }
+  const result = await response.json().catch(() => null) as { success?: boolean; data?: CronBackupJob; already_running?: boolean } | null;
+  if (!response.ok || result?.success !== true || !result.data?.id || !['queued', 'running'].includes(result.data.status)) throw new Error('BACKUP_QUEUE_UNAVAILABLE');
+  return { job: result.data, skipped: skipBackup, alreadyRunning: result.already_running === true };
+}
 
 /**
  * The actual cron work (incremental backup + 7-day purges). Runs inside the
@@ -2136,13 +2154,12 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   };
 
   /**
-   * External cron entry point (cron-job.org, every 12 h).
+   * External cron entry point (and manual fallback).
    *
-   * cron-job.org aborts after 30 s, and a full incremental backup takes ~30 s,
-   * so this endpoint now answers in well under a second: it authenticates,
-   * checks the 12 h cooldown (one R2 HEAD), and hands the real work to a
-   * Durable Object alarm (15 min wall clock, independent of the HTTP request).
-   * `?wait=1` keeps the old synchronous behaviour for manual runs / tests.
+   * A 202 response means the Durable Object accepted the job, not that the
+   * backup completed. Poll GET /api/cron/backup-status and require status=ok.
+   * Cloudflare's native scheduled handler waits for the same job to terminate.
+   * `?wait=1` keeps the synchronous behaviour for short manual runs / tests.
    */
   app.post('/api/cron/backup-execute', async (c) => {
     const denied = cronAuth(c);
@@ -2151,43 +2168,37 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const force = c.req.query('force') === '1';
     const wait = c.req.query('wait') === '1';
     try {
-      // D1 read budget: a backup run reads (almost) every row to hash each
-      // table, so the 12-hour cadence must hold no matter how often the
-      // external cron fires. The v5 index is rewritten by every run, so its R2
-      // upload time is a durable « last run » marker.
-      const lastRunAt = force ? 0 : await lastBackupRunAt(c.env);
-      const unchanged = !force && lastRunAt > 0 && Date.now() - lastRunAt < BACKUP_CRON_COOLDOWN_SEC * 1000;
       let ctx: ExecutionContext | undefined;
       try { ctx = (c as any).executionCtx; } catch { ctx = undefined; }
       const hub = wait ? null : cronHub(c.env);
 
       if (hub) {
-        const r = await hub.fetch('https://cron-backup/cron-backup/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ force, skip_backup: unchanged }),
-        });
-        const j = (await r.json().catch(() => ({}))) as { success?: boolean; data?: CronBackupJob; already_running?: boolean };
-        if (!r.ok || j.success !== true || !j.data?.id || !['queued', 'running'].includes(j.data.status)) {
-          return c.json({ success: false, code: 'BACKUP_QUEUE_UNAVAILABLE', error: 'Impossible de confirmer la mise en file de la sauvegarde.' }, 503);
-        }
+        let queued: Awaited<ReturnType<typeof enqueueCronBackup>>;
+        try { queued = await enqueueCronBackup(c.env, hub, force); }
+        catch { return c.json({ success: false, code: 'BACKUP_QUEUE_UNAVAILABLE', error: 'Impossible de confirmer la mise en file de la sauvegarde.' }, 503); }
         enqueue(ctx, () => purgeAgentSafe(c.env));
         return c.json({
           success: true,
+          accepted: true,
           queued: true,
-          skipped: unchanged,
-          already_running: Boolean(j.already_running),
-          message: unchanged
+          skipped: queued.skipped,
+          already_running: queued.alreadyRunning,
+          message: queued.skipped
             ? 'Sauvegarde déjà faite il y a moins de 12 h — purge 7 j lancée en arrière-plan'
-            : j.already_running
+            : queued.alreadyRunning
               ? 'Une sauvegarde est déjà en cours'
-              : 'Sauvegarde lancée en arrière-plan (suivi : GET /api/cron/backup-status)',
-          job_id: j.data?.id || null,
+              : 'Demande acceptée — vérifier le résultat avec GET /api/cron/backup-status',
+          job_id: queued.job.id,
+          status: queued.job.status,
           started,
           timestamp: new Date().toISOString(),
         }, 202);
       }
 
+      // D1 read budget: the durable last-run marker also gates the synchronous
+      // fallback when no Durable Object binding is available.
+      const lastRunAt = force ? 0 : await lastBackupRunAt(c.env);
+      const unchanged = !force && lastRunAt > 0 && Date.now() - lastRunAt < BACKUP_CRON_COOLDOWN_SEC * 1000;
       const result = await executeCronBackup(c.env, { force, skipBackup: unchanged });
       const agentPurge = await purgeAgentSafe(c.env);
       if (!result.success) {
@@ -2223,9 +2234,16 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const denied = cronAuth(c);
     if (denied) return denied;
     const hub = cronHub(c.env);
-    if (!hub) return c.json({ success: true, data: null });
-    const r = await hub.fetch('https://cron-backup/cron-backup/status');
-    return c.json(await r.json());
+    if (!hub) return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
+    try {
+      const response = await hub.fetch('https://cron-backup/cron-backup/status');
+      if (!response.ok) return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
+      const result = await response.json() as { success?: boolean; data?: CronBackupJob | null };
+      if (result.success !== true || !result.data) return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
+      return c.json(result);
+    } catch {
+      return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
+    }
   });
   
   

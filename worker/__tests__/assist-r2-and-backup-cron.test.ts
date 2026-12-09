@@ -415,8 +415,10 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const res = await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env);
     expect(res.status).toBe(202);
     const j = (await res.json()) as any;
-    expect(j).toMatchObject({ success: true, queued: true, skipped: false });
-    expect(d1Queries).toBe(0); // no table was read while the cron service waited
+    expect(j).toMatchObject({ success: true, accepted: true, queued: true, skipped: false });
+    expect(d1Queries).toBe(0); // no table was read while the HTTP caller received 202
+    const pendingStatus = await (await app.request('/api/cron/backup-status', { headers }, env)).json() as any;
+    expect(pendingStatus.data).toMatchObject({ id: j.job_id, status: 'queued' });
     expect(alarmAt).not.toBeNull();
 
     // A second call while queued does not start another run.
@@ -442,6 +444,11 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(await rejected.json()).toMatchObject({ success: false, code: 'BACKUP_QUEUE_UNAVAILABLE' });
     env.RESTORE_HUB.get = () => ({ fetch: async () => Response.json({ success: true }) });
     expect((await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env)).status).toBe(503);
+    const unavailableStatus = await app.request('/api/cron/backup-status', { headers }, env);
+    expect(unavailableStatus.status).toBe(503);
+    expect(await unavailableStatus.json()).toMatchObject({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' });
+    env.RESTORE_HUB = undefined;
+    expect((await app.request('/api/cron/backup-status', { headers }, env)).status).toBe(503);
 
     // Unauthorized callers get nothing.
     expect((await app.request('/api/cron/backup-status', {}, env)).status).toBe(401);

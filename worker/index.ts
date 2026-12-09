@@ -2853,14 +2853,24 @@ app.get('*', async (c) => {
 
 export default {
   /**
-   * v254 — Daily finance reminders (wrangler triggers.crons: 35 7 * * *).
-   * Idempotent by construction: runFinanceReminders enqueues into the durable
-   * finance_outbox (UNIQUE tenant|event|period|recipient key), so re-runs,
-   * worker restarts and duplicate triggers can never double-notify. Delivery
-   * failures stay 'pending' with exponential backoff (max 5 attempts).
+   * Scheduled entry point for finance reminders, Agent cleanup and database
+   * backup. The backup branch does not resolve until its Durable Object job is
+   * terminal, so Cron event success represents a completed backup, not enqueue.
+   * Finance reminders are idempotent through their durable unique outbox keys.
    */
   async scheduled(event: any, env: Env, _ctx: ExecutionContext): Promise<void> {
     const job = classifyScheduledJob(event?.cron);
+    if (job === 'database-backup') {
+      // Await the Durable Object's terminal result so Cloudflare's Cron event
+      // cannot report success merely because a job was accepted into a queue.
+      const { runScheduledBackup } = await import('./lib/scheduledBackup');
+      const completed = await runScheduledBackup(env);
+      console.log('[cron-backup] completed', JSON.stringify({
+        outcome: completed.result?.skipped === true ? 'cooldown' : 'created',
+        attempts: completed.attempts || 1,
+      }));
+      return;
+    }
     if (job === 'agent-cleanup') {
       try {
         const hub = env.DEMO_HUB?.get(env.DEMO_HUB.idFromName('demo-legacy-cleanup'));
@@ -2974,5 +2984,6 @@ export default {
   // Cloudflare dashboard (Email → Email Routing → Routing rules) to be set
   // to "Send to a Worker" → this Worker. That dashboard step is separate
   // from this code and won't happen automatically on deploy.
-  // Free plan: no Cron Triggers (Error 10072). Use POST /api/cron/backup-execute instead.
+  // External schedulers may POST /api/cron/backup-execute; HTTP 202 means
+  // accepted only. Poll GET /api/cron/backup-status for the terminal outcome.
 };

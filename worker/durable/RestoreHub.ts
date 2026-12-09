@@ -221,7 +221,7 @@ export class RestoreHub {
   }
 
   private async runCronBackup(cron: CronBackupJob): Promise<void> {
-    const running: CronBackupJob = { ...cron, status: 'running', started_at: new Date().toISOString(), attempts: (cron.attempts || 0) + 1 };
+    const running: CronBackupJob = { ...cron, status: 'running', started_at: cron.started_at || new Date().toISOString(), attempts: (cron.attempts || 0) + 1 };
     await this.state.storage.put('cron_job', running);
     try {
       const { executeCronBackup } = await import('../routes/backups');
@@ -253,9 +253,13 @@ export class RestoreHub {
 
   /** Prevent start/cancel/job requests from interleaving with the transaction. */
   async alarm(): Promise<void> {
-    // Cron has a longer execution budget and runs on its own DO instance.
+    // Backup work runs in a dedicated DO alarm, decoupled from the caller's
+    // HTTP response. Its wall-time cap does not raise the Worker's CPU budget.
+    // If workerd retries after a runtime interruption, the job was durably
+    // marked `running`; resume it. The non-expiring D1 publication gate makes
+    // an uncertain prior writer fail closed rather than letting a retry race it.
     const cron = await this.state.storage.get<CronBackupJob>('cron_job');
-    if (cron && cron.status === 'queued') { await this.runCronBackup(cron); return; }
+    if (cron && (cron.status === 'queued' || cron.status === 'running')) { await this.runCronBackup(cron); return; }
     await this.state.blockConcurrencyWhile(() => this.runAlarm());
   }
 

@@ -27,9 +27,11 @@
   // The job is idempotent (durable outbox + UNIQUE idem keys), so a missed or
   // duplicated trigger never re-notifies. POST /api/cron/finance-reminders
   // (CRON_SECRET) remains available for external schedulers.
+  // The 12-hour backup trigger waits for the Durable Object job to reach `ok`,
+  // rather than treating an accepted HTTP 202 as proof of a completed backup.
+  // All scheduled workloads are routed by exact expression in worker/index.ts.
   "triggers": {
-    // Agent cleanup is separately routed and is a no-op until independently enabled.
-    "crons": ["35 7 * * *", "*/15 * * * *"]
+    "crons": ["35 7 * * *", "*/15 * * * *", "0 */12 * * *"]
   },
   "assets": {
     "directory": "./dist",
