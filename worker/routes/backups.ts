@@ -201,6 +201,8 @@ const LOG_CAPPED_BACKUP_TABLES = new Set([
   'assist_audit',
 ]);
 const ACCOUNT_SCRUB_TABLES = new Set([
+  // An employee record is retained, but links to deleted accounts are scrubbed.
+  'employees',
   'app_users',
   'trusted_devices',
   'webauthn_credentials',
@@ -300,6 +302,14 @@ function scrubAccountFromBackupPayload(
     for (const tableName of ACCOUNT_SCRUB_TABLES) {
       const rows = payload.tables[tableName];
       if (!Array.isArray(rows) || !rows.length) continue;
+      if (tableName === 'employees') {
+        payload.tables[tableName] = rows.map((row: any) => {
+          if (!row || typeof row !== 'object' || !targets.has(String(row.user_username || '').trim().toLowerCase())) return row;
+          changed = true;
+          return { ...row, user_username: '', ...(Object.hasOwn(row, 'badge_code') ? { badge_code: '' } : {}) };
+        });
+        continue;
+      }
       const filtered = rows.filter((row: any) => {
         if (!row || typeof row !== 'object') return true;
         const uname = String(row.username || row.requested_by || '').trim().toLowerCase();
@@ -484,6 +494,10 @@ async function runDailyBackupUncoordinated(
       'products', 'product_images', 'product_categories', 'product_units', 'product_catalog',
       'categories', 'units', 'catalog_settings',
       'clients', 'vendors',
+      // Captured for recovery but not yet eligible for automatic replacement.
+      'employees', 'employee_payments', 'employee_attendance',
+      'payroll_settings', 'payroll_runs', 'payroll_lines',
+      'cash_shifts', 'cash_shift_movements',
       'invoices', 'invoice_items', 'invoice_payments', 'invoice_ubl_clearance',
       'quotes', 'bills', 'bill_items', 'bill_payments', 'purchase_orders', 'bill_receipt_operations', 'bill_receipt_lines', 'bill_receipt_reversals',
       'receipts', 'expenses', 'bank_statement_matches', 'bank_statement_match_events', 'delivery_notes', 'delivery_note_items',

@@ -234,6 +234,8 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       CREATE TABLE backup_publication_gate (slot INTEGER PRIMARY KEY, token TEXT, started_at TEXT);
       CREATE TABLE app_config (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE app_users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, role TEXT, password_hash TEXT, active INTEGER);
+      CREATE TABLE employees (id INTEGER PRIMARY KEY, name TEXT, user_username TEXT, badge_code TEXT);
+      INSERT INTO employees VALUES (1, 'Employee A', 'alice', 'badge-a'), (2, 'Employee B', 'bob', 'badge-b');
       CREATE TABLE trusted_devices (fingerprint TEXT PRIMARY KEY, username TEXT);
       CREATE TABLE webauthn_credentials (id TEXT PRIMARY KEY, username TEXT);
       INSERT INTO app_users (username, role, password_hash, active) VALUES ('alice', 'stock', 'hash-a', 1), ('bob', 'admin', 'hash-b', 1);
@@ -300,6 +302,9 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(latestAfter.tables.app_users.map((u: any) => u.username)).toEqual(['bob']);
     expect(latestAfter.tables.trusted_devices.map((d: any) => d.username)).toEqual(['bob']);
     expect(latestAfter.tables.webauthn_credentials).toEqual([]);
+    expect(latestAfter.tables.employees).toEqual([{ id: 1, name: 'Employee A', user_username: '', badge_code: '' }, { id: 2, name: 'Employee B', user_username: 'bob', badge_code: 'badge-b' }]);
+    const employeesChunk = await decryptBackupBytes(env, r2Store.get('backups/v5/tables/employees.abk')!.bytes);
+    expect(employeesChunk.rows).toEqual(latestAfter.tables.employees);
     expect(latestAfter.r2_object_keys).not.toContain('agent-chats/v2/alice/t1.conv');
 
     // Even restoring the pre-deletion oldSnapshotBytes will NOT resurrect alice due to tombstones
