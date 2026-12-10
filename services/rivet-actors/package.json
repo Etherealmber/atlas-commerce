@@ -1,0 +1,16 @@
+{
+  "name": "atlas-rivet-actors",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.20.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "demo:local": "node demo-local.js"
+  },
+  "dependencies": {
+    "rivetkit": "3.1.3"
+  }
+}

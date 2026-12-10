@@ -83,6 +83,10 @@ export interface Env {
   GITHUB_WEB_ISSUE_TOKEN?: string;
   /** owner/repo for web reports (default Etherealmber/atlas-commerce). */
   GITHUB_WEB_ISSUE_REPO?: string;
+  /** Public Rivet endpoint used by the owner-only Actor bridge. */
+  RIVET_ENDPOINT?: string;
+  /** Rivet cluster token; configure only as a Worker Secret, never as a var. */
+  RIVET_TOKEN?: string;
   /** Atlas Agent LLM key (Secret). Also used for issue triage unless GROQ_ISSUES_API_KEY is set. */
   GROQ_API_KEY?: string;
   /** Server-side Speechify key for French Agent speech. */
