@@ -1,5 +1,6 @@
 import { actor, setup } from "rivetkit";
 import { db } from "rivetkit/db";
+import { journalBuffer } from "./journal-buffer.js";
 
 const counter = actor({
   db: db({
@@ -36,5 +37,5 @@ const isClusterRunner = Boolean(process.env.RIVET_POOL);
 
 export const registry = setup({
   ...(isClusterRunner ? { startEngine: false, startServices: false, runtime: "native" } : {}),
-  use: { counter },
+  use: { counter, journalBuffer },
 });

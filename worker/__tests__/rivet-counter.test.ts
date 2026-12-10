@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
+import { createClient } from 'rivetkit/client';
 import type { Env } from '../env';
 import { registerRivetCounterRoutes } from '../routes/rivetCounter';
 
@@ -51,6 +52,9 @@ function setup(options: { owner?: boolean; token?: string; count?: number } = {}
   } as Env;
   return { app, calls, createRivetClient, env };
 }
+
+const localRivetEndpoint = process.env.RIVET_LOCAL_ENDPOINT;
+const localRivetIntegrationTest = localRivetEndpoint ? it : it.skip;
 
 describe('Rivet counter bridge', () => {
   it('requires the owner before creating an SDK client', async () => {
@@ -108,5 +112,49 @@ describe('Rivet counter bridge', () => {
     } as Env);
     expect(response.status).toBe(503);
     expect(h.createRivetClient).not.toHaveBeenCalled();
+  });
+
+  localRivetIntegrationTest('uses the real local Actor through the owner-only Worker routes', async () => {
+    let owner = false;
+    const createRivetClient = vi.fn((config: { endpoint: string; token: string }) => {
+      expect(config).toEqual({ endpoint: ENDPOINT, token: TOKEN });
+      // The test seam redirects the otherwise pinned production endpoint to
+      // the local Engine. The local Actor receives no cluster credentials.
+      return createClient({ endpoint: localRivetEndpoint! }) as unknown as FakeClient;
+    });
+    const app = new Hono<{ Bindings: Env }>();
+    registerRivetCounterRoutes(app, {
+      requireOwner: () => owner
+        ? { ok: true, username: 'owner' }
+        : { ok: false, response: Response.json({ success: false, code: 'OWNER_ONLY' }, { status: 403 }) },
+      createRivetClient,
+    });
+    const env = { RIVET_ENDPOINT: ENDPOINT, RIVET_TOKEN: TOKEN } as Env;
+
+    const denied = await app.request('/api/admin/rivet/counter', {}, env);
+    expect(denied.status).toBe(403);
+    expect(createRivetClient).not.toHaveBeenCalled();
+
+    owner = true;
+    const beforeResponse = await app.request('/api/admin/rivet/counter', {}, env);
+    expect(beforeResponse.status).toBe(200);
+    const before = await beforeResponse.json() as { data: { key: string; count: number } };
+    expect(before.data.key).toBe('atlas-demo');
+
+    const incrementResponse = await app.request('/api/admin/rivet/counter/increment', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 4 }),
+    }, env);
+    expect(incrementResponse.status).toBe(200);
+    const incremented = await incrementResponse.json() as { data: { key: string; count: number } };
+    expect(incremented).toEqual({ data: { key: 'atlas-demo', count: before.data.count + 4 }, success: true });
+    expect(JSON.stringify(incremented)).not.toContain(TOKEN);
+
+    const afterResponse = await app.request('/api/admin/rivet/counter', {}, env);
+    expect(afterResponse.status).toBe(200);
+    const after = await afterResponse.json() as { data: { key: string; count: number } };
+    expect(after.data).toEqual(incremented.data);
+    expect(createRivetClient).toHaveBeenCalledTimes(3);
   });
 });
