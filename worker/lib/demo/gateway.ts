@@ -18,13 +18,11 @@ import { DemoD1, type DemoTransport } from './demoD1';
 import { buildDemoEnv } from './demoEnv';
 import {
   DEMO_PASSWORD,
-  DEMO_SESSION_MINUTES,
-  demoDurationLabel,
+  DEMO_IDLE_MINUTES,
+  DEMO_NETWORK_WINDOW_HOURS,
   decideDemoSession,
   DEMO_USERNAME,
-  DEMO_WINDOW_HOURS,
   demoIntroMessage,
-  formatWait,
 } from './policy';
 import { seedDemoData } from './seed';
 
@@ -38,6 +36,7 @@ type TurnstileCheck = (env: Env, token: string, ip: string, native: boolean) => 
 interface DemoClaims {
   fp: string;
   gen: number;
+  /** Signed login-time deadline snapshot; DemoHub's idle deadline slides and is authoritative. */
   exp: number;
 }
 
@@ -130,10 +129,12 @@ function hubStub(env: Env, name: string): DurableObjectStub | null {
   return ns.get(ns.idFromName(name));
 }
 
-async function callHub(stub: DurableObjectStub, path: string, body?: unknown): Promise<any> {
+async function callHub(stub: DurableObjectStub, path: string, body?: unknown, extraHeaders?: HeadersInit): Promise<any> {
+  const headers = new Headers(extraHeaders);
+  headers.set('Content-Type', 'application/json');
   const res = await stub.fetch(`https://demo-hub${path}`, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   return res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
@@ -144,17 +145,22 @@ async function callHub(stub: DurableObjectStub, path: string, body?: unknown): P
  * its own stub in async-local storage, while the proxy object itself is
  * shared per sandbox generation so per-DB memo caches (schema checks…) work.
  */
-const requestStub = new AsyncLocalStorage<{ stub: DurableObjectStub; gen: number }>();
-const transport: DemoTransport = (op, payload) => {
+type DemoRequestScope = { stub: DurableObjectStub; gen: number; expiresAt?: number };
+const requestStub = new AsyncLocalStorage<DemoRequestScope>();
+const transport: DemoTransport = async (op, payload) => {
   const scope = requestStub.getStore();
-  if (!scope) return Promise.resolve({ ok: false, error: 'Sandbox indisponible (contexte de requête manquant)' });
-  return scope.stub.fetch(`https://demo-hub/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Demo-Generation': String(scope.gen) }, body: JSON.stringify(payload) }).then(res => res.json());
+  if (!scope) return { ok: false, error: 'Sandbox indisponible (contexte de requête manquant)' };
+  const response = await scope.stub.fetch(`https://demo-hub/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Demo-Generation': String(scope.gen) }, body: JSON.stringify(payload) });
+  const expiresAt = Number(response.headers.get('X-Demo-Expires-At'));
+  if (Number.isFinite(expiresAt) && expiresAt > 0) scope.expiresAt = Math.max(scope.expiresAt || 0, expiresAt);
+  return response.json();
 };
 
-function withSandboxStub<T>(env: Env, claims: DemoClaims, fn: () => T): T | null {
+async function withSandboxStub<T>(env: Env, claims: DemoClaims, fn: () => T | Promise<T>): Promise<{ value: T; scope: DemoRequestScope } | null> {
   const stub = hubStub(env, `demo:${claims.fp}`);
   if (!stub) return null;
-  return requestStub.run({ stub, gen: claims.gen }, fn);
+  const scope: DemoRequestScope = { stub, gen: claims.gen };
+  return { value: await requestStub.run(scope, fn), scope };
 }
 
 const demoDbs = new Map<string, DemoD1>();
@@ -183,27 +189,45 @@ async function fingerprintHash(req: Request, body: Record<string, unknown>): Pro
   return (await sha256Hex(`atlas-demo-fingerprint|${stable}`)).slice(0, 32);
 }
 
-function demoInfo(meta: { started_at: number; expires_at: number; retry_at?: number }, state: string) {
+function demoInfo(meta: { started_at: number; expires_at: number }, state: string) {
   return {
     active: true,
     state,
-    minutes: DEMO_SESSION_MINUTES,
-    window_hours: DEMO_WINDOW_HOURS,
+    minutes: DEMO_IDLE_MINUTES,
+    idle_minutes: DEMO_IDLE_MINUTES,
+    // Kept for older clients; the 24-hour window is the IP abuse-counter reset,
+    // not a per-device cooldown.
+    window_hours: DEMO_NETWORK_WINDOW_HOURS,
     started_at: meta.started_at,
     expires_at: meta.expires_at,
-    retry_at: meta.retry_at,
     message: demoIntroMessage(),
   };
+}
+
+function withDemoExpiryHeader(response: Response, expiresAt?: number): Response {
+  if (!Number.isFinite(expiresAt) || !expiresAt) return response;
+  const headers = new Headers(response.headers);
+  headers.set('X-Atlas-Demo-Expires-At', String(expiresAt));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
 async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, claims: DemoClaims, req: Request): Promise<Response> {
   const db = demoDbFor(env, claims);
   if (!db) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible sur ce déploiement.' }, 503);
   const sandboxKey = `${claims.fp}:${claims.gen}`;
+  const path = new URL(req.url).pathname;
+  // Do not spend the shared demo-AI budget or invoke an external model for an
+  // idle-expired sandbox. Ordinary API traffic is checked by its D1 operation.
+  if (req.method === 'POST' && (path === '/api/assist/chat' || path === '/api/assist/chat/stream')) {
+    const stub = hubStub(env, `demo:${claims.fp}`);
+    const status = stub ? await callHub(stub, '/status') : null;
+    if (status?.ok !== true || !status.meta) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
+    if (Number(status.meta.gen) !== claims.gen || status.meta.wiped || Date.now() >= Number(status.meta.expires_at)) return expiredResponse();
+  }
   const demoEnv = await buildDemoEnv(env, db as unknown as D1Database, sandboxKey);
   const aiGate = await configureDemoAi(env, demoEnv, sandboxKey, req);
   if (aiGate) return aiGate;
-  const res = withSandboxStub(env, claims, () => runInDataScope(`demo:${sandboxKey}`, async () => {
+  const pending = await withSandboxStub(env, claims, () => runInDataScope(`demo:${sandboxKey}`, async () => {
     try {
       return await app(req, demoEnv, ctx);
     } catch (e) {
@@ -211,8 +235,8 @@ async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, clai
       throw e;
     }
   }));
-  if (!res) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible.' }, 503);
-  return rewrapTokens(env, claims, await res);
+  if (!pending) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible.' }, 503);
+  return rewrapTokens(env, claims, withDemoExpiryHeader(await pending.value, pending.scope.expiresAt));
 }
 
 /** Inject only the dedicated demo credential on assistant routes, with a
@@ -304,7 +328,7 @@ function expiredResponse(): Response {
   return json({
     success: false,
     code: 'DEMO_EXPIRED',
-    error: `Votre session de démo (${demoDurationLabel()}) est terminée : la base fictive a été réinitialisée. Revenez dans ${DEMO_WINDOW_HOURS} h pour un nouvel essai.`,
+    error: `Votre espace de démo a été réinitialisé après ${DEMO_IDLE_MINUTES} minutes d’inactivité. Reconnectez-vous pour démarrer une nouvelle session; les limites quotidiennes par réseau peuvent s’appliquer.`,
   }, 401);
 }
 
@@ -342,17 +366,10 @@ async function handleDemoLogin(
   const status = await callHub(stub, '/status');
   if (status?.ok !== true) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
   const decision = decideDemoSession(status.meta, Date.now());
-  // A device already in its cooldown must not consume the shared network's
-  // new-sandbox budget on every retry; the Durable Object still rechecks it.
-  if (decision.action === 'denied') {
-    return json({ success: false, code: 'DEMO_QUOTA', quota_scope: 'device', retry_at: decision.retry_at,
-      error: `Vous avez déjà utilisé votre ${demoDurationLabel()} de démo pour aujourd’hui. Nouvel essai possible dans ${formatWait(decision.retry_at - Date.now())}.` }, 429);
-  }
   const hasLive = decision.action === 'active';
-  // Per-network cap protects public deployments. A dev machine (localhost /
-  // LAN address) funnels every browser, emulator and phone through the same
-  // IP, so the cap would lock local testing after a few devices — skip it
-  // there; the per-fingerprint 1 h / 24 h rule still applies.
+  // Every fresh generation—including the same fingerprint after idle expiry—
+  // consumes the existing daily network sandbox budget. A dev machine
+  // (localhost / LAN) skips this shared-IP cap for local testing.
   if (!hasLive && !isDevMachineHost(new URL(request.url))) {
     const ipStub = hubStub(env, `demo-ip:${(await sha256Hex(`atlas-demo-ip|${ip}`)).slice(0, 32)}`);
     const quota = ipStub ? await callHub(ipStub, '/ip-quota', { max: MAX_NEW_SANDBOXES_PER_IP_PER_DAY }) : null;
@@ -364,15 +381,7 @@ async function handleDemoLogin(
 
   const session = await callHub(stub, '/session', {});
   if (!session?.ok) {
-    const retryAt = Number(session?.retry_at || 0);
-    const wait = retryAt ? formatWait(retryAt - Date.now()) : `${DEMO_WINDOW_HOURS} h`;
-    return json({
-      success: false,
-      code: 'DEMO_QUOTA',
-      quota_scope: 'device',
-      retry_at: retryAt || undefined,
-      error: `Vous avez déjà utilisé votre ${demoDurationLabel()} de démo pour aujourd’hui. Nouvel essai possible dans ${wait}.`,
-    }, 429);
+    return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
   }
 
   const claims: DemoClaims = { fp, gen: Number(session.gen), exp: Number(session.expires_at) };
@@ -387,7 +396,7 @@ async function handleDemoLogin(
 
   const sandboxKey = `${claims.fp}:${claims.gen}`;
   const demoEnv = await buildDemoEnv(env, db as unknown as D1Database, sandboxKey);
-  const pending = withSandboxStub(env, claims, () => runInDataScope(`demo:${sandboxKey}`, async () => {
+  const pending = await withSandboxStub(env, claims, async () => runInDataScope(`demo:${sandboxKey}`, async () => {
     if (!session.seeded) {
       await seedDemoData(db as unknown as D1Database, Date.now());
       await callHub(stub, '/seeded', {});
@@ -395,7 +404,7 @@ async function handleDemoLogin(
     return app(innerReq, demoEnv, ctx);
   }));
   if (!pending) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible.' }, 503);
-  const res = await pending;
+  const res = pending.value;
 
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (res.ok && typeof data.token === 'string' && data.token) {
@@ -404,8 +413,8 @@ async function handleDemoLogin(
     data.displayName = 'Compte démo'; // native clients read the camelCase field
     data.message = demoIntroMessage();
   }
-  data.demo = demoInfo(session, String(session.state));
-  return json(data, res.status);
+  data.demo = demoInfo({ started_at: session.started_at, expires_at: pending.scope.expiresAt || session.expires_at }, String(session.state));
+  return withDemoExpiryHeader(json(data, res.status), pending.scope.expiresAt);
 }
 
 /**
@@ -431,8 +440,9 @@ export async function handleDemoRequest(
         highlight: isLocalOrPreview(url, env),
         username: DEMO_USERNAME,
         password: DEMO_PASSWORD,
-        minutes: DEMO_SESSION_MINUTES,
-        window_hours: DEMO_WINDOW_HOURS,
+        minutes: DEMO_IDLE_MINUTES,
+        idle_minutes: DEMO_IDLE_MINUTES,
+        window_hours: DEMO_NETWORK_WINDOW_HOURS,
         message: demoIntroMessage(),
       },
     });
@@ -475,16 +485,17 @@ export async function handleDemoRequest(
 
   const parsed = await unwrapDemoToken(env, wrapped);
   if (!parsed) return json({ success: false, code: 'UNAUTHORIZED', error: 'Session de démo invalide.' }, 401);
-  if (Date.now() >= parsed.claims.exp) return expiredResponse();
+  // `claims.exp` is a signed login-time snapshot, not a fixed token lifetime.
+  // DemoHub's generation-checked idle deadline is authoritative and slides on activity.
   if (url.pathname === '/api/demo/session' && request.method === 'GET') {
     try {
       const stub = hubStub(env, `demo:${parsed.claims.fp}`);
       if (!stub) return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
-      const status = await callHub(stub, '/status');
-      const meta = status?.meta;
-      if (status?.ok !== true || !meta) return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
-      if (Number(meta.gen) !== parsed.claims.gen || Number(meta.expires_at) !== parsed.claims.exp || Number(status.now) >= Number(meta.expires_at)) return expiredResponse();
-      return json({ success: true, data: { expires_at: meta.expires_at, server_now: status.now } });
+      // This visible-client sync also clamps pre-rollout 60-minute deadlines
+      // to the new 15-minute idle window without allocating a new generation.
+      const touch = await callHub(stub, '/touch', {}, { 'X-Demo-Generation': String(parsed.claims.gen) });
+      if (touch?.ok !== true) return touch?.expired ? expiredResponse() : json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
+      return json({ success: true, data: { expires_at: touch.expires_at, server_now: touch.server_now, idle_minutes: DEMO_IDLE_MINUTES } });
     } catch { return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503); }
   }
   const offLimits = demoOffLimitsResponse(url.pathname, request.method);

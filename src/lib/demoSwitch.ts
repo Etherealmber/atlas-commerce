@@ -25,7 +25,7 @@ export async function startDemoFromRealSession(path: '/m' | '/dashboard'): Promi
   try { localStorage.setItem(RETURN_KEY, backup); if (localStorage.getItem(RETURN_KEY) !== backup) throw new Error(); } catch { clearDemoReturn(); throw new Error('Stockage de session indisponible : impossible de revenir au compte.'); }
   setToken(body.token, undefined, body.username || 'test', body.role || 'owner');
   setProfileCache({ username: body.username || 'test', role: body.role || 'owner', display_name: 'Compte démo', avatar_url: '' });
-  setDemoSession({ started_at:Number(body.demo.started_at), expires_at:Number(body.demo.expires_at), minutes:Number(body.demo.minutes), window_hours:Number(body.demo.window_hours), message:body.demo.message });
+  setDemoSession({ started_at:Number(body.demo.started_at), expires_at:Number(body.demo.expires_at), minutes:Number(body.demo.minutes), idle_minutes:Number(body.demo.idle_minutes || body.demo.minutes), window_hours:Number(body.demo.window_hours), message:body.demo.message });
 }
 
 let returning: Promise<boolean> | null = null;

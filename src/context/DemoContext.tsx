@@ -74,12 +74,17 @@ function DemoSessionChrome({ session }: { session: DemoSessionInfo }) {
         if (cancelled || getToken() !== token) return;
         if (res.status === 401) { leaveDemo('DEMO_EXPIRED'); return; }
         if (!res.ok) return; // keep cached countdown when temporarily offline
-        const body = await res.json() as { data?: { expires_at?: number; server_now?: number } };
+        const body = await res.json() as { data?: { expires_at?: number; server_now?: number; idle_minutes?: number } };
         const remaining = Number(body?.data?.expires_at) - Number(body?.data?.server_now);
         if (!Number.isFinite(remaining)) return;
         if (remaining <= 0) { leaveDemo('DEMO_EXPIRED'); return; }
         const current = getDemoSession();
-        if (current) setDemoSession({ ...current, expires_at: Date.now() + remaining });
+        if (current) {
+          const idleMinutes = Number(body?.data?.idle_minutes) || current.idle_minutes || current.minutes;
+          const serverExpiry = Date.now() + remaining;
+          const legacyPolicy = current.minutes !== idleMinutes || current.idle_minutes !== idleMinutes;
+          setDemoSession({ ...current, minutes: idleMinutes, idle_minutes: idleMinutes, expires_at: legacyPolicy ? serverExpiry : Math.max(current.expires_at, serverExpiry) });
+        }
       } catch { /* temporary network failure: server still enforces expiry */ }
     };
     void sync();
@@ -109,7 +114,7 @@ function DemoSessionChrome({ session }: { session: DemoSessionInfo }) {
         <button type="button" className="demo-chip-drag" aria-label={tr('Déplacer le badge démo')} title={tr('Déplacer le badge démo : glisser ou utiliser les flèches')} onPointerDown={e => { const rect = chipRef.current?.getBoundingClientRect(); if (!rect) return; drag.current = { x: e.clientX, y: e.clientY, left: rect.left, top: rect.top }; e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={e => { if (drag.current) moveTo(drag.current.left + e.clientX - drag.current.x, drag.current.top + e.clientY - drag.current.y); }} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onKeyDown={e => { const delta: Record<string, [number, number]> = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }; const d = delta[e.key]; const rect = chipRef.current?.getBoundingClientRect(); if (d && rect) { e.preventDefault(); moveTo(rect.left + d[0], rect.top + d[1]); } }}>⋮⋮</button>
         <span className="demo-chip-dot" aria-hidden />
         <span className="demo-chip-label">{tr('Démo')}</span>
-        <span className="demo-chip-time" title={tr('Temps restant avant la réinitialisation de la base fictive')}>
+        <span className="demo-chip-time" title={tr('Temps avant remise à zéro après inactivité')}>
           {formatCountdown(left)}
         </span>
         <button type="button" className="demo-chip-info" onClick={() => setIntroOpen(true)} aria-label={tr('À propos du mode démo')}>
@@ -131,9 +136,9 @@ function DemoSessionChrome({ session }: { session: DemoSessionInfo }) {
             <span className="demo-intro-badge">{tr('Mode démo')}</span>
             <h2 id="demo-intro-title">{tr('{duration} pour tout essayer', { duration })}</h2>
             <ul className="demo-intro-list">
-              <li>{tr('{duration} d’essai, une fois toutes les {n} heures sur cet appareil.', { duration, n: session.window_hours })}</li>
+              <li>{tr('Une activité dans la démo relance le délai de {duration} d’inactivité.', { duration })}</li>
+              <li><strong>{tr('Remise à zéro automatique')}</strong> : {tr('après {duration} sans activité, les données sont effacées et une nouvelle session peut commencer immédiatement, sous réserve des limites quotidiennes par réseau.', { duration })}</li>
               <li><strong>{tr('Données fictives')}</strong> : {tr('Créez, modifiez ou supprimez librement produits, ventes et clients.')}</li>
-              <li><strong>{tr('Remise à zéro automatique')}</strong> : {tr('la base de démo est effacée au bout de {duration}.', { duration })}</li>
               <li><strong>{tr('Aucun accès à vos vraies données')}</strong> : {tr('La démo utilise sa propre base SQLite isolée.')}</li>
             </ul>
             <p className="demo-intro-time">{tr('Temps restant :')} <strong>{formatCountdown(left)}</strong></p>

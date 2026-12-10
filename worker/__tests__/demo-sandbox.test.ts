@@ -1,7 +1,7 @@
 /// <reference types="node" />
 /**
  * Demo sandbox (« test / test ») — the Durable Object, its SQL engine, the D1
- * proxy, the 1 h / 24 h policy, token wrapping and cache isolation.
+ * proxy, the 15-minute idle reset, daily network caps, token wrapping and cache isolation.
  *
  * DemoHub runs here on top of `node:sqlite` through a tiny fake of the
  * Durable Object storage API, so the very same code path as production
@@ -15,8 +15,10 @@ import { buildDemoEnv } from '../lib/demo/demoEnv';
 import { DEMO_MIGRATIONS } from '../lib/demo/migrations';
 import {
   decideDemoSession,
-  DEMO_SESSION_MS,
-  DEMO_WINDOW_MS,
+  DEMO_IDLE_MS,
+  DEMO_IDLE_MINUTES,
+  DEMO_LEGACY_R2_RETENTION_MS,
+  DEMO_NETWORK_WINDOW_HOURS,
   formatWait,
   type DemoMeta,
 } from '../lib/demo/policy';
@@ -96,6 +98,7 @@ function fakeState() {
       async put(k: string, v: unknown) { kv.set(k, structuredClone(v)); },
       async delete(k: string) { return kv.delete(k); },
       async deleteAll() { kv.clear(); alarm = null; db.close(); db = new DatabaseSync(':memory:'); },
+      async getAlarm() { return alarm; },
       async setAlarm(t: number) { alarm = t; },
     },
   };
@@ -190,18 +193,19 @@ describe('demo SQL engine', () => {
 
 // ── Policy ───────────────────────────────────────────────────────────────────
 
-describe('demo policy (1 h per 24 h)', () => {
+describe('demo policy (15-minute sliding idle reset)', () => {
   const t0 = Date.UTC(2026, 9, 20, 9, 0, 0);
   const meta = (over: Partial<DemoMeta> = {}): DemoMeta => ({
-    started_at: t0, expires_at: t0 + DEMO_SESSION_MS, gen: 1, seeded: true, ...over,
+    started_at: t0, expires_at: t0 + DEMO_IDLE_MS, gen: 1, seeded: true, ...over,
   });
 
-  it('starts, resumes, denies, then allows again after 24 h', () => {
+  it('resumes before the idle deadline and allows a fresh generation immediately after it', () => {
+    expect(DEMO_IDLE_MINUTES).toBe(15);
+    expect(DEMO_NETWORK_WINDOW_HOURS).toBe(24);
     expect(decideDemoSession(null, t0)).toEqual({ action: 'new' });
     expect(decideDemoSession(meta(), t0 + 5 * 60_000)).toEqual({ action: 'active' });
-    expect(decideDemoSession(meta(), t0 + DEMO_SESSION_MS + 1)).toEqual({ action: 'denied', retry_at: t0 + DEMO_WINDOW_MS });
-    expect(decideDemoSession(meta({ wiped: true }), t0 + 60_000)).toMatchObject({ action: 'denied' });
-    expect(decideDemoSession(meta(), t0 + DEMO_WINDOW_MS)).toEqual({ action: 'new' });
+    expect(decideDemoSession(meta(), t0 + DEMO_IDLE_MS)).toEqual({ action: 'new' });
+    expect(decideDemoSession(meta({ wiped: true }), t0 + 60_000)).toEqual({ action: 'new' });
   });
 
   it('formats the waiting time', () => {
@@ -283,31 +287,85 @@ describe('DemoHub sandbox', () => {
     await expect(db.prepare('SELECT * FROM no_such_table').all()).rejects.toThrow(/no_such_table/);
   });
 
-  it('resumes the same data within the hour, then wipes and denies until 24 h', async () => {
+  it('slides the 15-minute alarm on database activity, wipes on idle, and immediately starts a fresh generation', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const t0 = Date.UTC(2026, 9, 20, 9, 0, 0);
     vi.setSystemTime(t0);
     const fake = fakeState();
     const hub = new DemoHub(fake.state, {});
     await openSession(hub);
+    expect(fake.alarm()).toBe(t0 + DEMO_IDLE_MS);
     const db = new DemoD1(hubTransport(hub), 'k') as unknown as D1Database;
     await db.exec('CREATE TABLE notes (t TEXT); INSERT INTO notes VALUES (\'hello\');');
 
     vi.setSystemTime(t0 + 10 * 60_000);
-    expect(await openSession(hub)).toMatchObject({ state: 'active', gen: 1 });
     expect(await db.prepare('SELECT t FROM notes').first('t')).toBe('hello');
+    expect(fake.alarm()).toBe(t0 + 25 * 60_000);
+    const touched = await hub.fetch(new Request('https://demo/query', { method: 'POST', headers: { 'X-Demo-Generation': '1' }, body: JSON.stringify({ sql: 'SELECT 1' }) }));
+    expect(touched.headers.get('X-Demo-Expires-At')).toBe(String(t0 + 25 * 60_000));
+    expect(await openSession(hub)).toMatchObject({ state: 'active', gen: 1, expires_at: t0 + 25 * 60_000 });
 
-    vi.setSystemTime(t0 + DEMO_SESSION_MS + 1);
+    // No work after the session resume means the alarm wipes the database at
+    // the refreshed idle deadline.
+    vi.setSystemTime(t0 + 25 * 60_000 + 1);
     await expect(db.prepare('SELECT t FROM notes').first()).rejects.toBeInstanceOf(DemoExpiredError);
     await hub.alarm();
     expect(fake.tables()).not.toContain('notes');
-    expect(await openSession(hub)).toMatchObject({ ok: false, state: 'denied', retry_at: t0 + DEMO_WINDOW_MS });
 
-    vi.setSystemTime(t0 + DEMO_WINDOW_MS + 1);
     const again = await openSession(hub);
     expect(again).toMatchObject({ ok: true, state: 'new', gen: 2 });
+    expect(fake.alarm()).toBe(t0 + 25 * 60_000 + 1 + DEMO_IDLE_MS);
     expect(fake.tables()).toContain('products');
     expect(fake.tables()).not.toContain('notes');
+  });
+
+  it('clamps an in-flight legacy one-hour alarm to the new idle deadline on resume', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.UTC(2026, 9, 20, 9, 0, 0);
+    vi.setSystemTime(t0);
+    const fake = fakeState();
+    await fake.state.storage.put('demo:meta', { started_at: t0, expires_at: t0 + 60 * 60_000, gen: 4, seeded: true });
+    await fake.state.storage.setAlarm(t0 + 60 * 60_000);
+    const hub = new DemoHub(fake.state, {});
+
+    vi.setSystemTime(t0 + 5 * 60_000);
+    expect(await openSession(hub)).toMatchObject({ state: 'active', gen: 4, expires_at: t0 + 20 * 60_000 });
+    expect(fake.alarm()).toBe(t0 + 20 * 60_000);
+  });
+
+  it('runs the full seed/warm-up before each immediate post-idle login', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const t0 = Date.UTC(2026, 9, 20, 9, 0, 0);
+    vi.setSystemTime(t0);
+    const fake = fakeState();
+    const hub = new DemoHub(fake.state, {});
+    const env = { JWT_SECRET: 'demo-test', DEMO_HUB: {
+      idFromName: (name: string) => name,
+      get: () => ({ fetch: async (input: RequestInfo | URL, init?: RequestInit) => hub.fetch(input instanceof Request ? input : new Request(input, init)) }),
+    } } as any;
+    const login = () => handleDemoRequest(
+      new Request('https://localhost/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'same-device' }) }),
+      env,
+      {} as any,
+      async (_req, demoEnv) => {
+        const count = await demoEnv.DB.prepare('SELECT COUNT(*) AS n FROM products').first<number>('n');
+        return Response.json({ success: true, token: 'inner-token', seeded_products: count });
+      },
+      async () => ({ ok: true }),
+    );
+
+    const first = await login();
+    expect(first?.status).toBe(200);
+    expect(await first!.json()).toMatchObject({ seeded_products: 24, demo: { state: 'new', minutes: DEMO_IDLE_MINUTES } });
+    expect((await fake.state.storage.get<{ gen: number; seeded: boolean }>('demo:meta'))).toMatchObject({ gen: 1, seeded: true });
+
+    vi.setSystemTime(t0 + DEMO_IDLE_MS + 1);
+    await hub.alarm();
+    expect(fake.tables()).not.toContain('products');
+    const restarted = await login();
+    expect(restarted?.status).toBe(200);
+    expect(await restarted!.json()).toMatchObject({ seeded_products: 24, demo: { state: 'new', minutes: DEMO_IDLE_MINUTES, started_at: t0 + DEMO_IDLE_MS + 1 } });
+    expect((await fake.state.storage.get<{ gen: number; seeded: boolean }>('demo:meta'))).toMatchObject({ gen: 2, seeded: true });
   });
 
   it('caps new sandboxes per network per day', async () => {
@@ -446,15 +504,19 @@ describe('demo AI isolation', () => {
 
 
 describe('authoritative demo countdown', () => {
-  it('reads the matching generation and clock from DemoHub', async () => {
+  it('reads the matching generation and current deadline even when the signed login-time deadline is stale', async () => {
+    const loginExp = Date.now() - 2 * DEMO_IDLE_MS;
     const exp = Date.now() + 60000;
-    const env = { JWT_SECRET: 'test-only', DEMO_HUB: { idFromName: (name: string) => name, get: () => ({ fetch: async () => Response.json({ ok: true, now: exp - 45000, meta: { gen: 2, expires_at: exp } }) }) } } as any;
-    const token = await wrapDemoToken(env, { fp: 'a'.repeat(32), gen: 2, exp }, 'inner');
+    const env = { JWT_SECRET: 'test-only', DEMO_HUB: { idFromName: (name: string) => name, get: () => ({ fetch: async (_input: string, init: RequestInit) => {
+      expect(new Headers(init.headers).get('X-Demo-Generation')).toBe('2');
+      return Response.json({ ok: true, server_now: exp - 45000, expires_at: exp });
+    } }) } } as any;
+    const token = await wrapDemoToken(env, { fp: 'a'.repeat(32), gen: 2, exp: loginExp }, 'inner');
     const req = new Request('https://example.test/api/demo/session', { headers: { Authorization: `Bearer ${token}` } });
     const response = await handleDemoRequest(req, env, {} as any, () => { throw new Error('must not dispatch app'); }, async () => ({ ok: true }));
     expect(response?.status).toBe(200);
-    expect(await response?.json()).toMatchObject({ data: { expires_at: exp, server_now: exp - 45000 } });
-    env.DEMO_HUB.get = () => ({ fetch: async () => Response.json({ ok: true, now: exp - 45000, meta: { gen: 3, expires_at: exp } }) });
+    expect(await response?.json()).toMatchObject({ data: { expires_at: exp, server_now: exp - 45000, idle_minutes: DEMO_IDLE_MINUTES } });
+    env.DEMO_HUB.get = () => ({ fetch: async () => Response.json({ ok: false, expired: true }) });
     expect((await handleDemoRequest(req, env, {} as any, () => new Response(), async () => ({ ok: true })))?.status).toBe(401);
   });
 });
@@ -480,9 +542,10 @@ describe('demo request production D1 isolation', () => {
 
   it('routes wrapped requests to sandbox SQLite, not either production binding', async () => {
     const prod = { prepare: vi.fn(() => { throw new Error('production D1 must not be touched'); }) };
+    const refreshedExpiresAt = Date.now() + 15 * 60_000;
     const demoSql = vi.fn(async (req: Request | string) => {
       expect(String(req)).toContain('/query');
-      return Response.json({ ok: true, result: { columns: ['value'], rows: [[7]], meta: {} } });
+      return Response.json({ ok: true, result: { columns: ['value'], rows: [[7]], meta: {} } }, { headers: { 'X-Demo-Expires-At': String(refreshedExpiresAt) } });
     });
     const env = {
       JWT_SECRET: 'test-secret', DB: prod, DB_TARGET: prod, DB_SOURCE: prod,
@@ -503,6 +566,7 @@ describe('demo request production D1 isolation', () => {
       return Response.json({ success: true });
     }, async () => ({ ok: true }));
     expect(response?.status).toBe(200);
+    expect(response?.headers.get('X-Atlas-Demo-Expires-At')).toBe(String(refreshedExpiresAt));
     expect(demoSql).toHaveBeenCalledOnce();
     expect(prod.prepare).not.toHaveBeenCalled();
   });
@@ -520,29 +584,53 @@ it('derives a separate non-public chat encryption key per sandbox generation', a
   expect((await buildDemoEnv({} as any, db as any, 'fp:1') as any).AGENT_CHAT_SECRET).toBeUndefined();
 });
 
-it('does not consume new-session network quota when a device is already in cooldown', async () => {
-  const calls: string[] = []; const now = Date.now();
-  const env = { DEMO_HUB: { idFromName: (name: string) => name, get: (name: string) => ({ fetch: async (url: string) => {
-    const path = new URL(url).pathname; calls.push(`${name}:${path}`);
-    if (name.startsWith('demo-login-ip:')) return Response.json({ ok: true });
-    if (name.startsWith('demo:') && path === '/status') return Response.json({ ok: true, meta: { started_at: now - 7200000, expires_at: now - 3600000, gen: 1, seeded: true } });
+it('restarts the same device after idle expiry while enforcing both daily network caps', async () => {
+  const calls: string[] = [];
+  const now = Date.now();
+  const env = { DEMO_HUB: { idFromName: (name: string) => name, get: (name: string) => ({ fetch: async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname;
+    const body = JSON.parse(String(init?.body || '{}')) as { max?: number };
+    calls.push(`${name}:${path}`);
+    if (name.startsWith('demo-login-ip:')) { expect(body.max).toBe(120); return Response.json({ ok: true, count: 7 }); }
+    if (name.startsWith('demo:') && path === '/status') return Response.json({ ok: true, meta: { started_at: now - DEMO_IDLE_MS - 1, expires_at: now - 1, gen: 1, seeded: true } });
+    if (name.startsWith('demo-ip:')) { expect(body.max).toBe(8); return Response.json({ ok: true, count: 2 }); }
+    if (name.startsWith('demo:') && path === '/session') return Response.json({ ok: true, state: 'new', started_at: now, expires_at: now + DEMO_IDLE_MS, gen: 2, seeded: true });
     throw new Error('unexpected request');
+  } }) } } as any;
+  const req = new Request('https://example.com/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.1' }, body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'abc', client: 'android' }) });
+  const response = await handleDemoRequest(req, env, {} as any, async () => Response.json({ success: true, token: 'inner' }), async () => ({ ok: true }));
+  expect(response?.status).toBe(200);
+  expect(calls).toContainEqual(expect.stringMatching(/^demo-login-ip:.*\/ip-quota$/));
+  expect(calls).toContainEqual(expect.stringMatching(/^demo-ip:.*\/ip-quota$/));
+  expect(calls).toContainEqual(expect.stringMatching(/^demo:.*\/session$/));
+  const body: any = await response!.json();
+  expect(body.demo).toMatchObject({ state: 'new', minutes: DEMO_IDLE_MINUTES, window_hours: DEMO_NETWORK_WINDOW_HOURS, expires_at: now + DEMO_IDLE_MS });
+  expect(body.token).toMatch(/^atlasdemo\./);
+});
+
+it('keeps the 120-per-day demo login cap separate from the 8-new-sandbox cap', async () => {
+  const calls: string[] = [];
+  const env = { DEMO_HUB: { idFromName: (name: string) => name, get: (name: string) => ({ fetch: async (url: string) => {
+    calls.push(`${name}:${new URL(url).pathname}`);
+    if (name.startsWith('demo-login-ip:')) return Response.json({ ok: false, count: 120 });
+    throw new Error('a login denied by the login cap must not touch the device or sandbox quota');
   } }) } } as any;
   const req = new Request('https://example.com/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.1' }, body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'abc', client: 'android' }) });
   const response = await handleDemoRequest(req, env, {} as any, vi.fn() as any, async () => ({ ok: true }));
   expect(response?.status).toBe(429);
-  expect(await response!.json()).toMatchObject({ code: 'DEMO_QUOTA', quota_scope: 'device', retry_at: expect.any(Number) });
-  expect(calls.some(call => call.startsWith('demo-ip:'))).toBe(false);
+  expect(await response!.json()).toMatchObject({ code: 'DEMO_QUOTA', quota_scope: 'network_login', retry_at: expect.any(Number) });
+  expect(calls).toHaveLength(1);
 });
 
-it('reports network demo quota separately with its UTC reset time', async () => {
-  const env = { DEMO_HUB: { idFromName: (name: string) => name, get: (name: string) => ({ fetch: async (url: string) => {
-    if (name.startsWith('demo-login-ip:')) return Response.json({ ok: true });
-    if (name.startsWith('demo:') && new URL(url).pathname === '/status') return Response.json({ ok: true, meta: null });
-    if (name.startsWith('demo-ip:')) return Response.json({ ok: false });
+it('blocks a same-device restart at the network new-sandbox cap until the next UTC day', async () => {
+  const now = Date.now();
+  const env = { DEMO_HUB: { idFromName: (name: string) => name, get: (name: string) => ({ fetch: async (url: string, init?: RequestInit) => {
+    if (name.startsWith('demo-login-ip:')) { expect(JSON.parse(String(init?.body || '{}')).max).toBe(120); return Response.json({ ok: true }); }
+    if (name.startsWith('demo:') && new URL(url).pathname === '/status') return Response.json({ ok: true, meta: { started_at: now - DEMO_IDLE_MS - 60_000, expires_at: now - 1, gen: 1, seeded: true } });
+    if (name.startsWith('demo-ip:')) { expect(JSON.parse(String(init?.body || '{}')).max).toBe(8); return Response.json({ ok: false }); }
     throw new Error('unexpected request');
   } }) } } as any;
-  const req = new Request('https://example.com/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'new-device', client: 'android' }) });
+  const req = new Request('https://example.com/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'same-device', client: 'android' }) });
   const response = await handleDemoRequest(req, env, {} as any, vi.fn() as any, async () => ({ ok: true }));
   expect(response?.status).toBe(429);
   const body: any = await response!.json();
@@ -568,7 +656,7 @@ it('keeps demo objects isolated, conditional and erased with the sandbox', async
   expect(await bucketA.put('agent/test/thread', 'overwrite', { onlyIf: { etagMatches: 'wrong' } })).toBeNull();
   expect(await bucketA.put('agent/test/thread', 'next', { onlyIf: { etagMatches: first!.etag } })).toBeTruthy();
   expect((await bucketA.list({ prefix: 'agent/' })).objects).toHaveLength(1);
-  vi.setSystemTime(t + DEMO_SESSION_MS + 1);
+  vi.setSystemTime(t + DEMO_IDLE_MS + 1);
   await expect(bucketA.put('late', 'write')).rejects.toBeInstanceOf(DemoExpiredError);
   await hubA.alarm();
   expect(a.tables()).not.toContain('demo_objects');
@@ -583,7 +671,7 @@ it('sweeps only old, well-formed legacy demo R2 objects and retries failed pages
   let fails = true;
   const bucket = {
     list: async () => ({ objects: [
-      { key: valid, uploaded: new Date(now - 3 * DEMO_SESSION_MS) },
+      { key: valid, uploaded: new Date(now - 3 * DEMO_LEGACY_R2_RETENTION_MS) },
       { key: recent, uploaded: new Date(now - 1000) },
       { key: 'demo/not-a-sandbox/private', uploaded: new Date(0) },
       { key: 'agent/prod', uploaded: new Date(0) },
@@ -630,7 +718,7 @@ it('rejects stale generation writes even after a new sandbox starts', async () =
   const start = Date.UTC(2026, 9, 20); vi.setSystemTime(start);
   const hub = new DemoHub(fakeState().state, {});
   await openSession(hub);
-  vi.setSystemTime(start + DEMO_WINDOW_MS + 1);
+  vi.setSystemTime(start + DEMO_IDLE_MS + 1);
   await openSession(hub);
   const response = await hub.fetch(new Request('https://demo/query', { method: 'POST', headers: { 'X-Demo-Generation': '1' }, body: JSON.stringify({ sql: 'CREATE TABLE stale (v TEXT)' }) }));
   expect(response.status).toBe(410);

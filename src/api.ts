@@ -7,7 +7,7 @@ export type WorkStatusSource = {
 
 import { journalDeviceContext } from './lib/journalDeviceContext';
 import { reportCrash } from './lib/crashReporter';
-import { isDemoToken } from './lib/demoSession';
+import { getDemoSession, isDemoToken, setDemoSession } from './lib/demoSession';
 import { readAgentStream } from './lib/agentStream';
 import { getToken, clearToken, refreshSessionRole, getRefreshedTokenFor } from './auth';
 import { getLang } from './i18n/core';
@@ -69,6 +69,14 @@ function cacheTtlForPath(path: string): number {
   // Short in-memory cache only: stock may change on other devices.
   if (base === '/api/products' || /^\/api\/products\/\d+$/.test(base)) return 5_000;
   return GET_CACHE_TTL[base] ?? 0;
+}
+
+function syncDemoIdleDeadline(response: Response, token: string | null): void {
+  if (!isDemoToken(token) || typeof window === 'undefined') return;
+  const expiresAt = Number(response.headers.get('X-Atlas-Demo-Expires-At'));
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return;
+  const current = getDemoSession();
+  if (current && expiresAt > current.expires_at) setDemoSession({ ...current, expires_at: expiresAt });
 }
 
 async function requestRaw<T>(path: string, options?: RequestInit & { silent?: boolean; onAgentEvent?: (event: string, data: any) => void }): Promise<T> {
@@ -168,6 +176,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   // Discard late responses from a session that has since been replaced. This
   // also prevents old-account responses from warming the new account's cache.
   assertRequestIdentity();
+  syncDemoIdleDeadline(res, requestToken);
   if (res.ok && options?.onAgentEvent && res.headers.get('content-type')?.includes('text/event-stream') && res.body) {
     const data = await readAgentStream(res.body, options.onAgentEvent, () => {
       assertRequestIdentity();

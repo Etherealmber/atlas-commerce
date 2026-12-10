@@ -1,8 +1,7 @@
 /**
  * Demo sandbox (« test / test ») — client side.
- * The server returns `demo: { expires_at, minutes, window_hours, message }`
- * with the login response; we keep it to show the countdown and to leave the
- * sandbox cleanly when the demo hour is over.
+ * The server returns `demo: { expires_at, minutes, message }` with login and
+ * sends the refreshed idle deadline on each database-backed API response.
  */
 export const DEMO_STORAGE_KEY = 'atlas_demo_session';
 export const DEMO_TOKEN_PREFIX = 'atlasdemo.';
@@ -12,7 +11,9 @@ export interface DemoSessionInfo {
   started_at: number;
   expires_at: number;
   minutes: number;
-  window_hours: number;
+  idle_minutes?: number;
+  /** Retained only for older native clients; not a per-device cooldown. */
+  window_hours?: number;
   message?: string;
   intro_seen?: boolean;
 }
@@ -23,7 +24,8 @@ export interface DemoConfig {
   username: string;
   password: string;
   minutes: number;
-  window_hours: number;
+  idle_minutes?: number;
+  window_hours?: number;
   message: string;
 }
 
@@ -51,7 +53,8 @@ export function setDemoSession(info: Partial<DemoSessionInfo> & { expires_at: nu
   const value: DemoSessionInfo = {
     started_at: Number(info.started_at) || Date.now(),
     expires_at: Number(info.expires_at),
-    minutes: Number(info.minutes) || 60,
+    minutes: Number(info.minutes) || 15,
+    idle_minutes: Number(info.idle_minutes) || Number(info.minutes) || 15,
     window_hours: Number(info.window_hours) || 24,
     message: info.message,
     intro_seen: !!info.intro_seen,
@@ -72,8 +75,8 @@ export function clearDemoSession(): void {
 }
 
 /**
- * A fresh demo hour replays the welcome guide and the guided tour, like a
- * brand-new install. The browser's own progress (and the theme the welcome
+ * A fresh demo generation replays the welcome guide and the guided tour, like
+ * a brand-new install. The browser's own progress (and the theme the welcome
  * lets you pick) is saved first and put back when the demo ends, so a real
  * user who tried the demo is not sent through the guide again.
  */
@@ -119,9 +122,9 @@ export function restoreDemoGuides(): void {
   } catch { /* */ }
 }
 
-/** « 1 heure », « 2 heures », « 45 minutes ». */
+/** « 15 minutes », « 1 heure », « 2 heures ». */
 export function durationLabel(minutes: number): string {
-  const m = Number(minutes) || 60;
+  const m = Number(minutes) || 15;
   if (m >= 60 && m % 60 === 0) return `${m / 60} heure${m / 60 > 1 ? 's' : ''}`;
   return `${m} minutes`;
 }

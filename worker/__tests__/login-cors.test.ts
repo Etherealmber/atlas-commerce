@@ -6,13 +6,15 @@ const env = { FINANCE_ENGINE_MODE: 'ts-fallback', TURNSTILE_SITE_KEY: 'test-site
 const origin = 'https://store.afmarbre.com';
 
 describe('cross-origin login configuration', () => {
-  it.each(['/api/auth/turnstile-config', '/api/auth/login'])('permits the existing Atlas client header for preflight to %s', async path => {
+  it.each(['/api/auth/turnstile-config', '/api/auth/login'])('permits Atlas client and D1 bookmark headers for preflight to %s', async path => {
     const res = await worker.fetch(new Request(`https://stock.afmarbre.com${path}`, {
-      method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': path.endsWith('/login') ? 'POST' : 'GET', 'Access-Control-Request-Headers': 'content-type,x-device-fingerprint,x-atlas-client' },
+      method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': path.endsWith('/login') ? 'POST' : 'GET', 'Access-Control-Request-Headers': 'content-type,x-device-fingerprint,x-atlas-client,x-d1-bookmark' },
     }), env, ctx);
     expect(res.status).toBe(204);
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe(origin);
     expect(res.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).toContain('x-atlas-client');
+    expect(res.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).toContain('x-d1-bookmark');
+    expect(res.headers.get('Access-Control-Expose-Headers')?.toLowerCase()).toContain('x-d1-bookmark');
   });
   it('returns public config for a browser hint without requiring a database', async () => {
     const res = await worker.fetch(new Request('https://stock.afmarbre.com/api/auth/turnstile-config?client=web', {
