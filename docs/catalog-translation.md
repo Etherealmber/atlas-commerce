@@ -9,13 +9,7 @@ Optionally configure `MYMEMORY_CONTACT_EMAIL` as a Worker variable or secret to 
 Provider documentation: https://mymemory.translated.net/doc/usagelimits.php and https://mymemory.translated.net/doc/spec.php. Terms: https://mymemory.translated.net/terms-and-conditions.
 
 
-Names go to MyMemory.
-When it fails or its quota is exhausted, the Worker optionally falls back to
-Google Cloud Translation v2 if `GOOGLE_TRANSLATE_API_KEY` is configured and
-usable for that service. The key is passed in a request header, not the URL or
-browser response. The editor discloses the possible providers. Each provider
-has an eight-second timeout; if none is available, manual entry remains possible.
-The reported production failure has not been reproduced against the live provider.
+**MyMemory is the only translation provider.** If it is unavailable, rejects the language pair, times out, or reports its quota exhausted, the API returns the original source label as a fallback and the UI warns that no translation was suggested. The Worker never calls Google Cloud Translation or another paid provider, even if an unrelated `GOOGLE_TRANSLATE_API_KEY` secret exists. No quota-bypassing retries are performed.
 
 Provider failures emit a sanitized diagnostic (provider, reason, and HTTP status where available), without the entered name, provider response body, or credentials. This identifies failure categories but cannot establish the cause of a past 502.
 

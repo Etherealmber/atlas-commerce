@@ -676,7 +676,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ invoice_id: invoiceId }),
     }),
-  backupStatus: () => request<{ data: { has_latest?: boolean; uploaded?: string | null; size?: number | null; last_checked?: string | null; cron_job?: { status: string; finished_at: string | null; skipped: boolean | null } | null } }>('/api/admin/backup-status'),
+  backupStatus: (signal?: AbortSignal) => request<{ data: { has_latest?: boolean; uploaded?: string | null; size?: number | null; last_checked?: string | null; cron_job?: { status: string; finished_at: string | null; skipped: boolean | null } | null } }>('/api/admin/backup-status', signal ? { signal } : undefined),
   backupList: () => request<{ data: { key: string; size?: number; uploaded?: string | null }[] }>('/api/admin/backups'),
   backupRestoreStatus: (id?: string) =>
     request<{ data: any }>(`/api/admin/backups/restore-status${id ? `?id=${encodeURIComponent(id)}` : ''}`),
@@ -1329,7 +1329,7 @@ export const api = {
   getAgentModels: () => request<{ data: { selections: { agent: string; agent_vision: string; identity: string; invoice: string; description: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models', { silent: true }),
   refreshAgentModels: () => request<{ data: { selections: { agent: string; agent_vision: string; identity: string; invoice: string; description: string }; checked_at: string | null; models: Array<{ id: string; agent: boolean; vision: boolean; available: boolean | null }> } }>('/api/admin/agent/models/refresh', { method: 'POST', silent: true }),
   saveAgentModels: (body: { agent: string; agent_vision: string; identity: string; invoice: string; description: string }) => request<{ data: typeof body; audit_recorded: boolean }>('/api/admin/agent/models', { method: 'PUT', body: JSON.stringify(body), silent: true }),
-  translateCatalogNames: (body: { language: string; target: string; name: string }) => request<{ data: { target: string; name: string } }>('/api/catalog/translate', { method: 'POST', body: JSON.stringify(body), silent: true }),
+  translateCatalogNames: (body: { language: string; target: string; name: string }) => request<{ data: { target: string; name: string; provider?: 'mymemory' | 'google' | 'source'; fallback?: boolean } }>('/api/catalog/translate', { method: 'POST', body: JSON.stringify(body), silent: true }),
   getCategories: () => request<{ data: any[] }>('/api/categories'),
   createCategory: (body: any, options?: { silent?: boolean }) => request('/api/categories', { method: 'POST', body: JSON.stringify(body), silent: options?.silent }),
   updateCategory: (id: number, body: any) =>

@@ -2995,7 +2995,7 @@
   "Tous les noms sont déjà remplis.": "Tous les noms sont déjà remplis.",
   "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.": "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.",
   "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.": "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.",
-  "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.",
+  "Le nom saisi est envoyé à MyMemory. Si le service est indisponible, le nom source est conservé; aucune traduction payante n’est appelée. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "Le nom saisi est envoyé à MyMemory. Si le service est indisponible, le nom source est conservé; aucune traduction payante n’est appelée. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.",
   "Traductions proposées. Vérifiez-les avant d’enregistrer.": "Traductions proposées. Vérifiez-les avant d’enregistrer.",
   "Proposer les traductions": "Proposer les traductions",
   "Traduction en cours…": "Traduction en cours…",
@@ -3060,5 +3060,7 @@
   "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.": "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.",
   "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.": "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.",
   "La sauvegarde ne contient aucune table exploitable.": "La sauvegarde ne contient aucune table exploitable.",
-  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité."
+  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.",
+  "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.",
+  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer."
 }

@@ -6,11 +6,16 @@ import { readFileSync } from 'node:fs';
 it('routes frequent Agent cleanup separately from the daily business jobs', () => {
   expect(classifyScheduledJob(AGENT_CLEANUP_CRON)).toBe('agent-cleanup');
   expect(classifyScheduledJob(DAILY_BUSINESS_CRON)).toBe('daily-business');
+  expect(classifyScheduledJob('0 */12 * * *')).toBe('unknown');
   expect(classifyScheduledJob('0 * * * *')).toBe('unknown');
   expect(classifyScheduledJob(undefined)).toBe('unknown');
   const config = readFileSync('wrangler.jsonc', 'utf8');
   expect(config).toContain(`"${AGENT_CLEANUP_CRON}"`);
   expect(config).toContain(`"${DAILY_BUSINESS_CRON}"`);
+  expect(config).not.toContain('0 */12 * * *');
+  const worker = readFileSync('worker/index.ts', 'utf8');
+  expect(worker).not.toContain("job === 'database-backup'");
+  expect(worker).not.toContain('runScheduledBackup(env)');
 });
 
 it('the frequent pass performs no storage calls before the opt-in', async () => {

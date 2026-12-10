@@ -23,19 +23,22 @@ function makeDoNamespace() {
     },
   };
   const hub = new MobileHub(state, {} as any);
+  const calls = { count: 0 };
   const ns: any = {
     idFromName: (name: string) => name,
     get: () => ({
-      fetch: (url: string | Request, init?: RequestInit) =>
-        hub.fetch(url instanceof Request ? url : new Request(url, init)),
+      fetch: (url: string | Request, init?: RequestInit) => {
+        calls.count += 1;
+        return hub.fetch(url instanceof Request ? url : new Request(url, init));
+      },
     }),
   };
-  return { hub, ns, values };
+  return { hub, ns, values, calls };
 }
 
-describe('MobileHub shared snapshot cache (offloads D1 and KV limits)', () => {
-  it('stores, serves, and invalidates high-refresh snapshots via Durable Object without using KV', async () => {
-    const { ns } = makeDoNamespace();
+describe('shared cache avoids Durable Object traffic on hot reads', () => {
+  it('stores, serves, and invalidates snapshots through memory/KV without calling MobileHub', async () => {
+    const { ns, calls } = makeDoNamespace();
     let kvGets = 0;
     let kvPuts = 0;
     const kv: any = {
@@ -48,17 +51,19 @@ describe('MobileHub shared snapshot cache (offloads D1 and KV limits)', () => {
 
     const hit = await doCacheGet<{ invoices_unpaid: number; vr_open: number }>(ns, kv, 'nav-badges', 300);
     expect(hit).toEqual({ invoices_unpaid: 4, vr_open: 2 });
-    expect(kvGets).toBe(0);
-    expect(kvPuts).toBe(0);
+    expect(kvGets).toBeGreaterThan(0);
+    expect(kvPuts).toBeGreaterThan(0);
+    expect(calls.count).toBe(0);
 
     await invalidateDashboardCache(undefined, ns);
     expect(await doCacheGet(ns, kv, 'nav-badges', 300)).toBeNull();
 
-    // afterBusinessMutation also invalidates the MobileHub DO cache
+    // afterBusinessMutation bumps the local/KV generation without an RPC to MobileHub.
     await doCachePut(ns, kv, 'clients:list', [{ id: 1 }], 300);
     expect(await doCacheGet(ns, kv, 'clients:list', 300)).toEqual([{ id: 1 }]);
     await afterBusinessMutation(undefined, ns);
     expect(await doCacheGet(ns, kv, 'clients:list', 300)).toBeNull();
+    expect(calls.count).toBe(0);
   });
 
   it('detects live DO/KV bindings vs plain mock test objects', () => {

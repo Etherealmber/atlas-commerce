@@ -42,6 +42,14 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
       expect(host.textContent).toContain('plus de 36 heures');
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: { status: 'failed', finished_at: null, skipped: null } })));
       expect(host.textContent).toContain('Échec');
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.');
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: { status: 'ok', finished_at: '2026-10-20T11:59:00Z', skipped: false } })));
+      expect(host.textContent).toContain('Terminée');
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      const { MESSAGES } = await import('../i18n/messages');
+      const failureMessage = MESSAGES.find(([source]) => source === 'La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.');
+      expect(failureMessage?.[1]).not.toBe(failureMessage?.[0]);
+      expect(failureMessage?.[2]).not.toBe(failureMessage?.[0]);
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list: [], status: 'ready' })));
       expect(host.textContent).toContain('Aucune sauvegarde détectée');
     } finally { await act(async () => root.unmount()); host.remove(); }
@@ -50,7 +58,10 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     const src = readFileSync('src/pages/Settings.tsx', 'utf8');
     const search = readFileSync('src/lib/settingsSearch.ts', 'utf8');
     expect(src).toMatch(/activeTab === 'database' && adminSettings && \(\s*<div className="ac-panel bk-panel"/);
-    expect(src).toContain("activeTab === 'database' && (canAccessAdminSettings() || isOwner) && !backupLoaded.current");
+    expect(src).toContain("activeTab !== 'database' || !(canAccessAdminSettings() || isOwner)");
+    expect(src).toContain('if (!backupLoaded.current)');
+    expect(src).toContain('void refreshBackupStatus(() => alive)');
+    expect(src).toContain('on tab re-entry without polling the Durable Object');
     expect(src).toContain("disabled={restoreBusy || backupBusy || backupListStatus !== 'ready' || !selectedBackupKey}");
     expect(src).toContain('const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true)');
     expect(src).toContain('leur restauration automatique n’est pas encore prise en charge');
@@ -62,6 +73,7 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
   it('the Settings panel keeps its handlers and adds no new backup endpoint', () => {
     const src = readFileSync('src/pages/Settings.tsx', 'utf8');
     expect(src).toContain('<BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />');
+    expect(src).toContain('setBackupCronJob(cronJob)');
     for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupRestore(body)']) expect(src).toContain(call);
     const strip = readFileSync('src/components/settings/BackupStatusStrip.tsx', 'utf8');
     expect(strip).not.toMatch(/\bapi\.|fetch\(/);

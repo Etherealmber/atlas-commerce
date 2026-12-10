@@ -598,6 +598,33 @@ it('sweeps only old, well-formed legacy demo R2 objects and retries failed pages
   expect(deleted).toEqual([valid]);
 });
 
+it('does not write an empty cleanup cursor on every scheduled sweep', async () => {
+  const fake = fakeState();
+  const put = vi.spyOn(fake.state.storage, 'put');
+  const del = vi.spyOn(fake.state.storage, 'delete');
+  const bucket = { list: async () => ({ objects: [], truncated: false }), delete: async () => {} } as unknown as R2Bucket;
+  const hub = new DemoHub(fake.state, { IMAGES: bucket });
+  const run = () => hub.fetch(new Request('https://demo/legacy-r2-cleanup', { method: 'POST' }));
+
+  expect((await run()).ok).toBe(true);
+  expect((await run()).ok).toBe(true);
+  expect(put).not.toHaveBeenCalled();
+  expect(del).not.toHaveBeenCalled();
+});
+
+it('does not rewrite the cleanup cursor when an R2 sweep returns the same page', async () => {
+  const fake = fakeState();
+  await fake.state.storage.put('legacy-r2-cursor', 'same-page');
+  const put = vi.spyOn(fake.state.storage, 'put');
+  const bucket = { list: async () => ({ objects: [], truncated: true, cursor: 'same-page' }), delete: async () => {} } as unknown as R2Bucket;
+  const hub = new DemoHub(fake.state, { IMAGES: bucket });
+  const run = () => hub.fetch(new Request('https://demo/legacy-r2-cleanup', { method: 'POST' }));
+
+  expect((await run()).ok).toBe(true);
+  expect((await run()).ok).toBe(true);
+  expect(put).not.toHaveBeenCalled();
+});
+
 it('rejects stale generation writes even after a new sandbox starts', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const start = Date.UTC(2026, 9, 20); vi.setSystemTime(start);

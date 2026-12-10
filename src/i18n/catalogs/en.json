@@ -2943,7 +2943,7 @@
   "Tous les noms sont déjà remplis.": "All names are already filled in.",
   "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.": "Translation limit reached. Try again later or enter the names manually.",
   "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.": "Translation service unavailable. Try again later or enter the names manually.",
-  "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "The name entered is sent to MyMemory and, when needed and configured, to Google Translate. Check suggestions before saving. Existing entries are not replaced.",
+  "Le nom saisi est envoyé à MyMemory. Si le service est indisponible, le nom source est conservé; aucune traduction payante n’est appelée. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "The name entered is sent to MyMemory. If the service is unavailable, the source name is kept; no paid translation provider is called. Check suggestions before saving. Existing fields are not overwritten.",
   "Traductions proposées. Vérifiez-les avant d’enregistrer.": "Translations suggested. Check them before saving.",
   "Au moins un nom est obligatoire.": "At least one name is required.",
   "Proposer les traductions": "Suggest translations",
@@ -3009,5 +3009,7 @@
   "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.": "A safety check or database constraint rejected the transaction. No partial changes were published.",
   "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.": "The backup is unreadable or its encryption key does not match.",
   "La sauvegarde ne contient aucune table exploitable.": "The backup contains no usable tables.",
-  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restore rejected. Check the backup and safety copy."
+  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restore rejected. Check the backup and safety copy.",
+  "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "The last scheduled backup failed. Check storage before trying again.",
+  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Translation unavailable: the source name was kept. Review the fields before saving."
 }

@@ -6,7 +6,7 @@ let role = 'admin';
 vi.mock('../lib/authHelpers', () => ({ sessionUserFromHeader: () => ({ username: 'translator-test', role }) }));
 const app = new Hono<any>();
 registerCategoriesUnitsRoutes(app, { ensureCategoriesTable: async () => {}, ensureUnitsTable: async () => {}, checkConfirmPassword: async () => ({ ok: true }) });
-const call = (body: unknown, env: Record<string, string> = {}) => app.request('/api/catalog/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, env);
+const call = (body: unknown, env: Record<string, any> = {}) => app.request('/api/catalog/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, env);
 const good = (translatedText: string) => Response.json({ responseStatus: 200, responseData: { translatedText } });
 afterEach(() => { vi.unstubAllGlobals(); role = 'admin'; });
 describe('MyMemory catalog translation', () => {
@@ -36,16 +36,17 @@ describe('MyMemory catalog translation', () => {
     expect((await call({ language: 'fr', target: 'en', name: 'x'.repeat(81) })).status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it('handles quota, provider errors and malformed results without treating them as translations', async () => {
+  it('returns the source name as HTTP 200 when provider quota or errors prevent translation', async () => {
+    const fallback = { success: true, data: { target: 'en', name: 'art', provider: 'source', fallback: true } };
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ quotaFinished: true, responseStatus: 200, responseData: { translatedText: 'QUOTA' } })));
     let response = await call({ language: 'fr', target: 'en', name: 'art' });
-    expect(response.status).toBe(429); expect((await response.json() as any).code).toBe('TRANSLATION_QUOTA');
+    expect(response.status).toBe(200); expect(await response.json()).toEqual(fallback);
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ responseStatus: '429', responseData: { translatedText: 'quota' } })));
-    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(429);
+    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(200); expect(await response.json()).toEqual(fallback);
     vi.stubGlobal('fetch', vi.fn(async () => new Response('failure', { status: 500 })));
-    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(502);
+    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(200); expect(await response.json()).toEqual(fallback);
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ responseStatus: 403, responseData: { translatedText: 'error' } })));
-    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(502);
+    response = await call({ language: 'fr', target: 'en', name: 'art' }); expect(response.status).toBe(200); expect(await response.json()).toEqual(fallback);
   });
   it('uses the provider for the reported category rather than a hard-coded name', async () => {
     const fetchMock = vi.fn(async () => good('Office supplies')); vi.stubGlobal('fetch', fetchMock);
@@ -63,32 +64,38 @@ describe('MyMemory catalog translation', () => {
       expect(JSON.stringify(logger.mock.calls)).not.toContain('private provider body');
     } finally { logger.mockRestore(); }
   });
-  it('uses the configured Google fallback on provider failure without exposing the key in URLs or responses', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce(new Response('fail', { status: 503 })).mockResolvedValueOnce(Response.json({ data: { translations: [{ translatedText: 'Tiles' }] } }));
+  it('never calls a paid provider and returns the source fallback when MyMemory fails', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
     vi.stubGlobal('fetch', fetchMock);
-    const response = await call({ language: 'fr', target: 'en', name: 'Carrelage' }, { GOOGLE_TRANSLATE_API_KEY: 'secret-key' });
+    const response = await call({ language: 'fr', target: 'en', name: 'Carrelage' }, { GOOGLE_TRANSLATE_API_KEY: 'test-only-unused' });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ success: true, data: { target: 'en', name: 'Tiles', provider: 'google' } });
-    expect(fetchMock.mock.calls[1][0]).toBe('https://translation.googleapis.com/language/translate/v2');
-    expect(fetchMock.mock.calls[1][1].headers['X-Goog-Api-Key']).toBe('secret-key');
-    expect(JSON.stringify(fetchMock.mock.calls[1][1].body)).not.toContain('secret-key');
-  });
-  it('does not invent a translation when both providers fail', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
-    const response = await call({ language: 'fr', target: 'en', name: 'Carrelage' }, { GOOGLE_TRANSLATE_API_KEY: 'secret-key' });
-    expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ success: false, code: 'TRANSLATION_UNAVAILABLE' });
+    expect(await response.json()).toEqual({ success: true, data: { target: 'en', name: 'Carrelage', provider: 'source', fallback: true } });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(new URL(String(fetchMock.mock.calls[0][0])).origin).toBe('https://api.mymemory.translated.net');
   });
 
-  it('cancels failed provider response before starting fallback', async () => {
+  it('keeps the source-text fallback available when D1 is unavailable without contacting a paid provider', async () => {
+    const prepare = vi.fn(() => { throw new Error('D1 quota exceeded'); });
+    const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await call({ language: 'fr', target: 'en', name: 'Carrelage' }, {
+      DB: { prepare }, GOOGLE_TRANSLATE_API_KEY: 'test-only-unused',
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, data: { target: 'en', name: 'Carrelage', provider: 'source', fallback: true } });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0][0])).not.toContain('translation.googleapis.com');
+  });
+
+  it('cancels a failed MyMemory response body before returning the source fallback', async () => {
     const cancel = vi.fn();
     const body = new ReadableStream({ cancel });
-    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(body, { status: 503 })).mockImplementationOnce(async () => {
-      expect(cancel).toHaveBeenCalledOnce();
-      return Response.json({ data: { translations: [{ translatedText: 'Tile' }] } });
-    });
+    const fetchMock = vi.fn(async () => new Response(body, { status: 503 }));
     vi.stubGlobal('fetch', fetchMock);
-    expect((await call({ language: 'fr', target: 'en', name: 'Art' }, { GOOGLE_TRANSLATE_API_KEY: 'test' })).status).toBe(200);
+    const response = await call({ language: 'fr', target: 'en', name: 'Art' });
+    expect(response.status).toBe(200);
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
 });

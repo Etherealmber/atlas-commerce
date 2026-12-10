@@ -1,4 +1,7 @@
+import { handleRestoreWriteFence } from '../lib/restoreWriteFence';
+import { recordBackupRunHistory } from '../lib/backupRunHistory';
 import type { Env } from '../env';
+import { notifyScheduledBackupFailure } from '../lib/backupFailureNotification';
 import type { CronBackupJob } from '../routes/backups';
 import { ensureBankStatementMatchSchema } from '../routes/bankStatementMatches';
 import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
@@ -29,7 +32,7 @@ type RestoreJobState = {
   finished_at?: string;
   tables?: string[];
   rows?: number;
-  /** R2 key of decrypted work payload JSON */
+  /** R2 key of encrypted work payload (legacy jobs may refer to plaintext JSON). */
   work_key?: string | null;
   /** Next table index to process */
   table_index?: number;
@@ -52,6 +55,9 @@ type RestoreJobState = {
 
 /** Coordinates a bounded, atomic snapshot replacement and cron backups. */
 export class RestoreHub {
+  /** In-memory terminal state remains queryable if Durable Object row writes are throttled. */
+  private cronStatusFallback: CronBackupJob | null = null;
+
   constructor(
     private readonly state: DurableObjectState,
     private readonly env: Env,
@@ -77,29 +83,45 @@ export class RestoreHub {
     const url = new URL(request.url);
     const path = url.pathname;
 
+    // Internal coordination primitive; application write paths are not yet enrolled.
+    if (path.startsWith('/write-fence/')) return handleRestoreWriteFence(this.state, request);
+
     // ── Background cron backup (instance « cron-backup ») ──────────────────
     if (path === '/cron-backup/status') {
-      return Response.json({ success: true, data: (await this.state.storage.get<CronBackupJob>('cron_job')) || null });
+      let stored: CronBackupJob | null = null;
+      try { stored = (await this.state.storage.get<CronBackupJob>('cron_job')) || null; } catch { /* use in-memory fallback */ }
+      const fallback = this.cronStatusFallback;
+      const job = fallback && (!stored || fallback.id === stored.id) ? fallback : stored;
+      return Response.json({ success: true, data: job });
     }
     if (request.method === 'POST' && path === '/cron-backup/start') {
       const body = (await request.json().catch(() => ({}))) as { force?: boolean; skip_backup?: boolean };
-      const prev = await this.state.storage.get<CronBackupJob>('cron_job');
-      const prevAt = Date.parse(prev?.started_at || prev?.queued_at || '') || 0;
-      if (prev && (prev.status === 'running' || prev.status === 'queued') && Date.now() - prevAt < CRON_STALE_MS) {
-        return Response.json({ success: true, already_running: true, data: prev });
+      const outcome = await this.state.storage.transaction(async (txn) => {
+        const prev = await txn.get<CronBackupJob>('cron_job');
+        // A resumed attempt keeps started_at for history. Use its fresh attempt
+        // timestamp for liveness so an old original start cannot admit a rival.
+        const prevAt = Date.parse(prev?.attempt_started_at || prev?.started_at || prev?.queued_at || '') || 0;
+        if (prev && (prev.status === 'running' || prev.status === 'queued') && Date.now() - prevAt < CRON_STALE_MS) {
+          return { existing: prev, job: null };
+        }
+        const job: CronBackupJob = {
+          id: `cron-${Date.now().toString(36)}`,
+          status: 'queued',
+          force: Boolean(body.force),
+          skip_backup: Boolean(body.skip_backup),
+          queued_at: new Date().toISOString(),
+          attempts: 0,
+        };
+        await txn.put('cron_job', job);
+        // Keep queue publication and the alarm atomic.
+        await txn.setAlarm(Date.now() + 50);
+        return { existing: null, job };
+      });
+      if (outcome.existing) {
+        return Response.json({ success: true, already_running: true, data: outcome.existing });
       }
-      const job: CronBackupJob = {
-        id: `cron-${Date.now().toString(36)}`,
-        status: 'queued',
-        force: Boolean(body.force),
-        skip_backup: Boolean(body.skip_backup),
-        queued_at: new Date().toISOString(),
-        attempts: 0,
-      };
-      await this.state.storage.put('cron_job', job);
-      // Run right after this response: the alarm has its own 15-minute budget.
-      await this.state.storage.setAlarm(Date.now() + 50);
-      return Response.json({ success: true, data: job });
+      this.cronStatusFallback = null;
+      return Response.json({ success: true, data: outcome.job });
     }
 
     if (request.method === 'GET' && (path === '/' || path === '/status')) {
@@ -201,52 +223,165 @@ export class RestoreHub {
     return Response.json({ success: false, error: 'Not found' }, { status: 404 });
   }
 
-  /** Best effort: send a fixed, non-sensitive signal to the existing deduped
-   * crash/AI triage pipeline even when no owner has the Settings page open. */
   private async reportCronFailure(): Promise<void> {
-    try {
-      const { ensureReportTables, reportCrash } = await import('../lib/reports');
-      await ensureReportTables(this.env.DB);
-      await reportCrash(this.env.DB, this.env, {
-        message: 'Database backup diagnostic: BACKUP_SCHEDULED_JOB_FAILED',
-        stack: '', componentStack: 'Scheduled database backup failed. Inspect the background job and storage state; do not include backup contents or credentials.',
-        route: '/settings', platform: 'web', version: '', ua: '',
-      }, 'backup-scheduler');
-    } catch { /* reporting must never alter the backup result */ }
+    await notifyScheduledBackupFailure(this.env);
+  }
+
+  /** Atomically publish an attempt state only while its job identity and sequence still match. */
+  private async writeCronJobIfCurrent(
+    job: CronBackupJob,
+    expectedAttempts: number,
+    allowedStatuses: readonly CronBackupJob['status'][],
+  ): Promise<boolean> {
+    return this.state.storage.transaction(async (txn) => {
+      const current = await txn.get<CronBackupJob>('cron_job');
+      if (!current || current.id !== job.id || (current.attempts || 0) !== expectedAttempts || !allowedStatuses.includes(current.status)) {
+        return false;
+      }
+      await txn.put('cron_job', job);
+      return true;
+    });
   }
 
   private async runCronBackup(cron: CronBackupJob): Promise<void> {
-    const running: CronBackupJob = { ...cron, status: 'running', started_at: new Date().toISOString(), attempts: (cron.attempts || 0) + 1 };
-    await this.state.storage.put('cron_job', running);
+    const startedAt = cron.started_at || new Date().toISOString();
+    const previousAttempts = cron.attempts || 0;
+    const running: CronBackupJob = {
+      ...cron,
+      status: 'running',
+      started_at: startedAt,
+      attempt_started_at: new Date().toISOString(),
+      attempts: previousAttempts + 1,
+    };
+    const recordRun = (finishedAt: string, success: boolean, result?: Record<string, unknown>) =>
+      recordBackupRunHistory(this.env.DB, {
+        source: 'scheduled', startedAt, finishedAt, success,
+        cooldown: Boolean(cron.skip_backup), result,
+      });
+    const clearFallbackForThisJob = () => {
+      if (this.cronStatusFallback?.id === cron.id) this.cronStatusFallback = null;
+    };
+
     try {
-      const { executeCronBackup } = await import('../routes/backups');
-      const result = await executeCronBackup(this.env, { force: cron.force, skipBackup: cron.skip_backup });
-      await this.state.storage.put('cron_job', {
-        ...running,
-        status: result.success ? 'ok' : 'failed',
-        finished_at: new Date().toISOString(),
-        result: { ...result, data: undefined },
-        error: result.success ? undefined : String(result.error || 'Backup failed').slice(0, 300),
-      } satisfies CronBackupJob);
-      if (!result.success) await this.reportCronFailure();
-    } catch (e: unknown) {
-      // Never rethrow: a throwing alarm is retried by the runtime, which would
-      // re-read the whole database several times in a row.
-      await this.state.storage.put('cron_job', {
+      const claimed = await this.writeCronJobIfCurrent(running, previousAttempts, ['queued', 'running']);
+      if (!claimed) return;
+    } catch {
+      const finishedAt = new Date().toISOString();
+      const failed: CronBackupJob = {
         ...running,
         status: 'failed',
-        finished_at: new Date().toISOString(),
-        error: String((e as Error)?.message || e).slice(0, 300),
-      } satisfies CronBackupJob);
-      await this.reportCronFailure();
+        finished_at: finishedAt,
+        error: 'BACKUP_STORAGE_UNAVAILABLE',
+      };
+      this.cronStatusFallback = failed;
+      try {
+        const persisted = await this.writeCronJobIfCurrent(failed, previousAttempts, ['queued', 'running']);
+        if (!persisted) { clearFallbackForThisJob(); return; }
+      } catch {
+        console.error('cron_backup_status_write_unavailable');
+        await recordRun(finishedAt, false);
+        await notifyScheduledBackupFailure(this.env);
+        // A failed terminal write must reject the alarm so the runtime can retry.
+        throw new Error('BACKUP_STORAGE_UNAVAILABLE');
+      }
+      await recordRun(finishedAt, false);
+      await notifyScheduledBackupFailure(this.env);
+      return;
     }
+
+    this.cronStatusFallback = running;
+    let result: { success: boolean; error?: string; [key: string]: unknown };
+    try {
+      const { executeCronBackup } = await import('../routes/backups');
+      result = await executeCronBackup(this.env, { force: cron.force, skipBackup: cron.skip_backup });
+    } catch {
+      const finishedAt = new Date().toISOString();
+      const failed: CronBackupJob = {
+        ...running,
+        status: 'failed',
+        finished_at: finishedAt,
+        error: 'BACKUP_SCHEDULED_JOB_FAILED',
+      };
+      try {
+        const persisted = await this.writeCronJobIfCurrent(failed, running.attempts || 0, ['running']);
+        if (!persisted) { clearFallbackForThisJob(); await recordRun(finishedAt, false); return; }
+        this.cronStatusFallback = failed;
+      } catch {
+        this.cronStatusFallback = {
+          ...running,
+          status: 'failed',
+          finished_at: finishedAt,
+          error: 'BACKUP_STORAGE_UNAVAILABLE',
+        };
+        console.error('cron_backup_status_write_unavailable');
+        await recordRun(finishedAt, false);
+        await notifyScheduledBackupFailure(this.env);
+        throw new Error('BACKUP_STORAGE_UNAVAILABLE');
+      }
+      await recordRun(finishedAt, false);
+      await notifyScheduledBackupFailure(this.env);
+      return;
+    }
+
+    const finishedAt = new Date().toISOString();
+    const finished: CronBackupJob = {
+      ...running,
+      status: result.success ? 'ok' : 'failed',
+      finished_at: finishedAt,
+      result: { ...result, data: undefined },
+      error: result.success ? undefined : 'BACKUP_SCHEDULED_JOB_FAILED',
+    };
+    try {
+      const persisted = await this.writeCronJobIfCurrent(finished, running.attempts || 0, ['running']);
+      if (!persisted) {
+        clearFallbackForThisJob();
+        await recordRun(finishedAt, result.success, result);
+        if (!result.success) await notifyScheduledBackupFailure(this.env);
+        return;
+      }
+      this.cronStatusFallback = finished;
+    } catch {
+      // Keep a sanitized terminal fallback, and make one guarded attempt to
+      // persist it. If that also fails, reject the alarm for runtime retry.
+      const failed: CronBackupJob = {
+        ...running,
+        status: 'failed',
+        finished_at: finishedAt,
+        error: 'BACKUP_STORAGE_UNAVAILABLE',
+      };
+      this.cronStatusFallback = failed;
+      try {
+        const persisted = await this.writeCronJobIfCurrent(failed, running.attempts || 0, ['running']);
+        if (!persisted) {
+          clearFallbackForThisJob();
+          await recordRun(finishedAt, result.success, result);
+          if (!result.success) await notifyScheduledBackupFailure(this.env);
+          return;
+        }
+      } catch {
+        console.error('cron_backup_status_write_unavailable');
+        await recordRun(finishedAt, result.success, result);
+        await notifyScheduledBackupFailure(this.env);
+        throw new Error('BACKUP_STORAGE_UNAVAILABLE');
+      }
+      await recordRun(finishedAt, result.success, result);
+      await notifyScheduledBackupFailure(this.env);
+      return;
+    }
+
+    await recordRun(finishedAt, result.success, result);
+    if (!result.success) await notifyScheduledBackupFailure(this.env);
   }
 
   /** Prevent start/cancel/job requests from interleaving with the transaction. */
   async alarm(): Promise<void> {
-    // Cron has a longer execution budget and runs on its own DO instance.
+    // Backup work runs in a dedicated DO alarm, decoupled from the caller's
+    // HTTP response. Its wall-time cap does not raise the Worker's CPU budget.
+    // If workerd retries after a runtime interruption, the job was durably
+    // marked `running`; resume it. The non-expiring D1 publication gate makes
+    // an uncertain prior writer fail closed rather than letting a retry race it.
     const cron = await this.state.storage.get<CronBackupJob>('cron_job');
-    if (cron && cron.status === 'queued') { await this.runCronBackup(cron); return; }
+    if (cron && (cron.status === 'queued' || cron.status === 'running')) { await this.runCronBackup(cron); return; }
     await this.state.blockConcurrencyWhile(() => this.runAlarm());
   }
 
@@ -325,9 +460,16 @@ export class RestoreHub {
     try {
       const obj = await images.get(job.work_key);
       if (!obj) throw new Error('missing');
-      const payload = await obj.json();
-      if (!payload?.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) throw new Error('invalid');
-      tables = payload.tables;
+      if (job.work_key.endsWith('.abk')) {
+        const { decryptRestoreWork } = await import('../routes/backups');
+        tables = await decryptRestoreWork(this.env, job.id, await obj.arrayBuffer());
+      } else {
+        // Finish jobs handed off by an older deployment; never use this path
+        // for new encrypted work objects.
+        const payload = await obj.json();
+        if (!payload?.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables)) throw new Error('invalid');
+        tables = payload.tables;
+      }
     } catch {
       if (job.commit_started) {
         await this.putJob({ ...job, status: 'running', error: 'RESTORE_COMMIT_UNCERTAIN', message: 'Résultat incertain : payload indisponible ; nouvelle vérification programmée.' });
