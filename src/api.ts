@@ -422,6 +422,9 @@ export type GithubReportsStatus = GithubChannelStatus & {
 };
 
 export const api = {
+  /** Temporary owner-only probe: getOrCreate wakes/creates the isolated Rivet demo Actor without mutating its counter. */
+  getRivetDemoCounter: () =>
+    request<{ success: true; data: { key: string; count: number } }>('/api/admin/rivet/counter', { cache: 'no-store', silent: true }),
   getSystemHealth: () => request<{ data: { d1: boolean } }>('/api/admin/database-health', { silent: true }),
   getEmployees: (opts?: { status?: string; q?: string; category?: string }) => {
     const p = new URLSearchParams();
