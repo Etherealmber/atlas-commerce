@@ -3009,5 +3009,7 @@
   "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.": "A safety check or database constraint rejected the transaction. No partial changes were published.",
   "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.": "The backup is unreadable or its encryption key does not match.",
   "La sauvegarde ne contient aucune table exploitable.": "The backup contains no usable tables.",
-  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restore rejected. Check the backup and safety copy."
+  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restore rejected. Check the backup and safety copy.",
+  "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "The last scheduled backup failed. Check storage before trying again.",
+  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Translation unavailable: the source name was kept. Review the fields before saving."
 }

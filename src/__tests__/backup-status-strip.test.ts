@@ -42,6 +42,11 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
       expect(host.textContent).toContain('plus de 36 heures');
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: { status: 'failed', finished_at: null, skipped: null } })));
       expect(host.textContent).toContain('Échec');
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.');
+      const { MESSAGES } = await import('../i18n/messages');
+      const failureMessage = MESSAGES.find(([source]) => source === 'La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.');
+      expect(failureMessage?.[1]).not.toBe(failureMessage?.[0]);
+      expect(failureMessage?.[2]).not.toBe(failureMessage?.[0]);
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list: [], status: 'ready' })));
       expect(host.textContent).toContain('Aucune sauvegarde détectée');
     } finally { await act(async () => root.unmount()); host.remove(); }

@@ -82,7 +82,6 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     url.searchParams.set('q', name);
     url.searchParams.set('langpair', `${body.language}|${body.target}`);
     if (c.env.MYMEMORY_CONTACT_EMAIL) url.searchParams.set('de', c.env.MYMEMORY_CONTACT_EMAIL);
-    let quota = false;
     const attempt = async (provider: 'mymemory' | 'google'): Promise<string | null> => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
@@ -94,10 +93,10 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
             headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': String(c.env.GOOGLE_TRANSLATE_API_KEY).trim() },
             body: JSON.stringify({ q: name, source: body.language, target: body.target, format: 'text' }),
           });
-        if (response.status === 429) { if (response.body) await response.body.cancel().catch(() => {}); quota = true; console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
+        if (response.status === 429) { if (response.body) await response.body.cancel().catch(() => {}); console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
         if (!response.ok || !response.body) { if (response.body) await response.body.cancel().catch(() => {}); console.warn('catalog_translation_provider_failed', { provider, reason: 'http', status: response.status }); return null; }
         const result = JSON.parse(await readBounded(response.body, 32768));
-        if (provider === 'mymemory' && (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || '')))) { quota = true; console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
+        if (provider === 'mymemory' && (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || '')))) { console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
         if (provider === 'mymemory' && Number(result?.responseStatus) !== 200) { console.warn('catalog_translation_provider_failed', { provider, reason: 'provider_status', status: Number(result?.responseStatus) || 0 }); return null; }
         const translated = provider === 'mymemory' ? result?.responseData?.translatedText : result?.data?.translations?.[0]?.translatedText;
         if (typeof translated !== 'string' || !translated.trim() || !validLocalizedNames([translated])) { console.warn('catalog_translation_provider_failed', { provider, reason: 'invalid_response' }); return null; }
@@ -113,7 +112,8 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       const fallback = await attempt('google');
       if (fallback) return c.json({ success: true, data: { target: body.target, name: fallback, provider: 'google' } });
     }
-    return quota ? c.json({ success: false, code: 'TRANSLATION_QUOTA' }, 429) : c.json({ success: false, code: 'TRANSLATION_UNAVAILABLE' }, 502);
+    // Translation is an optional suggestion; preserve the source name when providers are unavailable.
+    return c.json({ success: true, data: { target: body.target, name, provider: 'source', fallback: true } });
   });
 
   app.get('/api/categories', async (c) => {

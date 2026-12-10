@@ -3009,5 +3009,7 @@
   "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.": "رفض فحص الأمان أو قيد قاعدة البيانات المعاملة. لم تُنشر تغييرات جزئية.",
   "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.": "النسخة غير قابلة للقراءة أو مفتاح تشفيرها غير مطابق.",
   "La sauvegarde ne contient aucune table exploitable.": "لا تحتوي النسخة على جداول قابلة للاستخدام.",
-  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "تم رفض الاستعادة. تحقق من النسخة الاحتياطية ونسخة الأمان."
+  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "تم رفض الاستعادة. تحقق من النسخة الاحتياطية ونسخة الأمان.",
+  "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "فشل آخر نسخ احتياطي مجدول. تحقّق من التخزين قبل إعادة المحاولة.",
+  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "الترجمة غير متاحة: تم الاحتفاظ بالاسم الأصلي. راجع الحقول قبل الحفظ."
 }

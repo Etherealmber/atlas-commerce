@@ -131,8 +131,9 @@ export class DemoHub {
       const page = await this.env.IMAGES.list({ prefix: 'demo/', limit: 500, ...(cursor ? { cursor } : {}) });
       const keys = page.objects.filter(o => /^demo\/[a-f0-9]{16,64}:\d+\//.test(o.key) && o.uploaded && o.uploaded.getTime() < now - 2 * DEMO_SESSION_MS).map(o => o.key);
       if (keys.length) await this.env.IMAGES.delete(keys);
-      if (page.truncated && page.cursor) await this.state.storage.put('legacy-r2-cursor', page.cursor);
-      else await this.state.storage.delete('legacy-r2-cursor');
+      if (page.truncated && page.cursor) {
+        if (page.cursor !== cursor) await this.state.storage.put('legacy-r2-cursor', page.cursor);
+      } else if (cursor) await this.state.storage.delete('legacy-r2-cursor');
       return this.json({ ok: true, deleted: keys.length, truncated: page.truncated });
     }
 

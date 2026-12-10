@@ -75,6 +75,7 @@ export default function BackupStatusStrip({ list, now = Date.now(), status = 're
         <span className="bk-chip">Rétention 7 j</span>
       </div>
       <p className="bk-strip-note">{status === 'loading' ? 'Vérification de la liste des sauvegardes…' : status === 'error' ? 'Liste indisponible : actualisez pour vérifier les sauvegardes.' : !list.length ? 'Aucune sauvegarde détectée dans cette liste.' : stale ? 'Le dernier fichier date de plus de 36 heures. Une vérification sans changement ne crée pas de nouveau fichier ; vérifiez aussi la planification externe.' : 'Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.'}</p>
+      {cronJob?.status === 'failed' && <p className="bk-strip-note" role="alert">La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.</p>}
     </div>
   );
 }

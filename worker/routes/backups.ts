@@ -1,4 +1,5 @@
 import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
+import { notifyScheduledBackupFailure } from '../lib/backupFailureNotification';
 import { fitsAtomicRestoreSize, MAX_ROWS as ATOMIC_MAX_ROWS, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
 import { assertStagedRestoreSize, deleteStagedRestorePreimage, readStagedRestorePreimage } from '../lib/restoreStagedReplacement';
 import { planTypedRestoreSnapshot, readTypedRestoreResults, typedRestoreStatements } from '../lib/typedRestoreSnapshot';
@@ -2167,6 +2168,12 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const started = new Date().toISOString();
     const force = c.req.query('force') === '1';
     const wait = c.req.query('wait') === '1';
+    let failureNotified = false;
+    const notifyFailure = async () => {
+      if (failureNotified) return;
+      failureNotified = true;
+      await notifyScheduledBackupFailure(c.env);
+    };
     try {
       let ctx: ExecutionContext | undefined;
       try { ctx = (c as any).executionCtx; } catch { ctx = undefined; }
@@ -2175,7 +2182,10 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       if (hub) {
         let queued: Awaited<ReturnType<typeof enqueueCronBackup>>;
         try { queued = await enqueueCronBackup(c.env, hub, force); }
-        catch { return c.json({ success: false, code: 'BACKUP_QUEUE_UNAVAILABLE', error: 'Impossible de confirmer la mise en file de la sauvegarde.' }, 503); }
+        catch {
+          await notifyFailure();
+          return c.json({ success: false, code: 'BACKUP_QUEUE_UNAVAILABLE', error: 'Impossible de confirmer la mise en file de la sauvegarde planifiée.' }, 503);
+        }
         enqueue(ctx, () => purgeAgentSafe(c.env));
         return c.json({
           success: true,
@@ -2202,14 +2212,16 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       const result = await executeCronBackup(c.env, { force, skipBackup: unchanged });
       const agentPurge = await purgeAgentSafe(c.env);
       if (!result.success) {
-        return c.json({ success: false, error: result.error || 'Backup failed', code: 'BACKUP_FAILED', timestamp: started }, 500);
+        await notifyFailure();
+        return c.json({ success: false, error: 'La sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.', code: 'BACKUP_FAILED', timestamp: started }, 500);
       }
       return c.json({ ...result, started, agent_chats_purged: agentPurge.deleted });
-    } catch (e: any) {
-      console.error('cron_backup_exception', e);
+    } catch {
+      await notifyFailure();
+      console.error('cron_backup_exception');
       return c.json({
         success: false,
-        error: String(e?.message || 'Internal error').slice(0, 300),
+        error: 'Impossible de lancer ou de terminer la sauvegarde planifiée.',
         code: 'CRON_EXECUTE_FAILED',
         timestamp: started,
       }, 500);

@@ -74,7 +74,7 @@ it('leaves both prefilled names untouched and only requests the missing language
 });
 
 
-it('reports only the known translation outage without including catalog names or upstream errors', async () => {
+it('keeps Settings usable without reporting a crash when an older Worker returns TRANSLATION_UNAVAILABLE', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
   const report = vi.spyOn(crashReporter, 'reportCrash').mockImplementation(() => {});
@@ -87,14 +87,32 @@ it('reports only the known translation outage without including catalog names or
     await act(async () => root.render(createElement(Harness)));
     await act(async () => host.querySelector('button')!.click());
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('indisponible');
-    expect(report).toHaveBeenCalledOnce();
-    const [error, context] = report.mock.calls[0];
-    expect((error as Error).message).toBe('Catalog translation service unavailable');
-    expect(JSON.stringify({ error: String(error), context })).not.toMatch(/private-name|sensitive-provider-body/);
+    expect(report).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLInputElement>('#category-name-fr')!.value).toBe('private-name');
+    expect(host.querySelector<HTMLInputElement>('#category-name-en')!.value).toBe('');
+    expect(host.querySelector<HTMLButtonElement>('button')!.disabled).toBe(false);
+    expect(host.textContent).not.toContain('sensitive-provider-body');
     spy.mockRejectedValue(Object.assign(new Error('quota'), { code: 'TRANSLATION_QUOTA' }));
     await act(async () => host.querySelector('button')!.click());
-    expect(report).toHaveBeenCalledOnce();
+    expect(report).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); spy.mockRestore(); report.mockRestore(); }
+});
+
+it('shows a calm Settings notice when the Worker keeps source text as a translation fallback', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const spy = vi.spyOn(api, 'translateCatalogNames').mockResolvedValue({ data: { target: 'en', name: 'Carrelage', provider: 'source', fallback: true } } as any);
+  function Harness() {
+    const [names, setNames] = useState<CatalogNamesValue>({ fr: 'Carrelage', en: '', ar: 'بلاط' });
+    return createElement(CatalogNames, { kind: 'category', value: names, onChange: setNames, disabled: false });
+  }
+  try {
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelector<HTMLInputElement>('#category-name-en')!.value).toBe('Carrelage');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('le nom source a été conservé');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally { await act(async () => root.unmount()); host.remove(); spy.mockRestore(); }
 });
 
 it('provides English and Arabic catalog recovery and provider disclosures', async () => {
@@ -102,6 +120,7 @@ it('provides English and Arabic catalog recovery and provider disclosures', asyn
   for (const key of [
     'Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.',
     'Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.',
+    'Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.',
     'Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.',
   ]) {
     const row = MESSAGES.find(([source]) => source === key);

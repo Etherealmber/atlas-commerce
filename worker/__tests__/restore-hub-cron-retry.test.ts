@@ -27,7 +27,7 @@ describe('Durable Object cron backup alarm recovery', () => {
 
     const accepted = await hub.fetch(new Request('https://cron-backup/cron-backup/start', { method: 'POST', body: JSON.stringify({ force: false }) }));
     expect(accepted.status).toBe(200);
-    await expect(hub.alarm()).rejects.toThrow('simulated storage interruption');
+    await expect(hub.alarm()).rejects.toThrow('BACKUP_STORAGE_UNAVAILABLE');
     const interrupted = store.get('cron_job');
     expect(interrupted).toMatchObject({ status: 'running', attempts: 1 });
 

@@ -1,4 +1,5 @@
 import { CRON_BACKUP_HUB_NAME, enqueueCronBackup, type CronBackupJob } from '../routes/backups';
+import { notifyScheduledBackupFailure } from './backupFailureNotification';
 
 const DEFAULT_TIMEOUT_MS = 14 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
@@ -17,7 +18,7 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
  * job reaches a terminal `ok` state. A successful enqueue/HTTP 202 is not proof
  * that any backup work completed.
  */
-export async function runScheduledBackup(env: any, options: SupervisorOptions = {}): Promise<CronBackupJob> {
+async function runScheduledBackupInner(env: any, options: SupervisorOptions): Promise<CronBackupJob> {
   const now = options.now || Date.now;
   const pause = options.sleep || sleep;
   const deadline = now() + Math.max(1, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -47,5 +48,13 @@ export async function runScheduledBackup(env: any, options: SupervisorOptions = 
     const remaining = deadline - now();
     if (remaining <= 0) throw new Error('BACKUP_SCHEDULED_JOB_TIMEOUT');
     await pause(Math.min(pollMs, remaining));
+  }
+}
+
+export async function runScheduledBackup(env: any, options: SupervisorOptions = {}): Promise<CronBackupJob> {
+  try { return await runScheduledBackupInner(env, options); }
+  catch (error) {
+    await notifyScheduledBackupFailure(env);
+    throw error;
   }
 }

@@ -3060,5 +3060,7 @@
   "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.": "Le contrôle de sécurité ou une contrainte de la base a refusé la transaction. Aucune modification partielle n’a été publiée.",
   "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.": "La sauvegarde est illisible ou sa clé de chiffrement ne correspond pas.",
   "La sauvegarde ne contient aucune table exploitable.": "La sauvegarde ne contient aucune table exploitable.",
-  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité."
+  "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.",
+  "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.",
+  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer."
 }

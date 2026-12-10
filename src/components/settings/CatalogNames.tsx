@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
-import { reportCrash } from '../../lib/crashReporter';
 
 export type CatalogNamesValue = { fr: string; en: string; ar: string };
 export const emptyCatalogNames = (): CatalogNamesValue => ({ fr: '', en: '', ar: '' });
@@ -21,25 +20,22 @@ export default function CatalogNames({ value, onChange, kind, disabled }: { valu
     if (!targets.length) { setError('Tous les noms sont déjà remplis.'); return; }
     setBusy(true); setError('');
     try {
+      let usedFallback = false;
       for (const [index, target] of targets.entries()) {
         if (!mounted.current) break;
         setProgress(`Traduction en ${languageLabels[target]}… (${index + 1}/${targets.length})`);
         const response = await api.translateCatalogNames({ language: source, target, name: value[source].trim() });
         const name = response.data?.name;
+        if (response.data?.fallback === true) usedFallback = true;
         if (response.data?.target !== target || typeof name !== 'string' || !name.trim() || name.length > 80 || Array.from(name).some(char => char.charCodeAt(0) < 32)) throw new Error('Réponse invalide');
         if (!mounted.current) break;
         onChange(previous => previous[target].trim() ? previous : { ...previous, [target]: name.trim() });
       }
-      if (mounted.current) setProgress('Traductions proposées. Vérifiez-les avant d’enregistrer.');
+      if (mounted.current) setProgress(usedFallback
+        ? 'Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.'
+        : 'Traductions proposées. Vérifiez-les avant d’enregistrer.');
     } catch (err: any) {
-      // Report only the known server-side failure, never the name, upstream
-      // response, or original error. Quota and client errors are not crashes.
-      if (err?.code === 'TRANSLATION_UNAVAILABLE') {
-        reportCrash(new Error('Catalog translation service unavailable'), {
-          route: '/settings',
-          componentStack: 'The catalog translation endpoint returned TRANSLATION_UNAVAILABLE. Check sanitized worker provider diagnostics.',
-        });
-      }
+      // Older Workers can still return TRANSLATION_UNAVAILABLE; keep this optional suggestion non-fatal.
       if (mounted.current) {
         setProgress('');
         setError(err?.code === 'TRANSLATION_QUOTA' ? 'Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.' : 'Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.');
