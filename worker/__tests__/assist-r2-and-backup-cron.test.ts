@@ -389,6 +389,12 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
         delete: async (k: string) => store.delete(k),
         setAlarm: async (t: number) => { alarmAt = t; },
         deleteAlarm: async () => { alarmAt = null; },
+        transaction: async (fn: (txn: any) => Promise<unknown>) => fn({
+          get: async (k: string) => store.get(k),
+          put: async (k: string, v: unknown) => { store.set(k, structuredClone(v)); },
+          setAlarm: async (t: number) => { alarmAt = t; },
+          deleteAlarm: async () => { alarmAt = null; },
+        }),
       },
     };
     const uploads = new Map<string, Date>();

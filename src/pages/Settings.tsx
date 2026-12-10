@@ -256,6 +256,8 @@ export default function Settings() {
     };
   }, [restoreBusy, backupBusy]);
   const backupListGeneration = useRef(0);
+  const backupStatusGeneration = useRef(0);
+  const reportedBackupCronFailure = useRef<string | null>(null);
   const [opStartedAt, setOpStartedAt] = useState<number>(0);
   // secretaire never stays on admin tab
   const [isOwner, setIsOwner] = useState(false);
@@ -391,12 +393,34 @@ export default function Settings() {
   }, [activeTab, isOwner]);
 
 
+  const refreshBackupStatus = useCallback(async (isCurrent: () => boolean = () => true) => {
+    const generation = ++backupStatusGeneration.current;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
+    try {
+      const check = await api.backupStatus(controller.signal);
+      if (!isCurrent() || generation !== backupStatusGeneration.current) return;
+      setBackupCheckedAt(check.data?.last_checked || null);
+      const cronJob = check.data?.cron_job || null;
+      setBackupCronJob(cronJob);
+      if (cronJob?.status === 'failed') {
+        const failureKey = cronJob.finished_at || 'failed';
+        if (reportedBackupCronFailure.current !== failureKey) {
+          reportedBackupCronFailure.current = failureKey;
+          reportBackupDiagnostic('cron');
+        }
+      } else {
+        reportedBackupCronFailure.current = null;
+      }
+    } catch { /* retain the last known status when the status endpoint is unavailable */ }
+    finally { window.clearTimeout(timeout); }
+  }, []);
+
   const loadBackupList = useCallback(async (quiet = false) => {
     const generation = ++backupListGeneration.current;
     setBackupListStatus('loading');
     setBackupCheckedAt(null);
-    setBackupCronJob(null);
-    void api.backupStatus().then(check => { if (generation === backupListGeneration.current) { setBackupCheckedAt(check.data?.last_checked || null); setBackupCronJob(check.data?.cron_job || null); if (check.data?.cron_job?.status === 'failed') reportBackupDiagnostic('cron'); } }).catch(() => {});
+    void refreshBackupStatus(() => generation === backupListGeneration.current);
     try {
       const r = await api.backupList();
       if (!Array.isArray(r.data)) throw new Error('Liste indisponible');
@@ -419,15 +443,22 @@ export default function Settings() {
       if (!quiet) toast(e?.message || 'Liste indisponible', 'error');
       return [];
     }
-  }, [toast]);
+  }, [refreshBackupStatus, toast]);
 
   const backupLoaded = useRef(false);
   useEffect(() => {
-    if (activeTab === 'database' && (canAccessAdminSettings() || isOwner) && !backupLoaded.current) {
+    if (activeTab !== 'database' || !(canAccessAdminSettings() || isOwner)) return;
+    let alive = true;
+    if (!backupLoaded.current) {
       backupLoaded.current = true;
       void loadBackupList(true);
+    } else {
+      // Refresh on tab re-entry without polling the Durable Object while the
+      // page stays open; cron-job.org owns the schedule, not this UI.
+      void refreshBackupStatus(() => alive);
     }
-  }, [activeTab, isOwner]);
+    return () => { alive = false; };
+  }, [activeTab, isOwner, loadBackupList, refreshBackupStatus]);
 
   // Persistent restore progress (survives refresh)
   useEffect(() => {

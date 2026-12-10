@@ -2943,7 +2943,7 @@
   "Tous les noms sont déjà remplis.": "جميع الأسماء مُدخلة بالفعل.",
   "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.": "تم بلوغ حد الترجمة. حاول لاحقاً أو أدخل الأسماء يدوياً.",
   "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.": "خدمة الترجمة غير متاحة. حاول لاحقاً أو أدخل الأسماء يدوياً.",
-  "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "يُرسل الاسم المُدخل إلى MyMemory وإلى ترجمة Google عند الحاجة وإذا كانت مُهيّأة. تحقق من الاقتراحات قبل الحفظ. لا تُستبدل الحقول المُدخلة.",
+  "Le nom saisi est envoyé à MyMemory. Si le service est indisponible, le nom source est conservé; aucune traduction payante n’est appelée. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "يُرسل الاسم المُدخل إلى MyMemory. إذا كانت الخدمة غير متاحة، يُحتفظ بالاسم الأصلي؛ ولا يُستدعى أي مزوّد ترجمة مدفوع. تحقّق من الاقتراحات قبل الحفظ. لا تُستبدل الحقول المعبأة.",
   "Traductions proposées. Vérifiez-les avant d’enregistrer.": "اقتُرحت الترجمات. تحقق منها قبل الحفظ.",
   "Au moins un nom est obligatoire.": "يجب إدخال اسم واحد على الأقل.",
   "Proposer les traductions": "اقتراح الترجمات",

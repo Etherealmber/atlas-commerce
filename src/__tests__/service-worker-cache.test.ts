@@ -8,7 +8,8 @@ function harness() {
   const open = vi.fn(async (name: string) => {
     if (!stores.has(name)) stores.set(name, new Map());
     const store = stores.get(name)!;
-    return { match: async (request: Request | string) => store.get(typeof request === 'string' ? new URL(request, 'https://atlas.test').href : request.url)?.clone(), put: async (request: Request, response: Response) => { store.set(request.url, response.clone()); }, keys: async () => [...store.keys()].map(url => new Request(url)), delete: async (request: Request) => store.delete(request.url) };
+    const key = (request: Request | string) => typeof request === 'string' ? new URL(request, 'https://atlas.test').href : request.url;
+    return { match: async (request: Request | string) => store.get(key(request))?.clone(), put: async (request: Request | string, response: Response) => { store.set(key(request), response.clone()); }, keys: async () => [...store.keys()].map(url => new Request(url)), delete: async (request: Request | string) => store.delete(key(request)) };
   });
   const caches = { open, keys: async () => [...stores.keys()], delete: vi.fn(async (key: string) => stores.delete(key)), match: vi.fn(async (): Promise<Response | undefined> => undefined) };
   const network = vi.fn(async (_request: Request): Promise<Response> => new Response('bundle', { headers: { 'content-type': 'application/javascript', 'cache-control': 'public, max-age=31536000, immutable' } }));
@@ -94,6 +95,20 @@ describe('service worker shared assets and private data', () => {
     h.network.mockRejectedValueOnce(new Error('offline'));
     expect(await (await h.send('/navigate-test')).text()).toBe('known shell');
   });
+  it('round-trips a freshly cached navigation shell for the next offline navigation', async () => {
+    const h = harness();
+    const page = new Response('<!doctype html><main>fresh shell</main>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    Object.defineProperty(page, 'url', { value: 'https://atlas.test/navigate-test' });
+    h.network.mockResolvedValueOnce(page);
+
+    expect(await (await h.send('/navigate-test')).text()).toContain('fresh shell');
+    expect(h.stores.get('atlas-shell-v12')?.has('https://atlas.test/')).toBe(true);
+
+    h.network.mockRejectedValueOnce(new Error('offline'));
+    expect(await (await h.send('/navigate-test')).text()).toContain('fresh shell');
+    expect(h.network).toHaveBeenCalledTimes(2);
+  });
+
   it('does not store a redirect or private document as the offline shell', async () => {
     const h = harness();
     const redirected = new Response('wrong', { headers: { 'content-type': 'text/html' } });

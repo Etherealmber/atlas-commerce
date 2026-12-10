@@ -2853,24 +2853,13 @@ app.get('*', async (c) => {
 
 export default {
   /**
-   * Scheduled entry point for finance reminders, Agent cleanup and database
-   * backup. The backup branch does not resolve until its Durable Object job is
-   * terminal, so Cron event success represents a completed backup, not enqueue.
+   * Scheduled entry point for finance reminders and Agent cleanup.
+   * Database backups are triggered only by the authenticated external
+   * cron-job.org endpoint, never by a Wrangler Cron Trigger.
    * Finance reminders are idempotent through their durable unique outbox keys.
    */
   async scheduled(event: any, env: Env, _ctx: ExecutionContext): Promise<void> {
     const job = classifyScheduledJob(event?.cron);
-    if (job === 'database-backup') {
-      // Await the Durable Object's terminal result so Cloudflare's Cron event
-      // cannot report success merely because a job was accepted into a queue.
-      const { runScheduledBackup } = await import('./lib/scheduledBackup');
-      const completed = await runScheduledBackup(env);
-      console.log('[cron-backup] completed', JSON.stringify({
-        outcome: completed.result?.skipped === true ? 'cooldown' : 'created',
-        attempts: completed.attempts || 1,
-      }));
-      return;
-    }
     if (job === 'agent-cleanup') {
       try {
         const hub = env.DEMO_HUB?.get(env.DEMO_HUB.idFromName('demo-legacy-cleanup'));

@@ -3,10 +3,9 @@ import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { expect, it } from 'vitest';
-import { DATABASE_BACKUP_CRON } from '../lib/agentCronRouting';
 import { decryptBackupBytes } from '../routes/backups';
 
-it('runs the configured Cloudflare Cron Trigger through the real DO alarm, D1 backup and R2 publication', async () => {
+it('runs the bounded supervisor harness through the real DO alarm, D1 backup and R2 publication', async () => {
   const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/scheduled-backup-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
   const key = 'synthetic-scheduled-backup-only';
   const mf = new Miniflare(convertV4MiniflareOptions({
@@ -27,8 +26,10 @@ it('runs the configured Cloudflare Cron Trigger through the real DO alarm, D1 ba
     await db.exec("CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL); INSERT INTO products VALUES (1, 'scheduled smoke');");
 
     const handler = await mf.getWorker();
-    const invocation = await handler.scheduled({ cron: DATABASE_BACKUP_CRON, scheduledTime: new Date() });
-    expect(invocation.outcome).toBe('ok');
+    const response = await handler.fetch('https://test.local/__test/scheduled-backup', { method: 'POST' } as any);
+    expect(response.status).toBe(200);
+    const invocation = await response.json() as any;
+    expect(invocation).toMatchObject({ success: true, data: { status: 'ok', attempts: 1 } });
 
     const namespace = await mf.getDurableObjectNamespace('RESTORE_HUB');
     const stub = namespace.get(namespace.idFromName('cron-backup'));

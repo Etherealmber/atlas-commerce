@@ -96,24 +96,32 @@ export class RestoreHub {
     }
     if (request.method === 'POST' && path === '/cron-backup/start') {
       const body = (await request.json().catch(() => ({}))) as { force?: boolean; skip_backup?: boolean };
-      const prev = await this.state.storage.get<CronBackupJob>('cron_job');
-      const prevAt = Date.parse(prev?.started_at || prev?.queued_at || '') || 0;
-      if (prev && (prev.status === 'running' || prev.status === 'queued') && Date.now() - prevAt < CRON_STALE_MS) {
-        return Response.json({ success: true, already_running: true, data: prev });
+      const outcome = await this.state.storage.transaction(async (txn) => {
+        const prev = await txn.get<CronBackupJob>('cron_job');
+        // A resumed attempt keeps started_at for history. Use its fresh attempt
+        // timestamp for liveness so an old original start cannot admit a rival.
+        const prevAt = Date.parse(prev?.attempt_started_at || prev?.started_at || prev?.queued_at || '') || 0;
+        if (prev && (prev.status === 'running' || prev.status === 'queued') && Date.now() - prevAt < CRON_STALE_MS) {
+          return { existing: prev, job: null };
+        }
+        const job: CronBackupJob = {
+          id: `cron-${Date.now().toString(36)}`,
+          status: 'queued',
+          force: Boolean(body.force),
+          skip_backup: Boolean(body.skip_backup),
+          queued_at: new Date().toISOString(),
+          attempts: 0,
+        };
+        await txn.put('cron_job', job);
+        // Keep queue publication and the alarm atomic.
+        await txn.setAlarm(Date.now() + 50);
+        return { existing: null, job };
+      });
+      if (outcome.existing) {
+        return Response.json({ success: true, already_running: true, data: outcome.existing });
       }
-      const job: CronBackupJob = {
-        id: `cron-${Date.now().toString(36)}`,
-        status: 'queued',
-        force: Boolean(body.force),
-        skip_backup: Boolean(body.skip_backup),
-        queued_at: new Date().toISOString(),
-        attempts: 0,
-      };
-      await this.state.storage.put('cron_job', job);
       this.cronStatusFallback = null;
-      // Run right after this response: the alarm has its own 15-minute budget.
-      await this.state.storage.setAlarm(Date.now() + 50);
-      return Response.json({ success: true, data: job });
+      return Response.json({ success: true, data: outcome.job });
     }
 
     if (request.method === 'GET' && (path === '/' || path === '/status')) {
@@ -219,33 +227,99 @@ export class RestoreHub {
     await notifyScheduledBackupFailure(this.env);
   }
 
+  /** Atomically publish an attempt state only while its job identity and sequence still match. */
+  private async writeCronJobIfCurrent(
+    job: CronBackupJob,
+    expectedAttempts: number,
+    allowedStatuses: readonly CronBackupJob['status'][],
+  ): Promise<boolean> {
+    return this.state.storage.transaction(async (txn) => {
+      const current = await txn.get<CronBackupJob>('cron_job');
+      if (!current || current.id !== job.id || (current.attempts || 0) !== expectedAttempts || !allowedStatuses.includes(current.status)) {
+        return false;
+      }
+      await txn.put('cron_job', job);
+      return true;
+    });
+  }
+
   private async runCronBackup(cron: CronBackupJob): Promise<void> {
     const startedAt = cron.started_at || new Date().toISOString();
-    const running: CronBackupJob = { ...cron, status: 'running', started_at: startedAt, attempts: (cron.attempts || 0) + 1 };
-    this.cronStatusFallback = running;
+    const previousAttempts = cron.attempts || 0;
+    const running: CronBackupJob = {
+      ...cron,
+      status: 'running',
+      started_at: startedAt,
+      attempt_started_at: new Date().toISOString(),
+      attempts: previousAttempts + 1,
+    };
+    const recordRun = (finishedAt: string, success: boolean, result?: Record<string, unknown>) =>
+      recordBackupRunHistory(this.env.DB, {
+        source: 'scheduled', startedAt, finishedAt, success,
+        cooldown: Boolean(cron.skip_backup), result,
+      });
+    const clearFallbackForThisJob = () => {
+      if (this.cronStatusFallback?.id === cron.id) this.cronStatusFallback = null;
+    };
+
     try {
-      await this.state.storage.put('cron_job', running);
+      const claimed = await this.writeCronJobIfCurrent(running, previousAttempts, ['queued', 'running']);
+      if (!claimed) return;
     } catch {
       const finishedAt = new Date().toISOString();
-      const failed: CronBackupJob = { ...running, status: 'failed', finished_at: finishedAt, error: 'BACKUP_STORAGE_UNAVAILABLE' };
+      const failed: CronBackupJob = {
+        ...running,
+        status: 'failed',
+        finished_at: finishedAt,
+        error: 'BACKUP_STORAGE_UNAVAILABLE',
+      };
       this.cronStatusFallback = failed;
-      try { await this.state.storage.put('cron_job', failed); } catch { console.error('cron_backup_status_write_unavailable'); }
-      await recordBackupRunHistory(this.env.DB, { source: 'scheduled', startedAt, finishedAt, success: false, cooldown: Boolean(cron.skip_backup) });
-      await this.reportCronFailure();
+      try {
+        const persisted = await this.writeCronJobIfCurrent(failed, previousAttempts, ['queued', 'running']);
+        if (!persisted) { clearFallbackForThisJob(); return; }
+      } catch {
+        console.error('cron_backup_status_write_unavailable');
+        await recordRun(finishedAt, false);
+        await notifyScheduledBackupFailure(this.env);
+        // A failed terminal write must reject the alarm so the runtime can retry.
+        throw new Error('BACKUP_STORAGE_UNAVAILABLE');
+      }
+      await recordRun(finishedAt, false);
+      await notifyScheduledBackupFailure(this.env);
       return;
     }
 
+    this.cronStatusFallback = running;
     let result: { success: boolean; error?: string; [key: string]: unknown };
     try {
       const { executeCronBackup } = await import('../routes/backups');
       result = await executeCronBackup(this.env, { force: cron.force, skipBackup: cron.skip_backup });
     } catch {
       const finishedAt = new Date().toISOString();
-      const failed: CronBackupJob = { ...running, status: 'failed', finished_at: finishedAt, error: 'BACKUP_SCHEDULED_JOB_FAILED' };
-      this.cronStatusFallback = failed;
-      try { await this.state.storage.put('cron_job', failed); } catch { console.error('cron_backup_status_write_unavailable'); }
-      await recordBackupRunHistory(this.env.DB, { source: 'scheduled', startedAt, finishedAt, success: false, cooldown: Boolean(cron.skip_backup) });
-      await this.reportCronFailure();
+      const failed: CronBackupJob = {
+        ...running,
+        status: 'failed',
+        finished_at: finishedAt,
+        error: 'BACKUP_SCHEDULED_JOB_FAILED',
+      };
+      try {
+        const persisted = await this.writeCronJobIfCurrent(failed, running.attempts || 0, ['running']);
+        if (!persisted) { clearFallbackForThisJob(); await recordRun(finishedAt, false); return; }
+        this.cronStatusFallback = failed;
+      } catch {
+        this.cronStatusFallback = {
+          ...running,
+          status: 'failed',
+          finished_at: finishedAt,
+          error: 'BACKUP_STORAGE_UNAVAILABLE',
+        };
+        console.error('cron_backup_status_write_unavailable');
+        await recordRun(finishedAt, false);
+        await notifyScheduledBackupFailure(this.env);
+        throw new Error('BACKUP_STORAGE_UNAVAILABLE');
+      }
+      await recordRun(finishedAt, false);
+      await notifyScheduledBackupFailure(this.env);
       return;
     }
 
@@ -257,18 +331,46 @@ export class RestoreHub {
       result: { ...result, data: undefined },
       error: result.success ? undefined : 'BACKUP_SCHEDULED_JOB_FAILED',
     };
-    this.cronStatusFallback = finished;
     try {
-      await this.state.storage.put('cron_job', finished);
+      const persisted = await this.writeCronJobIfCurrent(finished, running.attempts || 0, ['running']);
+      if (!persisted) {
+        clearFallbackForThisJob();
+        await recordRun(finishedAt, result.success, result);
+        if (!result.success) await notifyScheduledBackupFailure(this.env);
+        return;
+      }
+      this.cronStatusFallback = finished;
     } catch {
-      const failed: CronBackupJob = { ...running, status: 'failed', finished_at: finishedAt, error: 'BACKUP_STORAGE_UNAVAILABLE' };
+      // Keep a sanitized terminal fallback, and make one guarded attempt to
+      // persist it. If that also fails, reject the alarm for runtime retry.
+      const failed: CronBackupJob = {
+        ...running,
+        status: 'failed',
+        finished_at: finishedAt,
+        error: 'BACKUP_STORAGE_UNAVAILABLE',
+      };
       this.cronStatusFallback = failed;
-      await this.reportCronFailure();
-      // Alarm retries retain the persisted running job; never leak a quota/storage error detail.
-      throw new Error('BACKUP_STORAGE_UNAVAILABLE');
+      try {
+        const persisted = await this.writeCronJobIfCurrent(failed, running.attempts || 0, ['running']);
+        if (!persisted) {
+          clearFallbackForThisJob();
+          await recordRun(finishedAt, result.success, result);
+          if (!result.success) await notifyScheduledBackupFailure(this.env);
+          return;
+        }
+      } catch {
+        console.error('cron_backup_status_write_unavailable');
+        await recordRun(finishedAt, result.success, result);
+        await notifyScheduledBackupFailure(this.env);
+        throw new Error('BACKUP_STORAGE_UNAVAILABLE');
+      }
+      await recordRun(finishedAt, result.success, result);
+      await notifyScheduledBackupFailure(this.env);
+      return;
     }
-    await recordBackupRunHistory(this.env.DB, { source: 'scheduled', startedAt, finishedAt, success: result.success, cooldown: Boolean(cron.skip_backup), result });
-    if (!result.success) await this.reportCronFailure();
+
+    await recordRun(finishedAt, result.success, result);
+    if (!result.success) await notifyScheduledBackupFailure(this.env);
   }
 
   /** Prevent start/cancel/job requests from interleaving with the transaction. */

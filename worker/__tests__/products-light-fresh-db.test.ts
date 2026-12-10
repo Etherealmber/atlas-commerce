@@ -63,6 +63,39 @@ describe('light product list on a brand-new database (demo sandbox, fresh instal
     expect(((await scan.json()) as any).data).toMatchObject({ sku: 'FRESH-1' });
   });
 
+  it('identifies a database fallback separately from a cache miss and does not store it', async () => {
+    const t = await token('alice', 'stock');
+    const original = env.DB;
+    const originalHub = env.MOBILE_HUB;
+    const cacheFetch = vi.fn(async () => Response.json({ success: true, hit: false }));
+    env.MOBILE_HUB = { idFromName: () => 'test-products-cache', get: () => ({ fetch: cacheFetch }) };
+    let fallbackQueries = 0;
+    env.DB = {
+      ...original,
+      prepare(sql: string) {
+        if (sql.includes(' AND (parent_id IS NULL OR parent_id = 0)')) {
+          return { bind: () => ({ all: async () => { throw new Error('primary query unavailable'); } }) };
+        }
+        if (sql.includes('FROM products WHERE is_active = 1 ORDER BY name LIMIT ?')) fallbackQueries++;
+        return original.prepare(sql);
+      },
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const response = await call('/api/products?fields=light&fresh=1', t);
+      expect(response.status).toBe(200);
+      const body: any = await response.json();
+      expect(body.meta).toMatchObject({ cache: 'fallback', fields: 'mobile' });
+      expect(fallbackQueries).toBe(1);
+      expect(cacheFetch).not.toHaveBeenCalled();
+      expect(body.data).toEqual(expect.arrayContaining([expect.objectContaining({ sku: 'FRESH-1' })]));
+    } finally {
+      env.DB = original;
+      env.MOBILE_HUB = originalHub;
+      warn.mockRestore();
+    }
+  });
+
   it('then answers repeat light calls without a PRAGMA per request', async () => {
     const t = await token('alice', 'stock');
     const before = pragmaCalls.length;

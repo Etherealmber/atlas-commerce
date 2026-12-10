@@ -19,7 +19,7 @@ interface BackupRouteDeps {
   purgeAgentConversationsOlderThan: (env: any, days?: number) => Promise<{ deleted: number }>;
 }
 
-/** D1 snapshot → R2 every 12 hours (native Cron Trigger plus external HTTP fallback), 7-day retention. */
+/** D1 snapshot → R2 every 12 hours via the external cron-job.org scheduler, 7-day retention. */
 const BACKUP_RETENTION_DAYS = 7;
 export const BACKUP_CRON_COOLDOWN_SEC = 11.5 * 3600; // 41400s for 12-hour cron cadence
 const MIN_KEEP_SNAPSHOTS = 2;
@@ -1009,14 +1009,17 @@ export type CronBackupJob = {
   force?: boolean;
   skip_backup?: boolean;
   queued_at: string;
+  /** First start time for history; retained when an alarm retry resumes the job. */
   started_at?: string;
+  /** Start time of the current alarm attempt; used only for stale-job detection. */
+  attempt_started_at?: string;
   finished_at?: string;
   attempts?: number;
   result?: Record<string, unknown>;
   error?: string;
 };
 
-/** Shared enqueue path for the HTTP scheduler and Cloudflare Cron Triggers. */
+/** Shared enqueue path for the authenticated external HTTP scheduler. */
 export async function enqueueCronBackup(env: any, hub: DurableObjectStub, force = false): Promise<{
   job: CronBackupJob; skipped: boolean; alreadyRunning: boolean;
 }> {
@@ -2155,11 +2158,10 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   };
 
   /**
-   * External cron entry point (and manual fallback).
+   * External cron-job.org entry point (and manual fallback).
    *
    * A 202 response means the Durable Object accepted the job, not that the
    * backup completed. Poll GET /api/cron/backup-status and require status=ok.
-   * Cloudflare's native scheduled handler waits for the same job to terminate.
    * `?wait=1` keeps the synchronous behaviour for short manual runs / tests.
    */
   app.post('/api/cron/backup-execute', async (c) => {

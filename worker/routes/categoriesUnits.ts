@@ -82,37 +82,37 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     url.searchParams.set('q', name);
     url.searchParams.set('langpair', `${body.language}|${body.target}`);
     if (c.env.MYMEMORY_CONTACT_EMAIL) url.searchParams.set('de', c.env.MYMEMORY_CONTACT_EMAIL);
-    const attempt = async (provider: 'mymemory' | 'google'): Promise<string | null> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-      try {
-        const response = provider === 'mymemory'
-          ? await fetch(url.toString(), { signal: controller.signal })
-          : await fetch('https://translation.googleapis.com/language/translate/v2', {
-            method: 'POST', signal: controller.signal,
-            headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': String(c.env.GOOGLE_TRANSLATE_API_KEY).trim() },
-            body: JSON.stringify({ q: name, source: body.language, target: body.target, format: 'text' }),
-          });
-        if (response.status === 429) { if (response.body) await response.body.cancel().catch(() => {}); console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
-        if (!response.ok || !response.body) { if (response.body) await response.body.cancel().catch(() => {}); console.warn('catalog_translation_provider_failed', { provider, reason: 'http', status: response.status }); return null; }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let translated: string | null = null;
+    try {
+      // MyMemory's public GET endpoint needs no API key. Never send catalog data
+      // to a paid translation provider when this free service is unavailable.
+      const response = await fetch(url.toString(), { signal: controller.signal });
+      if (response.status === 429) {
+        if (response.body) await response.body.cancel().catch(() => {});
+        console.warn('catalog_translation_provider_failed', { provider: 'mymemory', reason: 'quota' });
+      } else if (!response.ok || !response.body) {
+        if (response.body) await response.body.cancel().catch(() => {});
+        console.warn('catalog_translation_provider_failed', { provider: 'mymemory', reason: 'http', status: response.status });
+      } else {
         const result = JSON.parse(await readBounded(response.body, 32768));
-        if (provider === 'mymemory' && (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || '')))) { console.warn('catalog_translation_provider_failed', { provider, reason: 'quota' }); return null; }
-        if (provider === 'mymemory' && Number(result?.responseStatus) !== 200) { console.warn('catalog_translation_provider_failed', { provider, reason: 'provider_status', status: Number(result?.responseStatus) || 0 }); return null; }
-        const translated = provider === 'mymemory' ? result?.responseData?.translatedText : result?.data?.translations?.[0]?.translatedText;
-        if (typeof translated !== 'string' || !translated.trim() || !validLocalizedNames([translated])) { console.warn('catalog_translation_provider_failed', { provider, reason: 'invalid_response' }); return null; }
-        return translated.trim();
-      } catch {
-        console.warn('catalog_translation_provider_failed', { provider, reason: controller.signal.aborted ? 'timeout' : 'network_or_invalid_response' });
-        return null;
-      } finally { clearTimeout(timer); }
-    };
-    const primary = await attempt('mymemory');
-    if (primary) return c.json({ success: true, data: { target: body.target, name: primary } });
-    if (String(c.env.GOOGLE_TRANSLATE_API_KEY || '').trim()) {
-      const fallback = await attempt('google');
-      if (fallback) return c.json({ success: true, data: { target: body.target, name: fallback, provider: 'google' } });
-    }
-    // Translation is an optional suggestion; preserve the source name when providers are unavailable.
+        if (result?.quotaFinished === true || Number(result?.responseStatus) === 429 || /^MYMEMORY WARNING:/i.test(String(result?.responseData?.translatedText || ''))) {
+          console.warn('catalog_translation_provider_failed', { provider: 'mymemory', reason: 'quota' });
+        } else if (Number(result?.responseStatus) !== 200) {
+          console.warn('catalog_translation_provider_failed', { provider: 'mymemory', reason: 'provider_status', status: Number(result?.responseStatus) || 0 });
+        } else {
+          const candidate = result?.responseData?.translatedText;
+          if (typeof candidate === 'string' && candidate.trim() && validLocalizedNames([candidate])) translated = candidate.trim();
+          else console.warn('catalog_translation_provider_failed', { provider: 'mymemory', reason: 'invalid_response' });
+        }
+      }
+    } catch {
+      console.warn('catalog_translation_provider_failed', { provider: 'mymemory', reason: controller.signal.aborted ? 'timeout' : 'network_or_invalid_response' });
+    } finally { clearTimeout(timer); }
+    if (translated) return c.json({ success: true, data: { target: body.target, name: translated } });
+    // The source name is authoritative input from Settings. If MyMemory is
+    // unavailable (including quota exhaustion), preserve it as a safe fallback.
     return c.json({ success: true, data: { target: body.target, name, provider: 'source', fallback: true } });
   });
 

@@ -191,6 +191,39 @@ describe('Groq issue triage (free tier friendly)', () => {
     expect(limited).toBe(1);
   });
 
+  it('keeps the abort deadline active until the provider response body is consumed', async () => {
+    const input = { kind: 'crash' as const, channel: 'web' as const, message: 'boom' };
+    let started!: () => void;
+    const fetchStarted = new Promise<void>(resolve => { started = resolve; });
+    let signal: AbortSignal | undefined;
+    let bodyAborted = false;
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+      signal = init.signal as AbortSignal;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal!.addEventListener('abort', () => {
+            bodyAborted = true;
+            controller.error(new DOMException('aborted', 'AbortError'));
+          }, { once: true });
+        },
+      });
+      started();
+      return new Response(body, { headers: { 'content-type': 'application/json' } });
+    });
+    vi.useFakeTimers();
+    try {
+      const pending = triageIssue({ DB: made.db, GROQ_API_KEY: 'gsk_test' }, input, fetcher);
+      await fetchStarted;
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(9000);
+      await expect(pending).resolves.toBeNull();
+      expect(signal?.aborted).toBe(true);
+      expect(bodyAborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a triaged crash gets the AI title, analysis and severity label', async () => {
     const posts: any[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: any) => {

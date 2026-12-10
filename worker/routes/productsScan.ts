@@ -260,7 +260,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     const listRole = normalizeInventoryRole(sessionUserFromHeader(c.req.header('Authorization')).role);
     results = (results || []).map((r: any) => scrubProductForRole(withInventoryActors(r), listRole));
     return c.json(
-      { success: true, data: results, meta: { cache: cacheable ? 'miss' : 'bypass', fields: light ? 'mobile' : 'full' } },
+      { success: true, data: results, meta: { cache: fallbackUsed ? 'fallback' : cacheable ? 'miss' : 'bypass', fields: light ? 'mobile' : 'full' } },
       200,
       { 'Cache-Control': light ? 'private, max-age=60' : 'private, max-age=15' },
     );

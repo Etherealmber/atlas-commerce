@@ -117,9 +117,26 @@ it('uses a read-only PR signal and trusted follow-up without pull_request_target
   for (const workflow of [auto, issue]) {
     expect(workflow).not.toContain('pull_request_target:');
     expect(workflow).toContain('workflow_run:');
-    expect(workflow).toContain('github.event.workflow_run.path ==');
   }
-  expect(auto).toContain('pr-label-signal.yml');
+  expect(issue).toContain("github.event.workflow_run.path == '.github/workflows/pr-signal.yml'");
+  expect(auto).toContain('PR auto-merge label signal');
+  for (const verification of [
+    'PR auto-merge label signal',
+    'Agent functional browser contract',
+    'Agent history contract',
+    'API guard (worker)',
+    'Backup and restore simulation (local workerd)',
+    'D1 fresh migrations guard',
+    'Frontend guard (client)',
+    'OSV-Scanner',
+    'Product performance contracts',
+    'Rust Finance WASM Core & Production Pipeline',
+    'Themes & CSS guard',
+  ]) expect(auto).toContain(`- "${verification}"`);
+  expect(auto).toContain("github.event.workflow_run.event == 'pull_request'");
+  expect(auto).toContain("github.event.workflow_run.conclusion == 'success'");
+  expect(auto).toContain('CURRENT_SHA');
+  expect(auto).toContain('-f sha="$SHA"');
   expect(auto).not.toContain('labels[]=automerge');
   expect(auto).toContain('has no automerge label');
   expect(readFileSync('.github/workflows/pr-label-signal.yml', 'utf8')).toContain('types: [labeled]');

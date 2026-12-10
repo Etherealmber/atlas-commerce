@@ -2995,7 +2995,7 @@
   "Tous les noms sont déjà remplis.": "Tous les noms sont déjà remplis.",
   "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.": "Limite de traduction atteinte. Réessayez plus tard ou saisissez les noms manuellement.",
   "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.": "Service de traduction indisponible. Réessayez plus tard ou saisissez les noms manuellement.",
-  "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "Le nom saisi est envoyé à MyMemory et, si nécessaire et configuré, à Google Traduction. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.",
+  "Le nom saisi est envoyé à MyMemory. Si le service est indisponible, le nom source est conservé; aucune traduction payante n’est appelée. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.": "Le nom saisi est envoyé à MyMemory. Si le service est indisponible, le nom source est conservé; aucune traduction payante n’est appelée. Vérifiez les propositions avant d’enregistrer. Les champs déjà remplis ne sont pas remplacés.",
   "Traductions proposées. Vérifiez-les avant d’enregistrer.": "Traductions proposées. Vérifiez-les avant d’enregistrer.",
   "Proposer les traductions": "Proposer les traductions",
   "Traduction en cours…": "Traduction en cours…",

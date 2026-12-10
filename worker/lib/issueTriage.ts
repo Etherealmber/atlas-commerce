@@ -193,9 +193,8 @@ export async function triageIssue(env: TriageEnv, input: TriageInput, fetcher: F
     const model = String(env.GROQ_ISSUES_MODEL || ISSUE_TRIAGE_DEFAULT_MODEL).slice(0, 80);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 9000);
-    let res: Response;
     try {
-      res = await fetcher('https://api.groq.com/openai/v1/chat/completions', {
+      const res = await fetcher('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         redirect: 'manual',
         signal: controller.signal,
@@ -212,16 +211,25 @@ export async function triageIssue(env: TriageEnv, input: TriageInput, fetcher: F
           ],
         }),
       });
-    } finally { clearTimeout(timer); }
-    if (res.status === 429) {
-      const retryAfter = Number(res.headers.get('retry-after')) || 0;
-      await cfgSet(env.DB, 'groq_issue_triage_pause', String(Date.now() + Math.max(60, Math.min(retryAfter || 300, 6 * 3600)) * 1000));
+      if (res.status === 429) {
+        const retryAfter = Number(res.headers.get('retry-after')) || 0;
+        if (res.body) await res.body.cancel().catch(() => {});
+        await cfgSet(env.DB, 'groq_issue_triage_pause', String(Date.now() + Math.max(60, Math.min(retryAfter || 300, 6 * 3600)) * 1000));
+        return null;
+      }
+      if (!res.ok) {
+        if (res.body) await res.body.cancel().catch(() => {});
+        return null;
+      }
+      // Keep the abort timer alive until the response body has been consumed.
+      const j: any = await res.json().catch(() => null);
+      const content = j?.choices?.[0]?.message?.content;
+      return parseTriage(String(content || ''), model);
+    } catch {
       return null;
+    } finally {
+      clearTimeout(timer);
     }
-    if (!res.ok) return null;
-    const j: any = await res.json().catch(() => null);
-    const content = j?.choices?.[0]?.message?.content;
-    return parseTriage(String(content || ''), model);
   } catch {
     return null;
   }

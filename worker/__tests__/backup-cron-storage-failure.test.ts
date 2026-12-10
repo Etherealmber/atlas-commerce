@@ -26,6 +26,11 @@ describe('scheduled backup storage failures', () => {
       get: async () => undefined,
       put: async () => { throw new Error(quotaError); },
       setAlarm: async () => {},
+      transaction: async (fn: (txn: any) => Promise<unknown>) => fn({
+        get: async () => undefined,
+        put: async () => { throw new Error(quotaError); },
+        setAlarm: async () => {},
+      }),
     };
     const env: any = {
       CRON_SECRET: 'cron-secret',
@@ -52,7 +57,7 @@ describe('scheduled backup storage failures', () => {
     expect(JSON.stringify(report)).not.toContain(quotaError);
   });
 
-  it('notifies when the native Cron supervisor cannot enqueue because the Durable Object rejects storage writes', async () => {
+  it('notifies when the backup supervisor cannot enqueue because the Durable Object rejects storage writes', async () => {
     const { runScheduledBackup } = await import('../lib/scheduledBackup');
     const quotaError = 'Exceeded allowed rows written in Durable Objects free tier.';
     const env: any = {
@@ -79,10 +84,15 @@ describe('scheduled backup storage failures', () => {
       get: async (key: string) => store.get(key),
       put: async () => { throw new Error(quotaError); },
       setAlarm: async () => {},
+      transaction: async (fn: (txn: any) => Promise<unknown>) => fn({
+        get: async (key: string) => store.get(key),
+        put: async () => { throw new Error(quotaError); },
+        setAlarm: async () => {},
+      }),
     };
     const hub = new RestoreHub({ storage } as any, { DB: {} } as any);
 
-    await expect(hub.alarm()).resolves.toBeUndefined();
+    await expect(hub.alarm()).rejects.toThrow('BACKUP_STORAGE_UNAVAILABLE');
     const response = await hub.fetch(new Request('https://cron-backup/cron-backup/status'));
     const status = await response.json() as any;
     expect(status.data).toMatchObject({ id: queued.id, status: 'failed', error: 'BACKUP_STORAGE_UNAVAILABLE' });

@@ -4,7 +4,18 @@ name: Auto-merge verified PRs
 # automatically. A labeled PR is merged only after all checks are green.
 on:
   workflow_run:
-    workflows: ["PR auto-merge label signal"]
+    workflows:
+      - "PR auto-merge label signal"
+      - "Agent functional browser contract"
+      - "Agent history contract"
+      - "API guard (worker)"
+      - "Backup and restore simulation (local workerd)"
+      - "D1 fresh migrations guard"
+      - "Frontend guard (client)"
+      - "OSV-Scanner"
+      - "Product performance contracts"
+      - "Rust Finance WASM Core & Production Pipeline"
+      - "Themes & CSS guard"
     types: [completed]
   check_suite:
     types: [completed]
@@ -18,7 +29,11 @@ concurrency:
 jobs:
   merge:
     name: automerge-merge
-    if: github.event_name == 'check_suite' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.path == '.github/workflows/pr-label-signal.yml')
+    if: >-
+      github.event_name == 'check_suite' ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -45,10 +60,16 @@ jobs:
               echo "PR #$PR has no automerge label — held (remove/add the label to control merging)."
               continue
             fi
-            DRAFT=$(gh api "repos/$REPO/pulls/$PR" -q '.draft')
+            PR_DATA=$(gh api "repos/$REPO/pulls/$PR")
+            DRAFT=$(printf '%s' "$PR_DATA" | node -e 'let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).draft))')
+            CURRENT_SHA=$(printf '%s' "$PR_DATA" | node -e 'let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).head.sha))')
             if [ "$DRAFT" = "true" ]; then echo "PR #$PR is draft — held."; continue; fi
+            if [ "$CURRENT_SHA" != "$SHA" ]; then
+              echo "PR #$PR head moved to $CURRENT_SHA (triggered SHA $SHA) — held."
+              continue
+            fi
 
-            # Every check run on the head commit must be completed and green.
+            # Every check run on the current head commit must be completed and green.
             # Verdict over every check run on the head commit, excluding:
             #  - our own two jobs (this job would otherwise wait for itself
             #    forever — its own check run is always "in_progress");
@@ -90,7 +111,7 @@ jobs:
               continue
             fi
             if [ "$PENDING" != "0" ] || [ "$BAD" != "0" ]; then
-              echo "PR #$PR not fully green yet (pending=$PENDING failing=$BAD) — waiting for a later check_suite event."
+              echo "PR #$PR not fully green yet (pending=$PENDING failing=$BAD) — waiting for another check-suite or verification workflow completion."
               if [ "$BAD" != "0" ]; then
                 gh pr comment "$PR" --body "⛔ Auto-merge held: $BAD check(s) failing on \`${SHA:0:7}\`. It will merge automatically as soon as everything is green." || true
               fi
@@ -105,7 +126,7 @@ jobs:
             fi
 
             echo "All ${TOTAL} checks green — merging PR #$PR."
-            if gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=merge -f commit_title="Merge pull request #$PR (auto-merged: all checks green)"; then
+            if gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f sha="$SHA" -f merge_method=merge -f commit_title="Merge pull request #$PR (auto-merged: all checks green)"; then
               gh pr comment "$PR" --body "✅ Auto-merged: all ${TOTAL} checks green on \`${SHA:0:7}\`." || true
             else
               echo "Merge call failed (maybe already merged by a concurrent event) — checking state."

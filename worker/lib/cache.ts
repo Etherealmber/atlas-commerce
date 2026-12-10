@@ -103,7 +103,7 @@ export async function getCacheGen(kv: KVNamespace | undefined): Promise<number> 
   }
 }
 
-export async function bumpCacheGen(kv: KVNamespace | undefined, hub?: DurableObjectNamespace): Promise<void> {
+export async function bumpCacheGen(kv: KVNamespace | undefined, _hub?: DurableObjectNamespace): Promise<void> {
   const scope = currentDataScope();
   const cur = memGens.get(scope)?.value || 1;
   const next = cur + 1;
@@ -119,13 +119,6 @@ export async function bumpCacheGen(kv: KVNamespace | undefined, hub?: DurableObj
   memDelPrefix('settings');
   memDelPrefix(PRODUCTS_PREFIX);
   memDelPrefix('g');
-
-  if (hub) {
-    try {
-      const stub = hub.get(hub.idFromName('atlas-main'));
-      await stub.fetch('https://hub/cache/invalidate', { method: 'POST' });
-    } catch { /* best-effort */ }
-  }
 
   if (!kv || !canKvWrite()) return;
   const now = Date.now();
@@ -193,24 +186,14 @@ export function hasLiveCache(env: { MOBILE_HUB?: DurableObjectNamespace; CACHE?:
 }
 
 export async function doCacheGet<T>(
-  hub: DurableObjectNamespace | undefined,
+  _hub: DurableObjectNamespace | undefined,
   kv: KVNamespace | undefined,
   key: string,
   ttlSeconds: number,
 ): Promise<T | null> {
-  if (hub && typeof (hub as any).get === 'function') {
-    try {
-      const stub = hub.get(hub.idFromName('atlas-main'));
-      const res = await stub.fetch(`https://hub/cache?key=${encodeURIComponent(key)}`);
-      if (res.ok) {
-        const body = (await res.json()) as { hit?: boolean; data?: T };
-        if (body.hit && body.data !== undefined) {
-          return body.data;
-        }
-        return null;
-      }
-    } catch { /* fall through to in-isolate memory / KV */ }
-  }
+  // Generic cache traffic is served by isolate memory / the throttled KV layer.
+  // Routing every cache hit through a shared DO multiplies account-wide DO
+  // request and storage usage on otherwise read-only API calls.
   const memKey = `${key}:g${await getCacheGen(kv)}`;
   const hit = await kvGetJson<T>(kv, memKey);
   if (hit != null) memPut(memKey, hit, ttlSeconds);
@@ -218,26 +201,14 @@ export async function doCacheGet<T>(
 }
 
 export async function doCachePut(
-  hub: DurableObjectNamespace | undefined,
+  _hub: DurableObjectNamespace | undefined,
   kv: KVNamespace | undefined,
   key: string,
   value: unknown,
   ttlSeconds: number,
 ): Promise<void> {
   const ttl = Math.max(30, Math.min(3600, Math.floor(ttlSeconds || DEFAULT_CACHE_TTL)));
-  if (hub && typeof (hub as any).get === 'function') {
-    try {
-      const stub = hub.get(hub.idFromName('atlas-main'));
-      await stub.fetch(`https://hub/cache?key=${encodeURIComponent(key)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ value, ttl }),
-      });
-      return;
-    } catch { /* fall through to KV */ }
-  }
   const memKey = `${key}:g${await getCacheGen(kv)}`;
-  memPut(memKey, value, ttl);
   await kvPutJson(kv, memKey, value, ttl);
 }
 

@@ -14,9 +14,9 @@ type SupervisorOptions = {
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 /**
- * Queue the scheduled backup and do not report Cron success until the durable
- * job reaches a terminal `ok` state. A successful enqueue/HTTP 202 is not proof
- * that any backup work completed.
+ * Optional bounded supervisor for callers that must await a Durable Object
+ * backup. Production scheduling is external (cron-job.org); a successful
+ * enqueue/HTTP 202 is never proof that backup work completed.
  */
 async function runScheduledBackupInner(env: any, options: SupervisorOptions): Promise<CronBackupJob> {
   const now = options.now || Date.now;
