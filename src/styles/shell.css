@@ -4138,8 +4138,18 @@ html body .audit-detail-modal.audit-detail-modal--expanded {
 /* Catalog controls align with their tables and dialogs in both directions. */
 .catalog-add-cell { text-align: end !important; width: 1%; white-space: nowrap; }
 .catalog-add-cell button { white-space: nowrap; text-transform: none; letter-spacing: normal; }
-.catalog-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-block-start: 10px; }
-.catalog-dialog-actions button { min-height: 42px; }
+.catalog-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-block-start: 10px; }
+.catalog-dialog-actions > button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  margin: 0 !important;
+  line-height: 1 !important;
+}
 @media (max-width: 480px) {
   .catalog-dialog-actions > button { flex: 1 1 auto; }
 }

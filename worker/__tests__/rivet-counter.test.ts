@@ -7,6 +7,7 @@ import { registerRivetCounterRoutes } from '../routes/rivetCounter';
 const ENDPOINT = 'https://haytamhgghts02-api.onrivet.dev';
 const TOKEN = 'test-only-rivet-token';
 
+type ProbeItem = { path: string; ciphertext: string; destination: 'r2' };
 type FakeClient = {
   counter: {
     getOrCreate: (key: readonly string[]) => {
@@ -14,12 +15,30 @@ type FakeClient = {
       increment: (amount: number) => Promise<number>;
     };
   };
+  journalBuffer: {
+    getOrCreate: (key: readonly string[]) => {
+      enqueueBatch: (payload: { items: ProbeItem[] }) => Promise<{ accepted: boolean; accepted_count?: number }>;
+      nextBatch: (options: { limit: number }) => Promise<{ items: ProbeItem[] }>;
+      acknowledge: (payload: { paths: string[] }) => Promise<{ acknowledged: boolean; removed_count?: number; pending_count?: number }>;
+      status: () => Promise<{ pending_count: number }>;
+    };
+  };
 };
 
-function setup(options: { owner?: boolean; token?: string; count?: number } = {}) {
-  const calls: { endpoint?: string; token?: string; key?: readonly string[]; amount?: number } = {};
+function setup(options: { owner?: boolean; token?: string; count?: number; journalBusy?: boolean; journalReadFailure?: boolean } = {}) {
+  const calls: {
+    endpoint?: string;
+    token?: string;
+    key?: readonly string[];
+    amount?: number;
+    journalKey?: readonly string[];
+    journalItems: ProbeItem[];
+    journalEnqueued: ProbeItem[];
+    journalAckPaths: string[];
+  } = { journalItems: [], journalEnqueued: [], journalAckPaths: [] };
   const owner = options.owner ?? true;
   const count = options.count ?? 7;
+  if (options.journalBusy) calls.journalItems.push({ path: 'old-probe-item', ciphertext: 'old', destination: 'r2' });
   const createRivetClient = vi.fn((config: { endpoint: string; token: string }) => {
     calls.endpoint = config.endpoint;
     calls.token = config.token;
@@ -33,6 +52,31 @@ function setup(options: { owner?: boolean; token?: string; count?: number } = {}
               calls.amount = amount;
               return count + amount;
             },
+          };
+        },
+      },
+      journalBuffer: {
+        getOrCreate: (key) => {
+          calls.journalKey = key;
+          return {
+            enqueueBatch: async ({ items }) => {
+              calls.journalEnqueued.push(...items);
+              calls.journalItems.push(...items);
+              return { accepted: true, accepted_count: items.length };
+            },
+            nextBatch: async ({ limit }) => {
+              if (options.journalReadFailure) throw new Error('test read failure');
+              return { items: calls.journalItems.slice(0, limit) };
+            },
+            acknowledge: async ({ paths }) => {
+              calls.journalAckPaths.push(...paths);
+              const before = calls.journalItems.length;
+              for (let index = calls.journalItems.length - 1; index >= 0; index -= 1) {
+                if (paths.includes(calls.journalItems[index].path)) calls.journalItems.splice(index, 1);
+              }
+              return { acknowledged: true, removed_count: before - calls.journalItems.length, pending_count: calls.journalItems.length };
+            },
+            status: async () => ({ pending_count: calls.journalItems.length }),
           };
         },
       },
@@ -56,7 +100,7 @@ function setup(options: { owner?: boolean; token?: string; count?: number } = {}
 const localRivetEndpoint = process.env.RIVET_LOCAL_ENDPOINT;
 const localRivetIntegrationTest = localRivetEndpoint ? it : it.skip;
 
-describe('Rivet counter bridge', () => {
+describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
   it('requires the owner before creating an SDK client', async () => {
     const h = setup({ owner: false });
     const response = await h.app.request('/api/admin/rivet/counter', {}, h.env);
@@ -70,6 +114,62 @@ describe('Rivet counter bridge', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ success: true, data: { key: 'atlas-demo', count: 7 } });
     expect(h.calls).toMatchObject({ endpoint: ENDPOINT, token: TOKEN, key: ['atlas-demo'] });
+  });
+
+  it('requires the owner before opening the JournalBuffer probe Actor', async () => {
+    const h = setup({ owner: false });
+    const response = await h.app.request('/api/admin/rivet/journal-buffer/probe', { method: 'POST' }, h.env);
+    expect(response.status).toBe(403);
+    expect(h.createRivetClient).not.toHaveBeenCalled();
+  });
+
+  it('round-trips one synthetic encrypted envelope through the isolated JournalBuffer Actor', async () => {
+    const h = setup();
+    const response = await h.app.request('/api/admin/rivet/journal-buffer/probe', { method: 'POST' }, h.env);
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result).toEqual({
+      success: true,
+      data: {
+        key: 'settings-probe',
+        enqueued: 1,
+        read: 1,
+        acknowledged: 1,
+        pending_count: 0,
+        sink_delivery_tested: false,
+      },
+    });
+    expect(h.calls).toMatchObject({ endpoint: ENDPOINT, token: TOKEN, journalKey: ['settings-probe'], journalAckPaths: [expect.any(String)] });
+    expect(h.calls.journalEnqueued).toHaveLength(1);
+    expect(h.calls.journalItems).toHaveLength(0);
+    const [item] = h.calls.journalEnqueued;
+    expect(item.path).toMatch(/^api-journal\/v1\/\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f-]{36}\.journal$/);
+    expect(String.fromCharCode(...Uint8Array.from(atob(item.ciphertext), (char) => char.charCodeAt(0)).slice(0, 4))).toBe('AJR1');
+    expect(JSON.stringify(result)).not.toContain(TOKEN);
+  });
+
+  it('refuses to probe if the isolated JournalBuffer already contains pending items', async () => {
+    const h = setup({ journalBusy: true });
+    const response = await h.app.request('/api/admin/rivet/journal-buffer/probe', { method: 'POST' }, h.env);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ success: false, code: 'RIVET_JOURNAL_PROBE_NOT_EMPTY' });
+    expect(h.calls.journalEnqueued).toHaveLength(0);
+    expect(h.calls.journalAckPaths).toHaveLength(0);
+  });
+
+  it('attempts to remove its synthetic item if a JournalBuffer readback fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const h = setup({ journalReadFailure: true });
+    try {
+      const response = await h.app.request('/api/admin/rivet/journal-buffer/probe', { method: 'POST' }, h.env);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toMatchObject({ success: false, code: 'RIVET_JOURNAL_PROBE_FAILED' });
+      expect(h.calls.journalItems).toHaveLength(0);
+      expect(h.calls.journalAckPaths).toEqual([h.calls.journalEnqueued[0]?.path]);
+      expect(log.mock.calls).toEqual([['rivet_journal_probe_failed']]);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('increments only a bounded positive integer and never returns the token', async () => {
@@ -155,6 +255,13 @@ describe('Rivet counter bridge', () => {
     expect(afterResponse.status).toBe(200);
     const after = await afterResponse.json() as { data: { key: string; count: number } };
     expect(after.data).toEqual(incremented.data);
-    expect(createRivetClient).toHaveBeenCalledTimes(3);
+
+    const journalProbeResponse = await app.request('/api/admin/rivet/journal-buffer/probe', { method: 'POST' }, env);
+    expect(journalProbeResponse.status).toBe(200);
+    expect(await journalProbeResponse.json()).toMatchObject({
+      success: true,
+      data: { key: 'settings-probe', enqueued: 1, read: 1, acknowledged: 1, pending_count: 0, sink_delivery_tested: false },
+    });
+    expect(createRivetClient).toHaveBeenCalledTimes(4);
   });
 });

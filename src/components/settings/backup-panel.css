@@ -87,9 +87,9 @@
 }
 .bk-ico--restore { color: #7c3aed; background: rgba(124, 58, 237, 0.1); }
 .bk-ico--file { color: #0f766e; background: rgba(15, 118, 110, 0.1); }
-.bk-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.bk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; }
 .bk-label { font-size: 12px; font-weight: 600; color: var(--muted, #52525b); margin-bottom: -6px; }
-.bk-restore-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.bk-restore-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: auto; }
 .bk-restore-row select { flex: 1 1 200px; min-width: 0; }
 
 .bk-drop {
@@ -150,13 +150,26 @@ html[data-theme="dark"] .bk-panel .bk-drop .bk-drop-text span,
 html[data-theme="dark"] .bk-panel .bk-msg { color: #a1a1aa; }
 html body .content .bk-panel .bk-actions > button:not(#sv-g1):not(#sv-g2):not(#sv-g3),
 html body .content .bk-panel .bk-restore-row > button:not(#sv-g1):not(#sv-g2):not(#sv-g3) {
-  min-height: 38px !important;
-  height: 38px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  max-height: 40px !important;
+  margin: 0 !important;
   padding: 0 16px !important;
   font-size: 13px !important;
+  line-height: 1 !important;
   border-radius: 999px !important;
 }
-html body .content .bk-panel .bk-restore-row > select:not(#sv-g1):not(#sv-g2):not(#sv-g3) { min-height: 38px; height: 38px; }
+html body .content .bk-panel .bk-restore-row > select:not(#sv-g1):not(#sv-g2):not(#sv-g3) {
+  box-sizing: border-box !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  margin: 0 !important;
+}
 
 /* Recovery workspace: calm hierarchy and tactile controls, without changing
    the underlying restore semantics or introducing animation dependencies. */

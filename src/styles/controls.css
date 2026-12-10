@@ -371,12 +371,36 @@ html body .ac-products .pc-check-box:not(#pc-a):not(#ctl-g):not(#ctl-h) {
   border-radius: 6px !important;
 }
 
-/* Monthly accounting exports line up with the 50px month picker. */
+/* Settings monthly exports: picker and download actions share a 50px baseline,
+   including phone layouts where the shared picker normally shrinks to 46px. */
 html body .settings-month-pack-actions {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center !important;
+  gap: 10px;
+}
+html body .settings-month-pack-actions > .form-row {
+  display: flex !important;
+  align-items: center !important;
+  margin: 0 !important;
+}
+html body .settings-month-pack-actions > .form-row .ac-dp-trigger:not(#pk-g):not(#pk-h):not(#pk-i):not(#pk-j) {
+  box-sizing: border-box !important;
+  height: 50px !important;
+  min-height: 50px !important;
+  max-height: 50px !important;
 }
 html body .settings-month-pack-actions > button:not(#month-export-a):not(#month-export-b):not(#month-export-c) {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
   box-sizing: border-box !important;
-  height: 50px !important; min-height: 50px !important;
-  padding-inline: 20px !important; border-radius: 999px !important;
+  height: 50px !important;
+  min-height: 50px !important;
+  max-height: 50px !important;
+  margin: 0 !important;
+  padding-inline: 20px !important;
+  border-radius: 999px !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
 }

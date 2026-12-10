@@ -35,29 +35,32 @@ Do not set `RIVET_ENDPOINT`, `RIVET_TOKEN`, `RIVET_POOL`, `PORT`, or `RIVET_USER
 
 ## Call the Actor through Atlas's Cloudflare Worker
 
-The Worker has an owner-only demo API:
+The Worker has owner-only demo/test APIs:
 
 - `GET /api/admin/rivet/counter`
 - `POST /api/admin/rivet/counter/increment` with `{"amount": 1}` (integer from 1 to 1000)
+- `POST /api/admin/rivet/journal-buffer/probe` writes one synthetic encrypted envelope to the separate `journalBuffer / settings-probe` Actor, reads it back, and acknowledges it. It refuses to run if that isolated test queue is already non-empty and attempts cleanup after a failed round trip. It does not call R2 or Supabase.
 
 The Atlas Worker's `wrangler.jsonc` now sets the non-secret `RIVET_ENDPOINT` to `https://haytamhgghts02-api.onrivet.dev`. Store the cluster token as a **new Cloudflare Worker secret** named `RIVET_TOKEN` (for example, from the repository root run `npx wrangler secret put RIVET_TOKEN --config wrangler.jsonc` and enter it at the secure prompt). Do not put the token in source, a client bundle, a command argument, or logs. This is separate from all existing API keys. Do not use the pool's public URL as `RIVET_ENDPOINT`.
 
-The Worker calls `createClient({ endpoint, token })` server-side and never returns the token. Only the owner-authenticated API route can call this demo Actor. Do not expose the cluster admin token to the browser; it has full cluster access.
+The Worker calls `createClient({ endpoint, token })` server-side and never returns the token. Only the owner-authenticated API routes can call these isolated Rivet Actors. Do not expose the cluster admin token to the browser; it has full cluster access.
 
-## JournalBuffer migration spike (local only)
+## JournalBuffer migration spike (test-only; not production)
 
-The local registry also includes a separate `journalBuffer` Actor as the first migration step for Atlas's existing encrypted journal outbox. This is a storage/API spike only: the production Worker still uses its Cloudflare `JOURNAL_BUFFER` Durable Object, existing queue entries and alarms remain there, and no production binding or traffic has been changed.
+The registry includes a separate `journalBuffer` Actor as the first migration step for Atlas's existing encrypted journal outbox. This is a storage/API spike only: the production Worker still uses its Cloudflare `JOURNAL_BUFFER` Durable Object, existing queue entries and alarms remain there, and production traffic is unchanged.
 
-The spike stores only the existing `AJR1` ciphertext envelopes and their stable event paths/destinations. It does not receive the journal encryption key or Supabase credentials. Its actions support bounded, idempotent enqueue, cursor-based reads, explicit acknowledgement, sanitized failure categories, and pending status. The Worker must remain responsible for decrypting events and calling the existing Supabase/R2 sink. A scheduled Worker consumer, live sink tests, import/export for existing DO records, delivery/rollback verification, and cutover are **not implemented**.
+The spike stores only `AJR1` ciphertext envelopes and their stable event paths/destinations. It does not receive the journal encryption key or Supabase credentials. Its actions support bounded, idempotent enqueue, cursor-based reads, explicit acknowledgement, sanitized failure categories, and pending status. The Worker must remain responsible for decrypting events and calling the existing Supabase/R2 sink. The owner-only Settings probe, when both its Worker route and a Rivet build containing `journalBuffer` are deployed, uses only the isolated `settings-probe` Actor key and a synthetic event; it does not inspect or drain the production Cloudflare queue and does not call a sink. That smoke test is not a delivery test.
 
-To run the local Actor integration test, use two terminals:
+A scheduled Worker consumer, live sink tests, import/export for existing DO records, delivery/rollback verification, and cutover are **not implemented**. No production migration or deployment is implied by the test probe.
+
+To run the local counter-route and JournalBuffer integration tests, use two terminals:
 
 ```sh
 # Terminal 1, from services/rivet-actors/
 npm start
 
 # Terminal 2, from the repository root
-RIVET_LOCAL_ENDPOINT=http://127.0.0.1:6420 npx vitest run worker/__tests__/rivet-journal-buffer.test.ts
+RIVET_LOCAL_ENDPOINT=http://127.0.0.1:6420 npx vitest run worker/__tests__/rivet-counter.test.ts worker/__tests__/rivet-journal-buffer.test.ts
 ```
 
-Without `RIVET_LOCAL_ENDPOINT`, the integration case is skipped. Do not deploy this Actor or switch production traffic until the remaining data, retry, scheduling, access-control, staging-Supabase, and rollback work is approved and verified. The existing `counter` demo remains isolated and unchanged.
+Without `RIVET_LOCAL_ENDPOINT`, the local integration cases are skipped. Do not direct production journal traffic to Rivet or declare the migration live until data import/export, retries, scheduling, access control, staging-sink tests, delivery, rollback, and cutover are approved and verified. The `counter` demo remains isolated from application data.

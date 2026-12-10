@@ -17,8 +17,9 @@ describe('settings « Annuler » reverts in place', () => {
     expect(src).toContain('const savedSettingsRef = useRef<any>(initialSettings);');
     const discard = src.slice(src.indexOf('const discardSettings = () => {'), src.indexOf('const save = async () => {'));
     expect(discard).toContain('setSettings(savedSettingsRef.current)');
-    expect(discard).toContain('setSettingsDirty(false)');
+    expect(discard).not.toContain('setSettingsDirty');
     expect(discard).toContain('setFieldErrors({})');
+    expect(src).toContain('const settingsDirty = !settingsEqual(settings, savedSettingsRef.current);');
     // snapshot refreshed on load and after a successful save
     expect(src).toMatch(/savedSettingsRef\.current = next;\s*setSettings\(next\);/);
     expect(src).toMatch(/setSettings\(res\.data\);\s*savedSettingsRef\.current = res\.data;/);
