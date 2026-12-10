@@ -150,10 +150,11 @@ origine**, donc l'API et la base D1 locales. Pour développer contre l'API de pr
 lancez avec `VITE_API_URL=https://stock.afmarbre.com npm run dev`.
 
 **Mode démo** : `test` / `test` ouvre une base fictive isolée (Durable Object SQLite, données de
-démonstration, modifiable), jamais votre vraie base — 1 heure par appareil et par 24 h, puis
-réinitialisation. Fonctionne en local, en production, sur le web mobile et Android. En ligne, un même
-réseau peut ouvrir 8 nouvelles démos par jour ; en local (localhost / adresse du réseau local) cette
-limite ne s'applique pas, pour tester depuis plusieurs appareils.
+démonstration modifiables), jamais votre vraie base — elle est réinitialisée après 15 minutes sans
+activité et le délai repart lorsqu’elle est utilisée. Une nouvelle session peut démarrer aussitôt après
+la remise à zéro. En ligne, chaque adresse IP est limitée à 8 nouvelles sessions de démo et 120
+connexions de démo par jour ; ces limites réseau ne s'appliquent pas en local (localhost / adresse du réseau
+local). Le mode fonctionne aussi en production, sur le web mobile et Android.
 
 Vérifiez l'API : `curl http://localhost:36521/api/health`.
 
@@ -428,7 +429,7 @@ Cycle bêta **0.x** — la vraie release sera **1.0.0**. Historique repris depui
 <summary><strong>📦 Historique des versions</strong> · 0.0.1-beta → 0.9.3-beta</summary>
 
 ### 0.9.3-beta
-- Mode démo `test` / `test` : base fictive séparée et modifiable, 1 heure par appareil toutes les 24 h, puis remise à zéro ; avertissement à la connexion, compte à rebours, fonctionne aussi en local, sur le web mobile et Android.
+- Mode démo `test` / `test` : base fictive séparée et modifiable, réinitialisée après 15 minutes d’inactivité (l’activité relance le délai) ; nouvelle session possible immédiatement après, dans la limite de 8 nouvelles sessions et 120 connexions de démo par adresse IP et par jour ; avertissement à la connexion et compte à rebours, en local, sur le web mobile et Android.
 - Rapports & crashs : « Renvoyer la file » crée de nouveau les issues (appels GitHub corrigés), un dépôt et un token par application (web / Android), regroupement des crashs identiques, envoi limité pour rester dans l'offre gratuite, et triage IA facultatif (titre, gravité, zone, pistes de correction) ; plantage « contains » sur les pages corrigé et bruit des extensions navigateur ignoré.
 - Connexion : bouton « Continuer » lisible au survol et au toucher, identifiant bien contrasté ; menu hamburger qui ne décale plus la page ; barre latérale des Paramètres et d'À propos repliée plus compacte que dépliée ; À propos en grille 2×2 ; boutons « Modifier », actions produit et cartes de l'accueil qui ne débordent plus.
 - Moins de lectures D1 (index des partenaires, cache des schémas, rafraîchissement du tableau de bord espacé).

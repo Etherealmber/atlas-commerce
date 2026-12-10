@@ -93,9 +93,9 @@ const REASON_MESSAGES: Record<string, string> = {
   NO_CREDENTIALS: 'Aucune biométrie enregistrée. Utilisez le mot de passe.',
   TURNSTILE_FAILED: 'Vérification anti-bot échouée. Rechargez la page.',
   DEVICE_REVOKED: 'Cet appareil a été révoqué depuis un autre appareil. Reconnectez-vous pour restaurer l’accès.',
-  DEMO_EXPIRED: 'Votre démo est terminée. Choisissez un compte pour vous connecter.',
-  DEMO_LEFT: 'Vous avez quitté le mode démo. La base fictive reste disponible jusqu’à la fin de votre heure d’essai.',
-  DEMO_QUOTA: 'Trop d’essais de démo depuis ce réseau aujourd’hui. Réessayez demain.',
+  DEMO_EXPIRED: 'Votre espace de démo a été réinitialisé après 15 minutes sans activité. Vous pouvez en démarrer un nouveau, sous réserve des limites quotidiennes par réseau.',
+  DEMO_LEFT: 'Vous avez quitté le mode démo. La base fictive sera réinitialisée après 15 minutes sans activité.',
+  DEMO_QUOTA: 'La limite quotidienne de connexions ou de nouvelles sessions de démo est atteinte pour cette adresse IP. Réessayez après minuit UTC.',
   DEMO_UNAVAILABLE: 'Le mode démo est momentanément indisponible. Réessayez plus tard.',
 };
 
@@ -694,11 +694,12 @@ export default function Login() {
         started_at: Number(data.demo.started_at),
         expires_at: Number(data.demo.expires_at),
         minutes: Number(data.demo.minutes),
+        idle_minutes: Number(data.demo.idle_minutes || data.demo.minutes),
         window_hours: Number(data.demo.window_hours),
         message: data.demo.message,
         intro_seen: data.demo.state === 'active',
       });
-      // New demo hour → welcome guide + guided tour, like a first install.
+      // Fresh demo generation → welcome guide + guided tour, like a first install.
       if (data.demo.state !== 'active') startDemoGuides();
     }
     if (data.display_name != null || data.avatar_url != null) {
@@ -726,8 +727,8 @@ export default function Login() {
       .catch(() => {});
     // Only the opt-in desktop flow resumes consent; login/OTP themselves are unchanged.
     if (desktopLoginReturn()) { navigate('/login/desktop', { replace: true }); return; }
-    // Demo sandbox: never offer passkey/biometric enrolment for a 1-hour
-    // throwaway account — go straight to the app.
+    // Demo sandbox: never offer passkey/biometric enrolment for a throwaway
+    // account that resets after 15 minutes of inactivity — go straight to the app.
     const skipBioOffer = !!data.demo?.active || isDemoToken(data.token);
     if (!skipBioOffer && (justTrusted || data.trusted_device) && isWebAuthnAvailable() && !getStoredBiometricCredentialId() && !hasCredentials) {
       setOfferBioSetup(true);
@@ -1075,6 +1076,7 @@ export default function Login() {
           {chooseAfterDemo ? (
             <div className="atlas-login-form atlas-login-auth7-form">
               <p>Choisissez un compte pour vous connecter ou utilisez un autre compte.</p>
+              {demoConfig?.enabled && <button type="button" className="atlas-login-submit" onClick={() => { setUsername('test'); setPassword('test'); setUsernameConfirmed(true); setChooseAfterDemo(false); setError(''); setInfo(''); }}>Recommencer la démo</button>}
               {savedLoginAccounts.map(account => <button type="button" className="atlas-login-submit" key={account.username} onClick={() => { setUsername(account.username); setUsernameConfirmed(true); setChooseAfterDemo(false); setError(''); }}>{account.display_name || account.username}</button>)}
               <button type="button" className="atlas-login-submit" onClick={() => { setUsername(''); setChooseAfterDemo(false); setError(''); }}>Utiliser un autre compte</button>
             </div>

@@ -769,7 +769,7 @@ html body .atlas-login-lockup .atlas-lockup.atlas-login-lockup-svg {
   }
 }
 
-/* Demo account notice (« test / test », 1 h / 24 h). */
+/* Demo account notice (« test / test », reset after 15 minutes idle). */
 html.atlas-login-page body .atlas-login.atlas-login--auth7 .atlas-login-demo {
   display: flex;
   align-items: center;

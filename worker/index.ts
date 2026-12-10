@@ -12,6 +12,7 @@ import { withLedgerCreators } from './lib/documentCreators';
 import { verifyArchiveIdentity } from './lib/finance-report-archive-validation';
 import { roundDh as coreRoundDh, initWorkerFinanceWasm, verifyWorkerFinanceEngine } from './lib/financeCore';
 import { registerMobilePreferencesRoutes } from './routes/mobilePreferences';
+import { registerRivetCounterRoutes } from './routes/rivetCounter';
 import { migrateProductImagePage, normalizeProductImageReference, isNormalizedProductUrl, ProductImageError } from './lib/product-images';
 import { registerSnakeScoreRoutes } from './routes/snakeScore';
 import { registerWorkStatusRoute } from './routes/workStatus';
@@ -505,7 +506,8 @@ app.use('*', cors({
     return 'https://stock.afmarbre.com';
   },
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowHeaders: ['Content-Type', 'Accept-Language', 'Authorization', 'DPoP', 'X-Api-Key', 'Idempotency-Key', 'X-Device-Fingerprint', 'X-Atlas-Journal-Context', 'X-Atlas-Client', 'X-Admin-Backup-Token', 'X-Backup-Signature', 'X-Backup-Timestamp'],
+  allowHeaders: ['Content-Type', 'Accept-Language', 'Authorization', 'DPoP', 'X-Api-Key', 'Idempotency-Key', 'X-Device-Fingerprint', 'X-Atlas-Journal-Context', 'X-Atlas-Client', 'X-Admin-Backup-Token', 'X-Backup-Signature', 'X-Backup-Timestamp', 'X-D1-Bookmark'],
+  exposeHeaders: ['X-Atlas-Demo-Expires-At', 'X-D1-Bookmark'],
   maxAge: 86400,
 }));
 
@@ -2771,6 +2773,7 @@ registerMobileActionsRoutes(app, {
   requireBizMutator,
   requireFloorStock,
 });
+registerRivetCounterRoutes(app, { requireOwner });
 
 /** Digital Asset Links for Android passkeys / App Links (all OEMs). */
 app.get('/.well-known/assetlinks.json', async (c) => {

@@ -1,19 +1,21 @@
-/** Demo sandbox limits: 1 hour of use per fingerprint, once every 24 hours. */
+/** Demo sandboxes reset after 15 minutes without demo activity. */
 export const DEMO_USERNAME = 'test';
 export const DEMO_PASSWORD = 'test';
-export const DEMO_SESSION_MINUTES = 60;
-export const DEMO_SESSION_MS = DEMO_SESSION_MINUTES * 60 * 1000;
+export const DEMO_IDLE_MINUTES = 15;
+export const DEMO_IDLE_MS = DEMO_IDLE_MINUTES * 60 * 1000;
+/** Network abuse counters still roll over at the next UTC day. */
+export const DEMO_NETWORK_WINDOW_HOURS = 24;
+/** Legacy R2 demo uploads may belong to sessions from before the idle-reset rollout. */
+export const DEMO_LEGACY_R2_RETENTION_MS = 2 * 60 * 60 * 1000;
 
-/** « 1 heure », « 2 heures », « 45 minutes » — for user-facing messages. */
-export function demoDurationLabel(minutes: number = DEMO_SESSION_MINUTES): string {
+/** « 15 minutes », « 1 heure » — for user-facing messages. */
+export function demoDurationLabel(minutes: number = DEMO_IDLE_MINUTES): string {
   if (minutes >= 60 && minutes % 60 === 0) {
     const h = minutes / 60;
     return `${h} heure${h > 1 ? 's' : ''}`;
   }
   return `${minutes} minutes`;
 }
-export const DEMO_WINDOW_HOURS = 24;
-export const DEMO_WINDOW_MS = DEMO_WINDOW_HOURS * 60 * 60 * 1000;
 
 export interface DemoMeta {
   started_at: number;
@@ -23,22 +25,15 @@ export interface DemoMeta {
   wiped?: boolean;
 }
 
-export type DemoDecision =
-  | { action: 'new' }
-  | { action: 'active' }
-  | { action: 'denied'; retry_at: number };
+export type DemoDecision = { action: 'new' } | { action: 'active' };
 
-/**
- * - no previous session, or the 24 h window is over → fresh sandbox;
- * - inside the session (1 h) → resume the same sandbox (same data);
- * - minutes used up → wait for the end of the 24 h window.
- */
+/** Resume while the last activity deadline is live; otherwise start a fresh generation now. */
 export function decideDemoSession(meta: DemoMeta | null | undefined, now: number): DemoDecision {
-  if (!meta || !Number.isFinite(meta.started_at) || now >= meta.started_at + DEMO_WINDOW_MS || now < meta.started_at - 60_000) {
+  if (!meta || !Number.isFinite(meta.started_at) || !Number.isFinite(meta.expires_at) || now < meta.started_at - 60_000) {
     return { action: 'new' };
   }
   if (now < meta.expires_at && !meta.wiped) return { action: 'active' };
-  return { action: 'denied', retry_at: meta.started_at + DEMO_WINDOW_MS };
+  return { action: 'new' };
 }
 
 export function formatWait(ms: number): string {
@@ -52,5 +47,5 @@ export function formatWait(ms: number): string {
 
 export function demoIntroMessage(): string {
   const d = demoDurationLabel();
-  return `Mode démo : ${d} d’essai par tranche de ${DEMO_WINDOW_HOURS} heures. Les données sont fictives, modifiables, et la base est réinitialisée au bout de ${d}. Vos vraies données ne sont jamais touchées.`;
+  return `Mode démo : la base est réinitialisée après ${d} d’inactivité. Vous pouvez démarrer une nouvelle session immédiatement après la remise à zéro, sous réserve des limites quotidiennes par réseau. Les données sont fictives et vos vraies données ne sont jamais touchées.`;
 }
