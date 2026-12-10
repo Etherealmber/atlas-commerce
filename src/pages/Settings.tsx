@@ -53,6 +53,7 @@ import { restartOnboarding } from '../lib/onboarding';
 import { startAtlasLoading, setAtlasLoading, doneAtlasLoading } from '../components/AtlasLoadingBar';
 import { VALUATION_METHOD_OPTIONS } from '../lib/labels';
 import IntegrationsPanel from '../components/IntegrationsPanel';
+import RivetActorTestPanel from '../components/settings/RivetActorTestPanel';
 import PageSkeleton, { DesktopTableSkeleton } from '../components/PageSkeleton';
 import GithubReportsPanel from '../components/settings/GithubReportsPanel';
 import AuditIpCell from '../components/audit/AuditIpCell';
@@ -3346,6 +3347,8 @@ if (needsCompanySettings && loading && !settings) return (
             <IntegrationsPanel />
             <AlertsPanel />
           </div>
+          {/* TEMPORARY: remove after the Rivet first-Actor smoke test is complete. */}
+          {getRole() === 'owner' && <RivetActorTestPanel />}
           <GithubReportsPanel />
         </div>
       )}
