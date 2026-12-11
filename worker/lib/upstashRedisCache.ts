@@ -13,6 +13,54 @@ const REQUEST_TIMEOUT_MS = 1_500;
 const MAX_RESPONSE_BYTES = 2_100_000;
 const MAX_VALUE_BYTES = 2_000_000;
 
+async function cancelReaderWithinTimeout(reader: ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal): Promise<void> {
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason || new Error('upstash_cache_timeout'));
+      return;
+    }
+    onAbort = () => reject(signal.reason || new Error('upstash_cache_timeout'));
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    await Promise.race([reader.cancel().then(() => undefined, () => undefined), aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function readResponseBody(response: Response, controller: AbortController): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_RESPONSE_BYTES) {
+        // The command timeout remains armed until the stream has been cancelled.
+        await cancelReaderWithinTimeout(reader, controller.signal);
+        throw new Error('upstash_cache_response_too_large');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /** Accept only the standard Upstash HTTPS REST endpoint; never follow redirects. */
 export function upstashRedisConfig(env: UpstashRedisConfig | undefined): { url: string; token: string } | null {
   if (!env) return null;
@@ -90,10 +138,7 @@ export class UpstashRedisRestCache {
         body: JSON.stringify(command),
       });
       if (!response.ok) throw new Error('upstash_cache_http_error');
-      const body = await response.text();
-      if (new TextEncoder().encode(body).byteLength > MAX_RESPONSE_BYTES) {
-        throw new Error('upstash_cache_response_too_large');
-      }
+      const body = await readResponseBody(response, controller);
       let payload: { result?: unknown; error?: unknown };
       try {
         payload = JSON.parse(body) as { result?: unknown; error?: unknown };

@@ -1329,8 +1329,10 @@ app.get('/api/settings' , async (c) => {
 
   const ttl = Math.max(60, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL));
   const cacheKey = await settingsCacheKey(c.env.CACHE, c.env);
-  const cached = await kvGetJson<any>(c.env.CACHE, cacheKey, c.env);
-  if (cached) return c.json({ success: true, data: cached, meta: { cache: 'hit' } });
+  if (cacheKey) {
+    const cached = await kvGetJson<any>(c.env.CACHE, cacheKey, c.env);
+    if (cached) return c.json({ success: true, data: cached, meta: { cache: 'hit' } });
+  }
 
   await ensureDocAssetColumns(c.env.DB);
   await ensureHmacKeyColumns(c.env.DB);
@@ -1344,7 +1346,7 @@ app.get('/api/settings' , async (c) => {
       hmac_rotated_at: settings.hmac_rotated_at || null,
       hmac_rotate_days: settings.hmac_rotate_days ?? 90,
     };
-    await kvPutJson(c.env.CACHE, cacheKey, data, ttl, c.env);
+    if (cacheKey) await kvPutJson(c.env.CACHE, cacheKey, data, ttl, c.env);
     return c.json({ success: true, data, meta: { cache: 'miss' } });
   }
   return c.json({ success: true, data: settings });

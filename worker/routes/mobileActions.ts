@@ -34,6 +34,11 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
     requireFloorStock,
   } = deps;
 
+  async function syncPendingMutation(env: any): Promise<void> {
+    try { await invalidateDashboardCache(env.CACHE, env.MOBILE_HUB, env); } catch { /* cache invalidation is best-effort */ }
+    await syncMobileHubPending(env);
+  }
+
   async function ensureMobileActionsTable(db: D1Database) {
     await schemaOnce('ensureMobileActionsTable', async () => {
       await db.prepare(`
@@ -304,10 +309,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
     await c.env.DB.prepare(
       `UPDATE mobile_actions SET status = 'done', completed_by = ?, completed_at = datetime('now') WHERE id = ?`,
     ).bind(completed_by, id).run();
-    if (body.apply_stock) {
-      await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
-    }
-    await syncMobileHubPending(c.env);
+    await syncPendingMutation(c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM mobile_actions WHERE id = ?`).bind(id).first() as any;
     try {
       const target = String(existing.created_by || '').trim();
@@ -355,7 +357,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
            detail = CASE WHEN detail IS NULL OR detail = '' THEN ? ELSE detail || ' | Refus: ' || ? END
        WHERE id = ?`,
     ).bind(gate.username, JSON.stringify(meta), `Refus: ${reason}`, reason, id).run();
-    await syncMobileHubPending(c.env);
+    await syncPendingMutation(c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM mobile_actions WHERE id = ?`).bind(id).first();
     return c.json({ success: true, data: row, message: 'Demande refusée.' });
   });
@@ -384,7 +386,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
         gate.username,
         JSON.stringify({ cycle_batch: true, lines, note }),
       ).run();
-      await syncMobileHubPending(c.env);
+      await syncPendingMutation(c.env);
       const row = await c.env.DB.prepare(`SELECT * FROM mobile_actions WHERE id = ?`).bind(r.meta.last_row_id).first();
       return c.json({ success: true, data: row, message: 'Inventaire envoyé au PC pour validation.', queued: true }, 201);
     }

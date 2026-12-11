@@ -30,8 +30,12 @@ export const DEFAULT_CACHE_TTL = 1800; // 30 min
 const memStore = new Map<string, { value: unknown; exp: number }>();
 const MEM_MAX = 80;
 
-/** Generation per data scope (production = '', each demo sandbox its own). */
+/** Generation memo per data scope and selected backend. */
 const memGens = new Map<string, { value: number; fetchedAt: number }>();
+/** Failed invalidations leave shared cache reads/writes disabled until a later bump succeeds. */
+const failedGenBumps = new Map<string, number>();
+const genBumpsInFlight = new Set<string>();
+const genBumpRevisions = new Map<string, number>();
 const MEM_GEN_MS = 120_000; // 2 min before re-reading the shared cache generation
 
 let lastGenKvWrite = 0;
@@ -83,9 +87,63 @@ function cacheBackend(kv: KVNamespace | undefined, env?: CacheProviderBindings):
 }
 
 function generationScope(): string {
-  // Keep one local generation per request data scope so a mutation hook that
-  // has no KV binding still invalidates the same in-isolate cache keys.
+  // Keep demo generations isolated; the selected backend is added separately
+  // to each local generation memo key.
   return currentDataScope();
+}
+
+function generationMemoKey(backend: CacheBackend, scope: string): string {
+  return `${backend.identity}|${scope}`;
+}
+
+function parseGeneration(raw: string | null): number | null {
+  if (raw === null) return 1;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) && value >= 1 ? value : null;
+}
+
+function rememberGeneration(key: string, value: number): void {
+  memGens.set(key, { value, fetchedAt: Date.now() });
+  if (memGens.size > 80) {
+    const oldest = memGens.keys().next().value;
+    if (oldest) memGens.delete(oldest);
+  }
+}
+
+function failedGenerationFloor(key: string): number | null {
+  return failedGenBumps.get(key) ?? null;
+}
+
+function markGenerationBumpFailed(key: string, floor: number): void {
+  memGens.delete(key);
+  failedGenBumps.set(key, Math.max(failedGenerationFloor(key) || 1, floor));
+}
+
+function nextBumpRevision(key: string): number {
+  const revision = (genBumpRevisions.get(key) || 0) + 1;
+  genBumpRevisions.set(key, revision);
+  if (genBumpRevisions.size > 80) {
+    for (const oldKey of genBumpRevisions.keys()) {
+      if (oldKey !== key && !genBumpsInFlight.has(oldKey)) {
+        genBumpRevisions.delete(oldKey);
+        break;
+      }
+    }
+  }
+  return revision;
+}
+
+function bumpKnownLocalGenerations(scope: string, exceptKey: string): void {
+  const suffix = `|${scope}`;
+  for (const [key, generation] of memGens) {
+    if (key === exceptKey || !key.endsWith(suffix) || failedGenerationFloor(key) !== null) continue;
+    if (genBumpsInFlight.has(key)) {
+      nextBumpRevision(key);
+      markGenerationBumpFailed(key, generation.value + 1);
+      continue;
+    }
+    rememberGeneration(key, generation.value + 1);
+  }
 }
 
 function memGet<T>(rawKey: string): T | null {
@@ -118,33 +176,49 @@ function memDelPrefix(rawPrefix: string) {
   }
 }
 
-export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProviderBindings): Promise<number> {
+export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProviderBindings): Promise<number | null> {
   const now = Date.now();
   const backend = cacheBackend(kv, env);
-  const scope = generationScope();
-  const memGen = memGens.get(scope) || null;
+  const memoKey = generationMemoKey(backend, generationScope());
+  if (genBumpsInFlight.has(memoKey) || failedGenerationFloor(memoKey) !== null) return null;
+  const memGen = memGens.get(memoKey) || null;
   if (memGen && now - memGen.fetchedAt < MEM_GEN_MS) return memGen.value;
+
+  if (backend.kind === 'memory') return memGen?.value || 1;
 
   if (backend.kind === 'upstash') {
     try {
-      const raw = await backend.client.get(scopedKey(GEN_KEY));
-      const n = Math.max(1, Number(raw) || 1);
-      memGens.set(scope, { value: n, fetchedAt: now });
-      return n;
+      const value = parseGeneration(await backend.client.get(scopedKey(GEN_KEY)));
+      if (value === null) {
+        memGens.delete(memoKey);
+        return null;
+      }
+      rememberGeneration(memoKey, value);
+      return value;
     } catch {
-      return memGen?.value || 1;
+      // Never turn an unavailable generation into a potentially stale `g1`
+      // lookup (or reuse an expired local memo) for this operation.
+      memGens.delete(memoKey);
+      return null;
     }
   }
 
-  if (backend.kind !== 'kv' || !canKvRead()) return memGen?.value || 1;
+  if (backend.kind !== 'kv' || !canKvRead()) {
+    memGens.delete(memoKey);
+    return null;
+  }
   try {
     kvReadBudget++;
-    const raw = await backend.kv.get(GEN_KEY, 'text');
-    const n = Math.max(1, Number(raw) || 1);
-    memGens.set(scope, { value: n, fetchedAt: now });
-    return n;
+    const value = parseGeneration(await backend.kv.get(GEN_KEY, 'text'));
+    if (value === null) {
+      memGens.delete(memoKey);
+      return null;
+    }
+    rememberGeneration(memoKey, value);
+    return value;
   } catch {
-    return memGen?.value || 1;
+    memGens.delete(memoKey);
+    return null;
   }
 }
 
@@ -154,15 +228,11 @@ export async function bumpCacheGen(
   env?: CacheProviderBindings,
 ): Promise<void> {
   const backend = cacheBackend(kv, env);
-  const scope = generationScope();
-  const cur = memGens.get(scope)?.value || 1;
-  const next = cur + 1;
-  memGens.set(scope, { value: next, fetchedAt: Date.now() });
-  if (memGens.size > 80) {
-    for (const k of memGens.keys()) {
-      if (k) { memGens.delete(k); break; }
-    }
-  }
+  const memoKey = generationMemoKey(backend, generationScope());
+  const current = memGens.get(memoKey)?.value || 1;
+  const failedFloor = failedGenerationFloor(memoKey) || 1;
+  const minimum = Math.max(current, failedFloor);
+
   // Drop versioned memory keys so this isolate sees fresh data.
   const localPrefix = `${backend.identity}:`;
   memDelPrefix(`${localPrefix}dash`);
@@ -171,26 +241,73 @@ export async function bumpCacheGen(
   memDelPrefix(`${localPrefix}${PRODUCTS_PREFIX}`);
   memDelPrefix(`${localPrefix}g`);
 
-  if (backend.kind === 'upstash') {
-    try {
-      const remote = await backend.client.bumpGeneration(scopedKey(GEN_KEY), cur);
-      const latest = Math.max(remote, memGens.get(scope)?.value || 1);
-      memGens.set(scope, { value: latest, fetchedAt: Date.now() });
-    } catch {
-      /* cache invalidation is best-effort; the request remains authoritative */
-    }
+  if (backend.kind === 'memory') {
+    failedGenBumps.delete(memoKey);
+    bumpKnownLocalGenerations(generationScope(), memoKey);
+    rememberGeneration(memoKey, minimum + 1);
     return;
   }
 
-  if (backend.kind !== 'kv' || !canKvWrite()) return;
-  const now = Date.now();
-  if (now - lastGenKvWrite < GEN_KV_WRITE_MIN_MS) return; // throttle KV writes
+  const revision = nextBumpRevision(memoKey);
+  // A concurrent bump cannot be safely collapsed without risking a reused
+  // generation. Keep reads bypassed until a later bump publishes a new one.
+  if (genBumpsInFlight.has(memoKey)) {
+    markGenerationBumpFailed(memoKey, minimum + 1);
+    return;
+  }
+  genBumpsInFlight.add(memoKey);
+  memGens.delete(memoKey);
   try {
+    if (backend.kind === 'upstash') {
+      const remote = await backend.client.bumpGeneration(scopedKey(GEN_KEY), minimum);
+      if (genBumpRevisions.get(memoKey) === revision) {
+        failedGenBumps.delete(memoKey);
+        rememberGeneration(memoKey, remote);
+      } else {
+        markGenerationBumpFailed(memoKey, Math.max(remote, failedGenerationFloor(memoKey) || 1) + 1);
+      }
+      return;
+    }
+
+    if (backend.kind !== 'kv') return;
+    const now = Date.now();
+    if (!canKvWrite() || now - lastGenKvWrite < GEN_KV_WRITE_MIN_MS) {
+      markGenerationBumpFailed(memoKey, minimum + 1);
+      return;
+    }
+    if (!canKvRead()) {
+      markGenerationBumpFailed(memoKey, minimum + 1);
+      return;
+    }
+
+    // KV has no atomic increment. Read the latest shared generation before
+    // choosing a new one so a stale local memo cannot reuse an older version.
+    kvReadBudget++;
+    const currentShared = parseGeneration(await backend.kv.get(GEN_KEY, 'text'));
+    if (currentShared === null) {
+      markGenerationBumpFailed(memoKey, minimum + 1);
+      return;
+    }
+    const next = Math.max(currentShared, minimum) + 1;
+    if (!Number.isSafeInteger(next)) {
+      markGenerationBumpFailed(memoKey, minimum + 1);
+      return;
+    }
     kvWriteBudget++;
     lastGenKvWrite = now;
     await backend.kv.put(GEN_KEY, String(next), { expirationTtl: 86400 * 30 });
+    if (genBumpRevisions.get(memoKey) === revision) {
+      failedGenBumps.delete(memoKey);
+      rememberGeneration(memoKey, next);
+    } else {
+      markGenerationBumpFailed(memoKey, next + 1);
+    }
   } catch {
-    /* ignore — free tier cap or network */
+    // Cache invalidation is best-effort, but the old generation must not be
+    // reused locally after a possibly partial shared write.
+    markGenerationBumpFailed(memoKey, minimum + 1);
+  } finally {
+    genBumpsInFlight.delete(memoKey);
   }
 }
 
@@ -250,9 +367,9 @@ export async function kvPutJson(
   }
 }
 
-export async function settingsCacheKey(kv?: KVNamespace, env?: CacheProviderBindings): Promise<string> {
+export async function settingsCacheKey(kv?: KVNamespace, env?: CacheProviderBindings): Promise<string | null> {
   const g = await getCacheGen(kv, env);
-  return `${SETTINGS_BASE}:g${g}`;
+  return g === null ? null : `${SETTINGS_BASE}:g${g}`;
 }
 
 export function hasLiveCache(env: {
@@ -278,7 +395,9 @@ export async function doCacheGet<T>(
   // Generic cache traffic is served by isolate memory / the selected shared
   // cache. Routing every cache hit through a shared DO multiplies DO traffic.
   const backend = cacheBackend(kv, env);
-  const memKey = `${key}:g${await getCacheGen(kv, env)}`;
+  const generation = await getCacheGen(kv, env);
+  if (generation === null) return null;
+  const memKey = `${key}:g${generation}`;
   const hit = await kvGetJson<T>(kv, memKey, env);
   if (hit != null) memPut(`${backend.identity}:${memKey}`, hit, ttlSeconds);
   return hit;
@@ -293,7 +412,9 @@ export async function doCachePut(
   env?: CacheProviderBindings,
 ): Promise<void> {
   const ttl = Math.max(30, Math.min(3600, Math.floor(ttlSeconds || DEFAULT_CACHE_TTL)));
-  const memKey = `${key}:g${await getCacheGen(kv, env)}`;
+  const generation = await getCacheGen(kv, env);
+  if (generation === null) return;
+  const memKey = `${key}:g${generation}`;
   await kvPutJson(kv, memKey, value, ttl, env);
 }
 

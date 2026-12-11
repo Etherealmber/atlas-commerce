@@ -443,6 +443,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     } catch {
       return c.json({ success: false, error: 'Code déjà utilisé' }, 409);
     }
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM stock_locations WHERE code = ?`).bind(code).first();
     return c.json({ success: true, data: row }, 201);
   });
@@ -463,6 +464,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     if (body.is_active !== undefined) {
       await c.env.DB.prepare(`UPDATE stock_locations SET is_active = ? WHERE id = ?`).bind(body.is_active ? 1 : 0, id).run();
     }
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM stock_locations WHERE id = ?`).bind(id).first();
     return c.json({ success: true, data: row });
   });
