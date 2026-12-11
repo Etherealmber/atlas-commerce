@@ -91,6 +91,7 @@
   // Public / non-secret config only. Everything sensitive → `wrangler secret put`
   "vars": {
     "ENVIRONMENT": "production",
+    "CACHE_BACKEND": "upstash",
     "RIVET_ENDPOINT": "https://haytamhgghts02-api.onrivet.dev",
     // Agent conversations and transcripts use Supabase only; missing credentials fail closed.
     // Existing R2 history is not imported or deleted. Agent encryption key is a Worker secret.
