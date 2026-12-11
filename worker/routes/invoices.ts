@@ -35,7 +35,7 @@ export function registerInvoiceReadRoutes(app: AtlasApp, deps?: InvoiceReadRoute
     const limit = Math.max(1, Math.min(2000, Number(c.req.query('limit') || 500)));
     const cacheKey = `invoices:list:s=${status}:c=${clientId}:k=${kind}:l=${limit}`;
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300);
+      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300, c.env);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     let sql = `SELECT * FROM invoices`;
@@ -63,7 +63,7 @@ export function registerInvoiceReadRoutes(app: AtlasApp, deps?: InvoiceReadRoute
     binds.push(limit);
     const { results } = await c.env.DB.prepare(sql).bind(...binds).all();
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, results || [], 300);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, results || [], 300, c.env);
     }
     return c.json({ success: true, data: results });
   });

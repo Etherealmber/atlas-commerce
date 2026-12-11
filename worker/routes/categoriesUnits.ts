@@ -118,7 +118,7 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
 
   app.get('/api/categories', async (c) => {
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'categories:list', 600);
+      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'categories:list', 600, c.env);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureCategoriesTable(c.env.DB);
@@ -134,7 +134,7 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       .map((u) => ({ id: null, name: u.name, description: '', sort_order: 999, from_products: true }));
     const data = [...(results || []), ...extra];
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'categories:list', data, 600);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'categories:list', data, 600, c.env);
     }
     return c.json({ success: true, data });
   });
@@ -153,7 +153,7 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
         `INSERT INTO product_categories (name, description, sort_order, name_fr, name_en, name_ar) VALUES (?, ?, ?, ?, ?, ?)`,
       ).bind(name, String(body.description || ''), Number(body.sort_order || 0), ...names).run();
       const row = await c.env.DB.prepare(`SELECT * FROM product_categories WHERE id = ?`).bind(r.meta.last_row_id).first();
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       return c.json({ success: true, data: row, message: 'Catégorie créée.' }, 201);
     } catch (e: any) {
       if (String(e?.message || e).includes('UNIQUE')) {
@@ -184,7 +184,7 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       await c.env.DB.prepare(`UPDATE products SET category = ? WHERE category = ?`).bind(name, existing.name).run();
     }
     const row = await c.env.DB.prepare(`SELECT * FROM product_categories WHERE id = ?`).bind(id).first();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, data: row, message: 'Catégorie mise à jour.' });
   });
 
@@ -204,13 +204,13 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       if (row) {
         await c.env.DB.prepare(`UPDATE products SET category = NULL WHERE category = ? OR LOWER(category) = LOWER(?)`).bind(row.name, row.name).run();
         await c.env.DB.prepare(`DELETE FROM product_categories WHERE id = ?`).bind(row.id).run();
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
         return c.json({ success: true, message: `Catégorie « ${row.name} » supprimée.` });
       }
       const cleared = await c.env.DB.prepare(
         `UPDATE products SET category = NULL WHERE category = ? OR LOWER(category) = LOWER(?)`,
       ).bind(name, name).run();
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       return c.json({
         success: true,
         message: `Libellé « ${name} » retiré des produits.`,
@@ -224,13 +224,13 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       `UPDATE products SET category = NULL WHERE category = ? OR LOWER(category) = LOWER(?)`,
     ).bind(existing.name, existing.name).run();
     await c.env.DB.prepare(`DELETE FROM product_categories WHERE id = ?`).bind(id).run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, message: `Catégorie « ${existing.name} » supprimée.` });
   });
 
   app.get('/api/units', async (c) => {
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'units:list', 600);
+      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'units:list', 600, c.env);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureUnitsTable(c.env.DB);
@@ -246,7 +246,7 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       .map((u) => ({ id: null, name: u.name, symbol: '', sort_order: 999, from_products: true }));
     const data = [...(results || []), ...extra];
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'units:list', data, 600);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'units:list', data, 600, c.env);
     }
     return c.json({ success: true, data });
   });
@@ -265,7 +265,7 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
         `INSERT INTO product_units (name, symbol, sort_order, name_fr, name_en, name_ar) VALUES (?, ?, ?, ?, ?, ?)`,
       ).bind(name, String(body.symbol || ''), Number(body.sort_order || 0), ...names).run();
       const row = await c.env.DB.prepare(`SELECT * FROM product_units WHERE id = ?`).bind(r.meta.last_row_id).first();
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       return c.json({ success: true, data: row, message: 'Unité créée.' }, 201);
     } catch (e: any) {
       if (String(e?.message || e).includes('UNIQUE')) {
@@ -296,7 +296,7 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       await c.env.DB.prepare(`UPDATE products SET unit = ? WHERE unit = ?`).bind(name, existing.name).run();
     }
     const row = await c.env.DB.prepare(`SELECT * FROM product_units WHERE id = ?`).bind(id).first();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, data: row, message: 'Unité mise à jour.' });
   });
 
@@ -316,11 +316,11 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       if (row) {
         await c.env.DB.prepare(`UPDATE products SET unit = 'unité' WHERE unit = ? OR LOWER(unit) = LOWER(?)`).bind(row.name, row.name).run();
         await c.env.DB.prepare(`DELETE FROM product_units WHERE id = ?`).bind(row.id).run();
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
         return c.json({ success: true, message: `Unité « ${row.name} » supprimée.` });
       }
       await c.env.DB.prepare(`UPDATE products SET unit = 'unité' WHERE unit = ? OR LOWER(unit) = LOWER(?)`).bind(name, name).run();
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       return c.json({ success: true, message: `Libellé unité « ${name} » retiré des produits.` });
     }
 
@@ -328,7 +328,7 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
     if (!existing) return c.json({ success: false, error: 'Unité introuvable' }, 404);
     await c.env.DB.prepare(`UPDATE products SET unit = 'unité' WHERE unit = ? OR LOWER(unit) = LOWER(?)`).bind(existing.name, existing.name).run();
     await c.env.DB.prepare(`DELETE FROM product_units WHERE id = ?`).bind(id).run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, message: `Unité « ${existing.name} » supprimée.` });
   });
 }

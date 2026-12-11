@@ -296,7 +296,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
       }
 
       if (hasLiveCache(c.env)) {
-        const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'inventory:locations', 300);
+        const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'inventory:locations', 300, c.env);
         if (hit) return c.json({ success: true, data: hit, cached: true });
       }
       await ensureStockLocations(c.env.DB);
@@ -318,7 +318,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
         results = r2.results || [];
       }
       if (hasLiveCache(c.env)) {
-        await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'inventory:locations', results, 300);
+        await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'inventory:locations', results, 300, c.env);
       }
       return c.json({ success: true, data: results });
     } catch (e: any) {
@@ -418,7 +418,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     for (let i = 0; i < itemStmts.length; i += 100) {
       await c.env.DB.batch(itemStmts.slice(i, i + 100));
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({
       success: true,
       data: { id: billId, number, lines: lineItems.length, total: subtotal },
@@ -508,7 +508,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
         `UPDATE company_settings SET purchase_location_id = NULL WHERE purchase_location_id = ?`
       ).bind(id).run();
     } catch { /* */ }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, message: `Emplacement « ${loc.name} » supprimé.` });
   });
   
@@ -750,7 +750,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     } catch (e: any) {
       return c.json({ success: false, error: e?.message || 'Transfert impossible', code: e?.code }, 400);
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, message: `Transfert de ${qty} enregistré entre emplacements.` });
   });
   
@@ -784,7 +784,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     } catch (e: any) {
       return c.json({ success: false, error: e?.message || 'Ajustement impossible' }, 400);
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, message: `Écart ${delta > 0 ? '+' : ''}${delta} sur « ${prod.name} ».`, data: { delta, counted, theoretical } });
   });
   
@@ -901,7 +901,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
       pids = (results || []).map((r: any) => r.id);
     }
     const result = await runAutoTransfers(c.env.DB, pids);
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({
       success: true,
       data: result,
@@ -1074,7 +1074,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
       if (Number(existing.bill_id) !== Number(id) || !await verifyReceiptReplay(c.env.DB, operationId, id, body?.items)) {
         return c.json({ success: false, code: 'RECEIPT_REPLAY_UNVERIFIED', error: 'Historique de réception incomplet ou incohérent. Vérifiez la facture et le stock avant de continuer.' }, 409);
       }
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       return c.json({ success: true, replayed: true, data: { id: existing.bill_id }, message: 'Réception déjà enregistrée ; vérifiez le statut actuel de la facture.' });
     };
     if (validKey && actor) {
@@ -1156,7 +1156,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
       console.error('bill_receipt_transaction_failed');
       return c.json({ success: false, code: 'RECEIPT_FAILED', error: 'Résultat indéterminé. Vérifiez la facture et le stock ; réutilisez le même identifiant pour vérifier la réception.' }, 500);
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, data: { id: Number(id) }, message: 'Réception enregistrée.' });
   });
 

@@ -1,5 +1,7 @@
 # JournalBuffer → Rivet migration (staging prototype)
 
+The separate optional Upstash shared-cache groundwork and staging-only setup are documented in [`rivet-upstash-staging-plan.md`](./rivet-upstash-staging-plan.md). Upstash is not part of the journal queue or migration path.
+
 ## Agreed scope
 
 - Prototype a migration of the existing encrypted `JournalBuffer` queue to a RivetKit Actor.

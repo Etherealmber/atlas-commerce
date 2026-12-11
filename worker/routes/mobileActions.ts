@@ -67,7 +67,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
     const compact = c.req.query('compact') !== '0';
     const cacheKey = `mobile-actions:list:s=${status}:l=${limit}:c=${compact ? 1 : 0}`;
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 120);
+      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 120, c.env);
       if (hit) {
         return c.json({ success: true, data: hit, meta: { compact }, cached: true }, 200, {
           'Cache-Control': 'private, max-age=8',
@@ -109,7 +109,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       }
     });
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, rows, 120);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, rows, 120, c.env);
     }
     return c.json({ success: true, data: rows, meta: { compact } }, 200, {
       'Cache-Control': 'private, max-age=8',
@@ -120,7 +120,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
     const limited = refreshLimitGate(c, 'mobile-actions-stats', 60);
     if (limited) return limited;
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'mobile-actions:stats', 120);
+      const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'mobile-actions:stats', 120, c.env);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureMobileActionsTable(c.env.DB);
@@ -151,7 +151,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       source: pendingN != null ? 'do-or-d1' : 'd1',
     };
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'mobile-actions:stats', statsData, 120);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'mobile-actions:stats', statsData, 120, c.env);
     }
     return c.json({
       success: true,
@@ -229,7 +229,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       lastBarcode: barcode || null,
       lastProductId: product_id,
     });
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, data: row }, 201);
   });
 
@@ -305,7 +305,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       `UPDATE mobile_actions SET status = 'done', completed_by = ?, completed_at = datetime('now') WHERE id = ?`,
     ).bind(completed_by, id).run();
     if (body.apply_stock) {
-      await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+      await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     }
     await syncMobileHubPending(c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM mobile_actions WHERE id = ?`).bind(id).first() as any;
@@ -410,7 +410,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       });
       results.push({ product_id: productId, delta, counted, theoretical });
     }
-    await afterBusinessMutation(c.env.CACHE);
+    await afterBusinessMutation(c.env.CACHE, undefined, c.env);
     return c.json({ success: true, data: results, message: `${results.length} ligne(s) inventoriée(s).` });
   });
 
@@ -430,7 +430,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       }
     } catch { /* fall through */ }
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'hub:snapshot', 120);
+      const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'hub:snapshot', 120, c.env);
       if (hit) return c.json({ success: true, data: hit, meta: { source: 'cache' } });
     }
     await ensureMobileActionsTable(c.env.DB);
@@ -452,7 +452,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       updatedAt: null,
     };
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'hub:snapshot', snap, 120);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'hub:snapshot', snap, 120, c.env);
     }
     return c.json({
       success: true,

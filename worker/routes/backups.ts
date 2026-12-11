@@ -475,7 +475,7 @@ export async function purgeDeletedAccountFromBackups(
   try {
     if (env.CACHE) await env.CACHE.delete('g1:backup:last-run');
   } catch { /* */ }
-  await afterBusinessMutation(env.CACHE, env.MOBILE_HUB);
+  await afterBusinessMutation(env.CACHE, env.MOBILE_HUB, env);
   if (scrubFailed) console.error('backup_account_scrub_incomplete', { failed_objects: scrubFailed });
   return { scrubbed, deletedObjects, scrubFailed };
 }

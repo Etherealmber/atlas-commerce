@@ -112,7 +112,7 @@ export function registerBankStatementMatchRoutes(app: AtlasApp, deps: Deps) {
     } catch { return c.json({ success: false, code: 'MATCH_FAILED', error: 'Enregistrement impossible. Réessayez avec le même identifiant.' }, 500); }
     const saved = await c.env.DB.prepare(`SELECT id, statement_hash, row_index, expense_id, statement_date, cents, currency, created_by FROM bank_statement_matches WHERE operation_id = ?`).bind(b.operation_id).first() as any;
     if (saved && saved.statement_hash === b.statement_hash && saved.row_index === b.row_index && saved.expense_id === b.expense_id && saved.statement_date === b.date && saved.cents === b.cents && saved.currency === b.currency && saved.created_by === actor) {
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       return c.json({ success: true, data: { id: saved.id } });
     }
     return c.json({ success: false, code: 'MATCH_CONFLICT', error: 'L’écriture ou la ligne est déjà rapprochée, ou ne correspond plus. Actualisez et vérifiez.' }, 409);
@@ -133,7 +133,7 @@ export function registerBankStatementMatchRoutes(app: AtlasApp, deps: Deps) {
     } catch {
       return c.json({ success: false, code: 'UNMATCH_FAILED', error: 'Résultat indéterminé. Actualisez les associations avant de continuer.' }, 500);
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, message: 'Rapprochement retiré ; aucune écriture n’a été modifiée.' });
   });
 }

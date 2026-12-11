@@ -169,7 +169,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     const prodCacheSlug = `products:${[includeVariants ? 'v' : 'p', variantsOnly ? 'vo' : '', light ? 'm6-actors-images-price-dual-unit' : desktopDeferredImages ? 'desktop-deferred-v1' : 'f-actors', String(limit)].filter(Boolean).join(':')}`;
     const prodTtl = Math.max(120, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL));
     if (cacheable && !fresh) {
-      const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, prodCacheSlug, prodTtl);
+      const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, prodCacheSlug, prodTtl, c.env);
       if (hit) {
         return c.json(
           { success: true, data: (hit as any[]).map(r => scrubProductForRole(withInventoryActors(r), normalizeInventoryRole(sessionUserFromHeader(c.req.header('Authorization')).role))), meta: { cache: 'hit', fields: light ? 'mobile' : 'full' } },
@@ -254,7 +254,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
       }
     }
     if (cacheable && !fallbackUsed) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, prodCacheSlug, results, light ? Math.max(prodTtl, 180) : prodTtl);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, prodCacheSlug, results, light ? Math.max(prodTtl, 180) : prodTtl, c.env);
     }
     // v0.7.1 — inventory privacy: omit price/cost fields server-side per role.
     const listRole = normalizeInventoryRole(sessionUserFromHeader(c.req.header('Authorization')).role);
@@ -421,7 +421,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
       if (product && (product as any).id) await placeProductStockOnDefault(c.env.DB, Number((product as any).id), pq);
     } catch { /* */ }
     try { const su = sessionUserFromHeader(c.req.header('Authorization')); await writeAudit(c.env.DB, { username: su.username, role: su.role, action: 'product.create', entity: 'products', entity_id: String(result?.meta?.last_row_id || ''), detail: body?.name || '', ip: c.req.header('cf-connecting-ip') || '' }); } catch { console.error('audit_enqueue_failed_after_mutation'); c.header('X-Atlas-Audit-Warning', 'enqueue-failed'); }
-    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, data: product ? scrubProductForRole(withInventoryActors(product as any), postRole) : product, message: 'Produit enregistré dans la base de données.' }, 201);
   });
   
@@ -574,7 +574,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
         console.error('place product stock', e);
       }
     }
-    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, data: product ? scrubProductForRole(withInventoryActors(product as any), putRole) : product, message: 'Produit modifié dans la base de données.' });
   });
   
@@ -627,7 +627,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     );
     const updated = await c.env.DB.prepare(`SELECT * FROM products WHERE id = ?`).bind(id).first();
     // Free-tier friendly: D1 + KV invalidation (no Durable Objects required)
-    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({
       success: true,
       data: updated,
@@ -747,7 +747,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     if (stock_quantity > 0) {
       await applyStockDelta(c.env.DB, variantId, stock_quantity, 'Stock initial (variante)', `variant:${variantId}`, { type: 'initial', createdBy: actorName || undefined });
     }
-    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     const variant = await c.env.DB.prepare(`SELECT * FROM products WHERE id = ?`).bind(variantId).first();
     return c.json({ success: true, data: variant ? scrubProductForRole(withInventoryActors(variant as any), varRole) : variant, message: 'Variante créée.' }, 201);
   });
@@ -808,7 +808,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     values.push(vid);
     await c.env.DB.prepare(`UPDATE products SET ${updates.join(', ')} WHERE id = ?`).bind(...values).run();
     const row = await c.env.DB.prepare(`SELECT * FROM products WHERE id = ?`).bind(vid).first();
-    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, data: row ? scrubProductForRole(withInventoryActors(row as any), varPutRole) : row, message: 'Variante mise à jour.' });
   });
   
@@ -1029,7 +1029,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     if (stock_quantity > 0) {
       await applyStockDelta(c.env.DB, id, stock_quantity, 'Stock initial (scan)', barcode, { type: 'initial', createdBy: actorName || undefined });
     }
-    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     const product = await c.env.DB.prepare(`SELECT * FROM products WHERE id = ?`).bind(id).first();
     return c.json({
       success: true,
@@ -1130,7 +1130,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
         await c.env.DB.prepare(
           `UPDATE products SET is_active = 0, updated_at = datetime('now') WHERE id = ?`,
         ).bind(id).run();
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
         await writeAudit(c.env.DB, {
           username: gate.username,
           role: gate.role,
@@ -1150,7 +1150,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
       const r2n = await deleteProductImagesFromR2(c.env.DB, c.env.IMAGES, c.env, id);
       await purgeProductDependencies(c.env.DB, [id]);
       await c.env.DB.prepare(`DELETE FROM products WHERE id = ?`).bind(id).run();
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
   
       await writeAudit(c.env.DB, {
         username: gate.username,
@@ -1210,7 +1210,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
       }
       await purgeProductDependencies(c.env.DB, ids);
       await c.env.DB.prepare(`DELETE FROM products WHERE id IN (${placeholders})`).bind(...ids).run();
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
   
       await writeAudit(c.env.DB, {
         username: gate.username,

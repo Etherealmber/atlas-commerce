@@ -6,8 +6,13 @@ export interface Env {
   /** Optional second D1 (migration target, e.g. atlas-db). Absent in prod until the binding is added. */
   DB_TARGET?: D1Database;
   ASSETS: Fetcher;
-  /** Optional KV for short-lived read cache (dashboard, settings). Reduces D1 free-tier load. */
+  /** Cloudflare KV for rate limits, operational state, and default shared read cache. */
   CACHE?: KVNamespace;
+  /** Optional shared read-cache provider: 'cloudflare' (default) or 'upstash'. */
+  CACHE_BACKEND?: string;
+  /** Upstash REST URL/token; server-side credentials only, never expose to clients. */
+  UPSTASH_REDIS_REST_URL?: string;
+  UPSTASH_REDIS_REST_TOKEN?: string;
   /** Free-tier Durable Object for mobile pending counts */
   MOBILE_HUB?: DurableObjectNamespace;
   AGENT_EXPORT_PUBLIC_ORIGIN?: string;
