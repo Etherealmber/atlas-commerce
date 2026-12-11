@@ -15,7 +15,7 @@ export function registerVendorRoutes(app: Hono<any>, deps: VendorRouteDeps): voi
 
   app.get('/api/vendors', async (c) => {
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'vendors:list', 300);
+      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'vendors:list', 300, c.env);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     let results: any[] = [];
@@ -39,7 +39,7 @@ export function registerVendorRoutes(app: Hono<any>, deps: VendorRouteDeps): voi
       results = r.results || [];
     }
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'vendors:list', results, 300);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'vendors:list', results, 300, c.env);
     }
     return c.json({ success: true, data: results });
   });
@@ -56,7 +56,7 @@ export function registerVendorRoutes(app: Hono<any>, deps: VendorRouteDeps): voi
       `INSERT INTO vendors (name, ice, if_number, address, city, phone, email) VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).bind(name, ice, if_number, address, city, phone, email).run();
     const vendor = await c.env.DB.prepare(`SELECT * FROM vendors WHERE id = ?`).bind(result.meta.last_row_id).first();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, data: vendor, message: 'Fournisseur enregistré dans la base de données.' }, 201);
   });
 
@@ -77,7 +77,7 @@ export function registerVendorRoutes(app: Hono<any>, deps: VendorRouteDeps): voi
     await c.env.DB.prepare(
       `UPDATE vendors SET name=?, ice=?, if_number=?, address=?, city=?, phone=?, email=? WHERE id=?`,
     ).bind(name, ice, if_number, address, city, phone, email, id).run();
-    try { await bumpCacheGen(c.env.CACHE, c.env.MOBILE_HUB); } catch { /* */ }
+    try { await bumpCacheGen(c.env.CACHE, c.env.MOBILE_HUB, c.env); } catch { /* */ }
     return c.json({ success: true, data: { id } });
   });
 
@@ -90,7 +90,7 @@ export function registerVendorRoutes(app: Hono<any>, deps: VendorRouteDeps): voi
       if (!pw.ok) return c.json({ success: false, error: pw.error, code: pw.code }, pw.status);
       const id = c.req.param('id');
       await c.env.DB.prepare(`DELETE FROM vendors WHERE id = ?`).bind(id).run();
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       await writeAudit(c.env.DB, {
         username: gate.username, role: gate.role, action: 'vendor.delete',
         entity: 'vendors', entity_id: id, ip: c.req.header('cf-connecting-ip') || '',

@@ -1,7 +1,7 @@
 /**
  * Coordinated delete: D1 rows + R2 objects + KV cache invalidation.
  */
-import { invalidateDashboardCache } from './cache';
+import { invalidateDashboardCache, type CacheProviderBindings } from './cache';
 /**
  * Product URLs may be shared by products, variants or pending requests. D1
  * reference checks cannot be atomic with R2 deletes, so deleting an object
@@ -25,8 +25,9 @@ export async function deleteProductImagesFromR2(
 export async function afterBusinessMutation(
   kv: KVNamespace | undefined,
   hub?: DurableObjectNamespace,
+  env?: CacheProviderBindings,
 ): Promise<void> {
-  await invalidateDashboardCache(kv, hub);
+  await invalidateDashboardCache(kv, hub, env);
 }
 
 /** List R2 objects under a prefix (for admin inventory / catalog of stored files). */

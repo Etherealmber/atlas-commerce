@@ -1,0 +1,257 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bumpCacheGen, doCacheGet, doCachePut, hasLiveCache, kvGetJson, settingsCacheKey } from '../lib/cache';
+import { runInDataScope } from '../lib/dataScope';
+import { UpstashRedisRestCache } from '../lib/upstashRedisCache';
+
+const URL = 'https://atlas-cache-test.upstash.io';
+const TOKEN = 'test-only-upstash-token';
+const env = {
+  CACHE_BACKEND: 'upstash',
+  UPSTASH_REDIS_REST_URL: URL,
+  UPSTASH_REDIS_REST_TOKEN: TOKEN,
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+function mockRedis() {
+  const values = new Map<string, string>();
+  const calls: { url: string; command: unknown[]; headers: Headers; redirect: RequestRedirect | undefined }[] = [];
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const command = JSON.parse(String(init?.body)) as unknown[];
+    const headers = new Headers(init?.headers);
+    calls.push({ url: String(input), command, headers, redirect: init?.redirect });
+    const name = String(command[0]);
+    if (name === 'GET') {
+      return Response.json({ result: values.get(String(command[1])) ?? null });
+    }
+    if (name === 'SET') {
+      values.set(String(command[1]), String(command[2]));
+      return Response.json({ result: 'OK' });
+    }
+    if (name === 'EVAL') {
+      const key = String(command[3]);
+      const minimum = Number(command[4]);
+      const current = Math.max(Number(values.get(key) || 1), minimum) + 1;
+      values.set(key, String(current));
+      return Response.json({ result: current });
+    }
+    return Response.json({ error: 'unsupported command' }, { status: 400 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  return { values, calls, fetcher };
+}
+
+function mockKv() {
+  return {
+    get: vi.fn(async () => null),
+    put: vi.fn(async () => {}),
+  } as unknown as KVNamespace;
+}
+
+describe('optional Upstash shared read cache', () => {
+  it('uses the HTTPS REST endpoint for cache reads/writes and leaves KV consumers untouched', async () => {
+    const redis = mockRedis();
+    const kv = mockKv();
+    const scope = `upstash-write-${crypto.randomUUID()}`;
+    const key = `dashboard:${crypto.randomUUID()}`;
+
+    await runInDataScope(scope, async () => {
+      expect(hasLiveCache({ ...env, CACHE: kv })).toBe(true);
+      await doCachePut(undefined, kv, key, { total: 7 }, 90, env);
+      expect(await doCacheGet(undefined, kv, key, 90, env)).toEqual({ total: 7 });
+    });
+
+    expect(redis.fetcher).toHaveBeenCalled();
+    expect(redis.calls.some((call) => call.command[0] === 'SET')).toBe(true);
+    expect(redis.calls.every((call) => call.url === URL && call.headers.get('authorization') === `Bearer ${TOKEN}`)).toBe(true);
+    expect(redis.calls.every((call) => call.redirect === 'manual')).toBe(true);
+    expect(kv.get).not.toHaveBeenCalled();
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
+  it('reads a shared value from Redis under the current data scope', async () => {
+    const redis = mockRedis();
+    const scope = `upstash-read-${crypto.randomUUID()}`;
+    const key = `catalog:${crypto.randomUUID()}`;
+    redis.values.set(`${scope}|${key}`, JSON.stringify({ count: 3 }));
+
+    const result = await runInDataScope(scope, () => kvGetJson(undefined, key, env));
+    expect(result).toEqual({ count: 3 });
+    expect(redis.calls.map((call) => call.command)).toContainEqual(['GET', `${scope}|${key}`]);
+  });
+
+  it('atomically advances the shared generation on a business mutation', async () => {
+    const redis = mockRedis();
+    const scope = `upstash-gen-${crypto.randomUUID()}`;
+
+    await runInDataScope(scope, async () => {
+      await bumpCacheGen(undefined, undefined, env);
+      expect(await doCacheGet(undefined, undefined, 'dash', 60, env)).toBeNull();
+    });
+
+    const generationKey = `${scope}|cache:gen`;
+    expect(redis.values.get(generationKey)).toBe('2');
+    expect(redis.calls.some((call) => call.command[0] === 'EVAL' && call.command[3] === generationKey)).toBe(true);
+  });
+
+  it('treats Redis outages as cache misses and never fails the caller', async () => {
+    const fetcher = vi.fn(async () => { throw new Error(`network error: ${TOKEN}`); });
+    vi.stubGlobal('fetch', fetcher);
+    const kv = mockKv();
+    const scope = `upstash-down-${crypto.randomUUID()}`;
+
+    const result = await runInDataScope(scope, () => doCacheGet(undefined, kv, `missing:${crypto.randomUUID()}`, 60, env));
+    expect(result).toBeNull();
+    await runInDataScope(scope, () => doCachePut(undefined, kv, `write:${crypto.randomUUID()}`, { ok: true }, 60, env));
+    expect(kv.get).not.toHaveBeenCalled();
+    expect(kv.put).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalled();
+  });
+
+  it('rejects incomplete or non-Upstash endpoint configuration without calling the provider or KV', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const kv = mockKv();
+    const invalid = { ...env, UPSTASH_REDIS_REST_URL: 'http://127.0.0.1:8080' };
+    const scope = `upstash-invalid-${crypto.randomUUID()}`;
+
+    await runInDataScope(scope, async () => {
+      expect(hasLiveCache({ ...invalid, CACHE: undefined })).toBe(false);
+      expect(await kvGetJson(kv, `invalid:${crypto.randomUUID()}`, invalid)).toBeNull();
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(kv.get).not.toHaveBeenCalled();
+  });
+
+  it('uses shared values only after a successful generation lookup', async () => {
+    const redis = mockRedis();
+    const scope = `upstash-shared-gen-${crypto.randomUUID()}`;
+    const key = `settings:${crypto.randomUUID()}`;
+    redis.values.set(`${scope}|cache:gen`, '7');
+    redis.values.set(`${scope}|${key}:g7`, JSON.stringify({ source: 'shared' }));
+
+    const result = await runInDataScope(scope, () => doCacheGet(undefined, undefined, key, 60, env));
+    expect(result).toEqual({ source: 'shared' });
+    expect(redis.calls.map((call) => call.command)).toEqual([
+      ['GET', `${scope}|cache:gen`],
+      ['GET', `${scope}|${key}:g7`],
+    ]);
+
+    const settingsKey = await runInDataScope(scope, () => settingsCacheKey(undefined, env));
+    expect(settingsKey).toBe('settings:g7');
+  });
+
+  it('skips generic and settings cache reads and writes when generation lookup is unavailable', async () => {
+    const calls: unknown[][] = [];
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(JSON.parse(String(init?.body)) as unknown[]);
+      return Response.json({ error: 'temporarily unavailable' }, { status: 503 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const scope = `upstash-no-gen-${crypto.randomUUID()}`;
+
+    const result = await runInDataScope(scope, async () => {
+      const hit = await doCacheGet(undefined, undefined, 'catalog:list', 60, env);
+      await doCachePut(undefined, undefined, 'catalog:list', [{ id: 1 }], 60, env);
+      const settingsKey = await settingsCacheKey(undefined, env);
+      return { hit, settingsKey };
+    });
+
+    expect(result).toEqual({ hit: null, settingsKey: null });
+    expect(calls).toHaveLength(3);
+    expect(calls.every((command) => command[0] === 'GET' && command[1] === `${scope}|cache:gen`)).toBe(true);
+  });
+
+  it('keeps reads bypassed after a failed shared invalidation instead of reusing its old generation', async () => {
+    const values = new Map<string, string>([
+      ['cache:gen', '1'],
+      ['cached:list:g1', JSON.stringify([{ stale: true }])],
+    ]);
+    const calls: unknown[][] = [];
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const command = JSON.parse(String(init?.body)) as unknown[];
+      calls.push(command);
+      if (command[0] === 'GET') return Response.json({ result: values.get(String(command[1])) ?? null });
+      if (command[0] === 'EVAL') return Response.json({ error: 'write failed' }, { status: 503 });
+      if (command[0] === 'SET') {
+        values.set(String(command[1]), String(command[2]));
+        return Response.json({ result: 'OK' });
+      }
+      return Response.json({ error: 'unexpected command' }, { status: 400 });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const scope = `upstash-bump-failed-${crypto.randomUUID()}`;
+
+    await runInDataScope(scope, async () => {
+      values.set(`${scope}|cache:gen`, '1');
+      values.set(`${scope}|cached:list:g1`, JSON.stringify([{ stale: true }]));
+      expect(await doCacheGet(undefined, undefined, 'cached:list', 60, env)).toEqual([{ stale: true }]);
+      await bumpCacheGen(undefined, undefined, env);
+      const commandCount = calls.length;
+      expect(await doCacheGet(undefined, undefined, 'cached:list', 60, env)).toBeNull();
+      await doCachePut(undefined, undefined, 'cached:list', [{ fresh: true }], 60, env);
+      expect(calls).toHaveLength(commandCount);
+    });
+  });
+
+  it('does not carry a cached generation across KV and Upstash backend switches', async () => {
+    const redis = mockRedis();
+    const scope = `upstash-backend-switch-${crypto.randomUUID()}`;
+    const key = `vendors:list:${crypto.randomUUID()}`;
+    redis.values.set(`${scope}|cache:gen`, '5');
+    redis.values.set(`${scope}|${key}:g5`, JSON.stringify({ source: 'upstash' }));
+    const kvValues = new Map<string, string>([
+      ['cache:gen', '1'],
+      [`${key}:g1`, JSON.stringify({ source: 'kv' })],
+      [`${key}:g5`, JSON.stringify({ source: 'stale-kv-generation-collision' })],
+    ]);
+    const kv = {
+      get: vi.fn(async (cacheKey: string) => kvValues.get(cacheKey) ?? null),
+      put: vi.fn(async (cacheKey: string, value: string) => { kvValues.set(cacheKey, value); }),
+    } as unknown as KVNamespace;
+
+    await runInDataScope(scope, async () => {
+      expect(await doCacheGet(undefined, undefined, key, 60, env)).toEqual({ source: 'upstash' });
+      expect(await doCacheGet(undefined, kv, key, 60, { CACHE_BACKEND: 'cloudflare' })).toEqual({ source: 'kv' });
+    });
+    expect(kv.get).toHaveBeenCalledWith(`${key}:g1`, 'text');
+    expect(kv.get).not.toHaveBeenCalledWith(`${key}:g5`, 'text');
+  });
+
+  it('streams oversized REST bodies and cancels immediately after the byte limit is crossed', async () => {
+    const cancelled = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(2_100_001)); },
+      cancel: cancelled,
+    });
+    const fetcher = vi.fn(async () => new Response(body));
+    const client = new UpstashRedisRestCache(URL, TOKEN, fetcher as typeof fetch);
+
+    await expect(client.get('too-large')).rejects.toThrow('upstash_cache_response_too_large');
+    expect(cancelled).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the request timeout armed while an oversized response is being cancelled', async () => {
+    let requestSignal: AbortSignal | undefined;
+    let cancellationStarted = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(2_100_001)); },
+      cancel() {
+        cancellationStarted = true;
+        return new Promise<void>((resolve) => {
+          if (requestSignal?.aborted) resolve();
+          else requestSignal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+      },
+    });
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestSignal = init?.signal as AbortSignal;
+      return new Response(body);
+    });
+    const client = new UpstashRedisRestCache(URL, TOKEN, fetcher as typeof fetch);
+
+    await expect(client.get('too-large-timeout')).rejects.toThrow();
+    expect(cancellationStarted).toBe(true);
+    expect(requestSignal?.aborted).toBe(true);
+  }, 4_000);
+});

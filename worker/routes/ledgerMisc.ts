@@ -384,7 +384,7 @@ app.delete('/api/expenses/:id', async (c) => {
     }
 
     await c.env.DB.prepare(`DELETE FROM expenses WHERE id = ?`).bind(id).run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({ success: true, message: 'Écriture solde supprimée. Le solde a été recalculé.' });
   } catch (err: any) {
     console.error('DELETE /api/expenses/:id', err);

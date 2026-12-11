@@ -1328,8 +1328,11 @@ app.get('/api/settings' , async (c) => {
   try { await ensureHrSettings(c.env.DB); } catch { /* */ }
 
   const ttl = Math.max(60, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL));
-  const cached = await kvGetJson<any>(c.env.CACHE, await settingsCacheKey(c.env.CACHE));
-  if (cached) return c.json({ success: true, data: cached, meta: { cache: 'hit' } });
+  const cacheKey = await settingsCacheKey(c.env.CACHE, c.env);
+  if (cacheKey) {
+    const cached = await kvGetJson<any>(c.env.CACHE, cacheKey, c.env);
+    if (cached) return c.json({ success: true, data: cached, meta: { cache: 'hit' } });
+  }
 
   await ensureDocAssetColumns(c.env.DB);
   await ensureHmacKeyColumns(c.env.DB);
@@ -1343,7 +1346,7 @@ app.get('/api/settings' , async (c) => {
       hmac_rotated_at: settings.hmac_rotated_at || null,
       hmac_rotate_days: settings.hmac_rotate_days ?? 90,
     };
-    await kvPutJson(c.env.CACHE, await settingsCacheKey(c.env.CACHE), data, ttl);
+    if (cacheKey) await kvPutJson(c.env.CACHE, cacheKey, data, ttl, c.env);
     return c.json({ success: true, data, meta: { cache: 'miss' } });
   }
   return c.json({ success: true, data: settings });
@@ -1497,7 +1500,7 @@ app.put('/api/settings', async (c) => {
       detail: String(e?.message || e),
     }, 500);
   }
-  await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+  await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB, c.env);
   try {
     const su = sessionUserFromHeader(c.req.header('Authorization'));
     const changed = fields.filter((f) => body[f] !== undefined).slice(0, 24);

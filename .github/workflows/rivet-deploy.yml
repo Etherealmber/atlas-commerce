@@ -1,0 +1,44 @@
+name: Deploy Rivet Actors
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Deploy the RivetKit 3.1.3 Actors build to haytam-hggh
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: rivet-deploy-haytam-hggh
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy Rivet Actors
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+
+      - name: Build and deploy to Rivet
+        id: rivet
+        uses: rivet-dev/deploy-action@c41f66b865c41769d7751bf46e53a8392488e1f9 # v2.0.0-rc.2
+        with:
+          rivet-cli-version: "3.1.3"
+          rivet-org: "haytam-kharbouchs-organization-g9p9"
+          branch-clusters: |
+            {"main":"haytam-hggh"}
+          docker-build-path: "services/rivet-actors"
+          dockerfile-path: "services/rivet-actors/Dockerfile"
+
+      - name: Report deployed build ID
+        if: ${{ steps.rivet.outputs.build-id != '' }}
+        env:
+          RIVET_BUILD_ID: ${{ steps.rivet.outputs.build-id }}
+        run: echo "Deployed Rivet build $RIVET_BUILD_ID"

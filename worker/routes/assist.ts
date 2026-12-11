@@ -6,6 +6,7 @@ import { discoverModels, readDiscoveredModels } from '../lib/agentModelDiscovery
 import { fetchActiveGroqModels, isVisionModel, MODEL_POLICY, readModelSelections, reconcileModelSelections, recoverUnavailableModels, readModelSettingsBody, validModels, writeModelSelections } from '../lib/agentModels';
 import { rateLimit } from '../lib/security';
 import { getOwnerUsername } from '../lib/authHelpers';
+import { afterBusinessMutation } from '../lib/delete-coord';
 import { deleteActiveAgentConversations } from '../lib/agentConversationDeletion';
 import { classifyAgentSafety } from '../lib/agentSafetyModeration';
 import { agentImageFailure, prepareAgentChatImages } from '../lib/agentChatImages';
@@ -1614,6 +1615,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           return c.json({ success: false, error: e2?.message || e?.message || 'Insert action échoué' }, 500);
         }
       }
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       await c.env.CACHE.delete(`assist_prop:${proposalId}`);
       try {
         await notifyAssistApproval(

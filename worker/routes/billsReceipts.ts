@@ -705,7 +705,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     const limit = Math.max(1, Math.min(2000, Number(c.req.query('limit') || 500)));
     const cacheKey = `bills:list:s=${status}:l=${limit}`;
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300);
+      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300, c.env);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     let sql = `SELECT * FROM bills`;
@@ -718,7 +718,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     binds.push(limit);
     const { results } = await c.env.DB.prepare(sql).bind(...binds).all();
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, results || [], 300);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, results || [], 300, c.env);
     }
     return c.json({ success: true, data: results });
   });
@@ -852,7 +852,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
           console.error('bill_cancel_transaction_failed');
           return c.json({ success: false, code: 'BILL_REVERSAL_FAILED', error: 'Résultat indéterminé. Actualisez la facture et le stock avant de continuer.' }, 500);
         }
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
         return c.json({ success: true, data: await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first(), message: 'Facture annulée et réceptions réversées.' });
       }
       // Re-activating a cancelled bill does NOT re-add stock — réception again if needed
@@ -866,7 +866,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       values.push(id, prev.status ?? null, prev.amount_paid ?? 0);
       const changed = await c.env.DB.prepare(`UPDATE bills SET ${updates.join(', ')} WHERE id = ? AND status IS ? AND COALESCE(amount_paid, 0) IS ?`).bind(...values).run();
       if (!changed.meta?.changes) return c.json({ success: false, code: 'BILL_STATUS_CONFLICT', error: 'La facture a changé. Actualisez avant de continuer.' }, 409);
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       const bill = await c.env.DB.prepare(`SELECT * FROM bills WHERE id = ?`).bind(id).first();
       return c.json({
         success: true,
@@ -1008,7 +1008,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
         code: 'PAYMENT_CONFLICT',
       }, 409);
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
 
     const payload = {
       success: true,
@@ -1082,7 +1082,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
         console.error('bill_delete_transaction_failed');
         return c.json({ success: false, code: 'BILL_REVERSAL_FAILED', error: 'Résultat indéterminé. Actualisez la facture et le stock avant de continuer.' }, 500);
       }
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       try { await writeAudit(c.env.DB, {
         username: gate.username, role: gate.role, action: 'bill.delete',
         entity: 'bills', entity_id: id, detail: bill.number || '',
@@ -1159,7 +1159,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       console.error('bill bulk delete transaction failed', error);
       return c.json({ success: false, code: 'BILL_DELETE_FAILED', error: 'Suppression groupée impossible.' }, 500);
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     try {
       await writeAudit(c.env.DB, { username: gate.username, role: gate.role, action: 'bill.bulk_delete', entity: 'bills', detail: `count=${ids.length}`, ip: c.req.header('cf-connecting-ip') || '' });
     } catch {
@@ -1177,7 +1177,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     const limit = Math.max(1, Math.min(2000, Number(c.req.query('limit') || 500)));
     const cacheKey = `receipts:list:l=${limit}`;
     if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300);
+      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300, c.env);
       if (hit) return c.json({ success: true, data: hit, count: hit.length, cached: true });
     }
     await ensureReceiptSituationColumn(c.env.DB);
@@ -1197,7 +1197,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       results = q.results || [];
     }
     if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, results, 300);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, results, 300, c.env);
     }
     return c.json({ success: true, data: results, count: results.length });
   });
@@ -1639,7 +1639,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       } catch { /* */ }
   
       const ar = await recalcInvoicePaidFromPayments(c.env.DB, invId);
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       return c.json({
         success: true,
         message: `Paiement annulé (${amt}). Dette rétablie — payé ${ar?.paid ?? 0} / ${ar?.total ?? 0}.`,
@@ -1685,7 +1685,7 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
   
     await c.env.DB.prepare(`DELETE FROM receipts WHERE id = ?`).bind(id).run();
   
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
     return c.json({
       success: true,
       message: `Reçu ${receipt.number} supprimé` + (expenses.length ? ` et ${expenses.length} écriture(s) solde.` : '.') + invMsg,

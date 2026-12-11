@@ -516,7 +516,7 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
       });
 
       if (resp.status === 200 && !resp.headers.get('Idempotent-Replay')) {
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
         if (webhookEvent && deps?.dispatchWebhook) {
           let execCtx: any;
           try { execCtx = c.executionCtx; } catch { execCtx = undefined; }
@@ -877,7 +877,7 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
       }
 
       if (anyApplied) {
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB, c.env);
       }
       let execCtx: { waitUntil: (p: Promise<unknown>) => void } | undefined;
       try {
