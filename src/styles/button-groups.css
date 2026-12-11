@@ -301,7 +301,7 @@ html[data-ui-density="compact"]:not(.phone-shell) body .top-page-actions > :is(b
   max-height: 36px !important;
 }
 
-/* ── 7. (retired) Settings save actions now live in TopPageActions, top-right. */
+/* ── 7. (retired) Settings save actions now live in the sticky bottom bar. */
 
 /* ── 8. Status badges: every state is a filled pill on one line ─────────── *
  * « Payée » had a fill while « Partiellement payée », « Envoyée » and

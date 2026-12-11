@@ -16590,10 +16590,18 @@ html body .atlas-mobile-nav button.atlas-nav-btn:hover {
 }
 .qr-login-actions {
   display: flex;
+  align-items: center;
   gap: 10px;
 }
 .qr-login-actions button {
-  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 44px !important;
+  min-height: 44px !important;
+  max-height: 44px !important;
+  margin: 0;
   flex: 1;
 }
 .qr-login-user {

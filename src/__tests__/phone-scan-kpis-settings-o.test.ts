@@ -55,11 +55,13 @@ describe('phone KPI values', () => {
 
 describe('Settings unsaved bar and backup toast', () => {
   const src = read('src/pages/Settings.tsx');
-  it('every in-form edit marks the page dirty, and the bar shows as soon as it is', () => {
+  it('derives dirty state from the saved snapshot and shows the floating actions when needed', () => {
+    expect(src).toContain('const settingsDirty = !settingsEqual(settings, savedSettingsRef.current);');
     expect(src).toContain('const editSettings = (fn: (prev: any) => any) => {');
     const after = src.slice(src.indexOf('const editSettings'));
+    expect(after).not.toMatch(/\bsetSettingsDirty\b/);
     expect(after).not.toMatch(/\bsetSettings\(\(prev: any\) =>/);
-    expect(src).toContain('{canSaveSection && (settingsDirty || (justSaved && !topActionsVisible) || blockedNotice) && createPortal(');
+    expect(src).toContain('{canSaveSection && (settingsDirty || justSaved || blockedNotice) && createPortal(');
   });
   it('keeps the inline « Enregistrer toutes les règles » button (both save paths)', () => {
     expect(src).toContain('Enregistrer toutes les règles');

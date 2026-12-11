@@ -21,14 +21,12 @@ import { MonthPicker } from '../components/DatePicker';
 import {
   Activity,
   BarChart3,
-  Check,
   Download,
   Languages,
   Layers,
   ListFilter,
   RefreshCw,
   RotateCcw,
-  Save,
   Search,
   ShieldCheck,
   Users,
@@ -41,6 +39,7 @@ import { api, BASE, peekCachedSettings } from '../api';
 import { START_PAGES, getStartPage, setStartPage } from '../lib/startPage';
 import { removePasskeyLocally, registerWebAuthn, getCachedFingerprint, getDeviceLabel, getDeviceMeta, setStoredBiometricCredentialId, isWebAuthnAvailable } from '../fingerprint';
 import { isDemoToken } from '../lib/demoSession';
+import { settingsEqual } from '../lib/settingsEqual';
 import { getToken, canAccessAdminSettings, canAccessCompanySettings, getRole, setProfileCache } from '../auth';
 import SaveFeedback from '../components/SaveFeedback';
 import PasswordConfirm from '../components/PasswordConfirm';
@@ -108,9 +107,9 @@ export default function Settings() {
   const [settingsRetry, setSettingsRetry] = useState(0);
   const [saving, setSaving] = useState(false);
   const [saveOk, setSaveOk] = useState(false);
-  const [settingsDirty, setSettingsDirty] = useState(false);
   // Last loaded / saved settings: « Annuler » restores it in place (no reload).
   const savedSettingsRef = useRef<any>(initialSettings);
+  const settingsDirty = !settingsEqual(settings, savedSettingsRef.current);
   const [langOpen, setLangOpen] = useState(false);
   const uiLang = useLang();
   const [justSaved, setJustSaved] = useState(false);
@@ -609,30 +608,23 @@ export default function Settings() {
   }, [settingsDirty]);
 
   const update = (field: string, value: any) => {
-    setSettingsDirty(true);
     setSettings((prev: any) => ({ ...prev, [field]: value }));
   };
-  /** Every in-form edit goes through here so the unsaved bar shows on the first keystroke. */
+  /** Settings dirtiness is derived from the edited values and saved snapshot. */
   const editSettings = (fn: (prev: any) => any) => {
-    setSettingsDirty(true);
     setSettings(fn);
   };
 
 
-  /** Shake the save actions (top of the page + floating notice): unsaved
-   *  changes block navigation, or a save attempt failed validation. */
+  /** Shake the floating save actions when navigation is blocked or validation fails. */
   const bounceSaveActions = useCallback(() => {
-    window.requestAnimationFrame(() => {
-      bounce(document.querySelector('.settings-top-save')?.closest('.top-page-actions'));
-      bounce(document.querySelector('.ac-settings-float'));
-    });
+    window.requestAnimationFrame(() => bounce(document.querySelector('.ac-settings-float')));
   }, []);
 
   /** « Annuler » : revert every unsaved field to the last loaded/saved values in place. */
   const discardSettings = () => {
     if (savedSettingsRef.current) setSettings(savedSettingsRef.current);
     setFieldErrors({});
-    setSettingsDirty(false);
     setSaveOk(false);
   };
 
@@ -674,7 +666,6 @@ export default function Settings() {
       const res = (await api.updateSettings(merged)) as { data?: any };
       setSettings(res.data);
       savedSettingsRef.current = res.data;
-      setSettingsDirty(false);
       setSaveOk(true);
       setJustSaved(true);
       flash('Paramètres enregistrés.');
@@ -722,7 +713,6 @@ export default function Settings() {
   /* Unsaved changes lock the page: links, the sidebar and browser back cannot
      leave this section until « Enregistrer » or « Annuler ». */
   const [blockedNotice, setBlockedNotice] = useState(false);
-  const [topActionsVisible, setTopActionsVisible] = useState(true);
   useEffect(() => {
     if (!settingsDirty || !canSaveSection) {
       setBlockedNotice(false);
@@ -734,15 +724,6 @@ export default function Settings() {
     });
     return () => setPageGuard(null);
   }, [settingsDirty, canSaveSection, bounceSaveActions]);
-  // The floating notice only shows when the top actions are out of sight.
-  useEffect(() => {
-    if (!canSaveSection || typeof IntersectionObserver === 'undefined') return undefined;
-    const el = document.querySelector('.settings-top-save');
-    if (!el) return undefined;
-    const io = new IntersectionObserver(([entry]) => setTopActionsVisible(entry.isIntersecting), { threshold: 0.6 });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [canSaveSection, activeTab, settingsDirty, saving, justSaved]);
 
 
   const loadPasskeys = async () => {
@@ -1009,31 +990,6 @@ if (needsCompanySettings && loading && !settings) return (
   return (
     <div className="atlas-page ac-dash ac-settings-bento">
       <h1 className="sr-only">{TAB_TITLES[activeTab] || 'Paramètres'}</h1>
-      {canSaveSection && (
-        <div className="page-header ac-page-header dock-page-header settings-page-actions">
-          <TopPageActions enabled={false}>
-            {settingsDirty && (
-              <button type="button" className="secondary settings-top-discard" data-unsaved-allow disabled={saving} onClick={discardSettings} title="Annuler les modifications">
-                <RotateCcw size={15} aria-hidden="true" /><span className="tpa-label">Annuler</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className={`settings-top-save${settingsDirty || saving ? '' : ' secondary is-clean'}`}
-              data-unsaved-allow
-              disabled={saving || !settingsDirty}
-              onClick={() => void save()}
-              title={settingsDirty ? 'Enregistrer cette section' : 'Cette section est à jour'}
-              aria-live="polite"
-            >
-              {settingsDirty || saving ? <Save size={15} aria-hidden="true" /> : <Check size={15} aria-hidden="true" />}
-              <span className="tpa-label">
-                {saving ? 'Enregistrement…' : settingsDirty ? 'Enregistrer' : justSaved ? 'Enregistré' : 'À jour'}
-              </span>
-            </button>
-          </TopPageActions>
-        </div>
-      )}
       {Object.values(fieldErrors).find(Boolean) ? (
         <div className="save-error-inline" role="alert" style={{ marginBottom: 10 }}>
           {Object.values(fieldErrors).find(Boolean)}
@@ -1167,7 +1123,12 @@ if (needsCompanySettings && loading && !settings) return (
         )}
 
 
-      {activeTab === 'database' && adminSettings && <Suspense fallback={panelLoading}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>}
+      {activeTab === 'database' && adminSettings && (
+        <>
+          <Suspense fallback={panelLoading}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
+          {getRole() === 'owner' && <RivetActorTestPanel />}
+        </>
+      )}
 
       {activeTab === 'profile' && (
         <div>
@@ -3347,8 +3308,6 @@ if (needsCompanySettings && loading && !settings) return (
             <IntegrationsPanel />
             <AlertsPanel />
           </div>
-          {/* TEMPORARY: remove after the Rivet first-Actor smoke test is complete. */}
-          {getRole() === 'owner' && <RivetActorTestPanel />}
           <GithubReportsPanel />
         </div>
       )}
@@ -4255,7 +4214,7 @@ if (needsCompanySettings && loading && !settings) return (
 
       {/* v0.9.3 — popup flottant dès qu’un réglage change (porté sur <body> :
           un ancêtre transformé cassait position: fixed et l’envoyait sous la page). */}
-      {canSaveSection && (settingsDirty || (justSaved && !topActionsVisible) || blockedNotice) && createPortal(
+      {canSaveSection && (settingsDirty || justSaved || blockedNotice) && createPortal(
         <div
           className={`settings-sticky-save ac-settings-float${justSaved && !settingsDirty ? ' is-saved' : ''}${blockedNotice ? ' is-blocked' : ''}`}
           data-unsaved-allow

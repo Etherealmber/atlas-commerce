@@ -125,10 +125,12 @@ describe('date pickers', () => {
 });
 
 describe('static wiring', () => {
-  it('Settings saves from the top-right actions and no longer renders the bottom bar', () => {
+  it('shows Settings save actions only in the floating panel when needed', () => {
     const settings = read('src/pages/Settings.tsx');
-    expect(settings).toContain('settings-page-actions');
-    expect(settings).toContain('settings-top-save');
+    expect(settings).not.toContain('settings-page-actions');
+    expect(settings).not.toContain('settings-top-save');
+    expect(settings).toContain('{canSaveSection && (settingsDirty || justSaved || blockedNotice) && createPortal(');
+    expect(settings).toContain('settings-sticky-save-actions');
     expect(settings).toContain('setPageGuard(');
     expect(settings).not.toContain('settings-tab-save-bar');
     expect(settings).toContain('Enregistrez ou annulez avant de quitter');

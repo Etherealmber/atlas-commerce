@@ -108,10 +108,18 @@
 }
 .ghr-panel .ghr-form-actions > button,
 .ghr-panel .ghr-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  margin: 0;
   border-radius: 999px;
-  min-height: 38px;
   padding: 0 16px;
   font-size: 13px;
+  line-height: 1;
 }
 .ghr-panel button.ghr-danger { color: #dc2626; }
 
