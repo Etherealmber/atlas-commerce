@@ -120,6 +120,8 @@
     // Install the Supabase schema and Worker secrets before deploying; no journal fallback.
     // JOURNAL_ENCRYPTION_KEY must be installed as a Worker secret, not a var.
     "JOURNAL_ARCHIVE_MODE": "supabase",
+    // New API/audit journal events use Rivet; the Cloudflare Durable Object stays bound to drain any legacy backlog and allow rollback.
+    "JOURNAL_BUFFER_BACKEND": "rivet",
     "CACHE_TTL_SECONDS": "900",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAEco33YS31FvWems",
     // v259 — WebAuthn/passkeys capability config (non-secret). Hardened

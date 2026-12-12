@@ -1019,6 +1019,32 @@ export type CronBackupJob = {
   error?: string;
 };
 
+type BackupHistoryRow = {
+  source: 'scheduled' | 'synchronous' | 'unknown';
+  started_at: string | null;
+  finished_at: string | null;
+  outcome: 'created' | 'unchanged' | 'cooldown' | 'failed' | 'unknown';
+  changed_tables: number | null;
+  bytes: number | null;
+};
+
+/** Return only safe operational metadata; never expose backup keys or errors. */
+async function readBackupRunHistory(db: D1Database | undefined): Promise<BackupHistoryRow[]> {
+  if (!db) throw new Error('history unavailable');
+  const result = await db.prepare(`SELECT source, started_at, finished_at, outcome, changed_tables, bytes FROM backup_run_history ORDER BY finished_at DESC, id DESC LIMIT 50`).all<Record<string, unknown>>();
+  const safeCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const sources = new Set(['scheduled', 'synchronous']);
+  const outcomes = new Set(['created', 'unchanged', 'cooldown', 'failed']);
+  return (result.results || []).map((value: Record<string, unknown>) => ({
+    source: sources.has(String(value.source)) ? String(value.source) as BackupHistoryRow['source'] : 'unknown',
+    started_at: typeof value.started_at === 'string' ? value.started_at.slice(0, 40) : null,
+    finished_at: typeof value.finished_at === 'string' ? value.finished_at.slice(0, 40) : null,
+    outcome: outcomes.has(String(value.outcome)) ? String(value.outcome) as BackupHistoryRow['outcome'] : 'unknown',
+    changed_tables: safeCount(value.changed_tables),
+    bytes: safeCount(value.bytes),
+  }));
+}
+
 /** Shared enqueue path for the authenticated external HTTP scheduler. */
 export async function enqueueCronBackup(env: any, hub: DurableObjectStub, force = false): Promise<{
   job: CronBackupJob; skipped: boolean; alreadyRunning: boolean;
@@ -1568,14 +1594,44 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       const lastCheckedAt = await lastBackupRunAt(c.env);
       const meta = ((obj as any)?.customMetadata || {}) as Record<string, string>;
       // Job details are deliberately limited: errors may contain private paths or data.
-      let cronJob: { status: string; finished_at: string | null; skipped: boolean | null } | null = null;
+      let cronJob: {
+        id: string;
+        status: string;
+        queued_at: string | null;
+        started_at: string | null;
+        finished_at: string | null;
+        attempts: number;
+        skipped: boolean | null;
+        snapshot_written: boolean | null;
+        bytes: number | null;
+        changed_tables: number | null;
+        failure_code: string | null;
+      } | null = null;
       try {
         const hub = cronHub(c.env);
         const response = hub && await hub.fetch('https://cron-backup/cron-backup/status');
         if (response?.ok) {
           const result = await response.json() as { success?: boolean; data?: CronBackupJob };
           const job = result.success && result.data;
-          if (job && ['queued', 'running', 'ok', 'failed'].includes(job.status)) cronJob = { status: job.status, finished_at: job.finished_at || null, skipped: typeof job.result?.skipped === 'boolean' ? job.result.skipped : null };
+          if (job && ['queued', 'running', 'ok', 'failed'].includes(job.status)) {
+            const jobResult = job.result || {};
+            const backupId = typeof jobResult.backup_id === 'string' ? jobResult.backup_id : null;
+            const terminal = job.status === 'ok' || job.status === 'failed';
+            const allowedFailureCodes = new Set(['BACKUP_STORAGE_UNAVAILABLE', 'BACKUP_SCHEDULED_JOB_FAILED']);
+            cronJob = {
+              id: job.id,
+              status: job.status,
+              queued_at: job.queued_at || null,
+              started_at: job.started_at || null,
+              finished_at: job.finished_at || null,
+              attempts: Number.isSafeInteger(job.attempts) && Number(job.attempts) >= 0 ? Number(job.attempts) : 0,
+              skipped: typeof jobResult.skipped === 'boolean' ? jobResult.skipped : null,
+              snapshot_written: terminal ? job.status === 'ok' && jobResult.success === true && jobResult.skipped !== true && Boolean(backupId) : null,
+              bytes: typeof jobResult.bytes === 'number' && Number.isSafeInteger(jobResult.bytes) && jobResult.bytes >= 0 ? jobResult.bytes : null,
+              changed_tables: typeof jobResult.changed_tables === 'number' && Number.isSafeInteger(jobResult.changed_tables) && jobResult.changed_tables >= 0 ? jobResult.changed_tables : null,
+              failure_code: job.status === 'failed' ? (allowedFailureCodes.has(String(job.error || '')) ? String(job.error) : 'BACKUP_SCHEDULED_JOB_FAILED') : null,
+            };
+          }
         }
       } catch { /* unknown, not a successful job */ }
       return c.json({
@@ -1598,6 +1654,18 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     }
   });
   
+  /** Owner-only read surface for the sanitized history shown in Settings. */
+  app.get('/api/admin/backup-history', async (c) => {
+    const gate = await verifyBackupAccess(c, { requireBackupToken: false });
+    if (!gate.ok) return gate.response;
+    c.header('Cache-Control', 'private, no-store');
+    try {
+      return c.json({ success: true, data: await readBackupRunHistory(c.env.DB) });
+    } catch {
+      return c.json({ success: false, code: 'BACKUP_HISTORY_UNAVAILABLE', error: 'Historique des sauvegardes indisponible.' }, 503);
+    }
+  });
+
   app.get('/api/admin/backups', async (c) => {
     const gate = await verifyBackupAccess(c, { requireBackupToken: false });
     if (!gate.ok) return gate.response;
@@ -2235,9 +2303,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const denied = cronAuth(c);
     if (denied) return denied;
     try {
-      const rows = await c.env.DB.prepare(`SELECT source, started_at, finished_at, outcome, changed_tables, bytes FROM backup_run_history ORDER BY finished_at DESC, id DESC LIMIT 50`).all();
-      if (rows.success === false) throw new Error('history unavailable');
-      return c.json({ success: true, data: rows.results || [] });
+      return c.json({ success: true, data: await readBackupRunHistory(c.env.DB) });
     } catch {
       return c.json({ success: false, code: 'BACKUP_HISTORY_UNAVAILABLE' }, 503);
     }

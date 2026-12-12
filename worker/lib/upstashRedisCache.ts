@@ -93,6 +93,11 @@ export class UpstashRedisRestCache {
     private readonly fetcher: typeof fetch = fetch,
   ) {}
 
+  /** Read-only connectivity check; it does not create or alter cache keys. */
+  async ping(): Promise<boolean> {
+    return (await this.command(['PING'])) === 'PONG';
+  }
+
   async get(key: string): Promise<string | null> {
     const result = await this.command(['GET', key]);
     if (result === null) return null;

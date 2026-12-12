@@ -5,6 +5,7 @@ import { classifyScheduledJob } from './lib/agentCronRouting';
 import { runScheduledAgentCleanup } from './lib/agentCleanupScheduled';
 import { parseJournalDeviceContext } from './lib/journalDeviceContext';
 import { withBufferedJournal } from './lib/journalBuffered';
+import { drainRivetJournal } from './lib/journalRivet';
 import { otpCopy } from './lib/otpCopy';
 import { withAuditShadow } from './lib/auditShadow';
 import { REPORT_TICKET_PATHS, mintScopedReportTicket, verifyScopedReportTicket, verifyScopedPrintTicket } from './lib/report-ticket';
@@ -2864,6 +2865,12 @@ export default {
   async scheduled(event: any, env: Env, _ctx: ExecutionContext): Promise<void> {
     const job = classifyScheduledJob(event?.cron);
     if (job === 'agent-cleanup') {
+      try {
+        const journal = await drainRivetJournal(env);
+        if (!journal.skipped && (journal.processed > 0 || journal.remaining > 0 || journal.legacy_copied > 0)) {
+          console.log('[cron-journal-rivet]', JSON.stringify(journal));
+        }
+      } catch { console.error('[cron-journal-rivet] drain unavailable'); }
       try {
         const hub = env.DEMO_HUB?.get(env.DEMO_HUB.idFromName('demo-legacy-cleanup'));
         if (hub) {

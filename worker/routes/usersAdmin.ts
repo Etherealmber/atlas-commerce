@@ -5,6 +5,7 @@ import { API_LOG_RETENTION_DAYS, classifyNetwork, ensureApiLogTable, geoForIps }
 import { explainLogLine } from '../lib/auditExplain';
 import { listArchivedJournal, readArchivedJournal } from '../lib/journalArchive';
 import { journalRpc, supabaseJournalConfig, JournalConfigurationError, JournalServiceError } from '../lib/journalSupabase';
+import { getRivetJournalStatus, isRivetJournalSelected } from '../lib/journalRivet';
 import { schemaOnce, addColumnIfMissing } from '../lib/schema';
 import { ensureDocAssetColumns } from '../lib/printTemplates';
 import {
@@ -445,7 +446,49 @@ app.get('/api/admin/journal-buffer-status', async (c) => {
   const gate = requireOwner(c);
   if (!gate.ok) return gate.response;
   c.header('Cache-Control', 'no-store');
-  if (!c.env.JOURNAL_BUFFER || (c.env.JOURNAL_ARCHIVE_MODE !== 'supabase' && (c.env.JOURNAL_ARCHIVE_MODE !== 'buffered' || !c.env.JOURNAL_ARCHIVE || c.env.JOURNAL_ARCHIVE === c.env.IMAGES))) {
+  const mode = c.env.JOURNAL_ARCHIVE_MODE;
+  if (mode !== 'supabase' && mode !== 'buffered') {
+    return c.json({ success: false, code: 'JOURNAL_UNCONFIGURED', error: 'File du journal non configurée.' }, 503);
+  }
+  let configValid = true;
+  if (mode === 'supabase') {
+    try { supabaseJournalConfig(c.env); } catch { configValid = false; }
+  } else {
+    configValid = Boolean(c.env.JOURNAL_ARCHIVE && c.env.JOURNAL_ARCHIVE !== c.env.IMAGES);
+  }
+
+  if (isRivetJournalSelected(c.env)) {
+    try {
+      const data = await getRivetJournalStatus(c.env);
+      let legacyQueue: Record<string, unknown> | null = null;
+      try {
+        if (c.env.JOURNAL_BUFFER) {
+          const stub = c.env.JOURNAL_BUFFER.get(c.env.JOURNAL_BUFFER.idFromName('journal-v1'));
+          const response = await stub.fetch('https://journal-buffer/health');
+          if (response.ok) legacyQueue = await response.json() as Record<string, unknown>;
+        }
+      } catch { legacyQueue = { available: false }; }
+      return c.json({
+        success: true,
+        data: {
+          backend: 'rivet',
+          pending_at_least: Math.min(data.pending_count, 100),
+          pending_count: data.pending_count,
+          has_more: data.pending_count > 100,
+          oldest_pending: data.oldest_pending,
+          alarm_scheduled: false,
+          scheduled_drain: 'every-15-minutes',
+          last_failure: data.last_failure,
+          config_valid: configValid,
+          legacy_queue: legacyQueue,
+        },
+      });
+    } catch {
+      return c.json({ success: false, code: 'RIVET_JOURNAL_UNAVAILABLE', error: 'État de la file Rivet indisponible.' }, 503);
+    }
+  }
+
+  if (!c.env.JOURNAL_BUFFER) {
     return c.json({ success: false, code: 'JOURNAL_UNCONFIGURED', error: 'File du journal non configurée.' }, 503);
   }
   try {
@@ -453,11 +496,7 @@ app.get('/api/admin/journal-buffer-status', async (c) => {
     const res = await stub.fetch('https://journal-buffer/health');
     if (!res.ok) throw new Error('unavailable');
     const data = await res.json() as Record<string, unknown>;
-    let configValid = true;
-    if (c.env.JOURNAL_ARCHIVE_MODE === 'supabase') {
-      try { supabaseJournalConfig(c.env); } catch { configValid = false; }
-    }
-    return c.json({ success: true, data: { ...data, config_valid: configValid } });
+    return c.json({ success: true, data: { ...data, backend: 'cloudflare', config_valid: configValid } });
   } catch { return c.json({ success: false, code: 'JOURNAL_UNAVAILABLE', error: 'État du journal indisponible.' }, 503); }
 });
 

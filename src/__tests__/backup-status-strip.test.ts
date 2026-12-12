@@ -33,6 +33,11 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
     const list = [{ key: 'backups/latest.abk', uploaded: '2026-10-17T00:00:00Z' }];
+    const makeCronJob = (status: 'failed' | 'ok', finished_at: string | null, skipped: boolean | null) => ({
+      id: 'cron-test', status, queued_at: '2026-10-20T11:50:00Z', started_at: '2026-10-20T11:51:00Z', finished_at,
+      attempts: 1, skipped, snapshot_written: null, bytes: null, changed_tables: null,
+      failure_code: status === 'failed' ? 'BACKUP_SCHEDULED_JOB_FAILED' : null,
+    });
     try {
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, status: 'error' })));
       expect(host.textContent).toContain('Indisponible');
@@ -40,10 +45,10 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, status: 'ready', now: Date.parse('2026-10-20T00:00:00Z') })));
       expect(host.querySelector('.bk-dot--warn')).toBeTruthy();
       expect(host.textContent).toContain('plus de 36 heures');
-      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: { status: 'failed', finished_at: null, skipped: null } })));
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: makeCronJob('failed', null, null) })));
       expect(host.textContent).toContain('Échec');
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.');
-      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: { status: 'ok', finished_at: '2026-10-20T11:59:00Z', skipped: false } })));
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: makeCronJob('ok', '2026-10-20T11:59:00Z', false) })));
       expect(host.textContent).toContain('Terminée');
       expect(host.querySelector('[role="alert"]')).toBeNull();
       const { MESSAGES } = await import('../i18n/messages');
@@ -59,9 +64,9 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     const search = readFileSync('src/lib/settingsSearch.ts', 'utf8');
     expect(src).toMatch(/activeTab === 'database' && adminSettings && \(\s*<div className="ac-panel bk-panel"/);
     expect(src).toContain("activeTab !== 'database' || !(canAccessAdminSettings() || isOwner)");
-    expect(src).toContain('if (!backupLoaded.current)');
-    expect(src).toContain('void refreshBackupStatus(() => alive)');
-    expect(src).toContain('on tab re-entry without polling the Durable Object');
+    expect(src).toContain('void loadBackupList(true)');
+    expect(src).toContain('Refresh the cron, history, and R2 evidence on entry');
+    expect(src).toContain("previous === 'queued' || previous === 'running'");
     expect(src).toContain("disabled={restoreBusy || backupBusy || backupListStatus !== 'ready' || !selectedBackupKey}");
     expect(src).toContain('const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true)');
     expect(src).toContain('leur restauration automatique n’est pas encore prise en charge');
@@ -70,12 +75,18 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     expect(search).toContain("id: 'backup', tab: 'database'");
   });
 
-  it('the Settings panel keeps its handlers and adds no new backup endpoint', () => {
+  it('shows cron status, sanitized run history, and R2 listing evidence from Settings', () => {
     const src = readFileSync('src/pages/Settings.tsx', 'utf8');
     expect(src).toContain('<BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />');
+    expect(src).toContain('<BackupDiagnosticsPanel');
+    expect(src).toContain('history={backupHistory}');
+    expect(src).toContain('r2Items={backupList}');
     expect(src).toContain('setBackupCronJob(cronJob)');
-    for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupRestore(body)']) expect(src).toContain(call);
+    for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupHistory()', 'api.backupRestore(body)']) expect(src).toContain(call);
     const strip = readFileSync('src/components/settings/BackupStatusStrip.tsx', 'utf8');
     expect(strip).not.toMatch(/\bapi\.|fetch\(/);
+    const diagnostics = readFileSync('src/components/settings/BackupDiagnosticsPanel.tsx', 'utf8');
+    expect(diagnostics).toContain('Copier le diagnostic');
+    expect(diagnostics).toContain('Afficher le JSON assaini');
   });
 });
