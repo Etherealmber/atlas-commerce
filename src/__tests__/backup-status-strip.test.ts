@@ -59,9 +59,9 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     const search = readFileSync('src/lib/settingsSearch.ts', 'utf8');
     expect(src).toMatch(/activeTab === 'database' && adminSettings && \(\s*<div className="ac-panel bk-panel"/);
     expect(src).toContain("activeTab !== 'database' || !(canAccessAdminSettings() || isOwner)");
-    expect(src).toContain('if (!backupLoaded.current)');
-    expect(src).toContain('void refreshBackupStatus(() => alive)');
-    expect(src).toContain('on tab re-entry without polling the Durable Object');
+    expect(src).toContain('void loadBackupList(true)');
+    expect(src).toContain('Refresh the cron, history, and R2 evidence on entry');
+    expect(src).toContain("previous === 'queued' || previous === 'running'");
     expect(src).toContain("disabled={restoreBusy || backupBusy || backupListStatus !== 'ready' || !selectedBackupKey}");
     expect(src).toContain('const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true)');
     expect(src).toContain('leur restauration automatique n’est pas encore prise en charge');
@@ -70,12 +70,18 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     expect(search).toContain("id: 'backup', tab: 'database'");
   });
 
-  it('the Settings panel keeps its handlers and adds no new backup endpoint', () => {
+  it('shows cron status, sanitized run history, and R2 listing evidence from Settings', () => {
     const src = readFileSync('src/pages/Settings.tsx', 'utf8');
     expect(src).toContain('<BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />');
+    expect(src).toContain('<BackupDiagnosticsPanel');
+    expect(src).toContain('history={backupHistory}');
+    expect(src).toContain('r2Items={backupList}');
     expect(src).toContain('setBackupCronJob(cronJob)');
-    for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupRestore(body)']) expect(src).toContain(call);
+    for (const call of ['api.backupNow()', 'api.backupStatus()', 'api.backupHistory()', 'api.backupRestore(body)']) expect(src).toContain(call);
     const strip = readFileSync('src/components/settings/BackupStatusStrip.tsx', 'utf8');
     expect(strip).not.toMatch(/\bapi\.|fetch\(/);
+    const diagnostics = readFileSync('src/components/settings/BackupDiagnosticsPanel.tsx', 'utf8');
+    expect(diagnostics).toContain('Copier le diagnostic');
+    expect(diagnostics).toContain('Afficher le JSON assaini');
   });
 });

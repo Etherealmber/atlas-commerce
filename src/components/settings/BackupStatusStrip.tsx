@@ -33,7 +33,7 @@ function formatSize(bytes?: number): string {
 }
 
 /** Summarizes the R2 listing and the separately recorded last backup check. */
-export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready', checkedAt = null, cronJob = null }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error'; checkedAt?: string | null; cronJob?: { status: string; finished_at: string | null; skipped: boolean | null } | null }) {
+export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready', checkedAt = null, cronJob = null }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error'; checkedAt?: string | null; cronJob?: { id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null } | null }) {
   let latest: BackupItem | null = null;
   let latestAt = 0;
   for (const item of list) {
@@ -67,7 +67,10 @@ export default function BackupStatusStrip({ list, now = Date.now(), status = 're
       </div>
       <div className="bk-stat">
         <span className="bk-stat-label">Dernière tâche planifiée</span>
-        <strong title={cronJob?.finished_at ? new Date(cronJob.finished_at).toLocaleString('fr-FR') : undefined}>{!cronJob ? 'Statut inconnu' : cronJob.status === 'failed' ? 'Échec' : cronJob.status === 'ok' ? (cronJob.skipped ? 'Terminée sans nouveau fichier' : 'Terminée') : 'En attente ou en cours'}</strong>
+        <strong title={cronJob?.finished_at ? new Date(cronJob.finished_at).toLocaleString('fr-FR') : undefined}>
+          {!cronJob ? 'Statut inconnu' : cronJob.status === 'failed' ? 'Échec' : cronJob.status === 'ok' ? (cronJob.skipped ? 'Terminée sans nouveau fichier' : cronJob.snapshot_written ? 'Snapshot écrit' : 'Terminée · vérifier R2') : cronJob.status === 'running' ? 'En cours' : 'En file'}
+        </strong>
+        {cronJob && <small>{cronJob.id}</small>}
       </div>
       <div className="bk-stat bk-stat--chips">
         <span className="bk-chip">AES-256-GCM</span>
@@ -75,6 +78,7 @@ export default function BackupStatusStrip({ list, now = Date.now(), status = 're
         <span className="bk-chip">Rétention 7 j</span>
       </div>
       <p className="bk-strip-note">{status === 'loading' ? 'Vérification de la liste des sauvegardes…' : status === 'error' ? 'Liste indisponible : actualisez pour vérifier les sauvegardes.' : !list.length ? 'Aucune sauvegarde détectée dans cette liste.' : stale ? 'Le dernier fichier date de plus de 36 heures. Une vérification sans changement ne crée pas de nouveau fichier ; vérifiez aussi la planification externe.' : 'Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.'}</p>
+      {cronJob && <p className="bk-strip-note">Job {cronJob.id} · {cronJob.status} · {cronJob.attempts} tentative(s){cronJob.skipped ? ' · exécution ignorée (cooldown)' : ''}{cronJob.snapshot_written ? ` · snapshot écrit${cronJob.bytes ? ` (${formatSize(cronJob.bytes)})` : ''}` : ''}{typeof cronJob.changed_tables === 'number' ? ` · ${cronJob.changed_tables} table(s) modifiée(s)` : ''}{cronJob.failure_code ? ` · code ${cronJob.failure_code}` : ''}</p>}
       {cronJob?.status === 'failed' && <p className="bk-strip-note" role="alert">La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.</p>}
     </div>
   );

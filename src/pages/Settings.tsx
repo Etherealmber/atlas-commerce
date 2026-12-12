@@ -35,7 +35,7 @@ import {
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { APP_VERSION } from '../version';
 import { createPortal } from 'react-dom';
-import { api, BASE, peekCachedSettings } from '../api';
+import { api, BASE, peekCachedSettings, type BackupRunHistoryRow } from '../api';
 import { START_PAGES, getStartPage, setStartPage } from '../lib/startPage';
 import { removePasskeyLocally, registerWebAuthn, getCachedFingerprint, getDeviceLabel, getDeviceMeta, setStoredBiometricCredentialId, isWebAuthnAvailable } from '../fingerprint';
 import { isDemoToken } from '../lib/demoSession';
@@ -52,13 +52,14 @@ import { restartOnboarding } from '../lib/onboarding';
 import { startAtlasLoading, setAtlasLoading, doneAtlasLoading } from '../components/AtlasLoadingBar';
 import { VALUATION_METHOD_OPTIONS } from '../lib/labels';
 import IntegrationsPanel from '../components/IntegrationsPanel';
-import RivetActorTestPanel from '../components/settings/RivetActorTestPanel';
+import ProviderHealthPanel from '../components/settings/ProviderHealthPanel';
 import PageSkeleton, { DesktopTableSkeleton } from '../components/PageSkeleton';
 import GithubReportsPanel from '../components/settings/GithubReportsPanel';
 import AuditIpCell from '../components/audit/AuditIpCell';
 import { AuditRequestDetails } from '../components/audit/AuditRequestDetails';
 import { AuditAgentExplanation } from '../components/audit/AuditAgentExplanation';
 import BackupStatusStrip from '../components/settings/BackupStatusStrip';
+import BackupDiagnosticsPanel from '../components/settings/BackupDiagnosticsPanel';
 import { AlertsPanel } from '../components/atlas-v209-panels';
 import AgentPermissionsPanel from '../components/AgentPermissionsPanel';
 import AppUpdatePanel from '../components/settings/AppUpdatePanel';
@@ -238,7 +239,9 @@ export default function Settings() {
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('');
   const [backupCheckedAt, setBackupCheckedAt] = useState<string | null>(null);
-  const [backupCronJob, setBackupCronJob] = useState<{ status: string; finished_at: string | null; skipped: boolean | null } | null>(null);
+  const [backupCronJob, setBackupCronJob] = useState<{ id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null } | null>(null);
+  const [backupHistory, setBackupHistory] = useState<BackupRunHistoryRow[]>([]);
+  const [backupHistoryStatus, setBackupHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [backupListStatus, setBackupListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true);
@@ -257,6 +260,7 @@ export default function Settings() {
   }, [restoreBusy, backupBusy]);
   const backupListGeneration = useRef(0);
   const backupStatusGeneration = useRef(0);
+  const backupHistoryGeneration = useRef(0);
   const reportedBackupCronFailure = useRef<string | null>(null);
   const [opStartedAt, setOpStartedAt] = useState<number>(0);
   // secretaire never stays on admin tab
@@ -416,11 +420,37 @@ export default function Settings() {
     finally { window.clearTimeout(timeout); }
   }, []);
 
+  // A 202 means only that the Durable Object accepted the backup job. Keep
+  // the Settings status fresh while a queued/running job is still in flight.
+  const backupCronStatus = backupCronJob?.status;
+  useEffect(() => {
+    if (activeTab !== 'database' || !backupCronStatus || !['queued', 'running'].includes(backupCronStatus)) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshBackupStatus();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [activeTab, backupCronStatus, refreshBackupStatus]);
+
+  const refreshBackupHistory = useCallback(async () => {
+    const generation = ++backupHistoryGeneration.current;
+    setBackupHistoryStatus('loading');
+    try {
+      const result = await api.backupHistory();
+      if (generation !== backupHistoryGeneration.current) return;
+      setBackupHistory(Array.isArray(result.data) ? result.data : []);
+      setBackupHistoryStatus('ready');
+    } catch {
+      if (generation !== backupHistoryGeneration.current) return;
+      setBackupHistoryStatus('error');
+    }
+  }, []);
+
   const loadBackupList = useCallback(async (quiet = false) => {
     const generation = ++backupListGeneration.current;
     setBackupListStatus('loading');
     setBackupCheckedAt(null);
     void refreshBackupStatus(() => generation === backupListGeneration.current);
+    void refreshBackupHistory();
     try {
       const r = await api.backupList();
       if (!Array.isArray(r.data)) throw new Error('Liste indisponible');
@@ -443,22 +473,23 @@ export default function Settings() {
       if (!quiet) toast(e?.message || 'Liste indisponible', 'error');
       return [];
     }
-  }, [refreshBackupStatus, toast]);
+  }, [refreshBackupHistory, refreshBackupStatus, toast]);
 
-  const backupLoaded = useRef(false);
+  const previousBackupCronStatus = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = previousBackupCronStatus.current;
+    previousBackupCronStatus.current = backupCronStatus || null;
+    if (activeTab === 'database' && (previous === 'queued' || previous === 'running') && (backupCronStatus === 'ok' || backupCronStatus === 'failed')) {
+      void loadBackupList(true);
+    }
+  }, [activeTab, backupCronStatus, loadBackupList]);
+
   useEffect(() => {
     if (activeTab !== 'database' || !(canAccessAdminSettings() || isOwner)) return;
-    let alive = true;
-    if (!backupLoaded.current) {
-      backupLoaded.current = true;
-      void loadBackupList(true);
-    } else {
-      // Refresh on tab re-entry without polling the Durable Object while the
-      // page stays open; cron-job.org owns the schedule, not this UI.
-      void refreshBackupStatus(() => alive);
-    }
-    return () => { alive = false; };
-  }, [activeTab, isOwner, loadBackupList, refreshBackupStatus]);
+    // Refresh the cron, history, and R2 evidence on entry; do not poll while
+    // the backup tab is idle. cron-job.org owns the actual schedule.
+    void loadBackupList(true);
+  }, [activeTab, isOwner, loadBackupList]);
 
   // Persistent restore progress (survives refresh)
   useEffect(() => {
@@ -1126,7 +1157,7 @@ if (needsCompanySettings && loading && !settings) return (
       {activeTab === 'database' && adminSettings && (
         <>
           <Suspense fallback={panelLoading}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
-          {getRole() === 'owner' && <RivetActorTestPanel />}
+          {getRole() === 'owner' && <ProviderHealthPanel />}
         </>
       )}
 
@@ -3326,6 +3357,14 @@ if (needsCompanySettings && loading && !settings) return (
           {/* v0.9.3 — status strip built from the R2 listing already loaded
               (no extra request, no D1 read). */}
           <BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />
+          <BackupDiagnosticsPanel
+            cronJob={backupCronJob}
+            history={backupHistory}
+            historyStatus={backupHistoryStatus}
+            r2Items={backupList}
+            r2Status={backupListStatus}
+            onRefresh={() => { void loadBackupList(true); }}
+          />
           <div className="bk-grid">
           <section className="bk-card" aria-labelledby="bk-now-title">
             <div className="bk-card-head">

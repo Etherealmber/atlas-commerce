@@ -45,15 +45,36 @@ it('protects history with cron authentication and returns only selected fields',
   const app = new Hono<{ Bindings: any }>();
   registerBackupRoutes(app, { requireOwner: () => ({ ok: false, response: new Response(null, { status: 403 }) }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
   const statements: string[] = [];
-  const env = { CRON_SECRET: 'test-secret', DB: { prepare(query: string) { statements.push(query); return { all: async () => ({ success: true, results: [{ outcome: 'failed' }] }) }; } } };
+  const historyRow = { source: 'scheduled', started_at: '2026-12-12T04:00:00.000Z', finished_at: '2026-12-12T04:01:00.000Z', outcome: 'failed', changed_tables: null, bytes: null };
+  const env = { CRON_SECRET: 'test-secret', DB: { prepare(query: string) { statements.push(query); return { all: async () => ({ success: true, results: [historyRow] }) }; } } };
   expect((await app.request('/api/cron/backup-history', {}, env)).status).toBe(401);
   const res = await app.request('/api/cron/backup-history', { headers: { Authorization: 'Bearer test-secret' } }, env);
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ success: true, data: [{ outcome: 'failed' }] });
+  expect(await res.json()).toEqual({ success: true, data: [historyRow] });
   expect(statements[0]).toContain('LIMIT 50');
   expect(statements[0]).not.toContain('SELECT *');
   const badEnv = { ...env, DB: { prepare() { throw new Error('secret detail'); } } };
   const failure = await app.request('/api/cron/backup-history', { headers: { Authorization: 'Bearer test-secret' } }, badEnv);
   expect(failure.status).toBe(503);
   expect(await failure.text()).not.toContain('secret detail');
+});
+
+it('serves the same bounded, sanitized history to owner Settings without cron credentials', async () => {
+  const { Hono } = await import('hono');
+  const { registerBackupRoutes } = await import('../routes/backups');
+  const app = new Hono<{ Bindings: any }>();
+  registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const statements: string[] = [];
+  const row = { source: 'scheduled', started_at: '2026-12-12T04:00:00.000Z', finished_at: '2026-12-12T04:01:00.000Z', outcome: 'failed', changed_tables: 0, bytes: 0, backup_id: 'must-not-be-returned', error: 'private details' };
+  const env = { DB: { prepare(query: string) { statements.push(query); return { all: async () => ({ success: true, results: [row] }) }; } } };
+  const response = await app.request('/api/admin/backup-history', {}, env);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Cache-Control')).toContain('no-store');
+  expect(await response.json()).toEqual({ success: true, data: [{ source: 'scheduled', started_at: row.started_at, finished_at: row.finished_at, outcome: 'failed', changed_tables: 0, bytes: 0 }] });
+  expect(statements[0]).toContain('LIMIT 50');
+  expect(statements[0]).not.toContain('backup_id');
+
+  const deniedApp = new Hono<{ Bindings: any }>();
+  registerBackupRoutes(deniedApp, { requireOwner: () => ({ ok: false, response: new Response(null, { status: 403 }) }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  expect((await deniedApp.request('/api/admin/backup-history', {}, env)).status).toBe(403);
 });

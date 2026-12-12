@@ -1,6 +1,8 @@
 import { createClient } from 'rivetkit/client';
 import type { Hono } from 'hono';
 import type { Env } from '../env';
+import { PRODUCTION_JOURNAL_ACTOR_KEY, isRivetJournalSelected } from '../lib/journalRivet';
+import { UpstashRedisRestCache, upstashRedisConfig } from '../lib/upstashRedisCache';
 
 const DEFAULT_RIVET_ENDPOINT = 'https://haytamhgghts02-api.onrivet.dev';
 const COUNTER_KEY = ['atlas-demo'] as const;
@@ -16,7 +18,7 @@ type JournalBufferProbeActor = {
   enqueueBatch: (payload: { items: JournalProbeItem[] }) => Promise<{ accepted: boolean; accepted_count?: number }>;
   nextBatch: (options: { limit: number }) => Promise<{ items: JournalProbeItem[] }>;
   acknowledge: (payload: { paths: string[] }) => Promise<{ acknowledged: boolean; removed_count?: number; pending_count?: number }>;
-  status: () => Promise<{ pending_count: number }>;
+  status: () => Promise<{ pending_count: number; oldest_pending?: string | null; last_failure?: { reason?: string; at?: string | null } | null }>;
 };
 
 type CounterClient = {
@@ -64,6 +66,18 @@ function rivetConfig(env: Env): RivetClientConfig | null {
 
 const JOURNAL_PROBE_KEY = ['settings-probe'] as const;
 
+async function boundedHealthCheck<T>(promise: Promise<T>, timeoutMs = 4_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('health_check_timeout')), timeoutMs); }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 async function syntheticJournalCiphertext(path: string, createdAt: string): Promise<string> {
   const rawKey = crypto.getRandomValues(new Uint8Array(32));
   const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['encrypt']);
@@ -105,6 +119,93 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
       console.error('rivet_counter_read_failed');
       return c.json({ success: false, code: 'RIVET_ACTOR_UNAVAILABLE', error: 'Le compteur Rivet est temporairement indisponible.' }, 502);
     }
+  });
+
+  app.get('/api/admin/providers-health', async (c) => {
+    const auth = deps.requireOwner(c);
+    if (!auth.ok) return auth.response;
+    c.header('Cache-Control', 'no-store');
+
+    const checkedAt = new Date().toISOString();
+    const config = rivetConfig(c.env);
+    let rivetStatus: 'not_configured' | 'connected' | 'partial' | 'unreachable' = 'not_configured';
+    let counter: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
+    let journalBuffer: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
+    if (config) {
+      const client = createRivetClient(config);
+      const probe = async <T,>(read: () => Promise<T>) => {
+        const startedAt = Date.now();
+        try {
+          const value = await boundedHealthCheck(Promise.resolve().then(read));
+          return { ok: true, latency_ms: Date.now() - startedAt, value };
+        } catch {
+          return { ok: false, latency_ms: Date.now() - startedAt, value: null };
+        }
+      };
+      const [counterResult, journalResult] = await Promise.all([
+        probe(() => client.counter.getOrCreate(COUNTER_KEY).getCount()),
+        probe(async () => {
+          const actor = client.journalBuffer?.getOrCreate(PRODUCTION_JOURNAL_ACTOR_KEY);
+          if (!actor) throw new Error('journal_actor_not_registered');
+          const status = await actor.status();
+          if (!Number.isSafeInteger(status.pending_count) || status.pending_count < 0) throw new Error('journal_status_invalid');
+          const allowedFailures = new Set(['configuration', 'credentials', 'schema', 'event_or_schema', 'rate_limit', 'decrypt', 'service']);
+          const reason = String(status.last_failure?.reason || '');
+          return {
+            pending_count: status.pending_count,
+            oldest_pending: typeof status.oldest_pending === 'string' ? status.oldest_pending : null,
+            last_failure: allowedFailures.has(reason)
+              ? { reason, at: typeof status.last_failure?.at === 'string' ? status.last_failure.at : null }
+              : null,
+          };
+        }),
+      ]);
+      counter = counterResult.ok
+        ? { status: 'healthy', latency_ms: counterResult.latency_ms, read_rpc: 'pass' }
+        : { status: 'unavailable', latency_ms: counterResult.latency_ms, read_rpc: 'fail' };
+      journalBuffer = journalResult.ok
+        ? { status: 'healthy', latency_ms: journalResult.latency_ms, ...journalResult.value as object }
+        : { status: 'unavailable', latency_ms: journalResult.latency_ms };
+      const healthyActors = Number(counterResult.ok) + Number(journalResult.ok);
+      rivetStatus = healthyActors === 2 ? 'connected' : healthyActors === 1 ? 'partial' : 'unreachable';
+    }
+
+    const upstashSelected = String(c.env.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash';
+    const redisConfig = upstashRedisConfig(c.env);
+    let upstashStatus: 'not_configured' | 'connected' | 'unreachable' = 'not_configured';
+    let upstashLatency: number | null = null;
+    if (redisConfig) {
+      const startedAt = Date.now();
+      try {
+        const pinged = await new UpstashRedisRestCache(redisConfig.url, redisConfig.token).ping();
+        upstashLatency = Date.now() - startedAt;
+        upstashStatus = pinged ? 'connected' : 'unreachable';
+      } catch {
+        upstashLatency = Date.now() - startedAt;
+        upstashStatus = 'unreachable';
+      }
+    }
+
+    return c.json({
+      success: true,
+      data: {
+        checked_at: checkedAt,
+        rivet: {
+          selected: isRivetJournalSelected(c.env),
+          configured: Boolean(config),
+          connected: rivetStatus === 'connected' || rivetStatus === 'partial',
+          status: rivetStatus,
+          actors: { counter, journalBuffer },
+        },
+        upstash: {
+          selected: upstashSelected,
+          configured: Boolean(redisConfig),
+          connected: upstashStatus === 'connected',
+          status: upstashStatus,
+          latency_ms: upstashLatency,
+        },
+      },
+    });
   });
 
   app.post('/api/admin/rivet/journal-buffer/probe', async (c) => {

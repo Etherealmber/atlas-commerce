@@ -6,8 +6,13 @@ export interface Env {
   /** Optional second D1 (migration target, e.g. atlas-db). Absent in prod until the binding is added. */
   DB_TARGET?: D1Database;
   ASSETS: Fetcher;
-  /** Optional KV for short-lived read cache (dashboard, settings). Reduces D1 free-tier load. */
+  /** Cloudflare KV for rate limits, operational state, and default shared read cache. */
   CACHE?: KVNamespace;
+  /** Optional shared read-cache provider: 'cloudflare' (default) or 'upstash'. */
+  CACHE_BACKEND?: string;
+  /** Upstash REST URL/token; server-side credentials only, never expose to clients. */
+  UPSTASH_REDIS_REST_URL?: string;
+  UPSTASH_REDIS_REST_TOKEN?: string;
   /** Free-tier Durable Object for mobile pending counts */
   MOBILE_HUB?: DurableObjectNamespace;
   AGENT_EXPORT_PUBLIC_ORIGIN?: string;
@@ -60,6 +65,8 @@ export interface Env {
   SUPABASE_JOURNAL_PUBLISHABLE_KEY?: string;
   SUPABASE_JOURNAL_JWKS_URL?: string;
   JOURNAL_BUFFER?: DurableObjectNamespace;
+  /** Queue write/consumer backend. Rivet is production-selectable; Cloudflare remains for legacy backlog/rollback. */
+  JOURNAL_BUFFER_BACKEND?: string;
   /** Optional best-effort audit shadow, disabled unless explicitly enabled. */
   JOURNAL_AUDIT_SHADOW?: string;
   JOURNAL_AUDIT_NAMESPACE?: string;

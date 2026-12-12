@@ -386,7 +386,7 @@ export class RestoreHub {
   }
 
   private async finishCommittedJob(job: RestoreJobState, rows: number): Promise<void> {
-    try { await afterBusinessMutation((this.env as any).CACHE, (this.env as any).MOBILE_HUB); } catch { /* best effort */ }
+    try { await afterBusinessMutation((this.env as any).CACHE, (this.env as any).MOBILE_HUB, this.env); } catch { /* best effort */ }
     if (job.restore_mode === 'staged' && !job.safety_exported) {
       // The data is committed. Do not report success, accept another restore
       // or discard the D1 pre-image until its encrypted export is verified.

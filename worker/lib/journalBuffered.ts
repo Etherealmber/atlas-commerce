@@ -6,6 +6,7 @@ import { inDemoScope } from './dataScope';
 import { normalizeApiPath, type ApiLogRow } from './apiLog';
 import { resolveRootDb } from './schema';
 import { supabaseJournalConfig } from './journalSupabase';
+import { enqueueRivetJournal, isRivetJournalSelected } from './journalRivet';
 
 type AuditRequestContext = { journal_trace_id?: string; ip?: string | null; ua?: string | null; surface?: string | null; device_context?: Record<string, unknown>; country?: string | null; city?: string | null; region?: string | null; asn?: number | null; as_org?: string | null };
 const scope = new AsyncLocalStorage<{ env: Env; root: object | null; request?: AuditRequestContext }>();
@@ -18,7 +19,10 @@ export function withBufferedJournal<T>(env: Env, fn: () => T, request?: AuditReq
 }
 
 export async function enqueueBufferedJournal(env: Env, kind: 'api' | 'audit', data: unknown): Promise<void> {
-  if (!env.JOURNAL_BUFFER) throw new Error('Journal buffer configuration missing');
+  const configuredBackend = String(env.JOURNAL_BUFFER_BACKEND || '').trim().toLowerCase();
+  if (configuredBackend && configuredBackend !== 'rivet' && configuredBackend !== 'cloudflare') throw new Error('Journal buffer backend invalid');
+  const useRivet = isRivetJournalSelected(env);
+  if (!useRivet && !env.JOURNAL_BUFFER) throw new Error('Journal buffer configuration missing');
   if (env.JOURNAL_ARCHIVE_MODE === 'supabase') supabaseJournalConfig(env);
   else if (!env.JOURNAL_ARCHIVE || env.JOURNAL_ARCHIVE === env.IMAGES) throw new Error('Journal buffer configuration missing');
   let secret: Uint8Array;
@@ -33,10 +37,20 @@ export async function enqueueBufferedJournal(env: Env, kind: 'api' | 'audit', da
   const bytes = new Uint8Array(16 + encrypted.length); bytes.set(new TextEncoder().encode('AJR1')); bytes.set(iv, 4); bytes.set(encrypted, 16);
   if (bytes.length > 100_000) throw new Error('Journal event too large');
   let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
-  const stub = env.JOURNAL_BUFFER.get(env.JOURNAL_BUFFER.idFromName('journal-v1'));
+  const ciphertext = btoa(binary);
+  const destination = env.JOURNAL_ARCHIVE_MODE === 'supabase' ? 'supabase' : 'r2';
+
+  if (useRivet) {
+    // The production key is idempotent; retries reuse this exact path and ciphertext.
+    await enqueueRivetJournal(env, { path, ciphertext, destination });
+    return;
+  }
+
+  const namespace = env.JOURNAL_BUFFER!;
+  const stub = namespace.get(namespace.idFromName('journal-v1'));
   // Reuse exactly the same id and ciphertext if the acknowledgement is lost.
   // A new id here would duplicate an event that was already accepted.
-  const body = JSON.stringify({ path, ciphertext: btoa(binary), destination: env.JOURNAL_ARCHIVE_MODE === 'supabase' ? 'supabase' : 'r2' });
+  const body = JSON.stringify({ path, ciphertext, destination });
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await stub.fetch('https://journal-buffer/enqueue', { method: 'POST', headers: { 'content-type': 'application/json' }, body });

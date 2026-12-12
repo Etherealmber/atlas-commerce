@@ -380,7 +380,7 @@ export function registerMetricsRoutes(app: Hono<any>, deps: MetricsRouteDeps): v
     // Key contains « dash » so business writes (bumpCacheGen) invalidate it.
     const includeLegacyAudit = c.env.JOURNAL_ARCHIVE_MODE !== 'buffered' || c.env.ATLAS_DEMO === '1';
     const cacheKey = `dash-metrics:${includeLegacyAudit ? 'legacy' : 'r2'}:${days}:${dates[dates.length - 1]}`;
-    let full = await doCacheGet<{ dates: string[]; series: Record<string, (number | null)[]> }>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300);
+    let full = await doCacheGet<{ dates: string[]; series: Record<string, (number | null)[]> }>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300, c.env);
     let cache = 'hit';
     if (!full) {
       // Every business write drops the shared cache; a burst of writes (a
@@ -401,7 +401,7 @@ export function registerMetricsRoutes(app: Hono<any>, deps: MetricsRouteDeps): v
       const levels = await levelSeries(db, dates, levelsNow, flows);
       full = { dates, series: { ...flows, ...levels } };
       rememberMetrics(cacheKey, full);
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, full, 300);
+      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, full, 300, c.env);
     }
     const series: Record<string, (number | null)[]> = {};
     const kinds: Record<string, MetricKind> = {};
