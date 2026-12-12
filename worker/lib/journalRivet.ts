@@ -146,7 +146,7 @@ async function decryptEvent(env: Env, item: RivetJournalItem, bytes: Uint8Array)
   try { secret = Uint8Array.from(atob(env.JOURNAL_ENCRYPTION_KEY || ''), character => character.charCodeAt(0)); }
   catch { throw new JournalConfigurationError(); }
   if (secret.length !== 32) throw new JournalConfigurationError();
-  const key = await crypto.subtle.importKey('raw', secret, 'AES-GCM', false, ['decrypt']);
+  const key = await crypto.subtle.importKey('raw', new Uint8Array(secret), 'AES-GCM', false, ['decrypt']);
   const plain = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: bytes.slice(4, 16), additionalData: new TextEncoder().encode(item.path) },
     key,

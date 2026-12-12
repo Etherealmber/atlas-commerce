@@ -33,6 +33,11 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
     (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
     const list = [{ key: 'backups/latest.abk', uploaded: '2026-10-17T00:00:00Z' }];
+    const makeCronJob = (status: 'failed' | 'ok', finished_at: string | null, skipped: boolean | null) => ({
+      id: 'cron-test', status, queued_at: '2026-10-20T11:50:00Z', started_at: '2026-10-20T11:51:00Z', finished_at,
+      attempts: 1, skipped, snapshot_written: null, bytes: null, changed_tables: null,
+      failure_code: status === 'failed' ? 'BACKUP_SCHEDULED_JOB_FAILED' : null,
+    });
     try {
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, status: 'error' })));
       expect(host.textContent).toContain('Indisponible');
@@ -40,10 +45,10 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, status: 'ready', now: Date.parse('2026-10-20T00:00:00Z') })));
       expect(host.querySelector('.bk-dot--warn')).toBeTruthy();
       expect(host.textContent).toContain('plus de 36 heures');
-      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: { status: 'failed', finished_at: null, skipped: null } })));
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: makeCronJob('failed', null, null) })));
       expect(host.textContent).toContain('Échec');
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.');
-      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: { status: 'ok', finished_at: '2026-10-20T11:59:00Z', skipped: false } })));
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: makeCronJob('ok', '2026-10-20T11:59:00Z', false) })));
       expect(host.textContent).toContain('Terminée');
       expect(host.querySelector('[role="alert"]')).toBeNull();
       const { MESSAGES } = await import('../i18n/messages');

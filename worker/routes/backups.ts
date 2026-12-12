@@ -1032,7 +1032,6 @@ type BackupHistoryRow = {
 async function readBackupRunHistory(db: D1Database | undefined): Promise<BackupHistoryRow[]> {
   if (!db) throw new Error('history unavailable');
   const result = await db.prepare(`SELECT source, started_at, finished_at, outcome, changed_tables, bytes FROM backup_run_history ORDER BY finished_at DESC, id DESC LIMIT 50`).all<Record<string, unknown>>();
-  if (result.success === false) throw new Error('history unavailable');
   const safeCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   const sources = new Set(['scheduled', 'synchronous']);
   const outcomes = new Set(['created', 'unchanged', 'cooldown', 'failed']);

@@ -344,7 +344,8 @@ export default function Settings() {
   const canViewJournal = canAccessAdminSettings() || isOwner;
   const [journalMode, setJournalMode] = useState<'pending' | 'r2' | 'legacy' | 'supabase' | 'error'>('pending');
   const [journalModeRetry, setJournalModeRetry] = useState(0);
-  const [journalQueue, setJournalQueue] = useState<{ pending_at_least: number; has_more: boolean; alarm_scheduled: boolean; config_valid?: boolean; last_failure?: { reason: string; at: string } | null } | null>(null);
+  type JournalQueueStatus = Awaited<ReturnType<typeof api.getJournalBufferStatus>>['data'];
+  const [journalQueue, setJournalQueue] = useState<JournalQueueStatus | null>(null);
   const [journalQueueError, setJournalQueueError] = useState(false);
   useEffect(() => {
     if (activeTab !== 'audit' || journalMode !== 'supabase') return;
