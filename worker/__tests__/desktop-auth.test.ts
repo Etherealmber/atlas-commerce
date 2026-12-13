@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopHash, DESKTOP_AUTH } from '../routes/desktopAuth';
+import { resetAuthQrTestActor } from './fixtures/authQrTestActor';
+
+vi.mock('../lib/authQrRivet', async () => {
+  const { authQrTestActorFactory } = await import('./fixtures/authQrTestActor');
+  return {
+    createAuthQrActor: authQrTestActorFactory,
+    boundedAuthQrCall: (operation: () => Promise<unknown>) => operation(),
+  };
+});
 const SQLITE_MODULE = ['node:', 'sqlite'].join('');
 const { DatabaseSync } = await import(SQLITE_MODULE);
 async function sha256(s: string): Promise<string> {
@@ -49,6 +58,7 @@ let sendSpy: any;
 let env: any;
 
 beforeEach(async () => {
+  resetAuthQrTestActor();
   const made = makeD1();
   db = made.db;
   sqlite = made.sqlite;
@@ -473,22 +483,14 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
     expect(JSON.stringify(logs)).not.toContain(VERIFIER);
   });
 
-  it('reads QR status from D1 and no longer exposes the retired MobileHub WebSocket', async () => {
-    const token = 'a'.repeat(48);
-    const expires = new Date(Date.now() + 60_000).toISOString();
-    sqlite.exec(`CREATE TABLE IF NOT EXISTS qr_login_sessions (
-      token TEXT PRIMARY KEY, username TEXT, role TEXT, created_by TEXT,
-      status TEXT DEFAULT 'pending', claim_fingerprint TEXT DEFAULT '',
-      claim_ua TEXT DEFAULT '', claim_ip TEXT DEFAULT '', expires_at TEXT,
-      consumed_at TEXT, created_at TEXT DEFAULT (datetime('now'))
-    )`);
-    sqlite.prepare(`INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`)
-      .run(token, expires);
-
+  it('reads QR status from Rivet and no longer exposes the retired MobileHub WebSocket', async () => {
+    const created = await call('/api/auth/qr/pc-session', {});
+    expect(created.status).toBe(200);
+    const token = created.body.data.token;
     const status = await call(`/api/auth/qr/session/${token}`, undefined, { method: 'GET' });
     expect(status.status).toBe(200);
     expect(status.body.data.status).toBe('pending');
-    expect(sqlite.prepare('SELECT status FROM qr_login_sessions WHERE token = ?').get(token)).toMatchObject({ status: 'pending' });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='qr_login_sessions'").get().n).toBe(0);
 
     const retiredWatch = await app.fetch(new Request(`${ORIGIN}/api/auth/qr/session/${token}/watch`, {
       method: 'GET', headers: { Upgrade: 'websocket', Origin: ORIGIN },
@@ -496,8 +498,7 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
     expect(retiredWatch.status).toBe(404);
   });
 
-  it('legacy PC QR remains available, with its original 60-second expiry', async () => {
-    sqlite.exec(`CREATE TABLE IF NOT EXISTS qr_login_sessions (token TEXT PRIMARY KEY, username TEXT, role TEXT, created_by TEXT, status TEXT DEFAULT 'pending', claim_fingerprint TEXT DEFAULT '', claim_ua TEXT DEFAULT '', claim_ip TEXT DEFAULT '', expires_at TEXT, consumed_at TEXT, created_at TEXT DEFAULT (datetime('now')))`);
+  it('legacy PC QR remains available, with its original 60-second expiry and one-time Rivet redemption', async () => {
     const legacy = await call('/api/auth/qr/pc-session', {});
     expect(legacy.status).toBe(200);
     expect(legacy.body.data.expires_in).toBe(60);
@@ -507,23 +508,17 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
     expect(new URL(legacy.body.data.qr_url).origin).toBe(ORIGIN);
     const qr = legacy.body.data.token;
     expect((await call(`/api/auth/qr/session/${qr}/phone-bind`, { fingerprint: BROWSER_FP, confirm: true }, { web: true })).status).toBe(200);
-    const originalPrepare = db.prepare.bind(db);
-    const contested = vi.spyOn(db, 'prepare').mockImplementation((...args: unknown[]) => {
-      const sql = String(args[0]);
-      if (sql.includes("SET status = 'consumed'") && sql.includes('qr_login_sessions')) {
-        const statement = { bind: () => ({ run: async () => ({ success: true, meta: { changes: 0 } }) }) };
-        return statement;
-      }
-      return originalPrepare(sql);
-    });
-    const lostRace = await call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP });
-    expect(lostRace.status).toBe(409); expect(lostRace.body.data?.token).toBeUndefined();
-    contested.mockRestore();
-    const complete = await call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP });
-    expect(complete.status).toBe(200);
+
+    const completions = await Promise.all([
+      call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP }),
+      call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP }),
+    ]);
+    expect(completions.map((result) => result.status).sort()).toEqual([200, 409]);
+    const complete = completions.find((result) => result.status === 200)!;
+    expect(complete.body.data.token).toBeTruthy();
     expect(atob(complete.body.data.token).split('|')[4]).toBe(DESKTOP_FP);
     expect((await call(`/api/auth/qr/session/${qr}/complete`, { fingerprint: DESKTOP_FP })).body.code).toBe('USED');
-
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='qr_login_sessions'").get().n).toBe(0);
   });
 });
 

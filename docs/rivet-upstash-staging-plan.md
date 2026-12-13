@@ -9,7 +9,7 @@
 
 ## Upstash REST contract
 
-The Worker uses the HTTPS REST endpoint from the Upstash console, sends a JSON command array in a `POST` body, and authenticates with `Authorization: Bearer <token>`. The provider's REST API documents that request format and supports `PING`; the Worker sends `['PING']`, accepts only the `PONG` result, and does not write a test key. Redirects are not followed, response size and request time are bounded, and the status response never includes the URL or token.
+The Worker uses the HTTPS REST endpoint from the Upstash console and authenticates with `Authorization: Bearer <token>`. A zero-import Rust/WASM core builds the JSON command arrays and validates response shapes/statuses; the Worker supplies platform `fetch`, bounded streaming, and timeout handling. The provider's REST API supports `PING`; the Worker sends `['PING']`, accepts only the `PONG` result, and does not write a test key. Redirects are not followed, response size and request time are bounded, and the status response never includes the URL or token.
 
 Official provider references:
 

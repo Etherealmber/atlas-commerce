@@ -9,8 +9,10 @@ on:
       - 'worker/**'
       - 'src/**'
       - 'vite.config.ts'
+      - 'vitest.config.ts'
       - 'wrangler.jsonc'
       - 'scripts/build-finance-wasm.mjs'
+      - 'scripts/build-upstash-wasm.mjs'
       - '.github/workflows/rust-finance-wasm.yml'
   push:
     branches: [main]
@@ -21,8 +23,10 @@ on:
       - 'worker/**'
       - 'src/**'
       - 'vite.config.ts'
+      - 'vitest.config.ts'
       - 'wrangler.jsonc'
       - 'scripts/build-finance-wasm.mjs'
+      - 'scripts/build-upstash-wasm.mjs'
       - '.github/workflows/rust-finance-wasm.yml'
   workflow_dispatch:
     inputs:
@@ -66,11 +70,14 @@ jobs:
           workspaces: |
             rust/atlas-finance-core
             rust/atlas-auth-core
+            rust/atlas-upstash-core
 
       - run: npm ci
 
-      - name: Rust unit + ABI tests, release wasm32 build & export verification
-        run: npm run build:finance-wasm
+      - name: Rust unit + ABI tests, release wasm32 builds & export verification
+        run: |
+          npm run build:finance-wasm
+          npm run build:upstash-wasm
 
       - name: Strict compiled-WASM <-> TypeScript parity & benchmark tests
         run: npm run test:finance-wasm
@@ -104,7 +111,7 @@ jobs:
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: |
           npm sbom --sbom-format cyclonedx > dist/sbom.cdx.json
-          sha256sum worker/wasm/atlas_finance_core.wasm dist/company_stock/index.js dist/company_stock/wrangler.json dist/client/index.html dist/sbom.cdx.json dist/company_stock/assets/*atlas_finance_core*.wasm > dist/SHA256SUMS.txt
+          sha256sum worker/wasm/atlas_finance_core.wasm worker/wasm/atlas_upstash_core.wasm dist/company_stock/index.js dist/company_stock/wrangler.json dist/client/index.html dist/sbom.cdx.json dist/company_stock/assets/*atlas_finance_core*.wasm dist/company_stock/assets/*atlas_upstash_core*.wasm > dist/SHA256SUMS.txt
           cat dist/SHA256SUMS.txt
 
       - name: Upload verified build + WASM artifact
@@ -115,6 +122,7 @@ jobs:
           path: |
             dist/
             worker/wasm/atlas_finance_core.wasm
+            worker/wasm/atlas_upstash_core.wasm
           retention-days: 14
 
   deploy-production:

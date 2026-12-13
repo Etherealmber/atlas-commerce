@@ -26,6 +26,7 @@ type Health = {
     configured: boolean;
     connected: boolean;
     status: string;
+    failure_category: string | null;
     latency_ms: number | null;
   };
 };
@@ -36,6 +37,24 @@ function statusLabel(value?: string): string {
   if (value === 'unreachable' || value === 'unavailable') return 'Indisponible';
   if (value === 'not_configured') return 'Non configuré';
   return 'Inconnu';
+}
+
+const UPSTASH_FAILURE_LABELS: Record<string, string> = {
+  auth_rejected: 'Identifiants refusés',
+  redirect_rejected: 'Redirection refusée',
+  http_error: 'Erreur HTTP Upstash',
+  command_error: 'Commande Redis refusée',
+  invalid_response: 'Réponse Redis invalide',
+  network_error: 'Erreur réseau',
+  timeout: 'Délai dépassé',
+  response_too_large: 'Réponse trop volumineuse',
+  rust_core_unavailable: 'Noyau Rust/WASM indisponible',
+  unknown: 'Erreur fournisseur inconnue',
+};
+
+function upstashStatusLabel(status?: string, failureCategory?: string | null): string {
+  const failure = failureCategory || (status && status !== 'connected' && status !== 'not_configured' ? status : '');
+  return failure ? UPSTASH_FAILURE_LABELS[failure] || 'Erreur fournisseur inconnue' : statusLabel(status);
 }
 
 function latency(value?: number | null): string {
@@ -103,7 +122,7 @@ export default function ProviderHealthPanel() {
       : 'Rivet est joignable, mais le journal de production ne l’utilise pas.';
   const upstashDetail = !upstash
     ? 'Vérification du cache partagé…'
-    : `${upstash.selected ? 'Sélectionné pour le cache partagé' : 'Non sélectionné'} · ${upstash.configured ? 'identifiants présents' : 'identifiants absents'} · PING ${latency(upstash.latency_ms)}.`;
+    : `${upstash.selected ? 'Sélectionné pour le cache partagé' : 'Non sélectionné'} · ${upstash.configured ? 'identifiants présents' : 'identifiants absents'} · PING ${latency(upstash.latency_ms)}${upstash.failure_category ? ` · Échec : ${upstashStatusLabel(upstash.status, upstash.failure_category)}.` : '.'}`;
 
   return (
     <section className="database-health" data-settings-anchor="provider-health" aria-labelledby="provider-health-title">
@@ -166,7 +185,7 @@ export default function ProviderHealthPanel() {
         <article className="database-health__card">
           <div className="database-health__card-head">
             <span><Database size={17} /> Upstash Redis</span>
-            <strong>{statusLabel(upstash?.status)}</strong>
+            <strong>{upstashStatusLabel(upstash?.status, upstash?.failure_category)}</strong>
           </div>
           <p>{upstashDetail}</p>
           <p>{upstash?.connected ? 'Connectivité HTTPS vérifiée par PING.' : 'La connexion au fournisseur n’est pas confirmée.'} Aucun secret n’est renvoyé au navigateur.</p>

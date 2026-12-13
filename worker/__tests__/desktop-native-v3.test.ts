@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authFailReason, hashUserPassword, runWithRequestAuthContext } from '../lib/authHelpers';
+import { resetAuthQrTestActor } from './fixtures/authQrTestActor';
+
+vi.mock('../lib/authQrRivet', async () => {
+  const { authQrTestActorFactory } = await import('./fixtures/authQrTestActor');
+  return {
+    createAuthQrActor: authQrTestActorFactory,
+    boundedAuthQrCall: (operation: () => Promise<unknown>) => operation(),
+  };
+});
 
 const SQLITE_MODULE = ['node:', 'sqlite'].join('');
 const { DatabaseSync } = await import(SQLITE_MODULE);
@@ -180,6 +189,7 @@ function extractOtp(text: string): string {
 }
 
 beforeEach(async () => {
+  resetAuthQrTestActor();
   const made = makeD1();
   db = made.db;
   sqlite = made.sqlite;
@@ -198,7 +208,6 @@ beforeEach(async () => {
     CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, role TEXT, action TEXT, entity TEXT, entity_id TEXT, detail TEXT, ip TEXT, created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', updated_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS trusted_devices (fingerprint TEXT PRIMARY KEY, label TEXT DEFAULT '', last_ip TEXT DEFAULT '', last_seen TEXT DEFAULT (datetime('now')), created_at TEXT DEFAULT (datetime('now')), biometric_credential_id TEXT DEFAULT '', username TEXT DEFAULT '', user_agent TEXT DEFAULT '', city TEXT DEFAULT '', country TEXT DEFAULT '', resume_until TEXT DEFAULT '');
-    CREATE TABLE IF NOT EXISTS qr_login_sessions (token TEXT PRIMARY KEY, username TEXT, role TEXT, created_by TEXT, status TEXT DEFAULT 'pending', claim_fingerprint TEXT DEFAULT '', claim_ua TEXT DEFAULT '', claim_ip TEXT DEFAULT '', expires_at TEXT, consumed_at TEXT, created_at TEXT DEFAULT (datetime('now')));
   `);
 
   ipSeq += 1;

@@ -3,6 +3,7 @@ import { db } from "rivetkit/db";
 import { journalBuffer } from "./journal-buffer.js";
 import { demoHub } from "./demo-hub.js";
 import { restoreCoordinator } from "./restore-coordinator.js";
+import { authQr } from "./auth-qr.js";
 
 const counter = actor({
   db: db({
@@ -39,5 +40,5 @@ const isClusterRunner = Boolean(process.env.RIVET_POOL);
 
 export const registry = setup({
   ...(isClusterRunner ? { startEngine: false, startServices: false, runtime: "native" } : {}),
-  use: { counter, journalBuffer, demoHub, restoreCoordinator },
+  use: { counter, journalBuffer, demoHub, restoreCoordinator, authQr },
 });

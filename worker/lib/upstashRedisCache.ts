@@ -1,17 +1,51 @@
+import { upstashRustProtocol, upstashRustProtocolReady } from './upstashRustWasm';
+
 /**
- * Minimal Upstash Redis REST client for the Worker shared read cache.
+ * Upstash Redis REST transport for the Worker shared read cache.
  *
- * Cloudflare Workers cannot use Redis's raw TCP protocol, so this uses the
- * provider's HTTPS REST endpoint. Callers treat failures as cache misses.
+ * Cloudflare Workers cannot use Redis raw TCP. Rust/WASM builds and validates
+ * every Upstash command/response; the Worker supplies only platform HTTPS
+ * `fetch`, response streaming, and abort handling. Cache failures remain misses.
  */
 export type UpstashRedisConfig = {
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
 };
 
+export type UpstashFailureCategory =
+  | 'auth_rejected'
+  | 'redirect_rejected'
+  | 'http_error'
+  | 'command_error'
+  | 'invalid_response'
+  | 'network_error'
+  | 'timeout'
+  | 'response_too_large'
+  | 'rust_core_unavailable'
+  | 'unknown';
+
 const REQUEST_TIMEOUT_MS = 1_500;
 const MAX_RESPONSE_BYTES = 2_100_000;
 const MAX_VALUE_BYTES = 2_000_000;
+
+export class UpstashRedisError extends Error {
+  constructor(readonly category: UpstashFailureCategory) {
+    super(`upstash_cache_${category}`);
+    this.name = 'UpstashRedisError';
+  }
+}
+
+export function upstashFailureCategory(error: unknown): UpstashFailureCategory {
+  if (error instanceof UpstashRedisError) return error.category;
+  const message = error instanceof Error ? error.message : '';
+  const categories: UpstashFailureCategory[] = [
+    'auth_rejected', 'redirect_rejected', 'http_error', 'command_error', 'invalid_response',
+    'network_error', 'timeout', 'response_too_large', 'rust_core_unavailable',
+  ];
+  for (const category of categories) if (message === `upstash_cache_${category}`) return category;
+  if (message === 'upstash_cache_rust_command_invalid' || message === 'upstash_cache_rust_core_allocation_failed') return 'invalid_response';
+  return 'unknown';
+}
 
 async function cancelReaderWithinTimeout(reader: ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal): Promise<void> {
   let onAbort: (() => void) | undefined;
@@ -42,9 +76,8 @@ async function readResponseBody(response: Response, controller: AbortController)
       if (!value) continue;
       totalBytes += value.byteLength;
       if (totalBytes > MAX_RESPONSE_BYTES) {
-        // The command timeout remains armed until the stream has been cancelled.
         await cancelReaderWithinTimeout(reader, controller.signal);
-        throw new Error('upstash_cache_response_too_large');
+        throw new UpstashRedisError('response_too_large');
       }
       chunks.push(value);
     }
@@ -86,6 +119,10 @@ export function upstashRedisConfig(env: UpstashRedisConfig | undefined): { url: 
   }
 }
 
+export function upstashRustReady(): boolean {
+  return upstashRustProtocolReady();
+}
+
 export class UpstashRedisRestCache {
   constructor(
     private readonly url: string,
@@ -95,67 +132,106 @@ export class UpstashRedisRestCache {
 
   /** Read-only connectivity check; it does not create or alter cache keys. */
   async ping(): Promise<boolean> {
-    return (await this.command(['PING'])) === 'PONG';
+    return (await this.command('PING')) === 'PONG';
   }
 
   async get(key: string): Promise<string | null> {
-    const result = await this.command(['GET', key]);
-    if (result === null) return null;
-    if (typeof result !== 'string') throw new Error('upstash_cache_invalid_response');
-    return result;
+    return await this.command('GET', key) as string | null;
   }
 
   async set(key: string, value: string, ttlSeconds: number): Promise<boolean> {
     if (new TextEncoder().encode(value).byteLength > MAX_VALUE_BYTES) return false;
-    const ttl = Math.max(1, Math.floor(ttlSeconds));
-    const result = await this.command(['SET', key, value, 'EX', ttl]);
-    if (result !== 'OK') throw new Error('upstash_cache_invalid_response');
+    await this.command('SET', key, value, Math.max(1, Math.floor(ttlSeconds)));
     return true;
   }
 
-  /**
-   * Atomically bump a global cache generation. `minimum` protects against an
-   * isolate whose locally observed generation is ahead of a newly created or
-   * recently restored Redis key.
-   */
+  /** Atomically advance one shared cache generation through a Rust-built EVAL command. */
   async bumpGeneration(key: string, minimum: number): Promise<number> {
-    const script = "local current = tonumber(redis.call('GET', KEYS[1]) or '1'); local minimum = tonumber(ARGV[1]) or 1; if current < minimum then current = minimum end; current = current + 1; redis.call('SET', KEYS[1], tostring(current)); return current";
-    const result = await this.command(['EVAL', script, 1, key, Math.max(1, Math.floor(minimum))]);
-    const value = Number(result);
-    if (!Number.isSafeInteger(value) || value < 1) throw new Error('upstash_cache_invalid_response');
-    return value;
+    const result = Number(await this.command('EVAL', key, undefined, undefined, Math.max(1, Math.floor(minimum))));
+    if (!Number.isSafeInteger(result) || result < 1) throw new UpstashRedisError('invalid_response');
+    return result;
   }
 
-  private async command(command: Array<string | number>): Promise<unknown> {
+  private async command(
+    command: 'PING' | 'GET' | 'SET' | 'EVAL',
+    key = '',
+    value?: string,
+    ttlSeconds = 0,
+    minimum = 0,
+  ): Promise<unknown> {
+    let protocol;
+    try {
+      protocol = upstashRustProtocol();
+    } catch {
+      throw new UpstashRedisError('rust_core_unavailable');
+    }
+
+    let requestBody: string;
+    try {
+      requestBody = new TextDecoder().decode(protocol.buildCommand(command, key, value, ttlSeconds, minimum));
+    } catch (error) {
+      if (error instanceof UpstashRedisError) throw error;
+      const category = upstashFailureCategory(error);
+      throw new UpstashRedisError(category === 'unknown' ? 'invalid_response' : category);
+    }
+
+    const validate = (status: number, payload: unknown): number => {
+      try {
+        return protocol.validateResponse(command, status, payload);
+      } catch {
+        throw new UpstashRedisError('invalid_response');
+      }
+    };
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
-      const response = await this.fetcher(this.url, {
-        method: 'POST',
-        // Manual mode refuses to follow a redirect, so the bearer token stays on the configured host.
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${this.token}`,
-          'Content-Type': 'application/json',
-          'Cache-Control': 'no-store',
-        },
-        body: JSON.stringify(command),
-      });
-      if (!response.ok) throw new Error('upstash_cache_http_error');
-      const body = await readResponseBody(response, controller);
-      let payload: { result?: unknown; error?: unknown };
+      let response: Response;
       try {
-        payload = JSON.parse(body) as { result?: unknown; error?: unknown };
+        response = await this.fetcher(this.url, {
+          method: 'POST',
+          // Manual mode refuses redirects, so the bearer token stays on the configured host.
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            Authorization: `Bearer ${this.token}`,
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          },
+          body: requestBody,
+        });
       } catch {
-        throw new Error('upstash_cache_invalid_response');
+        throw new UpstashRedisError(controller.signal.aborted ? 'timeout' : 'network_error');
       }
-      if (!payload || typeof payload !== 'object' || payload.error) {
-        throw new Error('upstash_cache_command_failed');
+
+      if (!response.ok) throw rustResponseError(validate(response.status, null));
+
+      const body = await readResponseBody(response, controller);
+      let payload: unknown;
+      try {
+        payload = JSON.parse(body);
+      } catch {
+        throw new UpstashRedisError('invalid_response');
       }
-      return payload.result;
+      const result = validate(response.status, payload);
+      if (result !== 0) throw rustResponseError(result);
+      return (payload as { result: unknown }).result;
+    } catch (error) {
+      if (error instanceof UpstashRedisError) throw error;
+      if (controller.signal.aborted) throw new UpstashRedisError('timeout');
+      throw new UpstashRedisError('network_error');
     } finally {
       clearTimeout(timeout);
     }
+  }
+}
+
+function rustResponseError(code: number): UpstashRedisError {
+  switch (code) {
+    case 1: return new UpstashRedisError('auth_rejected');
+    case 2: return new UpstashRedisError('redirect_rejected');
+    case 3: return new UpstashRedisError('http_error');
+    case 4: return new UpstashRedisError('command_error');
+    case 5: return new UpstashRedisError('invalid_response');
+    default: return new UpstashRedisError('invalid_response');
   }
 }

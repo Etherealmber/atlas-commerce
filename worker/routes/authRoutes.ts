@@ -29,6 +29,7 @@ import {
 } from '../lib/webauthn';
 import { qrToSvg } from '../qrSvg';
 import { purgeEphemeralSecurityData, sha256Hex } from '../lib/ledgerHelpers';
+import { boundedAuthQrCall, createAuthQrActor, type AuthQrActorFactory } from '../lib/authQrRivet';
 
 interface AuthRoutesDeps {
   authFailReason: any;
@@ -60,6 +61,8 @@ interface AuthRoutesDeps {
   verifyTurnstile: any;
   verifyUserPassword: any;
   writeAudit: any;
+  /** Optional Rivet Actor factory injection for QR-session tests. */
+  createAuthQrActor?: AuthQrActorFactory;
 }
 
 export function registerAuthRoutes(app: AtlasApp, deps: AuthRoutesDeps) {
@@ -94,6 +97,7 @@ export function registerAuthRoutes(app: AtlasApp, deps: AuthRoutesDeps) {
     verifyUserPassword,
     writeAudit,
   } = deps;
+  const authQrActorForEnv = deps.createAuthQrActor || createAuthQrActor;
 
 /* ─── Auth Routes ─── */
 
@@ -583,12 +587,30 @@ app.post('/api/auth/verify-link', async (c) => {
 
 /* ─── QR login (PC shows code, phone scans — one-time, 60s) ─── */
 
+const AUTH_QR_TOKEN_RE = /^(?:[a-f0-9]{48}|[a-f0-9]{64})$/;
+
 function randomQrToken(): string {
   const a = new Uint8Array(24);
   crypto.getRandomValues(a);
   return Array.from(a, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+function authQrActorError(c: any, code = 'AUTH_QR_UNAVAILABLE', message?: string) {
+  const statuses: Record<string, number> = {
+    INVALID_INPUT: 400, NOT_FOUND: 404, EXPIRED: 410, DENIED: 410, USED: 409, OTHER_DEVICE: 409,
+    DEVICE_MISMATCH: 403, NO_USER: 400, WAIT: 202, FORBIDDEN: 403, NOT_CLAIMED: 400,
+    CONFLICT: 409, DESKTOP_EXCHANGE_REQUIRED: 409, NO_SECRET: 500,
+  };
+  const messages: Record<string, string> = {
+    AUTH_QR_UNAVAILABLE: 'Le service QR est temporairement indisponible.',
+    INVALID_INPUT: 'Demande QR invalide.',
+    NOT_FOUND: 'Session introuvable', EXPIRED: 'QR expiré', DENIED: 'QR refusé', USED: 'QR déjà utilisé',
+    OTHER_DEVICE: 'Ce QR est déjà lié à un autre appareil', DEVICE_MISMATCH: 'Appareil différent du scan',
+    NO_USER: 'Compte non lié', WAIT: 'Pas encore approuvé', FORBIDDEN: 'Non autorisé',
+    NOT_CLAIMED: 'En attente du scan téléphone', DESKTOP_EXCHANGE_REQUIRED: 'Utilisez l’application de bureau',
+  };
+  return c.json({ success: false, error: message || messages[code] || messages.AUTH_QR_UNAVAILABLE, code }, (statuses[code] || 503) as any);
+}
 
 /** Versioned desktop flow: reuse existing proof validation, trust and v2 format. */
 registerDesktopNativeDiscovery(app);
@@ -657,6 +679,7 @@ registerDesktopNativeV3(app, {
   audit: async (c, entry) => {
     await writeAudit(c.env.DB, entry);
   },
+  createAuthQrActor: authQrActorForEnv,
 });
 
 registerDesktopNativeV2(app, {
@@ -719,17 +742,29 @@ registerDesktopAuthRoutes(app, {
 app.post('/api/auth/qr/pc-session', async (c) => {
   await ensureSecurityTables(c.env.DB);
   const token = randomQrToken();
-  const expiresAt = new Date(Date.now() + 60 * 1000).toISOString();
+  const now = Date.now();
+  const expiresAtMs = now + 60 * 1000;
+  let created: any;
+  try {
+    const actor = authQrActorForEnv(c.env);
+    created = await boundedAuthQrCall(() => actor.create({
+      token, username: '', role: '', created_by: 'pc-login', expires_at: expiresAtMs, now,
+    }));
+  } catch {
+    return authQrActorError(c);
+  }
+  if (!created?.ok || !created.data || created.data.token !== token || Number(created.data.expires_at) !== expiresAtMs) {
+    return authQrActorError(c, String(created?.code || 'AUTH_QR_UNAVAILABLE'));
+  }
+
+  const expiresAt = new Date(expiresAtMs).toISOString();
   const origin = new URL(c.req.url).origin;
   const qrUrl = `${origin}/login/qr?t=${token}&mode=pc`;
-  // The login page renders its own QR. Other clients retain the legacy SVG.
+  // QR pixels remain locally rendered; only the short-lived session state lives in Rivet.
   let qrSvg = '';
   if (c.req.query('format') !== 'url') {
-    try { qrSvg = qrToSvg(qrUrl, 200, 2); } catch { /* */ }
+    try { qrSvg = qrToSvg(qrUrl, 200, 2); } catch { /* client can render qr_url */ }
   }
-  await c.env.DB.prepare(
-    `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
-  ).bind(token, expiresAt).run();
   return c.json({
     success: true,
     data: { token, expires_at: expiresAt, expires_in: 60, qr_url: qrUrl, qr_svg: qrSvg },
@@ -749,27 +784,27 @@ app.post('/api/auth/qr/session/:token/phone-bind', async (c) => {
   await ensureSecurityTables(c.env.DB);
   const session = sessionUserFromHeader(c.req.header('Authorization'));
   const token = String(c.req.param('token') || '').slice(0, 64);
+  if (!AUTH_QR_TOKEN_RE.test(token)) return authQrActorError(c, 'NOT_FOUND', 'QR invalide');
   const body = await c.req.json().catch(() => ({}));
   const phoneFp = String(body.fingerprint || fingerprint).slice(0, 128);
   const ua = String(body.user_agent || c.req.header('User-Agent') || '').slice(0, 240);
   const ip = clientIp(c);
 
-  const row = await c.env.DB.prepare(`SELECT * FROM qr_login_sessions WHERE token = ?`).bind(token).first() as any;
-  if (!row) return c.json({ success: false, error: 'QR invalide', code: 'NOT_FOUND' }, 404);
-  if (new Date(row.expires_at) < new Date()) {
-    await c.env.DB.prepare(`UPDATE qr_login_sessions SET status = 'expired' WHERE token = ?`).bind(token).run();
-    return c.json({ success: false, error: 'QR expiré', code: 'EXPIRED' }, 410);
-  }
-  if (row.status === 'consumed' || row.status === 'denied') {
-    return c.json({ success: false, error: 'QR déjà utilisé', code: 'USED' }, 409);
-  }
-
   const confirm = body.confirm === true || body.confirm === 'true' || body.approve === true;
-  const nextStatus = confirm ? 'approved' : 'claimed';
-  await c.env.DB.prepare(
-    `UPDATE qr_login_sessions SET status = ?, username = ?, role = ?, claim_fingerprint = ?, claim_ua = ?, claim_ip = ? WHERE token = ?`
-  ).bind(nextStatus, session.username, session.role, phoneFp, ua, ip, token).run();
-
+  let bound: any;
+  try {
+    const actor = authQrActorForEnv(c.env);
+    bound = await boundedAuthQrCall(() => actor.bindPhone({
+      token, username: session.username, role: session.role, fingerprint: phoneFp, user_agent: ua, ip, confirm,
+    }));
+  } catch {
+    return authQrActorError(c);
+  }
+  if (!bound?.ok) {
+    const code = String(bound?.code || 'AUTH_QR_UNAVAILABLE');
+    return authQrActorError(c, code === 'DENIED' ? 'USED' : code);
+  }
+  const nextStatus = String(bound.data.status);
   const profile = await resolveUserProfileAvatar(c.env, session.username);
 
   return c.json({
@@ -815,16 +850,23 @@ app.post('/api/auth/qr/session', async (c) => {
     }
   }
 
-  // Expire previous pending sessions for this creator
-  await c.env.DB.prepare(
-    `UPDATE qr_login_sessions SET status = 'expired' WHERE created_by = ? AND status IN ('pending','claimed')`
-  ).bind(session.username).run();
-
   const token = randomQrToken();
-  const expiresAt = new Date(Date.now() + 60 * 1000).toISOString();
-  await c.env.DB.prepare(
-    `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, ?, ?, ?, 'pending', ?)`
-  ).bind(token, targetUser, targetRole, session.username, expiresAt).run();
+  const now = Date.now();
+  const expiresAtMs = now + 60 * 1000;
+  let created: any;
+  try {
+    const actor = authQrActorForEnv(c.env);
+    created = await boundedAuthQrCall(() => actor.create({
+      token, username: targetUser, role: targetRole, created_by: session.username,
+      expires_at: expiresAtMs, expire_previous: true, now,
+    }));
+  } catch {
+    return authQrActorError(c);
+  }
+  if (!created?.ok || !created.data || created.data.token !== token || Number(created.data.expires_at) !== expiresAtMs) {
+    return authQrActorError(c, String(created?.code || 'AUTH_QR_UNAVAILABLE'));
+  }
+  const expiresAt = new Date(expiresAtMs).toISOString();
 
   const origin = new URL(c.req.url).origin;
   const qrUrl = `${origin}/login/qr?t=${token}`;
@@ -849,34 +891,34 @@ app.post('/api/auth/qr/session', async (c) => {
   });
 });
 
-/** Public: the D1 row is the single source of truth for QR session state. */
+/** Public: Rivet is the single source of truth for short-lived auth QR session state. */
 app.get('/api/auth/qr/session/:token', async (c) => {
   const token = String(c.req.param('token') || '').slice(0, 64);
-  if (!/^[a-f0-9]{48}$/.test(token)) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
+  if (!AUTH_QR_TOKEN_RE.test(token)) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
 
-  let row: any = null;
+  let found: any;
   try {
-    row = await c.env.DB.prepare(
-      `SELECT status, username, role, created_by, expires_at, claim_fingerprint FROM qr_login_sessions WHERE token = ?`
-    ).bind(token).first();
+    const actor = authQrActorForEnv(c.env);
+    found = await boundedAuthQrCall(() => actor.get({ token, now: Date.now() }));
   } catch {
-    return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
+    return authQrActorError(c);
   }
-  if (!row) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
-  let status = String(row.status || 'pending');
-  if (status !== 'consumed' && status !== 'denied' && row.expires_at && new Date(row.expires_at) < new Date()) status = 'expired';
+  if (!found?.ok || !found.data) {
+    return authQrActorError(c, String(found?.code || 'NOT_FOUND'), 'Session introuvable');
+  }
+  const row = found.data;
   const uname = String(row.username || '').trim();
   const profile = uname ? await resolveUserProfileAvatar(c.env, uname) : { display_name: '', avatar_url: '' };
   return c.json({
     success: true,
     data: {
-      status,
+      status: row.status,
       username: uname,
       display_name: profile.display_name || uname,
       avatar_url: profile.avatar_url,
       role: row.role || '',
       created_by: row.created_by || '',
-      expires_at: row.expires_at,
+      expires_at: new Date(Number(row.expires_at)).toISOString(),
       claim_fingerprint: row.claim_fingerprint ? String(row.claim_fingerprint).slice(0, 12) + '…' : '',
       has_device: !!row.claim_fingerprint,
     },
@@ -887,32 +929,28 @@ app.get('/api/auth/qr/session/:token', async (c) => {
 app.post('/api/auth/qr/session/:token/claim', async (c) => {
   await ensureSecurityTables(c.env.DB);
   const token = String(c.req.param('token') || '').slice(0, 64);
+  if (!AUTH_QR_TOKEN_RE.test(token)) return authQrActorError(c, 'NOT_FOUND', 'QR invalide');
   const body = await c.req.json().catch(() => ({}));
   const fingerprint = String(body.fingerprint || c.req.header('X-Device-Fingerprint') || 'none').slice(0, 128);
   const ua = String(body.user_agent || c.req.header('User-Agent') || '').slice(0, 240);
   const ip = clientIp(c);
-
-  const row = await c.env.DB.prepare(`SELECT * FROM qr_login_sessions WHERE token = ?`).bind(token).first() as any;
-  if (!row) return c.json({ success: false, error: 'QR invalide', code: 'NOT_FOUND' }, 404);
-  if (new Date(row.expires_at) < new Date()) {
-    await c.env.DB.prepare(`UPDATE qr_login_sessions SET status = 'expired' WHERE token = ?`).bind(token).run();
-    return c.json({ success: false, error: 'QR expiré — regénérez-le sur l’ordinateur', code: 'EXPIRED' }, 410);
+  let claimed: any;
+  try {
+    const actor = authQrActorForEnv(c.env);
+    claimed = await boundedAuthQrCall(() => actor.claim({ token, fingerprint, user_agent: ua, ip, now: Date.now() }));
+  } catch {
+    return authQrActorError(c);
   }
-  if (row.status === 'consumed' || row.status === 'denied' || row.status === 'expired') {
-    return c.json({ success: false, error: 'QR déjà utilisé ou annulé', code: 'USED' }, 409);
+  if (!claimed?.ok || !claimed.data) {
+    const reportedCode = String(claimed?.code || 'AUTH_QR_UNAVAILABLE');
+    const code = reportedCode === 'DENIED' ? 'USED' : reportedCode;
+    return authQrActorError(c, code, code === 'EXPIRED' ? 'QR expiré — regénérez-le sur l’ordinateur' : undefined);
   }
-  if (row.status === 'claimed' && row.claim_fingerprint && row.claim_fingerprint !== fingerprint) {
-    return c.json({ success: false, error: 'Ce QR est déjà lié à un autre appareil', code: 'OTHER_DEVICE' }, 409);
-  }
-
-  await c.env.DB.prepare(
-    `UPDATE qr_login_sessions SET status = 'claimed', claim_fingerprint = ?, claim_ua = ?, claim_ip = ? WHERE token = ?`
-  ).bind(fingerprint, ua, ip, token).run();
-
+  const row = claimed.data;
   return c.json({
     success: true,
     data: {
-      status: 'claimed',
+      status: row.status,
       username: row.username,
       role: row.role,
       message: 'En attente de validation sur l’ordinateur…',
@@ -928,19 +966,19 @@ app.post('/api/auth/qr/session/:token/approve', async (c) => {
   await ensureSecurityTables(c.env.DB);
   const session = sessionUserFromHeader(c.req.header('Authorization'));
   const token = String(c.req.param('token') || '').slice(0, 64);
-  const row = await c.env.DB.prepare(`SELECT * FROM qr_login_sessions WHERE token = ?`).bind(token).first() as any;
-  if (!row) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
-  if (row.created_by !== session.username && session.role !== 'owner' && session.role !== 'admin') {
-    return c.json({ success: false, error: 'Non autorisé', code: 'FORBIDDEN' }, 403);
+  if (!AUTH_QR_TOKEN_RE.test(token)) return authQrActorError(c, 'NOT_FOUND', 'Session introuvable');
+  let approved: any;
+  try {
+    const actor = authQrActorForEnv(c.env);
+    approved = await boundedAuthQrCall(() => actor.approve({ token, username: session.username, role: session.role, now: Date.now() }));
+  } catch {
+    return authQrActorError(c);
   }
-  if (row.status !== 'claimed') {
-    return c.json({ success: false, error: 'En attente du scan téléphone', code: 'NOT_CLAIMED' }, 400);
+  if (!approved?.ok || !approved.data) {
+    const code = String(approved?.code || 'AUTH_QR_UNAVAILABLE');
+    return authQrActorError(c, code, code === 'NOT_CLAIMED' ? 'En attente du scan téléphone' : code === 'EXPIRED' ? 'Expiré' : undefined);
   }
-  if (new Date(row.expires_at) < new Date()) {
-    await c.env.DB.prepare(`UPDATE qr_login_sessions SET status = 'expired' WHERE token = ?`).bind(token).run();
-    return c.json({ success: false, error: 'Expiré', code: 'EXPIRED' }, 410);
-  }
-  await c.env.DB.prepare(`UPDATE qr_login_sessions SET status = 'approved' WHERE token = ?`).bind(token).run();
+  const row = approved.data;
   await writeAudit(c.env.DB, {
     username: session.username,
     role: session.role,
@@ -960,12 +998,15 @@ app.post('/api/auth/qr/session/:token/deny', async (c) => {
   await ensureSecurityTables(c.env.DB);
   const session = sessionUserFromHeader(c.req.header('Authorization'));
   const token = String(c.req.param('token') || '').slice(0, 64);
-  const row = await c.env.DB.prepare(`SELECT * FROM qr_login_sessions WHERE token = ?`).bind(token).first() as any;
-  if (!row) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
-  if (row.created_by !== session.username && session.role !== 'owner' && session.role !== 'admin') {
-    return c.json({ success: false, error: 'Non autorisé', code: 'FORBIDDEN' }, 403);
+  if (!AUTH_QR_TOKEN_RE.test(token)) return authQrActorError(c, 'NOT_FOUND', 'Session introuvable');
+  let denied: any;
+  try {
+    const actor = authQrActorForEnv(c.env);
+    denied = await boundedAuthQrCall(() => actor.deny({ token, username: session.username, role: session.role, now: Date.now() }));
+  } catch {
+    return authQrActorError(c);
   }
-  await c.env.DB.prepare(`UPDATE qr_login_sessions SET status = 'denied' WHERE token = ?`).bind(token).run();
+  if (!denied?.ok) return authQrActorError(c, String(denied?.code || 'AUTH_QR_UNAVAILABLE'));
   return c.json({ success: true, data: { status: 'denied' } });
 });
 
@@ -978,43 +1019,48 @@ app.post('/api/auth/qr/session/:token/complete', async (c) => {
   const ip = clientIp(c);
   const ua = c.req.header('User-Agent') || '';
 
-  const row = await c.env.DB.prepare(`SELECT * FROM qr_login_sessions WHERE token = ?`).bind(token).first() as any;
-  if (!row) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
-  if (row.status === 'consumed') {
-    return c.json({ success: false, error: 'Déjà utilisé', code: 'USED' }, 409);
+  if (!AUTH_QR_TOKEN_RE.test(token)) return authQrActorError(c, 'NOT_FOUND', 'Session introuvable');
+  let found: any;
+  try {
+    const actor = authQrActorForEnv(c.env);
+    found = await boundedAuthQrCall(() => actor.get({ token, now: Date.now() }));
+  } catch {
+    return authQrActorError(c);
   }
-  if (row.status === 'denied' || row.status === 'expired') {
-    return c.json({ success: false, error: 'Refusé ou expiré', code: row.status.toUpperCase() }, 410);
-  }
+  if (!found?.ok || !found.data) return authQrActorError(c, String(found?.code || 'NOT_FOUND'), 'Session introuvable');
+  const row = found.data;
+  if (row.status === 'consumed') return authQrActorError(c, 'USED', 'Déjà utilisé');
+  if (row.status === 'denied' || row.status === 'expired') return authQrActorError(c, row.status.toUpperCase(), 'Refusé ou expiré');
   if (row.status !== 'approved') {
     return c.json({ success: false, error: 'Pas encore approuvé', code: 'WAIT', status: row.status }, 202);
   }
   // Desktop v3 QR approvals are redeemable ONLY by the requesting device key (DPoP + PKCE) via /api/auth/desktop/v3/qr/exchange.
-  if (row.created_by === 'desktop-v3') {
-    return c.json({ success: false, error: 'Utilisez l’application de bureau', code: 'DESKTOP_EXCHANGE_REQUIRED' }, 409);
-  }
+  if (row.created_by === 'desktop-v3') return authQrActorError(c, 'DESKTOP_EXCHANGE_REQUIRED');
   // Settings flow (phone logs in): fingerprint must match claim.
   // PC-login flow (phone authorizes PC): PC fingerprint differs from phone — allow when created_by = pc-login.
   if (row.created_by !== 'pc-login' && row.claim_fingerprint && row.claim_fingerprint !== fingerprint) {
-    return c.json({ success: false, error: 'Appareil différent du scan', code: 'DEVICE_MISMATCH' }, 403);
+    return authQrActorError(c, 'DEVICE_MISMATCH');
   }
-  if (!row.username) {
-    return c.json({ success: false, error: 'Compte non lié', code: 'NO_USER' }, 400);
-  }
+  if (!row.username) return authQrActorError(c, 'NO_USER');
 
   const secretMaterial = await secretMaterialForUsername(c.env, c.env.DB, row.username, row.role);
   if (!secretMaterial) {
     return c.json({ success: false, error: 'Compte indisponible', code: 'NO_SECRET' }, 500);
   }
 
-  // Mark consumed BEFORE issuing token (one-time)
-  const upd = await c.env.DB.prepare(
-    `UPDATE qr_login_sessions SET status = 'consumed', consumed_at = datetime('now') WHERE token = ? AND status = 'approved'`
-  ).bind(token).run();
-  // A successful SQL statement may still update zero rows when another
-  // request has already redeemed the QR. Never issue a second token.
-  if (Number((upd as any)?.meta?.changes) !== 1) {
-    return c.json({ success: false, error: 'Déjà utilisé ou indisponible', code: 'USED' }, 409);
+  // Rivet atomically consumes the approval before the token is minted; concurrent exchanges get one winner.
+  let consumed: any;
+  try {
+    const actor = authQrActorForEnv(c.env);
+    consumed = await boundedAuthQrCall(() => actor.consume({ token, fingerprint, now: Date.now() }));
+  } catch {
+    return authQrActorError(c);
+  }
+  if (!consumed?.ok || !consumed.data) {
+    const code = String(consumed?.code || 'AUTH_QR_UNAVAILABLE');
+    return code === 'WAIT'
+      ? c.json({ success: false, error: 'Pas encore approuvé', code: 'WAIT', status: consumed?.data?.status || row.status }, 202)
+      : authQrActorError(c, code, code === 'USED' ? 'Déjà utilisé ou indisponible' : undefined);
   }
 
   const authToken = await makeTokenV2(row.username, row.role, secretMaterial, ip, fingerprint);

@@ -451,7 +451,14 @@ export const api = {
         restoreCoordinator: { status: string; latency_ms: number | null; read_rpc?: string; schema?: number | null };
       };
     };
-    upstash: { selected: boolean; configured: boolean; connected: boolean; status: string; latency_ms: number | null };
+    upstash: {
+      selected: boolean;
+      configured: boolean;
+      connected: boolean;
+      status: string;
+      failure_category: string | null;
+      latency_ms: number | null;
+    };
   } }>('/api/admin/providers-health', { cache: 'no-store', silent: true }),
   getEmployees: (opts?: { status?: string; q?: string; category?: string }) => {
     const p = new URLSearchParams();

@@ -499,20 +499,7 @@ export async function ensureSecurityTables(db: D1Database) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS ip_reputation (ip TEXT PRIMARY KEY, score INTEGER NOT NULL DEFAULT 50, failed_count INTEGER DEFAULT 0, success_count INTEGER DEFAULT 0, blocked_until TEXT, updated_at TEXT DEFAULT (datetime('now')))`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS otp_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')), UNIQUE(resource_type, resource_id))`).run();
 
-  await db.prepare(`CREATE TABLE IF NOT EXISTS qr_login_sessions (
-    token TEXT PRIMARY KEY,
-    username TEXT NOT NULL,
-    role TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    claim_fingerprint TEXT DEFAULT '',
-    claim_ua TEXT DEFAULT '',
-    claim_ip TEXT DEFAULT '',
-    expires_at TEXT NOT NULL,
-    consumed_at TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
-  )`).run();
-  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_qr_login_status ON qr_login_sessions(status, expires_at)`).run();
+  // QR login/session state is stored by the Rivet `authQr` actor, not D1.
   // Devices that completed password+OTP once — subsequent logins only need password (or WebAuthn)
   await db.prepare(`CREATE TABLE IF NOT EXISTS trusted_devices (
     fingerprint TEXT PRIMARY KEY,
