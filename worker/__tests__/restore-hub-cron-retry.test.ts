@@ -46,7 +46,7 @@ describe('Durable Object cron backup alarm recovery', () => {
       result: { success: true, snapshot_written: true, skip_reason: null, bytes: 64, changed_tables: 3 },
     });
     expect(store.get('cron_job').started_at).toBe(interrupted.started_at);
-    expect(JSON.stringify(store.get('cron_job'))).not.toMatch(/backup_id|private-object-key|\"data\"/);
+    expect(JSON.stringify(store.get('cron_job'))).not.toMatch(/backup_id|private-object-key|"data"/);
   });
 
   it('rethrows when both the running-state write and sanitized failed-state fallback fail', async () => {

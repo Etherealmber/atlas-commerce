@@ -10,7 +10,7 @@ import { restoreStagedReplacement } from '../lib/restoreStagedReplacement';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { RECEIPT_RESTORE_GROUP } from '../lib/restoreReceiptGroup';
 import { hashCanonicalPayload } from '../lib/idempotency';
-import { safeBackupFailureCode, safeBackupFailureStage, type BackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
+import { safeBackupFailureCode, safeBackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
 
 /** A running cron backup older than this is considered dead and may be restarted. */
 const CRON_STALE_MS = 20 * 60 * 1000;
