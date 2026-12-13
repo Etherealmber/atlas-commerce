@@ -94,8 +94,13 @@ describe('optional Upstash shared read cache', () => {
     expect(String(failure)).not.toContain(TOKEN);
   });
 
-  it('rejects any upstream error field, even when its payload is empty', async () => {
+  it('rejects any upstream error field, even when its value is null', async () => {
     const client = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ result: 'PONG', error: null }));
+    await expect(client.ping()).rejects.toMatchObject({ category: 'command_error' });
+  });
+
+  it('classifies Upstash error-only payloads as command errors', async () => {
+    const client = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ error: 'ERR invalid command' }));
     await expect(client.ping()).rejects.toMatchObject({ category: 'command_error' });
   });
 

@@ -125,6 +125,7 @@ export async function verifyUpstashWasmBinary(wasmPath) {
     [[OP.get, 302, false, false, false, 3, ''], 2],
     [[OP.get, 503, false, false, false, 3, ''], 3],
     [[OP.get, 200, true, true, true, 1, ''], 4],
+    [[OP.get, 200, true, false, true, 3, ''], 4],
     [[OP.ping, 200, true, true, false, 1, 'wrong'], 5],
   ]) {
     if (validate(...args[0]) !== expected) throw new Error('Rust Upstash response validation smoke test failed');

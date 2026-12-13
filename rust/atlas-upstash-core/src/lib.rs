@@ -150,11 +150,17 @@ fn validate_response(
     if !(200..300).contains(&status) {
         return RESULT_HTTP_ERROR;
     }
-    if !parsed_object || !has_result {
+    if !parsed_object {
         return RESULT_INVALID_RESPONSE;
     }
+    // Upstash command errors commonly contain only `{ "error": ... }` and
+    // omit `result`; the presence of the error field takes precedence over
+    // result-shape validation (including when its value is null).
     if has_error {
         return RESULT_COMMAND_ERROR;
+    }
+    if !has_result {
+        return RESULT_INVALID_RESPONSE;
     }
 
     match op {
@@ -316,6 +322,7 @@ mod tests {
         assert_eq!(validate_response(OP_GET, 302, false, false, false, 3, b""), RESULT_REDIRECT_REJECTED);
         assert_eq!(validate_response(OP_GET, 503, false, false, false, 3, b""), RESULT_HTTP_ERROR);
         assert_eq!(validate_response(OP_GET, 200, true, true, true, 1, b""), RESULT_COMMAND_ERROR);
+        assert_eq!(validate_response(OP_GET, 200, true, false, true, 3, b""), RESULT_COMMAND_ERROR);
         assert_eq!(validate_response(OP_PING, 200, true, true, false, 1, b"NOPE"), RESULT_INVALID_RESPONSE);
         assert_eq!(validate_response(OP_GET, 200, false, true, false, 1, b"value"), RESULT_INVALID_RESPONSE);
     }

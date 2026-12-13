@@ -17,6 +17,7 @@ wasmIt('runs Upstash REST command encoding and response validation in the compil
   expect(rust.validateResponse('GET', 302, null)).toBe(2);
   expect(rust.validateResponse('GET', 503, null)).toBe(3);
   expect(rust.validateResponse('SET', 200, { error: 'never surfaced', result: null })).toBe(4);
+  expect(rust.validateResponse('GET', 200, { error: 'ERR only' })).toBe(4);
   expect(rust.validateResponse('PING', 200, { result: 'PONG', error: null })).toBe(4);
   expect(rust.validateResponse('PING', 200, { result: 'wrong' })).toBe(5);
 });
