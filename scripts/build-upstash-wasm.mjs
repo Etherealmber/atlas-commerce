@@ -128,7 +128,7 @@ export async function verifyUpstashWasmBinary(wasmPath) {
     [[OP.get, 200, true, false, true, 3, ''], 4],
     [[OP.ping, 200, true, true, false, 1, 'wrong'], 5],
   ]) {
-    if (validate(...args[0]) !== expected) throw new Error('Rust Upstash response validation smoke test failed');
+    if (validate(...args) !== expected) throw new Error('Rust Upstash response validation smoke test failed');
   }
 
   return { sha256, abi: ABI_VERSION, sizeKiB: (statSync(wasmPath).size / 1024).toFixed(2) };
