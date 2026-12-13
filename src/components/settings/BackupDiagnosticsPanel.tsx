@@ -86,7 +86,9 @@ export default function BackupDiagnosticsPanel({ cronJob, cronStatus, history, h
       status: historyStatus,
       truncated: historyTruncated,
       limit: 50,
-      runs: recentHistory,
+      // Do not serialize an unavailable/loading history as an empty one. `[]`
+      // means the request succeeded and found no rows; `null` means unknown.
+      runs: historyStatus === 'ready' ? recentHistory : null,
     },
     r2: {
       listing_status: r2Status,
