@@ -1,13 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { expect, it, vi } from 'vitest';
 import { decryptBackupBytes, encryptRestoreWork, readPreRestoreBackupEvidence } from '../routes/backups';
 
-it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async () => {
+it('runs the Rivet restore consumer with disposable workerd D1 and R2', async () => {
   const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'],
-    d1Databases: ['DB'], r2Buckets: ['IMAGES'], durableObjects: { RESTORE_HUB: 'RestoreHub' }, bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' },
+    d1Databases: ['DB'], r2Buckets: ['IMAGES'], bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only', RIVET_ENDPOINT: 'https://haytamhgghts02-api.onrivet.dev', RIVET_TOKEN: 'local-test-token' },
   }));
   try {
     const db = await mf.getD1Database('DB');
@@ -15,7 +16,7 @@ it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async (
     await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id));\nINSERT INTO clients VALUES (1, "current");\nINSERT INTO invoices VALUES (1, 1);');
     const start = async (id: string, tables: unknown, order: string[], suppliedSafety?: { key: string; sha256: string }) => {
       const safety = suppliedSafety || await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
-      const work = `test/${id}.json`;
+      const work = `backups/restore-work/${id}.json`;
       await r2.put(work, JSON.stringify({ tables }));
       const res = await mf.dispatchFetch('https://local.test/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, status: 'running', start: true, work_key: work, table_order: order, table_index: 0, safety_key: safety.key, safety_sha256: safety.sha256 }) });
       expect(res.status).toBe(200);
@@ -67,8 +68,8 @@ it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async (
     const contender = await mf.dispatchFetch('https://local.test/reserve', { method: 'PUT', body: JSON.stringify({ id: 'contender', status: 'running', reservation_required: true }) });
     expect(contender.status).toBe(409);
     const leaseSafety = await (await mf.dispatchFetch('https://local.test/test/safety')).json() as { key: string; sha256: string };
-    await r2.put('test/leased.json', JSON.stringify({ tables: { clients: [{ id: 2, name: 'backup' }] } }));
-    const leasedStart = await mf.dispatchFetch('https://local.test/start', { method: 'POST', body: JSON.stringify({ id: 'leased', status: 'running', start: true, reservation_required: true, work_key: 'test/leased.json', table_order: ['clients'], table_index: 0, safety_key: leaseSafety.key, safety_sha256: leaseSafety.sha256 }) });
+    await r2.put('backups/restore-work/leased.json', JSON.stringify({ tables: { clients: [{ id: 2, name: 'backup' }] } }));
+    const leasedStart = await mf.dispatchFetch('https://local.test/start', { method: 'POST', body: JSON.stringify({ id: 'leased', status: 'running', start: true, reservation_required: true, work_key: 'backups/restore-work/leased.json', table_order: ['clients'], table_index: 0, safety_key: leaseSafety.key, safety_sha256: leaseSafety.sha256 }) });
     expect((await leasedStart.json() as any).data).toMatchObject({ status: 'ok' });
 
     const backup = async () => (await (await mf.dispatchFetch('https://local.test/test/backup', { method: 'POST' })).json()) as any;
@@ -84,34 +85,63 @@ it('runs RestoreHub with disposable workerd Durable Objects, D1 and R2', async (
   } finally { await mf.dispose(); }
 }, 60000);
 
-it('backs up and restores synthetic data through the worker API and RestoreHub', async () => {
+it('backs up and restores synthetic data through the Worker API and Rivet coordination', async () => {
   const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'],
-    d1Databases: ['DB'], r2Buckets: ['IMAGES'], durableObjects: { RESTORE_HUB: 'RestoreHub' }, bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' },
+    d1Databases: ['DB'], r2Buckets: ['IMAGES'], bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only', RIVET_ENDPOINT: 'https://haytamhgghts02-api.onrivet.dev', RIVET_TOKEN: 'local-test-token' },
   }));
   try {
     const db = await mf.getD1Database('DB');
     const r2 = await mf.getR2Bucket('IMAGES');
+    for (const name of ['0025_backup_run_history.sql', '0026_backup_run_diagnostic_fields.sql']) {
+      const migration = readFileSync(`migrations/${name}`, 'utf8')
+        .split('\n').filter(line => !line.trimStart().startsWith('--')).join('\n');
+      for (const statement of migration.split(';').map(sql => sql.trim()).filter(Boolean)) await db.prepare(statement).run();
+    }
     await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id));\nINSERT INTO clients VALUES (1, "backup version");\nINSERT INTO invoices VALUES (1, 1);');
     const backup = await mf.dispatchFetch('https://local.test/api/admin/backup-now', { method: 'POST' });
     expect(backup.status).toBe(200);
-    const statusBefore = await (await mf.dispatchFetch('https://local.test/api/admin/backup-status')).json() as any;
+    const backupBody = await backup.json() as any;
+    expect(backupBody.data).toMatchObject({ bytes: expect.any(Number), r2_keys: expect.any(Number), changed_tables: expect.any(Number) });
+    expect(JSON.stringify(backupBody)).not.toMatch(/backup_id|snapshot_sha256|backups\/snapshots\//);
+    const manualHistory = await db.prepare('SELECT source, outcome FROM backup_run_history ORDER BY id DESC LIMIT 1').first();
+    expect(manualHistory).toEqual({ source: 'synchronous', outcome: 'created' });
+    const statusResponse = await mf.dispatchFetch('https://local.test/api/admin/backup-status');
+    expect(statusResponse.headers.get('Cache-Control')).toContain('no-store');
+    const statusBefore = await statusResponse.json() as any;
     expect(statusBefore.data.has_latest).toBe(true);
     expect(statusBefore.data.last_checked).toBeTruthy();
+    expect(statusBefore.data.cron_status).toBe('available');
     const latest = new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer());
+    const currentList = await r2.list({ prefix: 'backups/snapshots/' });
+    const snapshotKey = currentList.objects.find(item => item.key.startsWith('backups/snapshots/'))?.key;
+    expect(snapshotKey).toMatch(/^backups\/snapshots\/atlas-.+\.abk$/);
+    const legacyKey = 'backups/30m/atlas-legacy-fixture.abk';
+    await r2.put(legacyKey, latest);
+    const listed = await mf.dispatchFetch('https://local.test/api/admin/backups');
+    const listedBody = await listed.json() as any;
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get('Cache-Control')).toContain('no-store');
+    expect(listedBody).toMatchObject({ success: true, complete: true, truncated: false });
+    expect(listedBody.data.map((item: any) => item.key)).toEqual(expect.arrayContaining([snapshotKey, legacyKey, 'backups/latest.abk']));
+
+    const restoreArchiveAndWait = async (key: string) => {
+      const response = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }),
+      });
+      expect(response.status).toBe(200);
+      const id = (await response.json() as any).data.job_id;
+      let job: any;
+      await vi.waitFor(async () => {
+        const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${id}`);
+        job = (await status.json() as any).data;
+        expect(job?.status).toBe('ok');
+      }, { timeout: 15000, interval: 100 });
+      return job;
+    };
     await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('current version').run();
-    const response = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }),
-    });
-    expect(response.status).toBe(200);
-    const id = (await response.json() as any).data.job_id;
-    let job: any;
-    await vi.waitFor(async () => {
-      const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${id}`);
-      job = (await status.json() as any).data;
-      expect(job?.status).toBe('ok');
-    }, { timeout: 15000, interval: 100 });
+    const job = await restoreArchiveAndWait(snapshotKey!);
     expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 1, name: 'backup version' }]);
     expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual([{ id: 1, client_id: 1 }]);
     expect(job.safety_key).toMatch(/^backups\/pre-revert\//);
@@ -136,6 +166,10 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     await r2.put(job.safety_key, safetyBytes);
 
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
+    await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('legacy restore probe').run();
+    await restoreArchiveAndWait(legacyKey);
+    expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 1, name: 'backup version' }]);
+    expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual([{ id: 1, client_id: 1 }]);
 
     // An archive beyond the bounded single-request limit is staged outside
     // live tables and published in one transaction with its pre-image.
@@ -196,7 +230,7 @@ it('supports an explicit business-only restore while preserving live account, se
   const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'],
-    d1Databases: ['DB'], r2Buckets: ['IMAGES'], durableObjects: { RESTORE_HUB: 'RestoreHub' }, bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' },
+    d1Databases: ['DB'], r2Buckets: ['IMAGES'], bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only', RIVET_ENDPOINT: 'https://haytamhgghts02-api.onrivet.dev', RIVET_TOKEN: 'local-test-token' },
   }));
   try {
     const db = await mf.getD1Database('DB');
@@ -258,7 +292,7 @@ it('supports an explicit business-only restore while preserving live account, se
 
 it('archives personnel, payroll and cash tables without replacing them in business restore', async () => {
   const bundle = await build({ entryPoints: ['worker/__tests__/fixtures/restore-local-worker.ts'], bundle: true, platform: 'browser', format: 'esm', conditions: ['workerd', 'worker', 'browser'], external: ['node:*'], write: false, logLevel: 'silent' });
-  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'], d1Databases: ['DB'], r2Buckets: ['IMAGES'], durableObjects: { RESTORE_HUB: 'RestoreHub' }, bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' } }));
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: bundle.outputFiles[0].text, compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'], d1Databases: ['DB'], r2Buckets: ['IMAGES'], bindings: { BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only', RIVET_ENDPOINT: 'https://haytamhgghts02-api.onrivet.dev', RIVET_TOKEN: 'local-test-token' } }));
   try {
     const db = await mf.getD1Database('DB');
     const names = ['employees', 'employee_payments', 'employee_attendance', 'payroll_settings', 'payroll_runs', 'payroll_lines', 'cash_shifts', 'cash_shift_movements'];

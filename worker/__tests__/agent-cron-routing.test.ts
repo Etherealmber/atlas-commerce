@@ -1,21 +1,25 @@
 import { expect, it, vi } from 'vitest';
-import { AGENT_CLEANUP_CRON, DAILY_BUSINESS_CRON, classifyScheduledJob } from '../lib/agentCronRouting';
+import { AGENT_CLEANUP_CRON, DAILY_BUSINESS_CRON, RIVET_WORK_CRON, classifyScheduledJob } from '../lib/agentCronRouting';
 import { runScheduledAgentCleanup } from '../lib/agentCleanupScheduled';
 import { readFileSync } from 'node:fs';
 
 it('routes frequent Agent cleanup separately from the daily business jobs', () => {
   expect(classifyScheduledJob(AGENT_CLEANUP_CRON)).toBe('agent-cleanup');
   expect(classifyScheduledJob(DAILY_BUSINESS_CRON)).toBe('daily-business');
+  expect(classifyScheduledJob(RIVET_WORK_CRON)).toBe('rivet-work');
   expect(classifyScheduledJob('0 */12 * * *')).toBe('unknown');
   expect(classifyScheduledJob('0 * * * *')).toBe('unknown');
   expect(classifyScheduledJob(undefined)).toBe('unknown');
   const config = readFileSync('wrangler.jsonc', 'utf8');
   expect(config).toContain(`"${AGENT_CLEANUP_CRON}"`);
   expect(config).toContain(`"${DAILY_BUSINESS_CRON}"`);
+  expect(config).toContain(`"${RIVET_WORK_CRON}"`);
   expect(config).not.toContain('0 */12 * * *');
   const worker = readFileSync('worker/index.ts', 'utf8');
   expect(worker).not.toContain("job === 'database-backup'");
   expect(worker).not.toContain('runScheduledBackup(env)');
+  expect(worker).toContain("job === 'rivet-work'");
+  expect(worker).toContain('processRivetScheduledWork(env)');
 });
 
 it('the frequent pass performs no storage calls before the opt-in', async () => {

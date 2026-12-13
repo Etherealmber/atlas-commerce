@@ -4,8 +4,8 @@
  * Allow-list approach: only plain, non-secret configuration and the bindings
  * the app needs are carried over. Every shared resource is either removed
  * (KV cache, second D1, e-mail, SMS, AI, release tokens…) or namespaced to the
- * sandbox (Durable Object hubs, R2 keys), so demo traffic can never read or
- * change production data, counters or notifications.
+ * sandbox (R2 keys), so demo traffic can never read or change production data,
+ * counters or notifications.
  */
 import type { Env } from '../../env';
 import { DEMO_PASSWORD, DEMO_USERNAME } from './policy';
@@ -28,21 +28,6 @@ const SAFE_VARS = [
   'FINANCE_ENGINE_MODE',
   'REPORT_TICKET_TTL_SECONDS',
 ] as const;
-
-/** Durable Object hubs, re-keyed per sandbox (counters, realtime, quotas…). */
-const HUBS = ['MOBILE_HUB', 'RESTORE_HUB', 'NUMBER_HUB', 'AGENT_QUOTA_HUB'] as const;
-
-export function namespacedDurableObjects(ns: DurableObjectNamespace, prefix: string): DurableObjectNamespace {
-  const wrapped = {
-    idFromName: (name: string) => ns.idFromName(`${prefix}${name}`),
-    idFromString: (id: string) => ns.idFromString(id),
-    newUniqueId: (opts?: unknown) => (ns as any).newUniqueId(opts),
-    get: (id: DurableObjectId, opts?: unknown) => (ns as any).get(id, opts),
-    getByName: (name: string, opts?: unknown) => (ns as any).get(ns.idFromName(`${prefix}${name}`), opts),
-    jurisdiction: () => wrapped,
-  };
-  return wrapped as unknown as DurableObjectNamespace;
-}
 
 function wrapObject<T extends object>(obj: T, prefix: string): T {
   if (!obj || typeof obj !== 'object') return obj;
@@ -96,10 +81,6 @@ export async function buildDemoEnv(env: Env, db: D1Database, sandboxKey: string)
   }
   demo.ASSETS = env.ASSETS;
   demo.DB = db;
-  for (const hub of HUBS) {
-    const ns = (env as any)[hub];
-    if (ns) demo[hub] = namespacedDurableObjects(ns, `demo:${sandboxKey}:`);
-  }
   demo.IMAGES = demoBucket(db);
   // The sandbox owner logs in with test / test. The session-signing secret is
   // derived from the real one so demo tokens can never validate in production.

@@ -6,6 +6,7 @@ import { runScheduledAgentCleanup } from './lib/agentCleanupScheduled';
 import { parseJournalDeviceContext } from './lib/journalDeviceContext';
 import { withBufferedJournal } from './lib/journalBuffered';
 import { drainRivetJournal } from './lib/journalRivet';
+import { processRivetScheduledWork } from './lib/restoreJobProcessor';
 import { otpCopy } from './lib/otpCopy';
 import { withAuditShadow } from './lib/auditShadow';
 import { REPORT_TICKET_PATHS, mintScopedReportTicket, verifyScopedReportTicket, verifyScopedPrintTicket } from './lib/report-ticket';
@@ -91,14 +92,8 @@ import { reliabilityStatus } from './lib/reliability';
 import { detectBffSurface } from './lib/bff';
 import { afterBusinessMutation } from './lib/delete-coord';
 import { notifyAssistApproval as fcmNotifyAssistApproval } from './lib/fcm';
-import { MobileHub } from './durable/MobileHub';
-import { AgentQuotaHub } from './durable/AgentQuotaHub';
-export { AgentQuotaHub };
-import { DemoHub } from './durable/DemoHub';
-export { DemoHub };
+import { cleanupLegacyDemoR2 } from './lib/demo/legacyR2Cleanup';
 import { handleDemoRequest } from './lib/demo/gateway';
-import { RestoreHub } from './durable/RestoreHub';
-import { NumberHub } from './durable/NumberHub';
 import { registerAdminReadRoutes, registerInvoiceReadRoutes, registerStockReadRoutes, registerWholesaleRoutes, registerEmployeeRoutes, registerPublicRoutes, registerClientRoutes, registerMailboxRoutes, registerPartnerV1Routes, registerAtlasV209Routes, dispatchWebhook, registerFinanceRoutes, registerExpenseWriteRoutes, registerVendorRoutes, registerExportRoutes, registerMobileActionsRoutes, registerAttendanceRoutes, registerCatalogRoutes, registerCategoriesUnitsRoutes, registerDataImportRoutes, registerBackupRoutes, makeVerifyBackupAccess, registerReportRoutes, reportShell, registerInventoryOpsRoutes, ensureStockLocations, getDefaultLocationId, adjustLocationStock, registerAssistRoutes, purgeAgentConversationsOlderThan, readAppUpdateState, registerPublicSignedRoutes, registerProductsScanRoutes, registerDashboardIntegrityRoutes, registerMetricsRoutes, registerInvoicesWriteRoutes, registerBillsReceiptsRoutes, registerCashShiftRoutes, registerPayrollRoutes, registerFecRoutes, registerDunningRoutes, runDailyDunning, registerDgiRoutes, ensureBillPaymentsTable } from './routes';
 import { registerStockAdjustmentRoutes } from './routes/stockAdjustments';
 import { registerDeviceRoutes } from './routes/devices';
@@ -220,120 +215,6 @@ async function verifyTurnstile(
   }
 }
 
-/** Sync live counters into free-tier Durable Object (phone + PC). Best-effort only. */
-async function syncMobileHub(env: Env, extra?: {
-  lastBarcode?: string | null;
-  lastProductId?: number | null;
-}) {
-  try {
-    if (!env.MOBILE_HUB) return;
-    const [pending, products] = await Promise.all([
-      env.DB.prepare(`SELECT COUNT(*) as n FROM mobile_actions WHERE status = 'pending'`).first() as Promise<any>,
-      env.DB.prepare(
-        `SELECT COUNT(*) as count,
-                COALESCE(SUM(CASE WHEN is_active = 1 AND track_inventory = 1 AND stock_quantity <= low_stock_threshold THEN 1 ELSE 0 END), 0) as low,
-                COALESCE(SUM(CASE WHEN is_active = 1 THEN stock_quantity * cost ELSE 0 END), 0) as stock_value
-         FROM products`
-      ).first() as Promise<any>,
-    ]);
-    const id = env.MOBILE_HUB.idFromName('atlas-main');
-    const stub = env.MOBILE_HUB.get(id);
-    const body: Record<string, unknown> = {
-      pending: Number(pending?.n || 0),
-      productCount: Number(products?.count || 0),
-      lowStock: Number(products?.low || 0),
-      stockValue: Number(products?.stock_value || 0),
-    };
-    if (extra && 'lastBarcode' in extra) body.lastBarcode = extra.lastBarcode;
-    if (extra && 'lastProductId' in extra) body.lastProductId = extra.lastProductId;
-    await stub.fetch('https://do/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-  } catch {
-    /* never block */
-  }
-}
-
-/** @deprecated alias */
-async function syncMobileHubPending(env: Env) {
-  return syncMobileHub(env);
-}
-
-/** Per-user profile in free-tier DO (idFromName('profile:' + username)). Best-effort. */
-async function readProfileFromDo(
-  env: Env,
-  username: string
-): Promise<{
-  display_name: string;
-  email: string;
-  phone: string;
-  avatar_url: string;
-  notes: string;
-} | null> {
-  try {
-    if (!env.MOBILE_HUB || !username) return null;
-    const id = env.MOBILE_HUB.idFromName('profile:' + username);
-    const stub = env.MOBILE_HUB.get(id);
-    const res = await stub.fetch('https://do/profile', { method: 'GET' });
-    if (!res.ok) return null;
-    const j = (await res.json().catch(() => null)) as any;
-    const d = j?.data;
-    if (!d) return null;
-    return {
-      display_name: String(d.display_name || ''),
-      email: String(d.email || ''),
-      phone: String(d.phone || ''),
-      avatar_url: String(d.avatar_url || ''),
-      notes: String(d.notes || ''),
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function writeProfileToDo(
-  env: Env,
-  username: string,
-  profile: {
-    display_name?: string;
-    email?: string;
-    phone?: string;
-    avatar_url?: string;
-    notes?: string;
-  }
-): Promise<{
-  display_name: string;
-  email: string;
-  phone: string;
-  avatar_url: string;
-  notes: string;
-} | null> {
-  try {
-    if (!env.MOBILE_HUB || !username) return null;
-    const id = env.MOBILE_HUB.idFromName('profile:' + username);
-    const stub = env.MOBILE_HUB.get(id);
-    const res = await stub.fetch('https://do/profile', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(profile),
-    });
-    if (!res.ok) return null;
-    const j = (await res.json().catch(() => null)) as any;
-    const d = j?.data;
-    if (!d) return null;
-    return {
-      display_name: String(d.display_name || ''),
-      email: String(d.email || ''),
-      phone: String(d.phone || ''),
-      avatar_url: String(d.avatar_url || ''),
-      notes: String(d.notes || ''),
-    };
-  } catch {
-    return null;
-  }
-}
 
 
 
@@ -1546,7 +1427,7 @@ function defaultUserAvatar(username: string, avatarUrl?: string | null): string 
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-/** Resolve display name + avatar like /api/auth/me (DO → app_users → app_config). */
+/** Resolve display name + avatar from the authoritative D1 profile records. */
 async function resolveUserProfileAvatar(
   env: Env,
   username: string,
@@ -1555,15 +1436,7 @@ async function resolveUserProfileAvatar(
   if (!uname) return { display_name: '', avatar_url: '' };
   let displayName = uname;
   let avatarUrl = '';
-  // 1) Durable Object profile (same as /api/auth/me)
-  try {
-    const fromDo = await readProfileFromDo(env, uname);
-    if (fromDo) {
-      if (fromDo.display_name) displayName = fromDo.display_name;
-      if (fromDo.avatar_url) avatarUrl = String(fromDo.avatar_url).trim();
-    }
-  } catch { /* */ }
-  // 2) app_users row
+  // app_users row
   try {
     const u = await env.DB
       .prepare(`SELECT display_name, avatar_url, role FROM app_users WHERE lower(username) = lower(?)`)
@@ -1707,7 +1580,6 @@ registerUsersAdminRoutes(app, {
   normalizePassword,
   parseToken,
   randomChallenge,
-  readProfileFromDo,
   refreshLimitGate,
   requireBizMutator,
   requireOwner,
@@ -1716,7 +1588,6 @@ registerUsersAdminRoutes(app, {
   setConfig,
   touchTrustedDevice,
   writeAudit,
-  writeProfileToDo,
   ensureHrSettings,
   issueDeleteOtp,
 });
@@ -1885,7 +1756,6 @@ registerSettingsRoutes(app, {
   normalizePassword,
   parseToken,
   randomChallenge,
-  readProfileFromDo,
   refreshLimitGate,
   requireBizMutator,
   requireOwner,
@@ -1894,7 +1764,6 @@ registerSettingsRoutes(app, {
   setConfig,
   touchTrustedDevice,
   writeAudit,
-  writeProfileToDo,
   ensureHrSettings,
   issueDeleteOtp,
 });
@@ -2370,7 +2239,7 @@ app.get('/api/expenses', async (c) => {
     return c.json({ success: false, error: 'Accès réservé owner/admin.', code: 'FORBIDDEN_ROLE' }, 403);
   }
   if (hasLiveCache(c.env)) {
-    const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'expenses:list', 300, c.env);
+    const hit = await doCacheGet<any[]>(c.env.CACHE, 'expenses:list', 300, c.env);
     if (hit) return c.json({ success: true, data: hit, cached: true });
   }
   await ensureExpenseTypeColumn(c.env.DB);
@@ -2378,7 +2247,7 @@ app.get('/api/expenses', async (c) => {
   // « Créé par » : a transaction generated by an invoice / quick sale / receipt / bill carries that document's creator.
   const results = await withLedgerCreators(c.env.DB, (rawExpenses || []) as any[]);
   if (hasLiveCache(c.env)) {
-    await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'expenses:list', results || [], 300, c.env);
+    await doCachePut(c.env.CACHE, 'expenses:list', results || [], 300, c.env);
   }
   return c.json({ success: true, data: results });
 });
@@ -2681,7 +2550,6 @@ registerAssistRoutes(app, {
   issueDeleteOtp,
   verifyDeleteOtp,
   userMail,
-  syncMobileHub,
   notifyAssistApproval,
 });
 async function notifyAssistApproval(env: Env, username: string, title: string, body: string, data?: Record<string, string>) {
@@ -2767,8 +2635,6 @@ registerMobileActionsRoutes(app, {
   productImageFailure,
   normalizeProductImageReference,
   sessionUserFromHeader,
-  syncMobileHub,
-  syncMobileHubPending,
   applyStockDelta,
   notifyAssistApproval,
   requireBizMutator,
@@ -2817,8 +2683,6 @@ app.get('/.well-known/assetlinks.json', async (c) => {
 
 registerEmployeeFormPrintRoutes(app, requireEmployeeAdmin);
 
-export { MobileHub, RestoreHub, NumberHub };
-export { JournalBuffer } from './durable/JournalBuffer';
 
 /* Mailbox module removed (v240): signed deep-links + CF Email Routing inbound deleted. */
 
@@ -2855,28 +2719,42 @@ app.get('*', async (c) => {
   }));
 });
 
+// Compatibility exports for persisted Durable Object namespaces. The active
+// Worker has no bindings or request paths for these classes, but Cloudflare
+// still requires an implementation export while their namespaces exist.
+// Retire a class only with a reviewed `deleted_classes` migration.
+export { MobileHub } from './durable/MobileHub';
+export { NumberHub } from './durable/NumberHub';
+export { AgentQuotaHub } from './durable/AgentQuotaHub';
+export { DemoHub } from './durable/DemoHub';
+export { JournalBuffer } from './durable/JournalBuffer';
+
 export default {
   /**
-   * Scheduled entry point for finance reminders and Agent cleanup.
-   * Database backups are triggered only by the authenticated external
-   * cron-job.org endpoint, never by a Wrangler Cron Trigger.
+   * Exact-cron router for business reminders, cleanup, and Rivet work.
+   * The external cron-job.org endpoint enqueues database backups; the
+   * one-minute Wrangler trigger only consumes queued Rivet restore/backup jobs.
    * Finance reminders are idempotent through their durable unique outbox keys.
    */
   async scheduled(event: any, env: Env, _ctx: ExecutionContext): Promise<void> {
     const job = classifyScheduledJob(event?.cron);
+    if (job === 'rivet-work') {
+      try {
+        const result = await processRivetScheduledWork(env);
+        if (!result.idle) console.log('[cron-rivet-work]', JSON.stringify(result));
+      } catch { console.error('[cron-rivet-work] coordinator or work unavailable'); }
+      return;
+    }
     if (job === 'agent-cleanup') {
       try {
         const journal = await drainRivetJournal(env);
-        if (!journal.skipped && (journal.processed > 0 || journal.remaining > 0 || journal.legacy_copied > 0)) {
+        if (!journal.skipped && (journal.processed > 0 || journal.remaining > 0)) {
           console.log('[cron-journal-rivet]', JSON.stringify(journal));
         }
       } catch { console.error('[cron-journal-rivet] drain unavailable'); }
       try {
-        const hub = env.DEMO_HUB?.get(env.DEMO_HUB.idFromName('demo-legacy-cleanup'));
-        if (hub) {
-          const response = await hub.fetch('https://demo-hub/legacy-r2-cleanup', { method: 'POST' });
-          if (!response.ok) throw new Error('cleanup unavailable');
-        }
+        const result = await cleanupLegacyDemoR2(env);
+        if (!result.skipped && (result.deleted > 0 || result.truncated)) console.log('[cron-demo-cleanup]', JSON.stringify(result));
       } catch { console.error('[cron-demo-cleanup] unavailable'); }
       try {
         const result = await runScheduledAgentCleanup(env);

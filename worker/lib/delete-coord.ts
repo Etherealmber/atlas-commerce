@@ -24,10 +24,9 @@ export async function deleteProductImagesFromR2(
 
 export async function afterBusinessMutation(
   kv: KVNamespace | undefined,
-  hub?: DurableObjectNamespace,
   env?: CacheProviderBindings,
 ): Promise<void> {
-  await invalidateDashboardCache(kv, hub, env);
+  await invalidateDashboardCache(kv, env);
 }
 
 /** List R2 objects under a prefix (for admin inventory / catalog of stored files). */

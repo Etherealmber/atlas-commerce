@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { createClient } from 'rivetkit/client';
 import type { Env } from '../env';
@@ -6,6 +6,8 @@ import { registerRivetCounterRoutes } from '../routes/rivetCounter';
 
 const ENDPOINT = 'https://haytamhgghts02-api.onrivet.dev';
 const TOKEN = 'test-only-rivet-token';
+
+afterEach(() => vi.unstubAllGlobals());
 
 type ProbeItem = { path: string; ciphertext: string; destination: 'r2' };
 type FakeClient = {
@@ -23,6 +25,12 @@ type FakeClient = {
       status: () => Promise<{ pending_count: number }>;
     };
   };
+  demoHub: {
+    getOrCreate: (key: readonly string[]) => { health: () => Promise<{ ok: boolean }> };
+  };
+  restoreCoordinator: {
+    getOrCreate: (key: readonly string[]) => { health: () => Promise<{ ok: boolean; schema?: number }> };
+  };
 };
 
 function setup(options: { owner?: boolean; token?: string; count?: number; journalBusy?: boolean; journalReadFailure?: boolean } = {}) {
@@ -32,6 +40,8 @@ function setup(options: { owner?: boolean; token?: string; count?: number; journ
     key?: readonly string[];
     amount?: number;
     journalKey?: readonly string[];
+    demoHubKey?: readonly string[];
+    restoreCoordinatorKey?: readonly string[];
     journalItems: ProbeItem[];
     journalEnqueued: ProbeItem[];
     journalAckPaths: string[];
@@ -80,6 +90,18 @@ function setup(options: { owner?: boolean; token?: string; count?: number; journ
           };
         },
       },
+      demoHub: {
+        getOrCreate: (key) => {
+          calls.demoHubKey = key;
+          return { health: async () => ({ ok: true }) };
+        },
+      },
+      restoreCoordinator: {
+        getOrCreate: (key) => {
+          calls.restoreCoordinatorKey = key;
+          return { health: async () => ({ ok: true, schema: 1 }) };
+        },
+      },
     };
     return client;
   });
@@ -101,6 +123,44 @@ const localRivetEndpoint = process.env.RIVET_LOCAL_ENDPOINT;
 const localRivetIntegrationTest = localRivetEndpoint ? it : it.skip;
 
 describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
+  it('includes the Rivet-backed business demo in read-only provider health', async () => {
+    const h = setup();
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    expect(response.status).toBe(200);
+    const result = await response.json() as any;
+    expect(result.data.rivet.status).toBe('connected');
+    expect(result.data.rivet.actors.demoHub).toMatchObject({ status: 'healthy', read_rpc: 'pass' });
+    expect(result.data.rivet.actors.restoreCoordinator).toMatchObject({ status: 'healthy', read_rpc: 'pass', schema: 1 });
+    expect(h.calls.demoHubKey).toEqual(['provider-health']);
+    expect(h.calls.restoreCoordinatorKey).toEqual(['atlas-restore-coordinator-v1']);
+  });
+
+  it('reports Upstash only after a real REST PING and never returns its token', async () => {
+    const h = setup();
+    const upstashToken = 'test-only-upstash-secret';
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: upstashToken,
+    });
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://atlas-cache-test.upstash.io');
+      expect(init?.method).toBe('POST');
+      expect(init?.redirect).toBe('manual');
+      expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${upstashToken}`);
+      expect(JSON.parse(String(init?.body))).toEqual(['PING']);
+      return Response.json({ result: 'PONG' });
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    expect(response.status).toBe(200);
+    const body = await response.json() as any;
+    expect(body.data.upstash).toMatchObject({ selected: true, configured: true, connected: true, status: 'connected' });
+    expect(JSON.stringify(body)).not.toContain(upstashToken);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('requires the owner before creating an SDK client', async () => {
     const h = setup({ owner: false });
     const response = await h.app.request('/api/admin/rivet/counter', {}, h.env);

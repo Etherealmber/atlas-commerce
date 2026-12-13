@@ -1,3 +1,5 @@
+import type { BackupFailureCode, BackupFailureStage, BackupSkipReason } from '../shared/backupDiagnostics';
+
 export type WorkStatusSource = {
   availability: string;
   items: { id: string; title: string | null; status: string; url?: string }[];
@@ -428,6 +430,9 @@ export type BackupRunHistoryRow = {
   outcome: 'created' | 'unchanged' | 'cooldown' | 'failed' | 'unknown';
   changed_tables: number | null;
   bytes: number | null;
+  failure_code: BackupFailureCode | null;
+  failure_stage: BackupFailureStage | null;
+  skip_reason: BackupSkipReason;
 };
 
 export const api = {
@@ -442,6 +447,8 @@ export const api = {
       actors: {
         counter: { status: string; latency_ms: number | null; read_rpc?: string };
         journalBuffer: { status: string; latency_ms: number | null; pending_count?: number; oldest_pending?: string | null; last_failure?: { reason: string; at: string | null } | null };
+        demoHub: { status: string; latency_ms: number | null; read_rpc?: string };
+        restoreCoordinator: { status: string; latency_ms: number | null; read_rpc?: string; schema?: number | null };
       };
     };
     upstash: { selected: boolean; configured: boolean; connected: boolean; status: string; latency_ms: number | null };
@@ -702,7 +709,7 @@ export const api = {
     request<{ data: any }>('/api/agent/knowledge/docs', { method: 'POST', body: JSON.stringify({ name, content }) }),
   deleteAgentDoc: (id: number) =>
     request<{ success: boolean }>(`/api/agent/knowledge/docs/${id}`, { method: 'DELETE' }),
-  backupNow: () => request<{ data: any; message?: string }>('/api/admin/backup-now', { method: 'POST' }),
+  backupNow: () => request<{ data: { bytes: number | null; r2_keys: number | null; changed_tables: number }; message?: string }>('/api/admin/backup-now', { method: 'POST' }),
   revokePublicToken: (invoiceId: number) =>
     request<{ message?: string }>('/api/admin/revoke-public-token', {
       method: 'POST',
@@ -713,6 +720,7 @@ export const api = {
     uploaded?: string | null;
     size?: number | null;
     last_checked?: string | null;
+    cron_status?: 'available' | 'unavailable';
     cron_job?: {
       id: string;
       status: string;
@@ -724,11 +732,13 @@ export const api = {
       snapshot_written: boolean | null;
       bytes: number | null;
       changed_tables: number | null;
-      failure_code: string | null;
+      failure_code: BackupFailureCode | null;
+      failure_stage: BackupFailureStage | null;
+      skip_reason: BackupSkipReason;
     } | null;
   } }>('/api/admin/backup-status', signal ? { signal } : undefined),
-  backupHistory: () => request<{ data: BackupRunHistoryRow[] }>('/api/admin/backup-history', { cache: 'no-store', silent: true }),
-  backupList: () => request<{ data: { key: string; size?: number; uploaded?: string | null }[] }>('/api/admin/backups'),
+  backupHistory: () => request<{ data: BackupRunHistoryRow[]; truncated: boolean; limit: number }>('/api/admin/backup-history', { cache: 'no-store', silent: true }),
+  backupList: () => request<{ data: { key: string; size?: number; uploaded?: string | null }[]; total: number; limit: number; truncated: boolean; complete: boolean }>('/api/admin/backups'),
   backupRestoreStatus: (id?: string) =>
     request<{ data: any }>(`/api/admin/backups/restore-status${id ? `?id=${encodeURIComponent(id)}` : ''}`),
   backupRestore: (body: { key?: string; payload?: any; abk_base64?: string }, backupToken?: string) =>
@@ -1201,16 +1211,14 @@ export const api = {
   },
   getJournalMode: () => request<{ data: { mode: 'r2' | 'legacy' | 'supabase' } }>('/api/admin/journal-mode', { silent: true }),
   getJournalBufferStatus: () => request<{ data: {
-    backend?: 'rivet' | 'cloudflare';
+    backend?: 'rivet';
     pending_at_least: number;
     pending_count?: number;
     has_more: boolean;
-    alarm_scheduled: boolean;
     scheduled_drain?: string;
     oldest_pending?: string | null;
     config_valid?: boolean;
     last_failure?: { reason: string; at: string | null } | null;
-    legacy_queue?: { available?: boolean; pending_at_least?: number; has_more?: boolean; alarm_scheduled?: boolean; last_failure?: { reason: string; at: string } | null } | null;
   } }>('/api/admin/journal-buffer-status', { silent: true }),
   listJournalArchive: (day: string, cursor?: string | null, kind: 'api' | 'audit' = 'api') => {
     const qs = new URLSearchParams({ day, kind });

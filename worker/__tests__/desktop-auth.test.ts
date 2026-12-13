@@ -473,16 +473,27 @@ describe('desktop v1 — real Worker, web authentication and D1 transitions', ()
     expect(JSON.stringify(logs)).not.toContain(VERIFIER);
   });
 
-  it('keeps the QR watch endpoint same-origin, read-only and optional', async () => {
+  it('reads QR status from D1 and no longer exposes the retired MobileHub WebSocket', async () => {
     const token = 'a'.repeat(48);
-    const invalid = await call('/api/auth/qr/session/bad/watch', undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: ORIGIN } });
-    expect(invalid.status).toBe(400);
-    const cross = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: 'https://attacker.example' } });
-    expect(cross.status).toBe(403);
-    const noSocket = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Origin: ORIGIN } });
-    expect(noSocket.status).toBe(400);
-    const noHub = await call(`/api/auth/qr/session/${token}/watch`, undefined, { method: 'GET', headers: { Upgrade: 'websocket', Origin: ORIGIN } });
-    expect(noHub.status).toBe(503);
+    const expires = new Date(Date.now() + 60_000).toISOString();
+    sqlite.exec(`CREATE TABLE IF NOT EXISTS qr_login_sessions (
+      token TEXT PRIMARY KEY, username TEXT, role TEXT, created_by TEXT,
+      status TEXT DEFAULT 'pending', claim_fingerprint TEXT DEFAULT '',
+      claim_ua TEXT DEFAULT '', claim_ip TEXT DEFAULT '', expires_at TEXT,
+      consumed_at TEXT, created_at TEXT DEFAULT (datetime('now'))
+    )`);
+    sqlite.prepare(`INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`)
+      .run(token, expires);
+
+    const status = await call(`/api/auth/qr/session/${token}`, undefined, { method: 'GET' });
+    expect(status.status).toBe(200);
+    expect(status.body.data.status).toBe('pending');
+    expect(sqlite.prepare('SELECT status FROM qr_login_sessions WHERE token = ?').get(token)).toMatchObject({ status: 'pending' });
+
+    const retiredWatch = await app.fetch(new Request(`${ORIGIN}/api/auth/qr/session/${token}/watch`, {
+      method: 'GET', headers: { Upgrade: 'websocket', Origin: ORIGIN },
+    }), env, { waitUntil() {} });
+    expect(retiredWatch.status).toBe(404);
   });
 
   it('legacy PC QR remains available, with its original 60-second expiry', async () => {

@@ -1,4 +1,6 @@
 import './backup-panel.css';
+import { isBackupSnapshotKey } from '../../../shared/backupKeys';
+import { t as translate } from '../../i18n/core';
 
 type BackupItem = { key: string; size?: number; uploaded?: string | null };
 
@@ -32,15 +34,19 @@ function formatSize(bytes?: number): string {
   return `${(n / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
 }
 
-/** Summarizes the R2 listing and the separately recorded last backup check. */
-export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready', checkedAt = null, cronJob = null }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error'; checkedAt?: string | null; cronJob?: { id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null } | null }) {
+/** Summarizes the R2 listing and separately polled backup-job state. */
+export default function BackupStatusStrip({ list, now = Date.now(), status = 'ready', truncated = false, total = list.length, checkedAt = null, cronJob = null, cronStatus = 'loading' }: { list: BackupItem[]; now?: number; status?: 'loading' | 'ready' | 'error'; truncated?: boolean; total?: number; checkedAt?: string | null; cronStatus?: 'loading' | 'ready' | 'error'; cronJob?: { id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null; failure_stage?: string | null; skip_reason?: 'cooldown' | 'unchanged' | null } | null }) {
   let latest: BackupItem | null = null;
   let latestAt = 0;
   for (const item of list) {
     const at = parseStamp(item);
     if (at > latestAt || (!latest && item.key === 'backups/latest.abk')) { latest = item; latestAt = at; }
   }
-  const snapshots = list.filter((x) => String(x.key || '').startsWith('backups/30m/')).length;
+  const visibleSnapshots = list.filter((x) => isBackupSnapshotKey(x.key)).length;
+  const hasLatestPointer = list.some(item => item.key === 'backups/latest.abk');
+  const snapshots = truncated && Number.isSafeInteger(total) && total >= 0
+    ? Math.max(visibleSnapshots, total - (hasLatestPointer ? 1 : 0))
+    : visibleSnapshots;
   const checkTime = checkedAt ? Date.parse(checkedAt) : 0;
   const hasCheck = Number.isFinite(checkTime) && checkTime > 0;
   const stale = latestAt > 0 && now - latestAt > 36 * 3600 * 1000;
@@ -68,18 +74,19 @@ export default function BackupStatusStrip({ list, now = Date.now(), status = 're
       <div className="bk-stat">
         <span className="bk-stat-label">Dernière tâche planifiée</span>
         <strong title={cronJob?.finished_at ? new Date(cronJob.finished_at).toLocaleString('fr-FR') : undefined}>
-          {!cronJob ? 'Statut inconnu' : cronJob.status === 'failed' ? 'Échec' : cronJob.status === 'ok' ? (cronJob.skipped ? 'Terminée sans nouveau fichier' : cronJob.snapshot_written ? 'Snapshot écrit' : 'Terminée · vérifier R2') : cronJob.status === 'running' ? 'En cours' : 'En file'}
+          {cronStatus === 'loading' ? 'Actualisation…' : cronStatus === 'error' ? 'Indisponible' : !cronJob ? 'Aucune tâche connue' : cronJob.status === 'failed' ? 'Échec' : cronJob.status === 'ok' ? (cronJob.skipped ? 'Terminée sans nouveau fichier' : cronJob.snapshot_written ? 'Snapshot écrit' : 'Terminée · vérifier R2') : cronJob.status === 'running' ? 'En cours' : 'En file'}
         </strong>
-        {cronJob && <small>{cronJob.id}</small>}
+        {cronJob && <small>{cronStatus === 'error' ? 'Dernier état connu · ' : ''}{cronJob.id}</small>}
       </div>
       <div className="bk-stat bk-stat--chips">
         <span className="bk-chip">AES-256-GCM</span>
         <span className="bk-chip">Planification externe : 12 h</span>
         <span className="bk-chip">Rétention 7 j</span>
       </div>
-      <p className="bk-strip-note">{status === 'loading' ? 'Vérification de la liste des sauvegardes…' : status === 'error' ? 'Liste indisponible : actualisez pour vérifier les sauvegardes.' : !list.length ? 'Aucune sauvegarde détectée dans cette liste.' : stale ? 'Le dernier fichier date de plus de 36 heures. Une vérification sans changement ne crée pas de nouveau fichier ; vérifiez aussi la planification externe.' : 'Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.'}</p>
-      {cronJob && <p className="bk-strip-note">Job {cronJob.id} · {cronJob.status} · {cronJob.attempts} tentative(s){cronJob.skipped ? ' · exécution ignorée (cooldown)' : ''}{cronJob.snapshot_written ? ` · snapshot écrit${cronJob.bytes ? ` (${formatSize(cronJob.bytes)})` : ''}` : ''}{typeof cronJob.changed_tables === 'number' ? ` · ${cronJob.changed_tables} table(s) modifiée(s)` : ''}{cronJob.failure_code ? ` · code ${cronJob.failure_code}` : ''}</p>}
-      {cronJob?.status === 'failed' && <p className="bk-strip-note" role="alert">La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.</p>}
+      <p className="bk-strip-note">{status === 'loading' ? 'Vérification de la liste des sauvegardes…' : status === 'error' ? 'Liste R2 indisponible ou incomplète : une ancienne liste ne confirme pas l’état actuel.' : !list.length ? 'Aucun snapshot détecté dans la liste complète.' : truncated ? `Liste R2 complète, affichage limité à ${list.length} élément(s) sur ${total}.` : stale ? 'Le dernier fichier date de plus de 36 heures. Une vérification sans changement ne crée pas de nouveau fichier ; vérifiez aussi la planification externe.' : 'Liste accessible. La présence d’un fichier ne vérifie pas sa restauration.'}</p>
+      {cronStatus === 'error' && <p className="bk-strip-note" role="alert">Le statut de la tâche planifiée est indisponible. Tout état affiché est historique et ne confirme pas le résultat actuel.</p>}
+      {cronJob && cronStatus === 'ready' && <p className="bk-strip-note">Job {cronJob.id} · {cronJob.status} · {cronJob.attempts} tentative(s){cronJob.skip_reason === 'cooldown' ? ' · ignorée par le délai minimal' : cronJob.skip_reason === 'unchanged' ? ' · aucune modification' : ''}{cronJob.snapshot_written ? ` · snapshot écrit${cronJob.bytes ? ` (${formatSize(cronJob.bytes)})` : ''}` : ''}{typeof cronJob.changed_tables === 'number' ? ` · ${cronJob.changed_tables} table(s) modifiée(s)` : ''}{cronJob.failure_code ? ` · code ${cronJob.failure_code}${cronJob.failure_stage ? ` (${cronJob.failure_stage})` : ''}` : ''}</p>}
+      {cronJob?.status === 'failed' && cronStatus === 'ready' && <p className="bk-strip-note" role="alert">{translate('La dernière sauvegarde planifiée a échoué. Code : {code}. Vérifiez le diagnostic avant de réessayer.', { code: cronJob.failure_code || 'BACKUP_SCHEDULED_JOB_FAILED' })}</p>}
     </div>
   );
 }

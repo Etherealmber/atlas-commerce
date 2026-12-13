@@ -1,10 +1,17 @@
-# Rivet counter Actor demo
+# Atlas Rivet Actors
 
-This is the RivetKit Actor service for the configured `haytam-hggh` cluster. It registers the Atlas `counter` demo and production `journalBuffer` actor. The Rivet v3 account used here has no runner pools; do not create or configure one for this service.
+This is the RivetKit Actor service for the configured `haytam-hggh` cluster. It registers the Atlas `counter` demo, production `journalBuffer`, isolated business-demo `demoHub`, and `restoreCoordinator`. The Rivet v3 account used here has no runner pools; do not create or configure one for this service. Restore/backup job reservations, status and executor leases are durable in Rivet. Cloudflare's `* * * * *` Worker trigger claims one job at a time and performs the D1/R2 work with Worker bindings; the external backup scheduler only enqueues a job and must still poll for a terminal result. The former `RestoreHub` binding is retired. No site-wide write fence is implemented: coordinator leases supervise restore/backup jobs but do not stop ordinary application writers or guarantee quiescence.
 
 ## Actor
 
-The `counter` Actor uses RivetKit's per-Actor SQLite database. Its `getCount` and `increment` actions are called with the stable key `atlas-demo` from the Atlas Cloudflare Worker. This is an isolated demo; it does **not** replace or coordinate the app's backup/restore Durable Object. The `journalBuffer` Actor stores encrypted API/audit envelopes for the Worker; it does not receive journal keys or plaintext and does not replace R2/Supabase as the sink.
+The service registers four Actors:
+
+- `counter` uses RivetKit's per-Actor SQLite database. Its `getCount` and `increment` actions are called with the stable key `atlas-demo` from the Atlas Cloudflare Worker.
+- `journalBuffer` stores encrypted API/audit envelopes for the Worker; it does not receive journal keys or plaintext and does not replace R2/Supabase as the sink.
+- `demoHub` is the isolated business-demo backend. Each fingerprint gets a separate Rivet actor with its own SQLite database; the Worker replays the application migrations, seeds fictional business data, and exposes a D1-compatible proxy to existing web and Android routes. Session activity extends a 15-minute idle deadline and Rivet schedules the wipe. Network quotas and the legacy R2 cleanup cursor are also held in separate demoHub actors. This migration replaces the old Cloudflare `DemoHub` class. Number allocation now uses atomic D1 sequences; profile/mobile state and Agent quota paths no longer call their former DO bindings.
+- `restoreCoordinator` stores the singleton restore reservation, scheduled-backup queue, status records and a fenced worker lease in Rivet's SQLite database. It does not receive D1 or R2 bindings. A once-per-minute Cloudflare Worker trigger claims at most one job, then runs the atomic D1 restore or scheduled backup using the Worker's own bindings. A lost lease can be reclaimed; restore commit markers prevent an uncertain D1 commit from being blindly repeated. The site-wide write fence remains unimplemented.
+
+The demo actor's migration bundle is generated from `migrations/*.sql` by `npm run gen:demo-migrations` into both the Worker TypeScript bundle and `demo-migrations.js`; the sync test checks both outputs. Deploy this service with the Worker migration so `demoHub` is registered before the Worker uses it. `RIVET_TOKEN` remains a Worker secret and must never be placed in the browser or committed to source.
 
 ## Local run
 
@@ -37,17 +44,17 @@ Do not add a runner pool or pool-specific configuration for this service. `RIVET
 
 ## Call the Actor through Atlas's Cloudflare Worker
 
-The Worker exposes owner-only diagnostics for the registered Actors. `GET /api/admin/providers-health` performs read-only calls to `counter / atlas-demo` and `journalBuffer / journal-v1`; the Settings page no longer presents a synthetic journal write/read/ack probe. The older owner-only test endpoint `POST /api/admin/rivet/journal-buffer/probe` remains for isolated integration testing only; it writes to `settings-probe` and never calls R2 or Supabase.
+The Worker exposes owner-only diagnostics for the registered Actors. `GET /api/admin/providers-health` performs read-only calls to `counter / atlas-demo`, `journalBuffer / journal-v1`, `demoHub / provider-health`, and `restoreCoordinator / atlas-restore-coordinator-v1`; the Settings page no longer presents a synthetic journal write/read/ack probe. The older owner-only test endpoint `POST /api/admin/rivet/journal-buffer/probe` remains for isolated integration testing only; it writes to `settings-probe` and never calls R2 or Supabase.
 
-The Atlas Worker's `wrangler.jsonc` sets the non-secret `RIVET_ENDPOINT` to `https://haytamhgghts02-api.onrivet.dev`. Store the Worker's Actor-RPC credential as the Cloudflare Worker secret `RIVET_TOKEN`; it is separate from the deployment credential. The Worker uses it server-side for counter reads and journal queue read/write/ack/status actions. If Rivet only offers cluster-wide runtime access, treat this credential as highly privileged. Never put it in source, a client bundle, command arguments, logs, or chat.
+The Atlas Worker's `wrangler.jsonc` sets the non-secret `RIVET_ENDPOINT` to `https://haytamhgghts02-api.onrivet.dev`. Store the Worker's Actor-RPC credential as the Cloudflare Worker secret `RIVET_TOKEN`; it is separate from the deployment credential. The Worker uses it server-side for counter reads, journal queue read/write/ack/status actions, and restore/backup job coordination. If Rivet only offers cluster-wide runtime access, treat this credential as highly privileged. Never put it in source, a client bundle, command arguments, logs, or chat.
 
 The Rivet deployment workflow has a separate optional GitHub Actions secret `RIVET_CLOUD_TOKEN`. The pinned Rivet action requires a Rivet Cloud credential with cluster deployment access (not an Engine admin token), or it can use GitHub OIDC when the cluster trust is configured; the workflow already grants `id-token: write`. This is not a Cloudflare token. Cloudflare deployment/authentication is separate again: a Cloudflare API Token is only needed by the chosen Cloudflare deploy/migration tooling, while the Worker gets D1, R2, and Durable Object access through its bindings. Never add any of these credentials to the website/browser.
 
 ## JournalBuffer runtime
 
-`JOURNAL_BUFFER_BACKEND=rivet` selects Rivet for new API/audit journal events. The Worker encrypts events before enqueue and keeps the encryption key and Supabase credentials server-side. Rivet stores only opaque `AJR1` ciphertext, stable paths, and destination metadata. The existing `*/15 * * * *` Worker schedule copies remaining Cloudflare Durable Object entries to Rivet without deleting their source, then drains Rivet to the configured Supabase or private R2 sink. The Worker acknowledges only after sink confirmation; stable event keys make retry and overlapping old/new delivery idempotent.
+`JOURNAL_BUFFER_BACKEND=rivet` selects Rivet for every new API/audit journal event. The Worker encrypts events before enqueue and keeps the encryption key and Supabase credentials server-side. Rivet stores only opaque `AJR1` ciphertext, stable paths, and destination metadata. The existing `*/15 * * * *` Worker schedule drains Rivet to the configured Supabase or private R2 sink. The Worker acknowledges only after sink confirmation; stable event keys make retries idempotent.
 
-The original Cloudflare `JOURNAL_BUFFER` binding and alarm remain active for legacy backlog and rollback. The owner Settings health panel reports the active Rivet queue and legacy Cloudflare queue without returning journal contents. This code selection does not prove that the deployed Worker secrets, Rivet service version, or live sink are healthy; check the Settings health panel after both service and Worker deployments.
+The active Worker has no Cloudflare `JOURNAL_BUFFER` binding, legacy queue-copy path, or fallback. Historical Cloudflare DO queue contents are not read or imported by the new runtime. The owner Settings health panel reports the Rivet queue without returning journal contents. Config selection does not prove that the deployed Worker secrets, Rivet service version, or live sink are healthy; check the Settings health panel after both service and Worker deployments.
 
 To run the local counter-route and JournalBuffer integration tests, use two terminals:
 
@@ -59,4 +66,4 @@ npm start
 RIVET_LOCAL_ENDPOINT=http://127.0.0.1:6420 npx vitest run worker/__tests__/rivet-counter.test.ts worker/__tests__/rivet-journal-buffer.test.ts
 ```
 
-Without `RIVET_LOCAL_ENDPOINT`, the local integration cases are skipped. Do not direct production journal traffic to Rivet or declare the migration live until data import/export, retries, scheduling, access control, staging-sink tests, delivery, rollback, and cutover are approved and verified. The `counter` demo remains isolated from application data.
+Without `RIVET_LOCAL_ENDPOINT`, the local integration cases are skipped. The Worker configuration selects Rivet for new production journal events, but repository selection and local tests do not prove the deployed service, credentials, scheduler, or Supabase sink are healthy. Verify the owner-only Settings health/status after the Worker and Actor service are deployed. Historical Cloudflare DO queues and D1/R2 journal history are not imported, and this runtime has no automatic rollback or legacy queue fallback; handle any required historical recovery separately. The `counter` demo remains isolated from application data.

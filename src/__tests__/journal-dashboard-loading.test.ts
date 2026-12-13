@@ -68,7 +68,7 @@ it('displays searchable R2 entry summaries and opens their real details', async 
 });
 
 it('shows API and audit rows directly from R2, with search and pending transfer status', async () => {
-  vi.spyOn(api, 'getJournalBufferStatus').mockResolvedValue({ data: { pending_at_least: 2, has_more: false, alarm_scheduled: true } });
+  vi.spyOn(api, 'getJournalBufferStatus').mockResolvedValue({ data: { pending_at_least: 2, has_more: false, backend: 'rivet', scheduled_drain: 'every-15-minutes' } });
   const archive = vi.spyOn(api, 'listJournalArchiveEntries').mockImplementation(async (_day, _cursor, kind) => ({ data: kind === 'audit' ? [
     { key: 'audit-1', row: { created_at: '2026-10-20T12:00:00Z', action: 'product.create', entity: 'products', entity_id: '42', detail: 'Marbre ajouté', username: 'alice', ip: '203.0.113.1' }, unreadable: false },
   ] : [
@@ -100,7 +100,7 @@ it('builds R2 charts from loaded entries only and refreshes without losing later
   try {
     const first = { key: 'a', row: { created_at: '2026-10-20T10:00:00Z', action: 'product.create', entity: 'products', entity_id: '42', username: 'alice' }, unreadable: false };
     const second = { key: 'b', row: { created_at: '2026-10-20T11:00:00Z', action: 'product.update', entity: 'products', entity_id: '43', username: 'bob' }, unreadable: false };
-    vi.spyOn(api, 'getJournalBufferStatus').mockResolvedValue({ data: { pending_at_least: 0, has_more: false, alarm_scheduled: false } });
+    vi.spyOn(api, 'getJournalBufferStatus').mockResolvedValue({ data: { pending_at_least: 0, has_more: false, backend: 'rivet', scheduled_drain: 'every-15-minutes' } });
     const archive = vi.spyOn(api, 'listJournalArchiveEntries').mockImplementation(async (_day, cursor) => ({ data: cursor ? [second] : [first], meta: { mode: 'buffered', next_cursor: cursor ? null : 'page-2' } }));
     const legacyAudit = vi.spyOn(api, 'getAuditLog'); const legacyApi = vi.spyOn(api, 'getApiLog');
     const ApiLogPanel = (await import('../components/audit/ApiLogPanel')).default;
@@ -124,7 +124,7 @@ it('builds R2 charts from loaded entries only and refreshes without losing later
 it('uses the old audit and API dashboards with Supabase mode, without fetching the R2 archive', async () => {
   vi.spyOn(api, 'getMe').mockResolvedValue({ data: { is_owner: true, role: 'owner' } } as any);
   vi.spyOn(api, 'getJournalMode').mockResolvedValue({ data: { mode: 'supabase' } });
-  vi.spyOn(api, 'getJournalBufferStatus').mockResolvedValue({ data: { pending_at_least: 1, has_more: false, alarm_scheduled: true } });
+  vi.spyOn(api, 'getJournalBufferStatus').mockResolvedValue({ data: { pending_at_least: 1, has_more: false, backend: 'rivet', scheduled_drain: 'every-15-minutes' } });
   const audit = vi.spyOn(api, 'getAuditLog').mockResolvedValue({ data: [{ id: 1, action: 'product.create', entity: 'products', entity_id: '42', username: 'alice' }], meta: { limit: 40, has_more: false, next_cursor: null, stats: { total: 1, unique_actors: 1, by_day: [{ day: '2026-10-20', n: 1 }], top_actions: [{ action: 'product.create', n: 1 }] } } } as any);
   const calls = vi.spyOn(api, 'getApiLog').mockResolvedValue({ data: [{ id: 2, method: 'GET', path: '/api/products', status: 200 }], meta: { limit: 25, has_more: false, next_cursor: null, stats: { total: 1, unique_ips: 1, errors: 0, avg_ms: 3, top_paths: [{ method: 'GET', path: '/api/products', n: 1 }], by_day: [] } } } as any);
   const archive = vi.spyOn(api, 'listJournalArchiveEntries');

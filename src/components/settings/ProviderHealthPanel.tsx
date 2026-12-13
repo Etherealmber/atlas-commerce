@@ -9,6 +9,8 @@ type ActorHealth = {
   pending_count?: number;
   oldest_pending?: string | null;
   last_failure?: { reason: string; at: string | null } | null;
+  schema?: number | null;
+  read_rpc?: string;
 };
 type Health = {
   checked_at: string;
@@ -17,7 +19,7 @@ type Health = {
     configured: boolean;
     connected: boolean;
     status: string;
-    actors: { counter: ActorHealth; journalBuffer: ActorHealth };
+    actors: { counter: ActorHealth; journalBuffer: ActorHealth; demoHub: ActorHealth; restoreCoordinator: ActorHealth };
   };
   upstash: {
     selected: boolean;
@@ -88,6 +90,8 @@ export default function ProviderHealthPanel() {
   const rivet = health?.rivet;
   const counter = rivet?.actors.counter;
   const journal = rivet?.actors.journalBuffer;
+  const demoHub = rivet?.actors.demoHub;
+  const restoreCoordinator = rivet?.actors.restoreCoordinator;
   const upstash = health?.upstash;
   const journalDetail = !journal
     ? 'Vérification de l’Actor de journal…'
@@ -107,7 +111,7 @@ export default function ProviderHealthPanel() {
         <div>
           <p className="database-health__eyebrow">SURVEILLANCE · APPELS RÉELS EN LECTURE SEULE</p>
           <h2 id="provider-health-title">Rivet &amp; Upstash</h2>
-          <p>Contrôle serveur des Actors Atlas et du cache Redis. Aucun événement de test n’est écrit.</p>
+          <p>Contrôle serveur des Actors Atlas (compteur, journal, démo SQLite et coordination des restaurations/sauvegardes) et du cache Redis. Aucun événement de test n’est écrit.</p>
         </div>
         <button type="button" className="secondary" disabled={busy} onClick={() => void refresh(() => mounted.current)}>
           <RefreshCw size={15} /> {busy ? 'Vérification…' : 'Actualiser'}
@@ -143,6 +147,24 @@ export default function ProviderHealthPanel() {
 
         <article className="database-health__card">
           <div className="database-health__card-head">
+            <span><Database size={17} /> Actor demoHub</span>
+            <strong>{statusLabel(demoHub?.status)}</strong>
+          </div>
+          <p>Base SQLite isolée pour les données métier fictives des sessions de démonstration.</p>
+          <p>{demoHub?.status === 'healthy' ? `Lecture RPC réussie · ${latency(demoHub.latency_ms)}.` : 'L’Actor de la démo n’a pas répondu ou n’est pas enregistré dans Rivet.'}</p>
+        </article>
+
+        <article className="database-health__card">
+          <div className="database-health__card-head">
+            <span><Activity size={17} /> Actor restoreCoordinator</span>
+            <strong>{statusLabel(restoreCoordinator?.status)}</strong>
+          </div>
+          <p>État durable et verrou de reprise pour les restaurations D1 et les sauvegardes planifiées. Le Worker consomme les tâches chaque minute.</p>
+          <p>{restoreCoordinator?.status === 'healthy' ? `Lecture RPC réussie · ${latency(restoreCoordinator.latency_ms)} · schéma ${restoreCoordinator.schema ?? '—'}.` : 'Le coordinateur Rivet n’a pas répondu ou n’est pas enregistré.'}</p>
+        </article>
+
+        <article className="database-health__card">
+          <div className="database-health__card-head">
             <span><Database size={17} /> Upstash Redis</span>
             <strong>{statusLabel(upstash?.status)}</strong>
           </div>
@@ -153,7 +175,7 @@ export default function ProviderHealthPanel() {
 
       <div className="database-health__controls">
         <label><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.target.checked)} /> Actualiser toutes les minutes pendant l’ouverture</label>
-        <span>{health?.checked_at ? `Dernier contrôle : ${new Date(health.checked_at).toLocaleTimeString('fr-FR')}. ` : ''}Seuls les Actors Atlas enregistrés (counter, journalBuffer) sont sondés.</span>
+        <span>{health?.checked_at ? `Dernier contrôle : ${new Date(health.checked_at).toLocaleTimeString('fr-FR')}. ` : ''}Seuls les Actors Atlas enregistrés (counter, journalBuffer, demoHub, restoreCoordinator) sont sondés.</span>
       </div>
       {error && <p className="database-health__note" role="alert">{error}</p>}
     </section>

@@ -2,9 +2,21 @@
 
 ## Selected providers in the Worker config
 
-- **Rivet** is selected for new encrypted journal-buffer writes with `JOURNAL_BUFFER_BACKEND=rivet`. The Worker drains the `journalBuffer / journal-v1` Actor on the existing 15-minute schedule and sends events to the configured Supabase or private R2 sink. The Worker retains the Cloudflare `JOURNAL_BUFFER` binding for legacy records and rollback. See [`rivet-journal-buffer-migration.md`](./rivet-journal-buffer-migration.md).
-- **Upstash Redis** is selected by `CACHE_BACKEND=upstash` only for shared read-through/settings caching. Cloudflare KV remains in use for direct operational consumers such as rate limits, restore/backup state, and Agent proposals. Upstash is not the journal store, backup store, or source of truth.
+- **Rivet** is selected for all new encrypted journal-buffer writes with `JOURNAL_BUFFER_BACKEND=rivet`. The Worker drains the `journalBuffer / journal-v1` Actor on the existing 15-minute schedule and sends events to the configured Supabase or private R2 sink. There is no legacy Cloudflare `JOURNAL_BUFFER` binding, queue-copy path, or fallback. See [`rivet-journal-buffer-migration.md`](./rivet-journal-buffer-migration.md).
+- **Upstash Redis** is selected by `CACHE_BACKEND=upstash` only for shared read-through/settings caching. Cloudflare KV remains in use for direct operational consumers such as rate limits and some short-lived control state. Upstash is not the journal store, backup store, or source of truth.
 - These config flags show intended selection, not live connectivity. The owner-only Settings health panel performs real, read-only Rivet Actor RPCs and an Upstash `PING` without exposing credentials.
+- Restore and scheduled-backup job coordination is registered as Rivet's `restoreCoordinator`; the Worker minute trigger claims a leased job and performs D1/R2 work. Wrangler's published Durable Object migration history remains in order and ends with `v9-remove-restore-hub`, which retires the former binding. Existing RestoreHub job state is not imported by this code. The coordinator does not provide a site-wide write fence.
+
+## Upstash REST contract
+
+The Worker uses the HTTPS REST endpoint from the Upstash console, sends a JSON command array in a `POST` body, and authenticates with `Authorization: Bearer <token>`. The provider's REST API documents that request format and supports `PING`; the Worker sends `['PING']`, accepts only the `PONG` result, and does not write a test key. Redirects are not followed, response size and request time are bounded, and the status response never includes the URL or token.
+
+Official provider references:
+
+- [Upstash Redis REST API](https://upstash.com/docs/redis/features/restapi) — REST URL/token, bearer authorization, and JSON command requests.
+- [PING command](https://upstash.com/docs/redis/commands/connection/ping) — an argument-free health check returns `PONG`.
+
+The repository verifies the URL shape and request/response contract with mocked tests. A live connection is confirmed only when the owner Settings panel reports `PING` connected after the Worker secrets are configured; repository tests do not read or reveal those secret values.
 
 ## Data and security boundaries
 
@@ -31,6 +43,6 @@ The current `.github/workflows/rivet-deploy.yml` passes `RIVET_CLOUD_TOKEN` to t
 
 ## Deployment and operational checks
 
-Deploy the Rivet Actor service and the Cloudflare Worker separately. After both are deployed, verify the registered `counter` and production `journalBuffer` Actors in Settings → Database → Rivet & Upstash. The Rivet v3 setup used here has no runner pools; do not create or configure one. Keep the legacy Cloudflare JournalBuffer binding until its pending count is zero and the rollback window has passed.
+Deploy the Rivet Actor service and the Cloudflare Worker separately. After both are deployed, verify the registered `counter`, production `journalBuffer`, isolated `demoHub`, `restoreCoordinator`, and Upstash PING in Settings → Database → Rivet & Upstash. Confirm sink delivery separately; the health panel's journal status is a bounded queue read, not a delivery receipt, and coordinator health does not prove that a restore or backup completed. The Rivet v3 setup used here has no runner pools; do not create or configure one.
 
-The user-facing `202 Accepted` from `/api/cron/backup-execute` is not evidence of a completed backup. Backup snapshots remain encrypted R2 objects coordinated by `RestoreHub`; inspect `/api/cron/backup-status` or Settings → Database → Sauvegarde & restauration for the terminal job state and actual R2 listing.
+The user-facing `202 Accepted` from `/api/cron/backup-execute` is not evidence of a completed backup. Backup snapshots remain encrypted R2 objects; Rivet's `restoreCoordinator` persists the job while the Worker minute trigger executes it. Inspect `/api/cron/backup-status?job_id=<job_id>` or Settings → Database → Sauvegarde & restauration for the matching terminal job state and actual R2 listing.

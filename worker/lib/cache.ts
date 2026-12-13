@@ -83,7 +83,9 @@ function cacheBackend(kv: KVNamespace | undefined, env?: CacheProviderBindings):
     // do not silently use KV and hide a broken staging configuration.
     return { kind: 'memory', identity: 'upstash-unconfigured' };
   }
-  return kv ? { kind: 'kv', identity: 'cloudflare-kv', kv } : { kind: 'memory', identity: 'memory' };
+  return kv && typeof (kv as any).get === 'function'
+    ? { kind: 'kv', identity: 'cloudflare-kv', kv }
+    : { kind: 'memory', identity: 'memory' };
 }
 
 function generationScope(): string {
@@ -224,7 +226,6 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
 
 export async function bumpCacheGen(
   kv: KVNamespace | undefined,
-  _hub?: DurableObjectNamespace,
   env?: CacheProviderBindings,
 ): Promise<void> {
   const backend = cacheBackend(kv, env);
@@ -373,27 +374,23 @@ export async function settingsCacheKey(kv?: KVNamespace, env?: CacheProviderBind
 }
 
 export function hasLiveCache(env: {
-  MOBILE_HUB?: DurableObjectNamespace;
   CACHE?: KVNamespace;
   CACHE_BACKEND?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
 } | undefined): boolean {
   if (!env) return false;
-  if (env.MOBILE_HUB && typeof (env.MOBILE_HUB as any).get === 'function') return true;
-  if (env.CACHE && typeof (env.CACHE as any).get === 'function') return true;
-  return String(env.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash' && !!upstashRedisConfig(env);
+  return cacheBackend(env.CACHE, env).kind !== 'memory';
 }
 
 export async function doCacheGet<T>(
-  _hub: DurableObjectNamespace | undefined,
   kv: KVNamespace | undefined,
   key: string,
   ttlSeconds: number,
   env?: CacheProviderBindings,
 ): Promise<T | null> {
   // Generic cache traffic is served by isolate memory / the selected shared
-  // cache. Routing every cache hit through a shared DO multiplies DO traffic.
+  // cache provider.
   const backend = cacheBackend(kv, env);
   const generation = await getCacheGen(kv, env);
   if (generation === null) return null;
@@ -404,7 +401,6 @@ export async function doCacheGet<T>(
 }
 
 export async function doCachePut(
-  _hub: DurableObjectNamespace | undefined,
   kv: KVNamespace | undefined,
   key: string,
   value: unknown,
@@ -420,10 +416,9 @@ export async function doCachePut(
 
 export async function invalidateDashboardCache(
   kv: KVNamespace | undefined,
-  hub?: DurableObjectNamespace,
   env?: CacheProviderBindings,
 ): Promise<void> {
-  await bumpCacheGen(kv, hub, env);
+  await bumpCacheGen(kv, env);
 }
 
 

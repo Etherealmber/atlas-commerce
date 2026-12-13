@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bumpCacheGen, doCacheGet, doCachePut, hasLiveCache, kvGetJson, settingsCacheKey } from '../lib/cache';
 import { runInDataScope } from '../lib/dataScope';
-import { UpstashRedisRestCache } from '../lib/upstashRedisCache';
+import { UpstashRedisRestCache, upstashRedisConfig } from '../lib/upstashRedisCache';
 
 const URL = 'https://atlas-cache-test.upstash.io';
 const TOKEN = 'test-only-upstash-token';
@@ -21,6 +21,7 @@ function mockRedis() {
     const headers = new Headers(init?.headers);
     calls.push({ url: String(input), command, headers, redirect: init?.redirect });
     const name = String(command[0]);
+    if (name === 'PING') return Response.json({ result: 'PONG' });
     if (name === 'GET') {
       return Response.json({ result: values.get(String(command[1])) ?? null });
     }
@@ -49,6 +50,39 @@ function mockKv() {
 }
 
 describe('optional Upstash shared read cache', () => {
+  it('validates the REST endpoint and uses the documented bearer-authenticated PING command', async () => {
+    expect(upstashRedisConfig({ UPSTASH_REDIS_REST_URL: `${URL}/`, UPSTASH_REDIS_REST_TOKEN: TOKEN })).toEqual({ url: URL, token: TOKEN });
+    for (const invalid of [
+      'http://atlas-cache-test.upstash.io',
+      'https://upstash.io.attacker.example',
+      'https://user:pass@atlas-cache-test.upstash.io',
+      `${URL}/ping`,
+      `${URL}/?token=secret`,
+    ]) {
+      expect(upstashRedisConfig({ UPSTASH_REDIS_REST_URL: invalid, UPSTASH_REDIS_REST_TOKEN: TOKEN })).toBeNull();
+    }
+
+    const redis = mockRedis();
+    const client = new UpstashRedisRestCache(URL, TOKEN);
+    expect(await client.ping()).toBe(true);
+    expect(redis.calls).toHaveLength(1);
+    expect(redis.calls[0]).toMatchObject({
+      url: URL,
+      command: ['PING'],
+      redirect: 'manual',
+    });
+    expect(redis.calls[0].headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('does not report KV as live when an explicitly selected Upstash backend is unconfigured', () => {
+    const kv = mockKv();
+    expect(hasLiveCache({ CACHE: kv, CACHE_BACKEND: 'upstash' })).toBe(false);
+    expect(hasLiveCache({ CACHE: kv, CACHE_BACKEND: 'upstash', UPSTASH_REDIS_REST_URL: 'http://invalid', UPSTASH_REDIS_REST_TOKEN: TOKEN })).toBe(false);
+    expect(hasLiveCache({ CACHE: kv, CACHE_BACKEND: 'cloudflare' })).toBe(true);
+    expect(hasLiveCache({ CACHE: kv })).toBe(true);
+    expect(hasLiveCache({ CACHE_BACKEND: 'upstash', UPSTASH_REDIS_REST_URL: URL, UPSTASH_REDIS_REST_TOKEN: TOKEN })).toBe(true);
+  });
+
   it('uses the HTTPS REST endpoint for cache reads/writes and leaves KV consumers untouched', async () => {
     const redis = mockRedis();
     const kv = mockKv();
@@ -57,8 +91,8 @@ describe('optional Upstash shared read cache', () => {
 
     await runInDataScope(scope, async () => {
       expect(hasLiveCache({ ...env, CACHE: kv })).toBe(true);
-      await doCachePut(undefined, kv, key, { total: 7 }, 90, env);
-      expect(await doCacheGet(undefined, kv, key, 90, env)).toEqual({ total: 7 });
+      await doCachePut(kv, key, { total: 7 }, 90, env);
+      expect(await doCacheGet(kv, key, 90, env)).toEqual({ total: 7 });
     });
 
     expect(redis.fetcher).toHaveBeenCalled();
@@ -85,8 +119,8 @@ describe('optional Upstash shared read cache', () => {
     const scope = `upstash-gen-${crypto.randomUUID()}`;
 
     await runInDataScope(scope, async () => {
-      await bumpCacheGen(undefined, undefined, env);
-      expect(await doCacheGet(undefined, undefined, 'dash', 60, env)).toBeNull();
+      await bumpCacheGen(undefined, env);
+      expect(await doCacheGet(undefined, 'dash', 60, env)).toBeNull();
     });
 
     const generationKey = `${scope}|cache:gen`;
@@ -100,9 +134,9 @@ describe('optional Upstash shared read cache', () => {
     const kv = mockKv();
     const scope = `upstash-down-${crypto.randomUUID()}`;
 
-    const result = await runInDataScope(scope, () => doCacheGet(undefined, kv, `missing:${crypto.randomUUID()}`, 60, env));
+    const result = await runInDataScope(scope, () => doCacheGet(kv, `missing:${crypto.randomUUID()}`, 60, env));
     expect(result).toBeNull();
-    await runInDataScope(scope, () => doCachePut(undefined, kv, `write:${crypto.randomUUID()}`, { ok: true }, 60, env));
+    await runInDataScope(scope, () => doCachePut(kv, `write:${crypto.randomUUID()}`, { ok: true }, 60, env));
     expect(kv.get).not.toHaveBeenCalled();
     expect(kv.put).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalled();
@@ -130,7 +164,7 @@ describe('optional Upstash shared read cache', () => {
     redis.values.set(`${scope}|cache:gen`, '7');
     redis.values.set(`${scope}|${key}:g7`, JSON.stringify({ source: 'shared' }));
 
-    const result = await runInDataScope(scope, () => doCacheGet(undefined, undefined, key, 60, env));
+    const result = await runInDataScope(scope, () => doCacheGet(undefined, key, 60, env));
     expect(result).toEqual({ source: 'shared' });
     expect(redis.calls.map((call) => call.command)).toEqual([
       ['GET', `${scope}|cache:gen`],
@@ -151,8 +185,8 @@ describe('optional Upstash shared read cache', () => {
     const scope = `upstash-no-gen-${crypto.randomUUID()}`;
 
     const result = await runInDataScope(scope, async () => {
-      const hit = await doCacheGet(undefined, undefined, 'catalog:list', 60, env);
-      await doCachePut(undefined, undefined, 'catalog:list', [{ id: 1 }], 60, env);
+      const hit = await doCacheGet(undefined, 'catalog:list', 60, env);
+      await doCachePut(undefined, 'catalog:list', [{ id: 1 }], 60, env);
       const settingsKey = await settingsCacheKey(undefined, env);
       return { hit, settingsKey };
     });
@@ -185,11 +219,11 @@ describe('optional Upstash shared read cache', () => {
     await runInDataScope(scope, async () => {
       values.set(`${scope}|cache:gen`, '1');
       values.set(`${scope}|cached:list:g1`, JSON.stringify([{ stale: true }]));
-      expect(await doCacheGet(undefined, undefined, 'cached:list', 60, env)).toEqual([{ stale: true }]);
-      await bumpCacheGen(undefined, undefined, env);
+      expect(await doCacheGet(undefined, 'cached:list', 60, env)).toEqual([{ stale: true }]);
+      await bumpCacheGen(undefined, env);
       const commandCount = calls.length;
-      expect(await doCacheGet(undefined, undefined, 'cached:list', 60, env)).toBeNull();
-      await doCachePut(undefined, undefined, 'cached:list', [{ fresh: true }], 60, env);
+      expect(await doCacheGet(undefined, 'cached:list', 60, env)).toBeNull();
+      await doCachePut(undefined, 'cached:list', [{ fresh: true }], 60, env);
       expect(calls).toHaveLength(commandCount);
     });
   });
@@ -211,8 +245,8 @@ describe('optional Upstash shared read cache', () => {
     } as unknown as KVNamespace;
 
     await runInDataScope(scope, async () => {
-      expect(await doCacheGet(undefined, undefined, key, 60, env)).toEqual({ source: 'upstash' });
-      expect(await doCacheGet(undefined, kv, key, 60, { CACHE_BACKEND: 'cloudflare' })).toEqual({ source: 'kv' });
+      expect(await doCacheGet(undefined, key, 60, env)).toEqual({ source: 'upstash' });
+      expect(await doCacheGet(kv, key, 60, { CACHE_BACKEND: 'cloudflare' })).toEqual({ source: 'kv' });
     });
     expect(kv.get).toHaveBeenCalledWith(`${key}:g1`, 'text');
     expect(kv.get).not.toHaveBeenCalledWith(`${key}:g5`, 'text');

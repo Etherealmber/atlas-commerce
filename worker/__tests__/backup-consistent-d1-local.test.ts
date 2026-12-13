@@ -408,7 +408,7 @@ it.each(['full', 'recovery'] as const)('refuses %s publication if deletion commi
     expect(await bucket.get('backups/latest.abk')).toBeNull();
     expect(await bucket.get('backups/v5/tables/app_users.abk')).toBeNull();
     expect((await bucket.list({ prefix: 'backups/pre-revert/' })).objects).toHaveLength(0);
-    expect((await bucket.list({ prefix: 'backups/30m/' })).objects).toHaveLength(0);
+    expect((await bucket.list({ prefix: 'backups/snapshots/' })).objects).toHaveLength(0);
   } finally { await mf.dispose(); }
 }, 30000);
 
@@ -422,12 +422,12 @@ it('does not publish latest and removes its own archive if tombstones change aft
       list: (opts: any) => bucket.list(opts), delete: (key: string) => bucket.delete(key),
       put: async (key: string, data: any, opts: any) => {
         const result = await bucket.put(key, data, opts);
-        if (key.startsWith('backups/30m/')) await db.batch([db.prepare("DELETE FROM app_users WHERE username='alice'"), db.prepare("INSERT INTO app_config VALUES('deleted_accounts_tombstones','[\"alice\"]')")]);
+        if (key.startsWith('backups/snapshots/')) await db.batch([db.prepare("DELETE FROM app_users WHERE username='alice'"), db.prepare("INSERT INTO app_config VALUES('deleted_accounts_tombstones','[\"alice\"]')")]);
         return result;
       },
     } };
     expect(await runDailyBackup(env, { forceFull: true, consistent: true })).toMatchObject({ ok: false, error: 'Backup tombstones changed' });
     expect(new Uint8Array(await (await bucket.get('backups/latest.abk'))!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
-    expect((await bucket.list({ prefix: 'backups/30m/' })).objects).toHaveLength(0);
+    expect((await bucket.list({ prefix: 'backups/snapshots/' })).objects).toHaveLength(0);
   } finally { await mf.dispose(); }
 }, 30000);

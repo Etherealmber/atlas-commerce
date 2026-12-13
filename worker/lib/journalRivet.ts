@@ -5,14 +5,13 @@ import { journalRpc, JournalConfigurationError, JournalServiceError, supabaseJou
 const RIVET_HOST = 'haytamhgghts02-api.onrivet.dev';
 export const PRODUCTION_JOURNAL_ACTOR_KEY = ['journal-v1'] as const;
 const MAX_BATCH = 25;
-const LEGACY_COPY_BATCH = 10;
 const MAX_BATCHES_PER_RUN = 4;
 const MAX_EVENT_BYTES = 100_000;
 const MAX_SUPABASE_BATCH_BYTES = 500_000;
-const ITEM_PATH = /^(?:api|audit)-journal\/v1\/\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f-]{36}\.journal$/;
 const FAILURE_REASONS = new Set(['configuration', 'credentials', 'schema', 'event_or_schema', 'rate_limit', 'decrypt', 'service']);
+const ITEM_PATH = /^(?:api|audit)-journal\/v1\/\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f-]{36}\.journal$/;
 
-type RivetJournalItem = { path: string; ciphertext: string; destination: 'r2' | 'supabase'; created_at?: string };
+export type RivetJournalItem = { path: string; ciphertext: string; destination: 'r2' | 'supabase'; created_at?: string };
 type JournalEvent = { p_key: string; p_kind: 'api' | 'audit'; p_data: object };
 type RivetJournalActor = {
   enqueueBatch: (payload: { items: RivetJournalItem[] }) => Promise<{ accepted: boolean; accepted_count?: number; code?: string }>;
@@ -22,6 +21,8 @@ type RivetJournalActor = {
   recordFailure: (payload: { reason: string }) => Promise<{ recorded: boolean }>;
 };
 type RivetClient = { journalBuffer?: { getOrCreate: (key: readonly string[]) => RivetJournalActor } };
+export type RivetJournalClientFactory = (config: { endpoint: string; token: string }) => RivetClient;
+const defaultRivetClientFactory: RivetJournalClientFactory = config => createClient(config) as unknown as RivetClient;
 
 export function isRivetJournalSelected(env: Pick<Env, 'JOURNAL_BUFFER_BACKEND'> | undefined): boolean {
   return String(env?.JOURNAL_BUFFER_BACKEND || '').trim().toLowerCase() === 'rivet';
@@ -40,10 +41,10 @@ function rivetConfig(env: Pick<Env, 'RIVET_ENDPOINT' | 'RIVET_TOKEN'>): { endpoi
   }
 }
 
-function journalActor(env: Env, key: readonly string[] = PRODUCTION_JOURNAL_ACTOR_KEY): RivetJournalActor {
+function journalActor(env: Env, key: readonly string[] = PRODUCTION_JOURNAL_ACTOR_KEY, createRivetClient: RivetJournalClientFactory = defaultRivetClientFactory): RivetJournalActor {
   const config = rivetConfig(env);
   if (!config) throw new Error('RIVET_NOT_CONFIGURED');
-  const client = createClient(config) as unknown as RivetClient;
+  const client = createRivetClient(config);
   const actor = client.journalBuffer?.getOrCreate(key);
   if (!actor) throw new Error('RIVET_JOURNAL_BUFFER_UNAVAILABLE');
   return actor;
@@ -61,8 +62,8 @@ async function bounded<T>(promise: Promise<T>, timeoutMs: number, timeoutCode: s
   }
 }
 
-export async function enqueueRivetJournal(env: Env, item: RivetJournalItem): Promise<void> {
-  const actor = journalActor(env);
+export async function enqueueRivetJournal(env: Env, item: RivetJournalItem, createRivetClient: RivetJournalClientFactory = defaultRivetClientFactory): Promise<void> {
+  const actor = journalActor(env, PRODUCTION_JOURNAL_ACTOR_KEY, createRivetClient);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const accepted = await bounded(actor.enqueueBatch({ items: [item] }), 2_500, 'RIVET_JOURNAL_TIMEOUT');
@@ -75,8 +76,8 @@ export async function enqueueRivetJournal(env: Env, item: RivetJournalItem): Pro
   throw new Error('RIVET_JOURNAL_UNAVAILABLE');
 }
 
-export async function getRivetJournalStatus(env: Env, key: readonly string[] = PRODUCTION_JOURNAL_ACTOR_KEY) {
-  const actor = journalActor(env, key);
+export async function getRivetJournalStatus(env: Env, key: readonly string[] = PRODUCTION_JOURNAL_ACTOR_KEY, createRivetClient: RivetJournalClientFactory = defaultRivetClientFactory) {
+  const actor = journalActor(env, key, createRivetClient);
   const status = await bounded(actor.status(), 4_000, 'RIVET_JOURNAL_TIMEOUT');
   if (!Number.isSafeInteger(status.pending_count) || status.pending_count < 0) throw new Error('RIVET_JOURNAL_INVALID_STATUS');
   const reason = String(status.last_failure?.reason || '');
@@ -88,48 +89,6 @@ export async function getRivetJournalStatus(env: Env, key: readonly string[] = P
     oldest_pending: typeof status.oldest_pending === 'string' ? status.oldest_pending : null,
     last_failure: lastFailure,
   };
-}
-
-/** Copy one bounded page of legacy Durable Object entries into Rivet without
- * deleting the source. The old Durable Object alarm remains the rollback and
- * delivery path until its own queue drains. Stable paths make the copy idempotent. */
-export async function migrateLegacyJournalBatch(env: Env): Promise<{ copied: number; has_more: boolean }> {
-  if (!isRivetJournalSelected(env) || !env.JOURNAL_BUFFER) return { copied: 0, has_more: false };
-  const stub = env.JOURNAL_BUFFER.get(env.JOURNAL_BUFFER.idFromName('journal-v1'));
-  const cursorResponse = await bounded(stub.fetch('https://journal-buffer/migration/cursor'), 4_000, 'JOURNAL_LEGACY_CURSOR_TIMEOUT');
-  if (!cursorResponse.ok) throw new Error('JOURNAL_LEGACY_CURSOR_UNAVAILABLE');
-  const cursorData = await cursorResponse.json().catch(() => null) as { cursor?: unknown } | null;
-  const cursor = typeof cursorData?.cursor === 'string' && ITEM_PATH.test(cursorData.cursor) ? cursorData.cursor : null;
-  const url = new URL('https://journal-buffer/migration/export');
-  url.searchParams.set('limit', String(LEGACY_COPY_BATCH));
-  if (cursor) url.searchParams.set('after', cursor);
-  const response = await bounded(stub.fetch(url.toString()), 5_000, 'JOURNAL_LEGACY_EXPORT_TIMEOUT');
-  if (!response.ok) throw new Error('JOURNAL_LEGACY_EXPORT_UNAVAILABLE');
-  const page = await response.json().catch(() => null) as { items?: RivetJournalItem[]; next_cursor?: string | null; has_more?: boolean } | null;
-  if (!page || !Array.isArray(page.items) || typeof page.has_more !== 'boolean') throw new Error('JOURNAL_LEGACY_EXPORT_INVALID');
-  if (!page.items.length) {
-    if (page.has_more) throw new Error('JOURNAL_LEGACY_EXPORT_INVALID');
-    if (cursor) {
-      const reset = await bounded(stub.fetch('https://journal-buffer/migration/cursor', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cursor: null }),
-      }), 4_000, 'JOURNAL_LEGACY_CURSOR_TIMEOUT');
-      if (!reset.ok) throw new Error('JOURNAL_LEGACY_CURSOR_WRITE_FAILED');
-    }
-    return { copied: 0, has_more: false };
-  }
-  if (page.items.some(item => !item || typeof item.path !== 'string' || !ITEM_PATH.test(item.path) || typeof item.ciphertext !== 'string')) {
-    throw new Error('JOURNAL_LEGACY_EXPORT_INVALID');
-  }
-  const actor = journalActor(env);
-  const accepted = await bounded(actor.enqueueBatch({ items: page.items }), 6_000, 'RIVET_JOURNAL_ENQUEUE_TIMEOUT');
-  if (accepted.accepted !== true || accepted.accepted_count !== page.items.length) throw new Error('RIVET_JOURNAL_MIGRATION_REJECTED');
-  const nextCursor = page.has_more && typeof page.next_cursor === 'string' && ITEM_PATH.test(page.next_cursor) ? page.next_cursor : null;
-  if (page.has_more && !nextCursor) throw new Error('JOURNAL_LEGACY_EXPORT_INVALID');
-  const saved = await bounded(stub.fetch('https://journal-buffer/migration/cursor', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cursor: nextCursor }),
-  }), 4_000, 'JOURNAL_LEGACY_CURSOR_TIMEOUT');
-  if (!saved.ok) throw new Error('JOURNAL_LEGACY_CURSOR_WRITE_FAILED');
-  return { copied: page.items.length, has_more: Boolean(nextCursor) };
 }
 
 function decodeCiphertext(encoded: string): Uint8Array {
@@ -197,33 +156,26 @@ async function sendOne(env: Env, event: JournalEvent): Promise<void> {
  * Durable, externally scheduled Rivet consumer. It only removes an encrypted
  * envelope after the configured sink has confirmed its stable event key.
  */
-export async function drainRivetJournal(env: Env): Promise<{ skipped: boolean; processed: number; remaining: number; batches: number; legacy_copied: number }> {
-  if (!isRivetJournalSelected(env)) return { skipped: true, processed: 0, remaining: 0, batches: 0, legacy_copied: 0 };
+export async function drainRivetJournal(env: Env, createRivetClient: RivetJournalClientFactory = defaultRivetClientFactory): Promise<{ skipped: boolean; processed: number; remaining: number; batches: number }> {
+  if (!isRivetJournalSelected(env)) return { skipped: true, processed: 0, remaining: 0, batches: 0 };
   if (env.JOURNAL_ARCHIVE_MODE !== 'supabase' && env.JOURNAL_ARCHIVE_MODE !== 'buffered') {
     throw new JournalConfigurationError();
   }
   if (env.JOURNAL_ARCHIVE_MODE === 'supabase') supabaseJournalConfig(env);
   else if (!env.JOURNAL_ARCHIVE || env.JOURNAL_ARCHIVE === env.IMAGES) throw new JournalConfigurationError();
 
-  const actor = journalActor(env);
+  const actor = journalActor(env, PRODUCTION_JOURNAL_ACTOR_KEY, createRivetClient);
   let processed = 0;
   let batches = 0;
-  let legacyCopied = 0;
   let firstFailure = '';
   const markFailure = (reason: string) => { if (!firstFailure) firstFailure = reason; };
-  try {
-    legacyCopied = (await migrateLegacyJournalBatch(env)).copied;
-  } catch {
-    // The source Durable Object remains authoritative for its own backlog;
-    // a migration-export failure must not prevent Rivet from draining new work.
-    console.error('rivet_journal_legacy_migration_failed');
-  }
 
   while (batches < MAX_BATCHES_PER_RUN) {
     const response = await bounded(actor.nextBatch({ limit: MAX_BATCH }), 5_000, 'RIVET_JOURNAL_TIMEOUT');
     if (!Array.isArray(response.items)) throw new Error('RIVET_JOURNAL_INVALID_BATCH');
     if (!response.items.length) break;
     batches++;
+    const processedBeforeBatch = processed;
 
     const supabaseItems: { item: RivetJournalItem; event: JournalEvent; size: number }[] = [];
     const r2Acknowledgements: string[] = [];
@@ -292,12 +244,16 @@ export async function drainRivetJournal(env: Env): Promise<{ skipped: boolean; p
         }
       }
     }
+    // A failed page is still in the actor's queue. Stop when this pass made no
+    // delivery progress instead of wrapping the cursor and hammering the same
+    // failing events repeatedly inside one scheduled invocation.
+    if (processed === processedBeforeBatch) break;
   }
 
   if (firstFailure) {
     try { await bounded(actor.recordFailure({ reason: firstFailure }), 3_000, 'RIVET_JOURNAL_FAILURE_WRITE_TIMEOUT'); }
     catch { console.error('rivet_journal_failure_status_write_failed'); }
   }
-  const current = await getRivetJournalStatus(env);
-  return { skipped: false, processed, remaining: current.pending_count, batches, legacy_copied: legacyCopied };
+  const current = await getRivetJournalStatus(env, PRODUCTION_JOURNAL_ACTOR_KEY, createRivetClient);
+  return { skipped: false, processed, remaining: current.pending_count, batches };
 }

@@ -1,14 +1,16 @@
 import type { Env } from '../env';
+import { reserveBusinessNumber } from './numberSequences';
 
 /**
  * Document numbering (FA / DEV / VR / ACH / REC / WR).
- * Optional Durable Object NUMBER_HUB for atomic sequences under concurrency.
+ * D1 owns the shared sequence so concurrent Workers reserve distinct values.
+ * `env` is retained in the signature for existing call sites; no DO binding is used.
  */
 export async function nextDocumentNumber(
   db: D1Database,
   kind: 'invoice' | 'quote' | 'bill' | 'receipt' | 'credit_note' | 'quick_sale',
   settings: any,
-  env?: Env,
+  _env?: Env,
 ): Promise<string> {
   const defaultPrefixes: Record<string, string> = {
     invoice: 'FA-',
@@ -44,66 +46,37 @@ export async function nextDocumentNumber(
   };
   const style = String(settings?.numbering_style || 'prefix_year').trim();
   const year = new Date().getFullYear();
-  const pad = Math.max(3, Math.min(6, Number(settings?.numbering_pad || 4)));
-  let prefix = String(prefixMap[kind] || '').trim();
-  // Ensure prefix ends cleanly for styles that append year
-  if (prefix && !/[-/]$/.test(prefix) && (style === 'prefix_year' || style === 'prefix_year_slash' || style === 'prefix_pad5')) {
-    // keep as-is; user controls trailing dash/slash
-  }
-  const counterCol = counterMap[kind];
-  let counter = Number(settings?.[counterCol] || 1);
-  if (!counter || counter < 1) counter = 1;
+  const requestedPad = Number(settings?.numbering_pad || 4);
+  const pad = Number.isFinite(requestedPad) ? Math.max(3, Math.min(6, Math.floor(requestedPad))) : 4;
+  const prefix = String(prefixMap[kind] || '').trim();
+  const rawCounter = Number(settings?.[counterMap[kind]] ?? 1);
+  let floor = Number.isSafeInteger(rawCounter) && rawCounter >= 1 ? rawCounter : 1;
 
-  // Align with highest existing number for this series (avoids duplicates after imports)
+  // Imported or manually-created documents may be newer than the saved
+  // settings. Seed the D1 sequence above the highest existing value.
   try {
     const table = tableMap[kind];
-    const likePattern =
-      style === 'year_seq' || style === 'year_slash'
-        ? `${year}%`
-        : prefix
-          ? prefix + '%'
-          : '%';
+    const likePattern = style === 'year_seq' || style === 'year_slash'
+      ? `${year}%`
+      : prefix ? `${prefix}%` : '%';
     const { results } = await db.prepare(`SELECT number FROM ${table} WHERE number LIKE ?`).bind(likePattern).all();
     let maxFound = 0;
     for (const row of (results || []) as any[]) {
-      const n = String(row.number || '');
-      // Extract trailing numeric sequence
-      const m = n.match(/(\d+)\s*$/);
-      if (!m) continue;
-      // For year styles, only consider current year numbers
-      if ((style === 'year_seq' || style === 'year_slash' || style === 'prefix_year' || style === 'prefix_year_slash') && !n.includes(String(year))) {
-        continue;
-      }
-      const v = parseInt(m[1], 10);
-      if (!isNaN(v) && v > maxFound) maxFound = v;
+      const number = String(row.number || '');
+      const match = number.match(/(\d+)\s*$/);
+      if (!match) continue;
+      if ((style === 'year_seq' || style === 'year_slash' || style === 'prefix_year' || style === 'prefix_year_slash') && !number.includes(String(year))) continue;
+      const value = Number(match[1]);
+      if (Number.isSafeInteger(value) && value > maxFound) maxFound = value;
     }
-    if (maxFound >= counter) counter = maxFound + 1;
-  } catch { /* ignore */ }
-
-  // Atomic sequence via Durable Object (safe under concurrent creates)
-  const numberHub = env && (env as Env).NUMBER_HUB;
-  if (numberHub) {
-    try {
-      const series = `${kind}:${year}`;
-      const id = numberHub.idFromName('doc-numbers');
-      const stub = numberHub.get(id);
-      const res = await stub.fetch('https://number-hub/next', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ series, floor: counter }),
-      });
-      if (res.ok) {
-        const j: any = await res.json();
-        const n = Number(j?.data?.next);
-        if (n > 0) counter = n;
-      }
-    } catch (e) {
-      console.log('NUMBER_HUB allocate fail', e);
-    }
+    if (maxFound >= floor) floor = maxFound + 1;
+  } catch {
+    // A query failure should not prevent the D1 sequence from serving; the
+    // unique check below remains fail-closed if an existing number collides.
   }
 
-  const formatNum = (c: number) => {
-    const seq = String(c).padStart(pad, '0');
+  const formatNum = (counter: number) => {
+    const seq = String(counter).padStart(pad, '0');
     switch (style) {
       case 'year_seq':
         return `${year}-${seq}`;
@@ -112,47 +85,25 @@ export async function nextDocumentNumber(
       case 'prefix_year_slash':
         return `${prefix.replace(/[-/]+$/, '')}/${year}/${seq}`;
       case 'prefix_pad5':
-        return `${prefix}${String(c).padStart(5, '0')}`;
+        return `${prefix}${String(counter).padStart(5, '0')}`;
       case 'prefix_year':
       default:
         return `${prefix.replace(/[-/]+$/, '')}-${year}-${seq}`;
     }
   };
 
-  // Uniqueness loop (Phase 0) — never return a number already in the table
+  const series = `document:${kind}:${year}`;
   const table = tableMap[kind];
-  let number = formatNum(counter);
+  let counter = await reserveBusinessNumber(db, series, floor);
+  // Keep compatibility with documents created outside this allocator. The
+  // atomic sequence normally makes this loop unnecessary; a clash advances
+  // the shared D1 reservation before trying again.
   for (let attempt = 0; attempt < 25; attempt++) {
+    const number = formatNum(counter);
     const clash = await db.prepare(`SELECT id FROM ${table} WHERE number = ? LIMIT 1`).bind(number).first();
-    if (!clash) break;
-    counter += 1;
-    number = formatNum(counter);
+    if (!clash) return number;
+    if (counter >= Number.MAX_SAFE_INTEGER - 1) break;
+    counter = await reserveBusinessNumber(db, series, counter + 1);
   }
-
-  // Bump counter in settings past the number we issued
-  try {
-    const next = counter + 1;
-    if (kind === 'quote') {
-      await db.prepare(`UPDATE company_settings SET next_quote_number = ? WHERE id = 1`).bind(next).run();
-    } else if (kind === 'bill') {
-      try {
-        await db.prepare(`UPDATE company_settings SET next_bill_number = ? WHERE id = 1`).bind(next).run();
-      } catch { /* */ }
-    } else if (kind === 'receipt') {
-      await db.prepare(`UPDATE company_settings SET next_receipt_number = ? WHERE id = 1`).bind(next).run();
-    } else if (kind === 'credit_note') {
-      try {
-        await db.prepare(`UPDATE company_settings SET next_credit_number = ? WHERE id = 1`).bind(next).run();
-      } catch { /* */ }
-    } else if (kind === 'quick_sale') {
-      try {
-        await db.prepare(`UPDATE company_settings SET next_quick_sale_number = ? WHERE id = 1`).bind(next).run();
-      } catch { /* */ }
-    } else {
-      await db.prepare(`UPDATE company_settings SET next_invoice_number = ? WHERE id = 1`).bind(next).run();
-    }
-  } catch { /* ignore */ }
-
-  return number;
+  throw new Error('DOCUMENT_NUMBER_SEQUENCE_EXHAUSTED');
 }
-
