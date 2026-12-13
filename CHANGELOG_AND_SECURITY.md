@@ -57,7 +57,7 @@ Native APK : pas de Turnstile.
 
 - Cron interne ou externe : `POST /api/cron/backup-execute`  
   Header optionnel selon config (voir code / secret cron si activé).
-- Snapshots chiffrés `.abk` sous `backups/30m` + `backups/latest.abk`.
+- Snapshots chiffrés `.abk` sous `backups/snapshots/` + `backups/latest.abk`. Les archives existantes sous `backups/30m/` restent compatibles.
 - Restore R2 : session **owner** ; le serveur utilise `ADMIN_BACKUP_TOKEN` (pas de collage UI).
 - Import fichier `.abk` hors serveur : jeton optionnel.
 

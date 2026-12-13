@@ -8,6 +8,9 @@ import { afterBusinessMutation } from '../lib/delete-coord';
 import { enqueue } from '../lib/job-queue';
 import { purgeOldLogs } from '../lib/apiLog';
 import { withBufferedJournal } from '../lib/journalBuffered';
+import { recordBackupRunHistory } from '../lib/backupRunHistory';
+import { BACKUP_SNAPSHOT_PREFIX, LEGACY_BACKUP_SNAPSHOT_PREFIX, isBackupSnapshotKey } from '../../shared/backupKeys';
+import { safeBackupFailureCode, safeBackupFailureStage, type BackupFailureCode, type BackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
 import { ensureBankStatementMatchSchema } from './bankStatementMatches';
 import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 import { restoreReceiptGroupIfNeeded } from '../lib/restoreReceiptGroup';
@@ -24,6 +27,50 @@ const BACKUP_RETENTION_DAYS = 7;
 export const BACKUP_CRON_COOLDOWN_SEC = 11.5 * 3600; // 41400s for 12-hour cron cadence
 const MIN_KEEP_SNAPSHOTS = 2;
 const RESTORE_WORK_MAX_AGE_MS = 24 * 3600_000;
+
+function backupFailureCodeForStage(stage: BackupFailureStage): BackupFailureCode {
+  switch (stage) {
+    case 'configuration': return 'BACKUP_DATABASE_UNAVAILABLE';
+    case 'database_schema': return 'BACKUP_DATABASE_SCHEMA_FAILED';
+    case 'database_snapshot': return 'BACKUP_DATABASE_SNAPSHOT_FAILED';
+    case 'encryption': return 'BACKUP_ENCRYPTION_FAILED';
+    case 'r2_read': return 'BACKUP_R2_LIST_FAILED';
+    case 'r2_snapshot_write': return 'BACKUP_R2_SNAPSHOT_WRITE_FAILED';
+    case 'r2_latest_write': return 'BACKUP_R2_LATEST_WRITE_FAILED';
+    case 'r2_index_write': return 'BACKUP_R2_INDEX_WRITE_FAILED';
+    case 'publication_gate': return 'BACKUP_PUBLICATION_GATE_UNAVAILABLE';
+    case 'queue': return 'BACKUP_QUEUE_UNAVAILABLE';
+    case 'status': return 'BACKUP_STATUS_UNAVAILABLE';
+    case 'worker_execution': return 'BACKUP_WORKER_EXECUTION_FAILED';
+    default: return 'BACKUP_SCHEDULED_JOB_FAILED';
+  }
+}
+
+function backupFailureMessage(value: unknown): string {
+  const code = safeBackupFailureCode(value) || 'BACKUP_SCHEDULED_JOB_FAILED';
+  const messages: Record<BackupFailureCode, string> = {
+    BACKUP_DATABASE_UNAVAILABLE: 'Base D1 indisponible pour la sauvegarde.',
+    BACKUP_R2_UNAVAILABLE: 'Stockage R2 indisponible pour la sauvegarde.',
+    BACKUP_ENCRYPTION_KEY_MISSING: 'Clé de chiffrement de sauvegarde manquante.',
+    BACKUP_DATABASE_SCHEMA_FAILED: 'Impossible de lire le schéma de la base D1.',
+    BACKUP_DATABASE_SNAPSHOT_FAILED: 'La lecture cohérente de la base D1 a échoué.',
+    BACKUP_ENCRYPTION_FAILED: 'Le chiffrement de la sauvegarde a échoué.',
+    BACKUP_R2_LIST_FAILED: 'La liste des objets R2 est indisponible ou incomplète.',
+    BACKUP_R2_SNAPSHOT_WRITE_FAILED: 'L’écriture du snapshot dans R2 a échoué.',
+    BACKUP_R2_LATEST_WRITE_FAILED: 'La publication du pointeur latest dans R2 a échoué.',
+    BACKUP_R2_INDEX_WRITE_FAILED: 'La publication de l’index dans R2 a échoué.',
+    BACKUP_PUBLICATION_GATE_BUSY_OR_UNCERTAIN: 'Une autre sauvegarde est active ou une publication précédente reste incertaine.',
+    BACKUP_PUBLICATION_GATE_UNCERTAIN: 'Le résultat de publication est incertain ; vérifiez R2 avant de réessayer.',
+    BACKUP_PUBLICATION_GATE_UNAVAILABLE: 'Le verrou de publication de sauvegarde est indisponible.',
+    BACKUP_QUEUE_UNAVAILABLE: 'La mise en file de la sauvegarde planifiée n’a pas pu être confirmée.',
+    BACKUP_STATUS_UNAVAILABLE: 'Le statut de la tâche planifiée est indisponible.',
+    BACKUP_SCHEDULED_JOB_TIMEOUT: 'La tâche planifiée a dépassé le délai de vérification.',
+    BACKUP_STORAGE_UNAVAILABLE: 'Le stockage opérationnel de la tâche est indisponible.',
+    BACKUP_WORKER_EXECUTION_FAILED: 'L’exécution de la sauvegarde a échoué.',
+    BACKUP_SCHEDULED_JOB_FAILED: 'La sauvegarde planifiée a échoué. Vérifiez le diagnostic avant de réessayer.',
+  };
+  return messages[code];
+}
 
 /** Derive AES-256 key from backup secret (ADMIN_BACKUP_TOKEN or BACKUP_ENCRYPTION_KEY). */
 async function backupCryptoKey(env: any): Promise<CryptoKey | null> {
@@ -440,17 +487,19 @@ export async function purgeDeletedAccountFromBackups(
     await scrubObject(`${V5_TABLE_PREFIX}${tbl}.abk`, 'backup_v5_table', tbl);
   }
 
-  // 3. Scrub recent 30m/pre-revert snapshots and delete older pre-erasure snapshots so no un-scrubbed copies remain
-  for (const prefix of ['backups/30m/', 'backups/pre-revert/']) {
+  // 3. Scrub recent snapshots in both the current and legacy layouts, plus
+  // pre-revert copies; older backups are deleted so erasure cannot be undone.
+  for (const prefix of [BACKUP_SNAPSHOT_PREFIX, LEGACY_BACKUP_SNAPSHOT_PREFIX, 'backups/pre-revert/']) {
     try {
       const allObjs: Array<{ key: string; uploadedMs: number }> = [];
       let cursor: string | undefined;
       do {
         const page: any = await env.IMAGES.list({ prefix, ...(cursor ? { cursor } : {}), limit: 500 });
         for (const o of page?.objects || []) {
-          if (!String(o?.key || '').endsWith('.abk')) continue;
+          const objectKey = String(o?.key || '');
+          if (prefix === 'backups/pre-revert/' ? !objectKey.endsWith('.abk') : !isBackupSnapshotKey(objectKey)) continue;
           allObjs.push({
-            key: String(o.key),
+            key: objectKey,
             uploadedMs: o.uploaded ? new Date(o.uploaded).getTime() : 0,
           });
         }
@@ -460,7 +509,9 @@ export async function purgeDeletedAccountFromBackups(
       const keepRecent = allObjs.slice(0, 6);
       const purgeOlder = allObjs.slice(6);
       for (const item of keepRecent) {
-        await scrubObject(item.key, prefix.includes('pre-revert') ? 'pre_revert_enc' : 'backup_30m_enc');
+        const type = prefix === 'backups/pre-revert/' ? 'pre_revert_enc'
+          : prefix === LEGACY_BACKUP_SNAPSHOT_PREFIX ? 'backup_30m_enc' : 'backup_snapshot_enc';
+        await scrubObject(item.key, type);
       }
       for (const item of purgeOlder) {
         try {
@@ -505,9 +556,15 @@ async function runDailyBackupUncoordinated(
   skipped?: boolean;
   changed_tables?: number;
   snapshot_sha256?: string;
+  failure_code?: BackupFailureCode;
+  failure_stage?: BackupFailureStage;
 }> {
+  let failureStage: BackupFailureStage = 'configuration';
   try {
-    if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing' };
+    if (!env.DB) return { ok: false, error: 'D1 DB binding missing', failure_code: 'BACKUP_DATABASE_UNAVAILABLE', failure_stage: failureStage };
+    if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing', failure_code: 'BACKUP_R2_UNAVAILABLE', failure_stage: failureStage };
+    failureStage = 'encryption';
+    if (!await backupCryptoKey(env)) return { ok: false, error: 'ADMIN_BACKUP_TOKEN (ou BACKUP_ENCRYPTION_KEY) requis pour chiffrer les sauvegardes', failure_code: 'BACKUP_ENCRYPTION_KEY_MISSING', failure_stage: failureStage };
     if (opts?.recoveryKey && (!opts.consistent || !opts.forceFull || !/^backups\/pre-revert\/atlas-prerevert-[a-f0-9-]+\.abk$/.test(opts.recoveryKey))) throw new Error('Invalid recovery key');
     // Full snapshot — every business + Atlas table we know about (missing tables are skipped)
     const tables = [
@@ -531,7 +588,7 @@ async function runDailyBackupUncoordinated(
       // security noise optional but kept for full restore
       'login_attempts', 'ip_reputation',
     ].filter(t => !opts?.recoveryKey || !ARCHIVE_ONLY_TABLES.has(t));
-    let tombstones = opts?.consistent ? [] : await loadDeletedAccountTombstones(env.DB);
+    failureStage = 'r2_read';
     let prevIndex: V5BackupIndex | null = null;
     if (!opts?.forceFull) {
       try {
@@ -547,6 +604,8 @@ async function runDailyBackupUncoordinated(
       }
     }
 
+    failureStage = 'database_schema';
+    let tombstones = opts?.consistent ? [] : await loadDeletedAccountTombstones(env.DB);
     const payload: Record<string, any> = {
       exported_at: new Date().toISOString(),
       version: 2,
@@ -562,6 +621,7 @@ async function runDailyBackupUncoordinated(
       if (r?.name) existingTables.add(String(r.name));
     }
 
+    failureStage = 'database_snapshot';
     const receiptSnapshot = new Map<string, any[]>();
     if (opts?.consistent) {
       // Schema is discovered first, then rechecked in the same transaction as
@@ -728,14 +788,15 @@ async function runDailyBackupUncoordinated(
       if (!prevMeta || prevMeta.hash !== hash) {
         changedTables++;
         if (opts?.recoveryKey) continue;
+        failureStage = 'encryption';
         const chunkEnc = await encryptBackupBody(env, JSON.stringify({ table: t, maxId, hash, rows: finalRows }));
-        if (chunkEnc.ok) {
-          if (ACCOUNT_SCRUB_TABLES.has(t)) await assertTombstonesUnchanged();
-          await env.IMAGES.put(`${V5_TABLE_PREFIX}${t}.abk`, chunkEnc.bytes, {
-            httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
-            customMetadata: { type: 'backup_v5_table', table: t, fmt: 'ABK1' },
-          });
-        }
+        if (!chunkEnc.ok) return { ok: false, error: chunkEnc.error, failure_code: 'BACKUP_ENCRYPTION_FAILED', failure_stage: failureStage };
+        if (ACCOUNT_SCRUB_TABLES.has(t)) await assertTombstonesUnchanged();
+        failureStage = 'r2_snapshot_write';
+        await env.IMAGES.put(`${V5_TABLE_PREFIX}${t}.abk`, chunkEnc.bytes, {
+          httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
+          customMetadata: { type: 'backup_v5_table', table: t, fmt: 'ABK1' },
+        });
       }
     }
 
@@ -752,26 +813,31 @@ async function runDailyBackupUncoordinated(
       if (schemaCheck.results.some((r: any) => r?.name === 'bill_receipt_operations')) throw new Error('Receipt schema changed during backup');
     }
 
-    // Index of R2 objects (images + prior backups) — not full binary re-copy
-    try {
-      let cursor: string | undefined;
-      let listed = 0;
-      do {
-        const page: any = await env.IMAGES.list({ ...(cursor ? { cursor } : {}), limit: 500, prefix: '' });
-        for (const obj of page.objects || []) {
-          const objKey = String(obj.key || '');
-          if (objKey.startsWith('backups/')) continue; // skip nested backup noise
-          if (tombstones.some((u) => objKey.toLowerCase().startsWith(`agent-chats/v2/${u}/`) || objKey.toLowerCase().startsWith(`agent-chats/${u}/`))) {
-            continue;
-          }
-          payload.r2_object_keys.push(objKey);
-          listed++;
-          if (listed >= 5000) break;
-        }
-        cursor = page.truncated ? page.cursor : undefined;
-        if (listed >= 5000) break;
-      } while (cursor);
-    } catch { /* */ }
+    // Index of R2 objects (images + prior backups) — not full binary re-copy.
+    // Do not publish a snapshot with a silently partial list after an R2 error.
+    failureStage = 'r2_read';
+    let cursor: string | undefined;
+    let listed = 0;
+    const seenCursors = new Set<string>();
+    do {
+      const page: any = await env.IMAGES.list({ ...(cursor ? { cursor } : {}), limit: 500, prefix: '' });
+      if (!page || !Array.isArray(page.objects)) throw new Error('Backup R2 listing incomplete');
+      for (const obj of page.objects) {
+        const objKey = String(obj?.key || '');
+        if (!objKey) throw new Error('Backup R2 listing incomplete');
+        if (objKey.startsWith('backups/')) continue; // skip nested backup noise
+        if (tombstones.some((u) => objKey.toLowerCase().startsWith(`agent-chats/v2/${u}/`) || objKey.toLowerCase().startsWith(`agent-chats/${u}/`))) continue;
+        if (listed >= 5000) throw new Error('Backup R2 listing exceeds key limit');
+        payload.r2_object_keys.push(objKey);
+        listed++;
+      }
+      if (page.truncated) {
+        const next = typeof page.cursor === 'string' ? page.cursor : '';
+        if (!next || seenCursors.has(next)) throw new Error('Backup R2 listing incomplete');
+        seenCursors.add(next);
+        cursor = next;
+      } else cursor = undefined;
+    } while (cursor);
 
     nextIndex.r2KeysHash = await sha256TextHex(JSON.stringify(payload.r2_object_keys));
     const r2Changed = !prevIndex || prevIndex.r2KeysHash !== nextIndex.r2KeysHash;
@@ -781,6 +847,7 @@ async function runDailyBackupUncoordinated(
       const latestHead = await env.IMAGES.head('backups/latest.abk').catch(() => null);
       if (prevIndex.publishedSha256 && latestHead?.customMetadata?.sha256 === prevIndex.publishedSha256) {
         // A successful unchanged check also advances the cron cooldown.
+        failureStage = 'r2_index_write';
         await env.IMAGES.put(V5_CHECKED_KEY, '', { httpMetadata: { cacheControl: 'private, no-store' } });
         return {
           ok: true,
@@ -792,13 +859,15 @@ async function runDailyBackupUncoordinated(
       }
     }
 
+    failureStage = 'encryption';
     const plain = JSON.stringify(payload);
     const enc = await encryptBackupBody(env, plain);
-    if (!enc.ok) return { ok: false, error: enc.error };
+    if (!enc.ok) return { ok: false, error: enc.error, failure_code: 'BACKUP_ENCRYPTION_FAILED', failure_stage: failureStage };
     // A safety copy must never overwrite latest or the incremental chunks and
     // index, which may concurrently belong to a different backup run.
     if (opts?.recoveryKey) {
       await assertTombstonesUnchanged();
+      failureStage = 'r2_snapshot_write';
       await env.IMAGES.put(opts.recoveryKey, enc.bytes, {
         httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
         customMetadata: { type: 'pre_revert_enc', by: opts.recoveryBy || '', fmt: enc.fmt },
@@ -809,12 +878,13 @@ async function runDailyBackupUncoordinated(
     const stamp = now.toISOString().replace(/[:.]/g, '-');
     const totalRows = Object.values(nextIndex.tables).reduce((acc, m) => acc + (m?.rowCount || 0), 0);
     const tablesCount = Object.keys(nextIndex.tables).length;
-    const key = `backups/30m/atlas-${stamp}-${crypto.randomUUID()}.abk`;
+    const key = `${BACKUP_SNAPSHOT_PREFIX}atlas-${stamp}-${crypto.randomUUID()}.abk`;
     await assertTombstonesUnchanged();
+    failureStage = 'r2_snapshot_write';
     await env.IMAGES.put(key, enc.bytes, {
       httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
       customMetadata: {
-        type: 'backup_12h_enc',
+        type: 'backup_snapshot_enc',
         version: '5',
         fmt: enc.fmt,
         sha256: enc.sha256,
@@ -830,6 +900,7 @@ async function runDailyBackupUncoordinated(
       try { await env.IMAGES.delete(key); } catch { /* best effort */ }
       throw error;
     }
+    failureStage = 'r2_latest_write';
     await env.IMAGES.put('backups/latest.abk', enc.bytes, {
       httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
       customMetadata: {
@@ -846,8 +917,10 @@ async function runDailyBackupUncoordinated(
     // Publish the index only after the full snapshot and latest pointer exist.
     // If publication fails, retaining the old index makes the next run retry.
     nextIndex.publishedSha256 = enc.sha256;
+    failureStage = 'encryption';
     const idxEnc = await encryptBackupBody(env, JSON.stringify(nextIndex));
-    if (!idxEnc.ok) return { ok: false, error: idxEnc.error };
+    if (!idxEnc.ok) return { ok: false, error: idxEnc.error, failure_code: 'BACKUP_ENCRYPTION_FAILED', failure_stage: failureStage };
+    failureStage = 'r2_index_write';
     await env.IMAGES.put(V5_INDEX_KEY, idxEnc.bytes, {
       httpMetadata: { contentType: 'application/octet-stream', cacheControl: 'private, no-store' },
       customMetadata: { type: 'backup_v5_index', fmt: 'ABK1' },
@@ -861,7 +934,8 @@ async function runDailyBackupUncoordinated(
       r2_keys: payload.r2_object_keys.length,
     };
   } catch (e: any) {
-    return { ok: false, error: e?.message || 'backup failed' };
+    const stage = safeBackupFailureStage(failureStage) || 'unknown';
+    return { ok: false, error: e?.message || 'backup failed', failure_code: backupFailureCodeForStage(stage), failure_stage: stage };
   }
 }
 
@@ -870,11 +944,16 @@ async function runDailyBackupUncoordinated(
 export async function runDailyBackup(
   env: any,
   opts?: { forceFull?: boolean; consistent?: boolean; recoveryKey?: string; recoveryBy?: string },
-): Promise<{ ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; snapshot_sha256?: string }> {
-  if (!env.DB || !env.IMAGES) return { ok: false, error: 'Backup storage unavailable' };
+): Promise<{ ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; snapshot_sha256?: string; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage }> {
+  if (!env.DB) return { ok: false, error: 'D1 DB binding missing', failure_code: 'BACKUP_DATABASE_UNAVAILABLE', failure_stage: 'configuration' };
+  if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing', failure_code: 'BACKUP_R2_UNAVAILABLE', failure_stage: 'configuration' };
   const token = crypto.randomUUID();
   try { await acquireBackupPublicationGate(env.DB, token); }
-  catch (error) { return { ok: false, error: String((error as Error)?.message || 'BACKUP_PUBLICATION_GATE_UNAVAILABLE') }; }
+  catch (error) {
+    const reason = String((error as Error)?.message || '');
+    const failureCode = safeBackupFailureCode(reason) || 'BACKUP_PUBLICATION_GATE_UNAVAILABLE';
+    return { ok: false, error: reason || failureCode, failure_code: failureCode, failure_stage: 'publication_gate' };
+  }
   let uncertain = false;
   const original = env.IMAGES;
   const guardedBucket = new Proxy(original, {
@@ -889,14 +968,23 @@ export async function runDailyBackup(
   });
   let result: Awaited<ReturnType<typeof runDailyBackupUncoordinated>>;
   try { result = await runDailyBackupUncoordinated({ ...env, IMAGES: guardedBucket }, opts); }
-  catch { uncertain = true; return { ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN' }; }
+  catch { uncertain = true; return { ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN', failure_code: 'BACKUP_PUBLICATION_GATE_UNCERTAIN', failure_stage: 'publication_gate' }; }
   finally {
     if (!uncertain) {
       try { await releaseBackupPublicationGate(env.DB, token); }
       catch { uncertain = true; }
     }
   }
-  if (uncertain) return { ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN' };
+  if (uncertain) {
+    const uncertainWriteStage = !result.ok && ['r2_snapshot_write', 'r2_latest_write', 'r2_index_write'].includes(String(result.failure_stage))
+      ? result.failure_stage : 'publication_gate';
+    return {
+      ok: false,
+      error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN',
+      failure_code: 'BACKUP_PUBLICATION_GATE_UNCERTAIN',
+      failure_stage: uncertainWriteStage,
+    };
+  }
   return result;
 }
 
@@ -998,7 +1086,7 @@ function backupTokenFromRequest(c: any): string {
 
 /**
  * Purge encrypted snapshot + pre-revert backups older than 7 days while always retaining
- * at least MIN_KEEP_SNAPSHOTS newest snapshots in backups/30m/ so quiet weeks never leave 0 history.
+ * at least MIN_KEEP_SNAPSHOTS newest archives across current and legacy snapshot prefixes.
  * Also prunes stale backups/restore-work/ scratch objects (>24h). Does not touch unrelated R2 objects.
  */
 export const CRON_BACKUP_HUB_NAME = 'cron-backup';
@@ -1016,6 +1104,9 @@ export type CronBackupJob = {
   finished_at?: string;
   attempts?: number;
   result?: Record<string, unknown>;
+  failure_code?: BackupFailureCode;
+  failure_stage?: BackupFailureStage;
+  skip_reason?: BackupSkipReason;
   error?: string;
 };
 
@@ -1026,23 +1117,38 @@ type BackupHistoryRow = {
   outcome: 'created' | 'unchanged' | 'cooldown' | 'failed' | 'unknown';
   changed_tables: number | null;
   bytes: number | null;
+  failure_code: BackupFailureCode | null;
+  failure_stage: BackupFailureStage | null;
+  skip_reason: BackupSkipReason;
 };
 
+const BACKUP_HISTORY_LIMIT = 50;
+type BackupHistoryResult = { data: BackupHistoryRow[]; truncated: boolean; limit: number };
+
 /** Return only safe operational metadata; never expose backup keys or errors. */
-async function readBackupRunHistory(db: D1Database | undefined): Promise<BackupHistoryRow[]> {
+async function readBackupRunHistory(db: D1Database | undefined): Promise<BackupHistoryResult> {
   if (!db) throw new Error('history unavailable');
-  const result = await db.prepare(`SELECT source, started_at, finished_at, outcome, changed_tables, bytes FROM backup_run_history ORDER BY finished_at DESC, id DESC LIMIT 50`).all<Record<string, unknown>>();
+  // Read one extra row so callers can distinguish a complete history from the
+  // bounded view. A failed D1 result is never treated as an empty history.
+  const result = await db.prepare(`SELECT source, started_at, finished_at, outcome, changed_tables, bytes, failure_code, failure_stage, skip_reason FROM backup_run_history ORDER BY finished_at DESC, id DESC LIMIT ${BACKUP_HISTORY_LIMIT + 1}`).all<Record<string, unknown>>();
+  if ((result as { success?: boolean }).success === false || !Array.isArray(result.results)) throw new Error('history unavailable');
   const safeCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   const sources = new Set(['scheduled', 'synchronous']);
   const outcomes = new Set(['created', 'unchanged', 'cooldown', 'failed']);
-  return (result.results || []).map((value: Record<string, unknown>) => ({
+  const skipReasons = new Set(['cooldown', 'unchanged']);
+  const rawRows = result.results;
+  const rows = rawRows.slice(0, BACKUP_HISTORY_LIMIT).map((value: Record<string, unknown>) => ({
     source: sources.has(String(value.source)) ? String(value.source) as BackupHistoryRow['source'] : 'unknown',
     started_at: typeof value.started_at === 'string' ? value.started_at.slice(0, 40) : null,
     finished_at: typeof value.finished_at === 'string' ? value.finished_at.slice(0, 40) : null,
     outcome: outcomes.has(String(value.outcome)) ? String(value.outcome) as BackupHistoryRow['outcome'] : 'unknown',
     changed_tables: safeCount(value.changed_tables),
     bytes: safeCount(value.bytes),
+    failure_code: safeBackupFailureCode(value.failure_code),
+    failure_stage: safeBackupFailureStage(value.failure_stage),
+    skip_reason: skipReasons.has(String(value.skip_reason)) ? String(value.skip_reason) as BackupSkipReason : null,
   }));
+  return { data: rows, truncated: rawRows.length > BACKUP_HISTORY_LIMIT, limit: BACKUP_HISTORY_LIMIT };
 }
 
 /** Shared enqueue path for the authenticated external HTTP scheduler. */
@@ -1073,16 +1179,17 @@ export async function executeCronBackup(
   opts: { force?: boolean; skipBackup?: boolean } = {},
 ): Promise<{ success: boolean; error?: string; [k: string]: unknown }> {
   const force = Boolean(opts.force);
-  let backup: { ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number } = {
+  let backup: { ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage } = {
     ok: true,
-    key: opts.skipBackup ? 'backups/latest.abk' : undefined,
     skipped: true,
   };
   if (!opts.skipBackup) {
     backup = await runDailyBackup(env, { forceFull: false, consistent: true });
     if (!backup.ok) {
-      console.error('cron_backup_fail', backup.error);
-      return { success: false, error: backup.error || 'Backup failed' };
+      const failureCode = safeBackupFailureCode(backup.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED';
+      const failureStage = safeBackupFailureStage(backup.failure_stage) || 'unknown';
+      console.error('cron_backup_fail', failureCode, failureStage);
+      return { success: false, error: backupFailureMessage(failureCode), failure_code: failureCode, failure_stage: failureStage };
     }
   }
   const backupSkipped = Boolean(opts.skipBackup) || Boolean(backup.skipped);
@@ -1105,21 +1212,22 @@ export async function executeCronBackup(
   if (env.DB && (!backupSkipped || force)) {
     try { logsPurge = await purgeOldLogs(env.DB); } catch (e: any) { console.error('cron_logs_purge_err', String(e)); }
   }
-  console.log('cron_backup_ok', JSON.stringify({ key: backup.key, skipped: backupSkipped, changed_tables: backup.changed_tables ?? 0, purge, dbPurge, logsPurge }));
+  const skipReason: BackupSkipReason = opts.skipBackup ? 'cooldown' : backup.skipped ? 'unchanged' : null;
+  console.log('cron_backup_ok', JSON.stringify({ skipped: backupSkipped, changed_tables: backup.changed_tables ?? 0, purge, dbPurge, logsPurge }));
   return {
     success: true,
     skipped: backupSkipped,
+    snapshot_written: !backupSkipped,
+    skip_reason: skipReason,
     message: backupSkipped
       ? 'Aucune mutation depuis la dernière sauvegarde — purge 7 j exécutée'
       : 'Backup incrémental compressé + purge backups 7 j',
     timestamp: new Date().toISOString(),
-    backup_id: backup.key || null,
     bytes: backup.bytes ?? null,
     changed_tables: backup.changed_tables ?? 0,
     purge_deleted: purge.deleted,
     db_purged_rows: dbPurge.purgedRows,
     logs_purged: logsPurge,
-    data: backupSkipped ? null : backup,
   };
 }
 
@@ -1130,28 +1238,28 @@ export async function purgeExpiredBackups(env: any): Promise<{ deleted: number }
   const workCutoff = nowMs - RESTORE_WORK_MAX_AGE_MS;
   let deleted = 0;
 
-  // 1. Snapshot backups: keep everything <= 7 days old, and always keep the newest MIN_KEEP_SNAPSHOTS
+  // 1. Snapshot archives: merge the current and legacy prefixes so minimum
+  // retention applies globally, not twice. Keep <=7 days and at least 2 newest.
   {
     const snaps: Array<{ key: string; uploadedMs: number }> = [];
-    let cursor: string | undefined;
-    do {
-      const page: any = await env.IMAGES.list({ prefix: 'backups/30m/', ...(cursor ? { cursor } : {}), limit: 500 });
-      for (const obj of page.objects || []) {
-        const key = String(obj.key || '');
-        if (key.endsWith('manifest.json')) {
-          try { await env.IMAGES.delete(key); deleted++; } catch { /* */ }
-          continue;
+    for (const prefix of [BACKUP_SNAPSHOT_PREFIX, LEGACY_BACKUP_SNAPSHOT_PREFIX]) {
+      let cursor: string | undefined;
+      do {
+        const page: any = await env.IMAGES.list({ prefix, ...(cursor ? { cursor } : {}), limit: 500 });
+        for (const obj of page.objects || []) {
+          const key = String(obj.key || '');
+          if (!isBackupSnapshotKey(key)) continue;
+          const uploadedMs = obj.uploaded ? new Date(obj.uploaded).getTime() : 0;
+          snaps.push({ key, uploadedMs });
         }
-        const uploadedMs = obj.uploaded ? new Date(obj.uploaded).getTime() : 0;
-        snaps.push({ key, uploadedMs });
-      }
-      cursor = page.truncated ? page.cursor : undefined;
-    } while (cursor);
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+    }
     snaps.sort((a, b) => b.uploadedMs - a.uploadedMs);
     for (let i = MIN_KEEP_SNAPSHOTS; i < snaps.length; i++) {
-      const s = snaps[i];
-      if (s.uploadedMs && s.uploadedMs < cutoff) {
-        try { await env.IMAGES.delete(s.key); deleted++; } catch { /* */ }
+      const snapshot = snaps[i];
+      if (snapshot.uploadedMs && snapshot.uploadedMs < cutoff) {
+        try { await env.IMAGES.delete(snapshot.key); deleted++; } catch { /* */ }
       }
     }
   }
@@ -1574,26 +1682,45 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   app.post('/api/admin/backup-now', async (c) => {
     const gate = await verifyBackupAccess(c, { requireBackupToken: false });
     if (!gate.ok) return gate.response;
+    const startedAt = new Date().toISOString();
     const result = await runDailyBackup(c.env, { forceFull: true, consistent: true });
-    if (!result.ok) return c.json({ success: false, error: result.error }, 500);
+    const finishedAt = new Date().toISOString();
+    await recordBackupRunHistory(c.env.DB, {
+      source: 'synchronous', startedAt, finishedAt, success: result.ok, cooldown: false,
+      result: {
+        changed_tables: result.changed_tables,
+        bytes: result.bytes,
+        skipped: result.skipped,
+        failure_code: safeBackupFailureCode(result.failure_code),
+        failure_stage: safeBackupFailureStage(result.failure_stage),
+      },
+    });
+    if (!result.ok) return c.json({
+      success: false,
+      code: safeBackupFailureCode(result.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED',
+      failure_stage: safeBackupFailureStage(result.failure_stage),
+      error: backupFailureMessage(result.failure_code),
+    }, 500);
     // Background: purge old backups without blocking the response
     try {
       enqueue(c.executionCtx as any, async () => {
         await purgeExpiredBackups(c.env);
       });
     } catch { /* */ }
-    return c.json({ success: true, data: result, message: `Sauvegarde créée: ${result.key}` });
+    return c.json({ success: true, data: { bytes: result.bytes ?? null, r2_keys: result.r2_keys ?? null, changed_tables: result.changed_tables ?? 0 }, message: 'Sauvegarde créée.' });
   });
   
   app.get('/api/admin/backup-status', async (c) => {
     const gate = await verifyBackupAccess(c, { requireBackupToken: false });
     if (!gate.ok) return gate.response;
+    c.header('Cache-Control', 'private, no-store');
     try {
       if (!c.env.IMAGES) throw new Error('R2 unavailable');
       const obj = await c.env.IMAGES.head('backups/latest.abk');
       const lastCheckedAt = await lastBackupRunAt(c.env);
       const meta = ((obj as any)?.customMetadata || {}) as Record<string, string>;
       // Job details are deliberately limited: errors may contain private paths or data.
+      let cronStatus: 'available' | 'unavailable' = 'unavailable';
       let cronJob: {
         id: string;
         status: string;
@@ -1605,19 +1732,32 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         snapshot_written: boolean | null;
         bytes: number | null;
         changed_tables: number | null;
-        failure_code: string | null;
+        failure_code: BackupFailureCode | null;
+        failure_stage: BackupFailureStage | null;
+        skip_reason: BackupSkipReason;
       } | null = null;
       try {
         const hub = cronHub(c.env);
         const response = hub && await hub.fetch('https://cron-backup/cron-backup/status');
         if (response?.ok) {
-          const result = await response.json() as { success?: boolean; data?: CronBackupJob };
-          const job = result.success && result.data;
+          const result = await response.json() as { success?: boolean; data?: CronBackupJob | null };
+          if (result.success === true && result.data === null) cronStatus = 'available';
+          const job = result.success === true ? result.data : null;
           if (job && ['queued', 'running', 'ok', 'failed'].includes(job.status)) {
+            cronStatus = 'available';
             const jobResult = job.result || {};
-            const backupId = typeof jobResult.backup_id === 'string' ? jobResult.backup_id : null;
-            const terminal = job.status === 'ok' || job.status === 'failed';
-            const allowedFailureCodes = new Set(['BACKUP_STORAGE_UNAVAILABLE', 'BACKUP_SCHEDULED_JOB_FAILED']);
+            const snapshotWritten = typeof jobResult.snapshot_written === 'boolean'
+              ? jobResult.snapshot_written
+              : job.status === 'ok' && jobResult.success === true && jobResult.skipped !== true && typeof jobResult.backup_id === 'string'
+                ? true : null;
+            const skipReason = job.skip_reason === 'cooldown' || job.skip_reason === 'unchanged'
+              ? job.skip_reason
+              : jobResult.skip_reason === 'cooldown' || jobResult.skip_reason === 'unchanged'
+                ? jobResult.skip_reason
+                : job.skip_backup ? 'cooldown' : null;
+            const failureCode = job.status === 'failed'
+              ? safeBackupFailureCode(job.failure_code) || safeBackupFailureCode(job.error) || 'BACKUP_SCHEDULED_JOB_FAILED'
+              : null;
             cronJob = {
               id: job.id,
               status: job.status,
@@ -1625,11 +1765,13 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
               started_at: job.started_at || null,
               finished_at: job.finished_at || null,
               attempts: Number.isSafeInteger(job.attempts) && Number(job.attempts) >= 0 ? Number(job.attempts) : 0,
-              skipped: typeof jobResult.skipped === 'boolean' ? jobResult.skipped : null,
-              snapshot_written: terminal ? job.status === 'ok' && jobResult.success === true && jobResult.skipped !== true && Boolean(backupId) : null,
+              skipped: typeof jobResult.skipped === 'boolean' ? jobResult.skipped : typeof job.skip_backup === 'boolean' ? job.skip_backup : null,
+              snapshot_written: snapshotWritten,
               bytes: typeof jobResult.bytes === 'number' && Number.isSafeInteger(jobResult.bytes) && jobResult.bytes >= 0 ? jobResult.bytes : null,
               changed_tables: typeof jobResult.changed_tables === 'number' && Number.isSafeInteger(jobResult.changed_tables) && jobResult.changed_tables >= 0 ? jobResult.changed_tables : null,
-              failure_code: job.status === 'failed' ? (allowedFailureCodes.has(String(job.error || '')) ? String(job.error) : 'BACKUP_SCHEDULED_JOB_FAILED') : null,
+              failure_code: failureCode,
+              failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
+              skip_reason: skipReason,
             };
           }
         }
@@ -1639,6 +1781,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         data: {
           has_latest: !!obj,
           last_checked: lastCheckedAt ? new Date(lastCheckedAt).toISOString() : null,
+          cron_status: cronStatus,
           cron_job: cronJob,
           uploaded: (obj as any)?.uploaded?.toString?.() || null,
           size: (obj as any)?.size || null,
@@ -1660,7 +1803,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     if (!gate.ok) return gate.response;
     c.header('Cache-Control', 'private, no-store');
     try {
-      return c.json({ success: true, data: await readBackupRunHistory(c.env.DB) });
+      return c.json({ success: true, ...(await readBackupRunHistory(c.env.DB)) });
     } catch {
       return c.json({ success: false, code: 'BACKUP_HISTORY_UNAVAILABLE', error: 'Historique des sauvegardes indisponible.' }, 503);
     }
@@ -1669,43 +1812,53 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   app.get('/api/admin/backups', async (c) => {
     const gate = await verifyBackupAccess(c, { requireBackupToken: false });
     if (!gate.ok) return gate.response;
-    if (!c.env.IMAGES) return c.json({ success: false, error: 'R2 indisponible' }, 503);
-    const items: any[] = [];
-    let cursor: string | undefined;
-    do {
-      const page: any = await c.env.IMAGES.list({ prefix: 'backups/', ...(cursor ? { cursor } : {}), limit: 200 });
-      for (const obj of page.objects || []) {
-        const key = String(obj.key || '');
-        // UI list: only encrypted .abk under 30m + latest pointer.
-        // pre-revert safety copies stay on R2 but are hidden from the restore dropdown.
-        if (key.includes('manifest')) continue;
-        if (!key.endsWith('.abk')) continue;
-        if (key !== 'backups/latest.abk' && !key.startsWith('backups/30m/')) continue;
-        items.push({
-          key,
-          size: obj.size,
-          uploaded: obj.uploaded ? new Date(obj.uploaded).toISOString() : null,
-        });
-      }
-      cursor = page.truncated ? page.cursor : undefined;
-    } while (cursor);
-    // Always surface latest pointer if present
+    c.header('Cache-Control', 'private, no-store');
+    if (!c.env.IMAGES) return c.json({ success: false, code: 'BACKUP_R2_LIST_UNAVAILABLE', error: 'R2 indisponible.' }, 503);
     try {
+      const items: Array<{ key: string; size?: number; uploaded: string | null }> = [];
+      let cursor: string | undefined;
+      const seenCursors = new Set<string>();
+      let pages = 0;
+      do {
+        if (++pages > 100) throw new Error('incomplete_listing');
+        const page: any = await c.env.IMAGES.list({ prefix: 'backups/', ...(cursor ? { cursor } : {}), limit: 200 });
+        if (!page || !Array.isArray(page.objects)) throw new Error('invalid_listing');
+        for (const obj of page.objects) {
+          const key = String(obj?.key || '');
+          // Include current and legacy snapshot archives + latest pointer;
+          // pre-revert safety copies remain hidden from restore selection.
+          if (key !== 'backups/latest.abk' && !isBackupSnapshotKey(key)) continue;
+          const uploadedMs = obj.uploaded ? new Date(obj.uploaded).getTime() : NaN;
+          items.push({ key, size: typeof obj.size === 'number' && Number.isSafeInteger(obj.size) && obj.size >= 0 ? obj.size : undefined,
+            uploaded: Number.isFinite(uploadedMs) ? new Date(uploadedMs).toISOString() : null });
+        }
+        if (page.truncated) {
+          const next = typeof page.cursor === 'string' ? page.cursor : '';
+          if (!next || seenCursors.has(next)) throw new Error('incomplete_listing');
+          seenCursors.add(next);
+          cursor = next;
+        } else cursor = undefined;
+      } while (cursor);
+
+      // Confirm the latest pointer separately; a failed HEAD must never look
+      // like a complete empty listing in Settings.
       const latest = await c.env.IMAGES.head('backups/latest.abk');
-      if (latest && !items.some((x) => x.key === 'backups/latest.abk')) {
-        items.unshift({
-          key: 'backups/latest.abk',
-          size: (latest as any).size,
-          uploaded: (latest as any).uploaded ? new Date((latest as any).uploaded).toISOString() : null,
-        });
+      if (latest && !items.some(item => item.key === 'backups/latest.abk')) {
+        const uploadedMs = latest.uploaded ? new Date(latest.uploaded).getTime() : NaN;
+        items.unshift({ key: 'backups/latest.abk',
+          size: typeof latest.size === 'number' && Number.isSafeInteger(latest.size) && latest.size >= 0 ? latest.size : undefined,
+          uploaded: Number.isFinite(uploadedMs) ? new Date(uploadedMs).toISOString() : null });
       }
-    } catch { /* */ }
-    items.sort((a, b) => {
-      if (a.key === 'backups/latest.abk') return -1;
-      if (b.key === 'backups/latest.abk') return 1;
-      return String(b.uploaded || '').localeCompare(String(a.uploaded || ''));
-    });
-    return c.json({ success: true, data: items.slice(0, 100) });
+      items.sort((a, b) => {
+        if (a.key === 'backups/latest.abk') return -1;
+        if (b.key === 'backups/latest.abk') return 1;
+        return String(b.uploaded || '').localeCompare(String(a.uploaded || ''));
+      });
+      const limit = 100;
+      return c.json({ success: true, data: items.slice(0, limit), total: items.length, limit, truncated: items.length > limit, complete: true });
+    } catch {
+      return c.json({ success: false, code: 'BACKUP_R2_LIST_UNAVAILABLE', error: 'La liste R2 est indisponible ou incomplète.' }, 503);
+    }
   });
   
   /** Download backup binary (.abk) or JSON via API only (never public R2 URL). */
@@ -2229,8 +2382,8 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
    * External cron-job.org entry point (and manual fallback).
    *
    * A 202 response means the Durable Object accepted the job, not that the
-   * backup completed. Poll GET /api/cron/backup-status and require status=ok.
-   * `?wait=1` keeps the synchronous behaviour for short manual runs / tests.
+   * backup completed. Poll /api/cron/backup-status?job_id=<job_id> and require
+   * a matching terminal status. `?wait=1` keeps synchronous behavior for tests.
    */
   app.post('/api/cron/backup-execute', async (c) => {
     const denied = cronAuth(c);
@@ -2267,7 +2420,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
             ? 'Sauvegarde déjà faite il y a moins de 12 h — purge 7 j lancée en arrière-plan'
             : queued.alreadyRunning
               ? 'Une sauvegarde est déjà en cours'
-              : 'Demande acceptée — vérifier le résultat avec GET /api/cron/backup-status',
+              : 'Demande acceptée — vérifier le résultat avec GET /api/cron/backup-status?job_id=<job_id>',
           job_id: queued.job.id,
           status: queued.job.status,
           started,
@@ -2280,10 +2433,25 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       const lastRunAt = force ? 0 : await lastBackupRunAt(c.env);
       const unchanged = !force && lastRunAt > 0 && Date.now() - lastRunAt < BACKUP_CRON_COOLDOWN_SEC * 1000;
       const result = await executeCronBackup(c.env, { force, skipBackup: unchanged });
+      const safeResult = {
+        skipped: typeof result.skipped === 'boolean' ? result.skipped : null,
+        snapshot_written: typeof result.snapshot_written === 'boolean' ? result.snapshot_written : null,
+        skip_reason: result.skip_reason === 'cooldown' || result.skip_reason === 'unchanged' ? result.skip_reason : null,
+        bytes: typeof result.bytes === 'number' ? result.bytes : null,
+        changed_tables: typeof result.changed_tables === 'number' ? result.changed_tables : null,
+        failure_code: safeBackupFailureCode(result.failure_code),
+        failure_stage: safeBackupFailureStage(result.failure_stage),
+      };
+      await recordBackupRunHistory(c.env.DB, {
+        source: 'scheduled', startedAt: started, finishedAt: new Date().toISOString(),
+        success: result.success === true, cooldown: unchanged, result: safeResult,
+      });
       const agentPurge = await purgeAgentSafe(c.env);
       if (!result.success) {
         await notifyFailure();
-        return c.json({ success: false, error: 'La sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.', code: 'BACKUP_FAILED', timestamp: started }, 500);
+        const failureCode = safeBackupFailureCode(result.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED';
+        const failureStage = safeBackupFailureStage(result.failure_stage) || 'worker_execution';
+        return c.json({ success: false, error: backupFailureMessage(failureCode), code: failureCode, failure_stage: failureStage, timestamp: started }, 500);
       }
       return c.json({ ...result, started, agent_chats_purged: agentPurge.deleted });
     } catch {
@@ -2303,7 +2471,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
     const denied = cronAuth(c);
     if (denied) return denied;
     try {
-      return c.json({ success: true, data: await readBackupRunHistory(c.env.DB) });
+      return c.json({ success: true, ...(await readBackupRunHistory(c.env.DB)) });
     } catch {
       return c.json({ success: false, code: 'BACKUP_HISTORY_UNAVAILABLE' }, 503);
     }
@@ -2313,14 +2481,51 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   app.get('/api/cron/backup-status', async (c) => {
     const denied = cronAuth(c);
     if (denied) return denied;
+    c.header('Cache-Control', 'private, no-store');
     const hub = cronHub(c.env);
     if (!hub) return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
     try {
       const response = await hub.fetch('https://cron-backup/cron-backup/status');
       if (!response.ok) return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
       const result = await response.json() as { success?: boolean; data?: CronBackupJob | null };
-      if (result.success !== true || !result.data) return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
-      return c.json(result);
+      const job = result.success === true ? result.data : null;
+      if (!job || !['queued', 'running', 'ok', 'failed'].includes(job.status)) return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
+      const requestedJobId = c.req.query('job_id');
+      if (requestedJobId && (requestedJobId.length > 128 || requestedJobId !== job.id)) return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
+      const jobResult = job.result || {};
+      const failureCode = job.status === 'failed'
+        ? safeBackupFailureCode(job.failure_code) || safeBackupFailureCode(job.error) || 'BACKUP_SCHEDULED_JOB_FAILED'
+        : null;
+      const skipReason: BackupSkipReason = job.skip_reason === 'cooldown' || job.skip_reason === 'unchanged'
+        ? job.skip_reason
+        : jobResult.skip_reason === 'cooldown' || jobResult.skip_reason === 'unchanged'
+          ? jobResult.skip_reason : job.skip_backup ? 'cooldown' : null;
+      const snapshotWritten = typeof jobResult.snapshot_written === 'boolean'
+        ? jobResult.snapshot_written
+        : job.status === 'ok' && jobResult.success === true && jobResult.skipped !== true && typeof jobResult.backup_id === 'string'
+          ? true : null;
+      const skipped = typeof jobResult.skipped === 'boolean' ? jobResult.skipped
+        : typeof job.skip_backup === 'boolean' ? job.skip_backup : null;
+      const safeCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+      return c.json({ success: true, data: {
+        id: job.id, status: job.status, force: Boolean(job.force), skip_backup: Boolean(job.skip_backup),
+        queued_at: job.queued_at || null, started_at: job.started_at || null, finished_at: job.finished_at || null,
+        attempts: Number.isSafeInteger(job.attempts) && Number(job.attempts) >= 0 ? Number(job.attempts) : 0,
+        failure_code: failureCode,
+        failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
+        skip_reason: skipReason,
+        error: failureCode || undefined,
+        result: {
+          success: jobResult.success === true,
+          skipped,
+          snapshot_written: snapshotWritten,
+          skip_reason: skipReason,
+          bytes: safeCount(jobResult.bytes),
+          changed_tables: safeCount(jobResult.changed_tables),
+          failure_code: failureCode,
+          failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
+        },
+      } });
     } catch {
       return c.json({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' }, 503);
     }

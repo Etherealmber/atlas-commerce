@@ -45,8 +45,8 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       },
       DB: {
         batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())),
-        prepare: () => {
-          d1Queries++;
+        prepare: (sql: string) => {
+          if (!sql.includes('backup_run_history')) d1Queries++;
           return {
             all: async () => ({ results: [] }),
             first: async () => null,
@@ -318,11 +318,14 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const { runDailyBackup, purgeExpiredBackups } = await import('../routes/backups');
     const r2Store = new Map<string, { bytes: Uint8Array; uploaded: Date }>();
     const now = Date.now();
-    // 4 snapshots all older than 7 days -> newest 2 must remain, older 2 must be deleted
+    // Six snapshots across the current and legacy prefixes are older than
+    // seven days -> keep the two newest globally, delete the other four.
     r2Store.set('backups/30m/atlas-1.abk', { bytes: new Uint8Array([1]), uploaded: new Date(now - 12 * 86400_000) });
     r2Store.set('backups/30m/atlas-2.abk', { bytes: new Uint8Array([2]), uploaded: new Date(now - 10 * 86400_000) });
     r2Store.set('backups/30m/atlas-3.abk', { bytes: new Uint8Array([3]), uploaded: new Date(now - 9 * 86400_000) });
     r2Store.set('backups/30m/atlas-4.abk', { bytes: new Uint8Array([4]), uploaded: new Date(now - 8 * 86400_000) });
+    r2Store.set('backups/snapshots/atlas-5.abk', { bytes: new Uint8Array([5]), uploaded: new Date(now - 8.5 * 86400_000) });
+    r2Store.set('backups/snapshots/atlas-6.abk', { bytes: new Uint8Array([6]), uploaded: new Date(now - 7.5 * 86400_000) });
     r2Store.set('backups/pre-revert/old.abk', { bytes: new Uint8Array([5]), uploaded: new Date(now - 9 * 86400_000) });
     r2Store.set('backups/restore-work/stale.abk', { bytes: new Uint8Array([6]), uploaded: new Date(now - 36 * 3600_000) });
     r2Store.set('backups/restore-work/active.abk', { bytes: new Uint8Array([7]), uploaded: new Date(now - 2 * 3600_000) });
@@ -357,9 +360,11 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     };
 
     const purgeRes = await purgeExpiredBackups(env);
-    expect(purgeRes.deleted).toBe(4); // atlas-1, atlas-2, pre-revert/old, restore-work/stale
-    expect(r2Store.has('backups/30m/atlas-3.abk')).toBe(true);
+    expect(purgeRes.deleted).toBe(6); // four old snapshots across both prefixes + pre-revert/old + stale restore-work
+    expect(r2Store.has('backups/30m/atlas-3.abk')).toBe(false);
     expect(r2Store.has('backups/30m/atlas-4.abk')).toBe(true);
+    expect(r2Store.has('backups/snapshots/atlas-5.abk')).toBe(false);
+    expect(r2Store.has('backups/snapshots/atlas-6.abk')).toBe(true);
     expect(r2Store.has('backups/restore-work/active.abk')).toBe(true);
 
     const snap = await runDailyBackup(env, { forceFull: true });
@@ -421,10 +426,13 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const res = await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env);
     expect(res.status).toBe(202);
     const j = (await res.json()) as any;
-    expect(j).toMatchObject({ success: true, accepted: true, queued: true, skipped: false });
+    expect(j).toMatchObject({ success: true, accepted: true, queued: true, skipped: false, status: 'queued' });
     expect(d1Queries).toBe(0); // no table was read while the HTTP caller received 202
-    const pendingStatus = await (await app.request('/api/cron/backup-status', { headers }, env)).json() as any;
-    expect(pendingStatus.data).toMatchObject({ id: j.job_id, status: 'queued' });
+    const pendingStatusResponse = await app.request(`/api/cron/backup-status?job_id=${encodeURIComponent(j.job_id)}`, { headers }, env);
+    expect(pendingStatusResponse.headers.get('Cache-Control')).toContain('no-store');
+    const pendingStatus = await pendingStatusResponse.json() as any;
+    expect(pendingStatus.data).toMatchObject({ id: j.job_id, status: 'queued', result: { success: false, snapshot_written: null } });
+    expect(pendingStatus.data.status).not.toBe('ok');
     expect(alarmAt).not.toBeNull();
 
     // A second call while queued does not start another run.
@@ -433,15 +441,31 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
 
     await hub.alarm();
     expect(d1Queries).toBeGreaterThan(0);
-    const status = (await (await app.request('/api/cron/backup-status', { headers }, env)).json()) as any;
-    expect(status.data).toMatchObject({ status: 'ok', attempts: 1 });
-    expect(status.data.result.success).toBe(true);
+    const status = (await (await app.request(`/api/cron/backup-status?job_id=${encodeURIComponent(j.job_id)}`, { headers }, env)).json()) as any;
+    expect(status.data).toMatchObject({ id: j.job_id, status: 'ok', attempts: 1, result: { success: true, snapshot_written: true } });
+    expect(JSON.stringify(status.data)).not.toMatch(/backup_id|key|data:/);
+    const mismatchedStatus = await app.request('/api/cron/backup-status?job_id=not-this-job', { headers }, env);
+    expect(mismatchedStatus.status).toBe(503);
+    expect(await mismatchedStatus.json()).toMatchObject({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' });
     const ownerStatus = await (await app.request('/api/admin/backup-status', {}, env)).json() as any;
-    expect(ownerStatus.data.cron_job).toMatchObject({ status: 'ok', skipped: false });
-    store.set('cron_job', { id: 'old', status: 'failed', queued_at: new Date().toISOString(), error: 'private diagnostic data' });
+    expect(ownerStatus.data.cron_job).toMatchObject({ status: 'ok', skipped: false, snapshot_written: true });
+    store.set('cron_job', {
+      id: 'old', status: 'failed', queued_at: new Date().toISOString(), error: 'private diagnostic data',
+      failure_stage: 'private-stage', result: { backup_id: 'private-key', failure_code: 'private-code', failure_stage: 'private-stage', data: { key: 'private-key' } },
+    });
     const failedStatus = await (await app.request('/api/admin/backup-status', {}, env)).json() as any;
-    expect(failedStatus.data.cron_job).toMatchObject({ status: 'failed' });
-    expect(JSON.stringify(failedStatus)).not.toContain('private diagnostic data');
+    expect(failedStatus.data.cron_job).toMatchObject({ status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: null });
+    expect(JSON.stringify(failedStatus)).not.toMatch(/private diagnostic data|private-stage|private-code|private-key/);
+    const failedCronStatus = await (await app.request('/api/cron/backup-status', { headers }, env)).json() as any;
+    expect(failedCronStatus.data).toMatchObject({ status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', result: { failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: null } });
+    expect(JSON.stringify(failedCronStatus)).not.toMatch(/private diagnostic data|private-stage|private-code|private-key/);
+
+    // Legacy terminal jobs are sanitized too; the old backup_id is only used
+    // to infer a boolean result and is never returned.
+    store.set('cron_job', { id: 'legacy-ok', status: 'ok', queued_at: new Date().toISOString(), result: { success: true, skipped: false, backup_id: 'legacy-private-key' } });
+    const legacyStatus = await (await app.request('/api/cron/backup-status', { headers }, env)).json() as any;
+    expect(legacyStatus.data.result.snapshot_written).toBe(true);
+    expect(JSON.stringify(legacyStatus)).not.toContain('legacy-private-key');
 
     // A failed or malformed Durable Object response is not an accepted job.
     env.RESTORE_HUB.get = () => ({ fetch: async () => new Response('{}', { status: 503 }) });
@@ -455,6 +479,8 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(await unavailableStatus.json()).toMatchObject({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' });
     env.RESTORE_HUB = undefined;
     expect((await app.request('/api/cron/backup-status', { headers }, env)).status).toBe(503);
+    const unavailableAdminStatus = await (await app.request('/api/admin/backup-status', {}, env)).json() as any;
+    expect(unavailableAdminStatus).toMatchObject({ success: true, data: { cron_status: 'unavailable' } });
 
     // Unauthorized callers get nothing.
     expect((await app.request('/api/cron/backup-status', {}, env)).status).toBe(401);

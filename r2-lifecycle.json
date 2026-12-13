@@ -69,6 +69,19 @@
       }
     },
     {
+      "id": "expire-backups-snapshots-14d",
+      "enabled": true,
+      "conditions": {
+        "prefix": "backups/snapshots/"
+      },
+      "deleteObjectsTransition": {
+        "condition": {
+          "type": "Age",
+          "maxAge": 14
+        }
+      }
+    },
+    {
       "id": "expire-backups-prerevert-14d",
       "enabled": true,
       "conditions": {

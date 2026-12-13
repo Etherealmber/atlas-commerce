@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { expect, it, vi } from 'vitest';
@@ -93,25 +94,54 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
   try {
     const db = await mf.getD1Database('DB');
     const r2 = await mf.getR2Bucket('IMAGES');
+    for (const name of ['0025_backup_run_history.sql', '0026_backup_run_diagnostic_fields.sql']) {
+      const migration = readFileSync(`migrations/${name}`, 'utf8')
+        .split('\n').filter(line => !line.trimStart().startsWith('--')).join('\n');
+      for (const statement of migration.split(';').map(sql => sql.trim()).filter(Boolean)) await db.prepare(statement).run();
+    }
     await db.exec('CREATE TABLE clients(id INTEGER PRIMARY KEY, name TEXT NOT NULL);\nCREATE TABLE invoices(id INTEGER PRIMARY KEY, client_id INTEGER REFERENCES clients(id));\nINSERT INTO clients VALUES (1, "backup version");\nINSERT INTO invoices VALUES (1, 1);');
     const backup = await mf.dispatchFetch('https://local.test/api/admin/backup-now', { method: 'POST' });
     expect(backup.status).toBe(200);
-    const statusBefore = await (await mf.dispatchFetch('https://local.test/api/admin/backup-status')).json() as any;
+    const backupBody = await backup.json() as any;
+    expect(backupBody.data).toMatchObject({ bytes: expect.any(Number), r2_keys: expect.any(Number), changed_tables: expect.any(Number) });
+    expect(JSON.stringify(backupBody)).not.toMatch(/backup_id|snapshot_sha256|backups\/snapshots\//);
+    const manualHistory = await db.prepare('SELECT source, outcome FROM backup_run_history ORDER BY id DESC LIMIT 1').first();
+    expect(manualHistory).toEqual({ source: 'synchronous', outcome: 'created' });
+    const statusResponse = await mf.dispatchFetch('https://local.test/api/admin/backup-status');
+    expect(statusResponse.headers.get('Cache-Control')).toContain('no-store');
+    const statusBefore = await statusResponse.json() as any;
     expect(statusBefore.data.has_latest).toBe(true);
     expect(statusBefore.data.last_checked).toBeTruthy();
+    expect(statusBefore.data.cron_status).toBe('available');
     const latest = new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer());
+    const currentList = await r2.list({ prefix: 'backups/snapshots/' });
+    const snapshotKey = currentList.objects.find(item => item.key.startsWith('backups/snapshots/'))?.key;
+    expect(snapshotKey).toMatch(/^backups\/snapshots\/atlas-.+\.abk$/);
+    const legacyKey = 'backups/30m/atlas-legacy-fixture.abk';
+    await r2.put(legacyKey, latest);
+    const listed = await mf.dispatchFetch('https://local.test/api/admin/backups');
+    const listedBody = await listed.json() as any;
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get('Cache-Control')).toContain('no-store');
+    expect(listedBody).toMatchObject({ success: true, complete: true, truncated: false });
+    expect(listedBody.data.map((item: any) => item.key)).toEqual(expect.arrayContaining([snapshotKey, legacyKey, 'backups/latest.abk']));
+
+    const restoreArchiveAndWait = async (key: string) => {
+      const response = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }),
+      });
+      expect(response.status).toBe(200);
+      const id = (await response.json() as any).data.job_id;
+      let job: any;
+      await vi.waitFor(async () => {
+        const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${id}`);
+        job = (await status.json() as any).data;
+        expect(job?.status).toBe('ok');
+      }, { timeout: 15000, interval: 100 });
+      return job;
+    };
     await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('current version').run();
-    const response = await mf.dispatchFetch('https://local.test/api/admin/backups/restore', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }),
-    });
-    expect(response.status).toBe(200);
-    const id = (await response.json() as any).data.job_id;
-    let job: any;
-    await vi.waitFor(async () => {
-      const status = await mf.dispatchFetch(`https://local.test/api/admin/backups/restore-status?id=${id}`);
-      job = (await status.json() as any).data;
-      expect(job?.status).toBe('ok');
-    }, { timeout: 15000, interval: 100 });
+    const job = await restoreArchiveAndWait(snapshotKey!);
     expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 1, name: 'backup version' }]);
     expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual([{ id: 1, client_id: 1 }]);
     expect(job.safety_key).toMatch(/^backups\/pre-revert\//);
@@ -136,6 +166,10 @@ it('backs up and restores synthetic data through the worker API and RestoreHub',
     await r2.put(job.safety_key, safetyBytes);
 
     expect(new Uint8Array(await (await r2.get('backups/latest.abk'))!.arrayBuffer())).toEqual(latest);
+    await db.prepare('UPDATE clients SET name = ? WHERE id = 1').bind('legacy restore probe').run();
+    await restoreArchiveAndWait(legacyKey);
+    expect((await db.prepare('SELECT * FROM clients').all()).results).toEqual([{ id: 1, name: 'backup version' }]);
+    expect((await db.prepare('SELECT * FROM invoices').all()).results).toEqual([{ id: 1, client_id: 1 }]);
 
     // An archive beyond the bounded single-request limit is staged outside
     // live tables and published in one transaction with its pre-image.

@@ -20,9 +20,11 @@ it('runs the bounded supervisor harness through the real DO alarm, D1 backup and
   }));
   try {
     const db = await mf.getD1Database('DB');
-    const historyMigration = readFileSync('migrations/0025_backup_run_history.sql', 'utf8')
-      .split('\n').filter(line => !line.trimStart().startsWith('--')).join('\n');
-    for (const statement of historyMigration.split(';').map(sql => sql.trim()).filter(Boolean)) await db.prepare(statement).run();
+    for (const name of ['0025_backup_run_history.sql', '0026_backup_run_diagnostic_fields.sql']) {
+      const historyMigration = readFileSync(`migrations/${name}`, 'utf8')
+        .split('\n').filter(line => !line.trimStart().startsWith('--')).join('\n');
+      for (const statement of historyMigration.split(';').map(sql => sql.trim()).filter(Boolean)) await db.prepare(statement).run();
+    }
     await db.exec("CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT NOT NULL); INSERT INTO products VALUES (1, 'scheduled smoke');");
 
     const handler = await mf.getWorker();
@@ -34,7 +36,8 @@ it('runs the bounded supervisor harness through the real DO alarm, D1 backup and
     const namespace = await mf.getDurableObjectNamespace('RESTORE_HUB');
     const stub = namespace.get(namespace.idFromName('cron-backup'));
     const status = await (await stub.fetch('https://cron-backup/cron-backup/status')).json() as any;
-    expect(status.data).toMatchObject({ status: 'ok', attempts: 1, result: { success: true } });
+    expect(status.data).toMatchObject({ status: 'ok', attempts: 1, result: { success: true, snapshot_written: true } });
+    expect(JSON.stringify(status.data)).not.toMatch(/backup_id|private-object-key|data:/);
 
     const r2 = await mf.getR2Bucket('IMAGES');
     const latest = await r2.get('backups/latest.abk');

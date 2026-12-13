@@ -45,10 +45,10 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, status: 'ready', now: Date.parse('2026-10-20T00:00:00Z') })));
       expect(host.querySelector('.bk-dot--warn')).toBeTruthy();
       expect(host.textContent).toContain('plus de 36 heures');
-      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: makeCronJob('failed', null, null) })));
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronStatus: 'ready', cronJob: makeCronJob('failed', null, null) })));
       expect(host.textContent).toContain('Échec');
-      expect(host.querySelector('[role="alert"]')?.textContent).toContain('La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.');
-      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronJob: makeCronJob('ok', '2026-10-20T11:59:00Z', false) })));
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('La dernière sauvegarde planifiée a échoué. Code : BACKUP_SCHEDULED_JOB_FAILED. Vérifiez le diagnostic avant de réessayer.');
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronStatus: 'ready', cronJob: makeCronJob('ok', '2026-10-20T11:59:00Z', false) })));
       expect(host.textContent).toContain('Terminée');
       expect(host.querySelector('[role="alert"]')).toBeNull();
       const { MESSAGES } = await import('../i18n/messages');
@@ -56,7 +56,7 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
       expect(failureMessage?.[1]).not.toBe(failureMessage?.[0]);
       expect(failureMessage?.[2]).not.toBe(failureMessage?.[0]);
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list: [], status: 'ready' })));
-      expect(host.textContent).toContain('Aucune sauvegarde détectée');
+      expect(host.textContent).toContain('Aucun snapshot détecté dans la liste complète.');
     } finally { await act(async () => root.unmount()); host.remove(); }
   });
   it('places backup management under database and never clears a running restore from the overlay', () => {
@@ -77,7 +77,7 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
 
   it('shows cron status, sanitized run history, and R2 listing evidence from Settings', () => {
     const src = readFileSync('src/pages/Settings.tsx', 'utf8');
-    expect(src).toContain('<BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />');
+    expect(src).toContain('<BackupStatusStrip list={backupList} status={backupListStatus} truncated={backupListTruncated} total={backupListTotal} checkedAt={backupCheckedAt} cronJob={backupCronJob} cronStatus={backupStatusStatus} />');
     expect(src).toContain('<BackupDiagnosticsPanel');
     expect(src).toContain('history={backupHistory}');
     expect(src).toContain('r2Items={backupList}');

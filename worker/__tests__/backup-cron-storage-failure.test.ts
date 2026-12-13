@@ -10,6 +10,23 @@ vi.mock('../lib/reports', () => ({ ensureReportTables: reports.ensure, reportCra
 beforeEach(() => vi.clearAllMocks());
 
 describe('scheduled backup storage failures', () => {
+  it('returns only a bounded diagnostic for the synchronous no-DO fallback', async () => {
+    const { registerBackupRoutes } = await import('../routes/backups');
+    const app = new Hono<{ Bindings: any }>();
+    registerBackupRoutes(app, {
+      requireOwner: () => ({ ok: true, username: 'owner' }),
+      hmacSha256Hex: async () => 'hmac', writeAudit: async () => {},
+      purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }),
+    });
+    const response = await app.request('/api/cron/backup-execute', {
+      method: 'POST', headers: { Authorization: 'Bearer cron-secret' },
+    }, { CRON_SECRET: 'cron-secret' });
+    expect(response.status).toBe(500);
+    const body = await response.json() as any;
+    expect(body).toMatchObject({ success: false, code: 'BACKUP_DATABASE_UNAVAILABLE', failure_stage: 'configuration' });
+    expect(JSON.stringify(body)).not.toMatch(/binding missing|private|password|token/);
+  });
+
   it('returns a controlled queue error and notifies without exposing a Durable Object quota detail', async () => {
     const { registerBackupRoutes } = await import('../routes/backups');
     const { RestoreHub } = await import('../durable/RestoreHub');

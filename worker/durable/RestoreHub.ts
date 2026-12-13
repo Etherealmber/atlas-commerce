@@ -10,6 +10,7 @@ import { restoreStagedReplacement } from '../lib/restoreStagedReplacement';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { RECEIPT_RESTORE_GROUP } from '../lib/restoreReceiptGroup';
 import { hashCanonicalPayload } from '../lib/idempotency';
+import { safeBackupFailureCode, safeBackupFailureStage, type BackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
 
 /** A running cron backup older than this is considered dead and may be restarted. */
 const CRON_STALE_MS = 20 * 60 * 1000;
@@ -272,6 +273,8 @@ export class RestoreHub {
         status: 'failed',
         finished_at: finishedAt,
         error: 'BACKUP_STORAGE_UNAVAILABLE',
+        failure_code: 'BACKUP_STORAGE_UNAVAILABLE',
+        failure_stage: 'status',
       };
       this.cronStatusFallback = failed;
       try {
@@ -279,12 +282,12 @@ export class RestoreHub {
         if (!persisted) { clearFallbackForThisJob(); return; }
       } catch {
         console.error('cron_backup_status_write_unavailable');
-        await recordRun(finishedAt, false);
+        await recordRun(finishedAt, false, { failure_code: 'BACKUP_STORAGE_UNAVAILABLE', failure_stage: 'status' });
         await notifyScheduledBackupFailure(this.env);
         // A failed terminal write must reject the alarm so the runtime can retry.
         throw new Error('BACKUP_STORAGE_UNAVAILABLE');
       }
-      await recordRun(finishedAt, false);
+      await recordRun(finishedAt, false, { failure_code: 'BACKUP_STORAGE_UNAVAILABLE', failure_stage: 'status' });
       await notifyScheduledBackupFailure(this.env);
       return;
     }
@@ -301,10 +304,12 @@ export class RestoreHub {
         status: 'failed',
         finished_at: finishedAt,
         error: 'BACKUP_SCHEDULED_JOB_FAILED',
+        failure_code: 'BACKUP_SCHEDULED_JOB_FAILED',
+        failure_stage: 'worker_execution',
       };
       try {
         const persisted = await this.writeCronJobIfCurrent(failed, running.attempts || 0, ['running']);
-        if (!persisted) { clearFallbackForThisJob(); await recordRun(finishedAt, false); return; }
+        if (!persisted) { clearFallbackForThisJob(); await recordRun(finishedAt, false, { failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: 'worker_execution' }); return; }
         this.cronStatusFallback = failed;
       } catch {
         this.cronStatusFallback = {
@@ -312,31 +317,51 @@ export class RestoreHub {
           status: 'failed',
           finished_at: finishedAt,
           error: 'BACKUP_STORAGE_UNAVAILABLE',
+          failure_code: 'BACKUP_STORAGE_UNAVAILABLE',
+          failure_stage: 'status',
         };
         console.error('cron_backup_status_write_unavailable');
-        await recordRun(finishedAt, false);
+        await recordRun(finishedAt, false, { failure_code: 'BACKUP_STORAGE_UNAVAILABLE', failure_stage: 'status' });
         await notifyScheduledBackupFailure(this.env);
         throw new Error('BACKUP_STORAGE_UNAVAILABLE');
       }
-      await recordRun(finishedAt, false);
+      await recordRun(finishedAt, false, { failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: 'worker_execution' });
       await notifyScheduledBackupFailure(this.env);
       return;
     }
 
     const finishedAt = new Date().toISOString();
+    const success = result.success === true;
+    const safeCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    const failureCode = success ? null : safeBackupFailureCode(result.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED';
+    const failureStage = success ? null : safeBackupFailureStage(result.failure_stage) || 'worker_execution';
+    const skipReason: BackupSkipReason = result.skip_reason === 'cooldown' || result.skip_reason === 'unchanged' ? result.skip_reason : null;
+    const safeResult = {
+      success,
+      skipped: typeof result.skipped === 'boolean' ? result.skipped : null,
+      snapshot_written: typeof result.snapshot_written === 'boolean' ? result.snapshot_written : null,
+      skip_reason: skipReason,
+      bytes: safeCount(result.bytes),
+      changed_tables: safeCount(result.changed_tables),
+      failure_code: failureCode,
+      failure_stage: failureStage,
+    };
     const finished: CronBackupJob = {
       ...running,
-      status: result.success ? 'ok' : 'failed',
+      status: success ? 'ok' : 'failed',
       finished_at: finishedAt,
-      result: { ...result, data: undefined },
-      error: result.success ? undefined : 'BACKUP_SCHEDULED_JOB_FAILED',
+      result: safeResult,
+      failure_code: failureCode || undefined,
+      failure_stage: failureStage || undefined,
+      skip_reason: skipReason,
+      error: failureCode || undefined,
     };
     try {
       const persisted = await this.writeCronJobIfCurrent(finished, running.attempts || 0, ['running']);
       if (!persisted) {
         clearFallbackForThisJob();
-        await recordRun(finishedAt, result.success, result);
-        if (!result.success) await notifyScheduledBackupFailure(this.env);
+        await recordRun(finishedAt, success, safeResult);
+        if (!success) await notifyScheduledBackupFailure(this.env);
         return;
       }
       this.cronStatusFallback = finished;
@@ -348,29 +373,31 @@ export class RestoreHub {
         status: 'failed',
         finished_at: finishedAt,
         error: 'BACKUP_STORAGE_UNAVAILABLE',
+        failure_code: 'BACKUP_STORAGE_UNAVAILABLE',
+        failure_stage: 'status',
       };
       this.cronStatusFallback = failed;
       try {
         const persisted = await this.writeCronJobIfCurrent(failed, running.attempts || 0, ['running']);
         if (!persisted) {
           clearFallbackForThisJob();
-          await recordRun(finishedAt, result.success, result);
-          if (!result.success) await notifyScheduledBackupFailure(this.env);
+          await recordRun(finishedAt, success, safeResult);
+          if (!success) await notifyScheduledBackupFailure(this.env);
           return;
         }
       } catch {
         console.error('cron_backup_status_write_unavailable');
-        await recordRun(finishedAt, result.success, result);
+        await recordRun(finishedAt, success, safeResult);
         await notifyScheduledBackupFailure(this.env);
         throw new Error('BACKUP_STORAGE_UNAVAILABLE');
       }
-      await recordRun(finishedAt, result.success, result);
+      await recordRun(finishedAt, success, safeResult);
       await notifyScheduledBackupFailure(this.env);
       return;
     }
 
-    await recordRun(finishedAt, result.success, result);
-    if (!result.success) await notifyScheduledBackupFailure(this.env);
+    await recordRun(finishedAt, success, safeResult);
+    if (!success) await notifyScheduledBackupFailure(this.env);
   }
 
   /** Prevent start/cancel/job requests from interleaving with the transaction. */

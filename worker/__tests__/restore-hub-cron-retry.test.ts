@@ -30,7 +30,7 @@ describe('Durable Object cron backup alarm recovery', () => {
       store.set(key, structuredClone(value));
     };
     const hub = new RestoreHub(stateFor(store, put) as any, {} as any);
-    executeCronBackup.mockResolvedValue({ success: true, skipped: false, bytes: 64, backup_id: 'private-object-key' });
+    executeCronBackup.mockResolvedValue({ success: true, skipped: false, snapshot_written: true, skip_reason: null, bytes: 64, changed_tables: 3, backup_id: 'private-object-key', data: { key: 'private-object-key' } });
 
     const accepted = await hub.fetch(new Request('https://cron-backup/cron-backup/start', { method: 'POST', body: JSON.stringify({ force: false }) }));
     expect(accepted.status).toBe(200);
@@ -41,8 +41,12 @@ describe('Durable Object cron backup alarm recovery', () => {
     failTerminalWrites = false;
     await hub.alarm();
     expect(executeCronBackup).toHaveBeenCalledTimes(2);
-    expect(store.get('cron_job')).toMatchObject({ id: interrupted.id, status: 'ok', attempts: 2 });
+    expect(store.get('cron_job')).toMatchObject({
+      id: interrupted.id, status: 'ok', attempts: 2,
+      result: { success: true, snapshot_written: true, skip_reason: null, bytes: 64, changed_tables: 3 },
+    });
     expect(store.get('cron_job').started_at).toBe(interrupted.started_at);
+    expect(JSON.stringify(store.get('cron_job'))).not.toMatch(/backup_id|private-object-key|\"data\"/);
   });
 
   it('rethrows when both the running-state write and sanitized failed-state fallback fail', async () => {
@@ -110,7 +114,7 @@ describe('Durable Object cron backup alarm recovery', () => {
 
     const replacement = { id: 'cron-replacement', status: 'queued', queued_at: new Date().toISOString(), attempts: 0 };
     store.set('cron_job', replacement);
-    resolveBackup({ success: true, skipped: false, bytes: 32 });
+    resolveBackup({ success: true, skipped: false, snapshot_written: true, bytes: 32 });
     await alarm;
     expect(store.get('cron_job')).toEqual(replacement);
     const status = await hub.fetch(new Request('https://cron-backup/cron-backup/status'));

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Clipboard, RefreshCw } from 'lucide-react';
 import type { BackupRunHistoryRow } from '../../api';
+import { isBackupSnapshotKey } from '../../../shared/backupKeys';
 import './backup-panel.css';
 
 type BackupItem = { key: string; size?: number; uploaded?: string | null };
@@ -16,14 +17,20 @@ type CronJob = {
   bytes: number | null;
   changed_tables: number | null;
   failure_code: string | null;
+  failure_stage: string | null;
+  skip_reason: 'cooldown' | 'unchanged' | null;
 };
 
 type Props = {
   cronJob: CronJob | null;
+  cronStatus: 'loading' | 'ready' | 'error';
   history: BackupRunHistoryRow[];
   historyStatus: 'loading' | 'ready' | 'error';
+  historyTruncated: boolean;
   r2Items: BackupItem[];
   r2Status: 'loading' | 'ready' | 'error';
+  r2Truncated: boolean;
+  r2Total: number;
   onRefresh: () => void;
 };
 
@@ -52,13 +59,14 @@ function outcomeLabel(value: BackupRunHistoryRow['outcome']): string {
   return 'Inconnu';
 }
 
-export default function BackupDiagnosticsPanel({ cronJob, history, historyStatus, r2Items, r2Status, onRefresh }: Props) {
+export default function BackupDiagnosticsPanel({ cronJob, cronStatus, history, historyStatus, historyTruncated, r2Items, r2Status, r2Truncated, r2Total, onRefresh }: Props) {
   const [copyMessage, setCopyMessage] = useState('');
   const latestPointer = r2Status === 'ready' ? r2Items.find(item => item.key === 'backups/latest.abk') || null : null;
-  const recentR2 = r2Status === 'ready' ? r2Items.filter(item => item.key.startsWith('backups/30m/')).slice(0, 5) : [];
+  const recentR2 = r2Status === 'ready' ? r2Items.filter(item => isBackupSnapshotKey(item.key)).slice(0, 5) : [];
   const recentHistory = historyStatus === 'ready' ? history.slice(0, 10) : [];
   const diagnostic = {
     generated_at: new Date().toISOString(),
+    cron_status: cronStatus,
     cron_job: cronJob ? {
       id: cronJob.id,
       status: cronJob.status,
@@ -71,13 +79,19 @@ export default function BackupDiagnosticsPanel({ cronJob, history, historyStatus
       bytes: cronJob.bytes,
       changed_tables: cronJob.changed_tables,
       failure_code: cronJob.failure_code,
+      failure_stage: cronJob.failure_stage,
+      skip_reason: cronJob.skip_reason,
     } : null,
     history: {
       status: historyStatus,
+      truncated: historyTruncated,
+      limit: 50,
       runs: recentHistory,
     },
     r2: {
       listing_status: r2Status,
+      truncated: r2Truncated,
+      total: r2Total,
       latest_pointer: latestPointer,
       recent_snapshots: recentR2,
     },
@@ -113,18 +127,21 @@ export default function BackupDiagnosticsPanel({ cronJob, history, historyStatus
 
       <section className="bk-diagnostics__section" aria-labelledby="bk-cron-detail-title">
         <h4 id="bk-cron-detail-title">Tâche cron la plus récente</h4>
+        {cronStatus === 'error' && <p className="bk-msg" role="alert">Le statut actuel de la tâche n’a pas pu être vérifié. Les détails ci-dessous, s’ils existent, sont le dernier état connu et peuvent être périmés.</p>}
+        {cronStatus === 'loading' && cronJob && <p className="bk-msg" role="status">Actualisation du statut ; le dernier état connu reste affiché en attendant.</p>}
         {!cronJob ? (
-          <p className="bk-msg">État inconnu ou indisponible. Une réponse « 202 Accepted » seule ne confirme pas la fin de la sauvegarde.</p>
+          <p className="bk-msg">{cronStatus === 'loading' ? 'Vérification du statut…' : cronStatus === 'error' ? 'Statut inconnu ou indisponible.' : 'Aucune tâche planifiée enregistrée.'} Une réponse « 202 Accepted » seule ne confirme pas la fin de la sauvegarde.</p>
         ) : (
           <dl className="bk-diagnostics__job-grid">
             <div><dt>Job ID</dt><dd><code>{cronJob.id}</code></dd></div>
-            <div><dt>État terminal / courant</dt><dd><code>{cronJob.status}</code></dd></div>
+            <div><dt>État terminal / courant</dt><dd><code>{cronStatus === 'error' ? 'dernier état connu · ' : ''}{cronJob.status}</code></dd></div>
             <div><dt>Tentatives</dt><dd>{cronJob.attempts}</dd></div>
-            <div><dt>Ignorée (cooldown)</dt><dd>{yesNo(cronJob.skipped)}</dd></div>
+            <div><dt>Ignorée / sans changement</dt><dd>{yesNo(cronJob.skipped)}{cronJob.skip_reason ? ` · ${cronJob.skip_reason}` : ''}</dd></div>
             <div><dt>Snapshot écrit</dt><dd>{yesNo(cronJob.snapshot_written)}</dd></div>
             <div><dt>Octets rapportés</dt><dd>{formatSize(cronJob.bytes)}</dd></div>
             <div><dt>Tables modifiées</dt><dd>{cronJob.changed_tables ?? '—'}</dd></div>
             <div><dt>Code d’échec assaini</dt><dd><code>{cronJob.failure_code || '—'}</code></dd></div>
+            <div><dt>Étape</dt><dd><code>{cronJob.failure_stage || '—'}</code></dd></div>
             <div><dt>Mis en file</dt><dd>{formatTime(cronJob.queued_at)}</dd></div>
             <div><dt>Démarré</dt><dd>{formatTime(cronJob.started_at)}</dd></div>
             <div><dt>Terminé</dt><dd>{formatTime(cronJob.finished_at)}</dd></div>
@@ -138,7 +155,7 @@ export default function BackupDiagnosticsPanel({ cronJob, history, historyStatus
             <h4 id="bk-history-title">Historique D1 · 10 dernières exécutions</h4>
             <p>Historique opérationnel limité aux 90 derniers jours. Il ne contient ni clé R2 ni message d’erreur brut.</p>
           </div>
-          <span className="bk-diagnostics__count">{historyStatus === 'ready' ? `${history.length} entrée(s) chargée(s)` : historyStatus === 'loading' ? 'Chargement…' : 'Indisponible'}</span>
+          <span className="bk-diagnostics__count">{historyStatus === 'ready' ? `${history.length} entrée(s) chargée(s)${historyTruncated ? ' · historique tronqué à 50' : ''}` : historyStatus === 'loading' ? 'Chargement…' : 'Indisponible'}</span>
         </div>
         {historyStatus === 'error' ? (
           <p className="bk-msg" role="alert">Historique indisponible. Vérifiez l’accès propriétaire et que la migration de l’historique est appliquée.</p>
@@ -149,12 +166,13 @@ export default function BackupDiagnosticsPanel({ cronJob, history, historyStatus
         ) : (
           <div className="bk-diagnostics__table-wrap">
             <table className="bk-diagnostics__table">
-              <thead><tr><th>Fin</th><th>Source</th><th>Résultat</th><th>Tables</th><th>Taille</th></tr></thead>
+              <thead><tr><th>Fin</th><th>Source</th><th>Résultat</th><th>Diagnostic assaini</th><th>Tables</th><th>Taille</th></tr></thead>
               <tbody>{history.slice(0, 10).map((row, index) => (
                 <tr key={`${row.finished_at || 'unknown'}-${index}`}>
                   <td>{formatTime(row.finished_at)}</td>
                   <td>{row.source === 'scheduled' ? 'Planifiée' : row.source === 'synchronous' ? 'Manuelle' : 'Inconnue'}</td>
                   <td><code>{outcomeLabel(row.outcome)}</code></td>
+                  <td><code>{row.failure_code ? `${row.failure_code}${row.failure_stage ? ` · ${row.failure_stage}` : ''}` : row.skip_reason || '—'}</code></td>
                   <td>{row.changed_tables ?? '—'}</td>
                   <td>{formatSize(row.bytes)}</td>
                 </tr>
@@ -168,9 +186,9 @@ export default function BackupDiagnosticsPanel({ cronJob, history, historyStatus
         <div className="bk-diagnostics__section-head">
           <div>
             <h4 id="bk-r2-evidence-title">Preuves R2 · objets visibles</h4>
-            <p>Liste des snapshots restaurables et du pointeur latest, sans lecture du contenu chiffré.</p>
+            <p>Snapshots restaurables du nouveau préfixe et archives historiques 30m, plus le pointeur latest ; le contenu chiffré n’est pas lu.</p>
           </div>
-          <span className="bk-diagnostics__count">{r2Status === 'ready' ? `${r2Items.length} objet(s) listé(s)` : r2Status === 'loading' ? 'Actualisation…' : 'Liste indisponible'}</span>
+          <span className="bk-diagnostics__count">{r2Status === 'ready' ? `${r2Items.length} objet(s) chargé(s)${r2Truncated ? ` sur ${r2Total}` : ''}` : r2Status === 'loading' ? 'Actualisation…' : 'Liste indisponible'}</span>
         </div>
         {r2Status === 'error' ? (
           <p className="bk-msg" role="alert">La liste R2 n’a pas pu être lue. Le contenu et les clés ne sont pas récupérés par ce diagnostic.</p>
@@ -192,6 +210,7 @@ export default function BackupDiagnosticsPanel({ cronJob, history, historyStatus
             </table>
           </div>
         )}
+        {r2Status === 'ready' && r2Truncated && <p className="bk-diagnostics__note">Liste complète lue, mais la réponse est limitée à {r2Items.length} objets sur {r2Total} ; le tableau ci-dessus n’en montre que six au maximum. La liste de restauration est donc tronquée et ne prouve pas la réussite d’une tâche.</p>}
         {latestPointer && <p className="bk-diagnostics__note">Pointeur latest présent · téléversé {formatTime(latestPointer.uploaded)} · {formatSize(latestPointer.size)}.</p>}
         {r2Status === 'ready' && !latestPointer && <p className="bk-diagnostics__note">Aucun pointeur <code>backups/latest.abk</code> n’est présent dans la liste actuelle.</p>}
       </section>
