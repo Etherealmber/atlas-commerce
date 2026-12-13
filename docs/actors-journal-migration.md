@@ -4,7 +4,7 @@
 
 The production Worker now sends new API/audit journal events to Rivet's `journalBuffer / journal-v1` Actor after encrypting them in the Worker. A bounded Worker schedule drains the queue to the selected Supabase or private R2 sink and acknowledges only after sink confirmation. See [`rivet-journal-buffer-migration.md`](./rivet-journal-buffer-migration.md) for the active architecture and operational gates.
 
-The active Worker does not bind or export the legacy Cloudflare `JournalBuffer` Durable Object, and the Rivet drain does not import its historical queue. `worker/durable/JournalBuffer.ts` remains in the repository for legacy local tests/reference only. Do not infer that old Cloudflare queue entries are migrated, monitored, or safely available for rollback. Historical D1/R2 journal records are also not imported or deleted.
+The active Worker has no binding or request path for the legacy Cloudflare `JournalBuffer` Durable Object, and the Rivet drain does not import its historical queue. Its class remains exported from `worker/index.ts` solely for compatibility with the existing Cloudflare namespace; this is not a live application binding or a queue migration. `worker/durable/JournalBuffer.ts` remains available for that compatibility and local tests/reference. Do not infer that old Cloudflare queue entries are migrated, monitored, or safely available for rollback. Historical D1/R2 journal records are also not imported or deleted.
 
 This file documents an earlier **local-only prototype**. It is not a deployment guide for production and does not describe the current Worker configuration.
 

@@ -2719,6 +2719,16 @@ app.get('*', async (c) => {
   }));
 });
 
+// Compatibility exports for persisted Durable Object namespaces. The active
+// Worker has no bindings or request paths for these classes, but Cloudflare
+// still requires an implementation export while their namespaces exist.
+// Retire a class only with a reviewed `deleted_classes` migration.
+export { MobileHub } from './durable/MobileHub';
+export { NumberHub } from './durable/NumberHub';
+export { AgentQuotaHub } from './durable/AgentQuotaHub';
+export { DemoHub } from './durable/DemoHub';
+export { JournalBuffer } from './durable/JournalBuffer';
+
 export default {
   /**
    * Exact-cron router for business reminders, cleanup, and Rivet work.

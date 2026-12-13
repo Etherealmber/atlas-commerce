@@ -26,7 +26,11 @@ describe('tracked Worker observability', () => {
     ]);
     expect(config.migrations?.at(-1)).toMatchObject({ deleted_classes: ['RestoreHub'] });
     expect(config.triggers.crons).toContain('* * * * *');
-    expect(readFileSync('worker/index.ts', 'utf8')).not.toContain("export { RestoreHub }");
+    const workerSource = readFileSync('worker/index.ts', 'utf8');
+    expect(workerSource).not.toContain("export { RestoreHub }");
+    for (const className of ['MobileHub', 'NumberHub', 'AgentQuotaHub', 'DemoHub', 'JournalBuffer']) {
+      expect(workerSource).toContain(`export { ${className} } from './durable/${className}'`);
+    }
     expect(readFileSync('services/rivet-actors/actors.js', 'utf8')).toContain('restoreCoordinator');
   });
 
