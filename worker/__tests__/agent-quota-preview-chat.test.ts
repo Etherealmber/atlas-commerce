@@ -50,7 +50,7 @@ it('uses server-derived quota reservation on isolated buffered and streaming cha
   const limited=await req('/api/assist/chat');expect(limited.status).toBe(429);expect(await limited.json()).toMatchObject({code:'AGENT_QUOTA'});
   const limitedStream=await (await req('/api/assist/chat/stream')).text();expect(limitedStream).toContain('AGENT_QUOTA');expect(limitedStream).not.toContain('event: done');expect(calls).toBe(2);
   valid=false;expect((await req('/api/assist/chat')).status).toBe(503);expect(calls).toBe(2);valid=true;
-  // Exercise non-admin legacy charging: preview guard must not also call DO add.
+  // Exercise non-admin preview quota without consulting the legacy Durable Object.
   const userAccount=`deployment:${namespace}:user:7`;
   await pg.query("select public.atlas_agent_quota_initialize($1,(now() at time zone 'UTC')::date,date_trunc('week',now() at time zone 'UTC')::date,0,0)",[userAccount]);
   const legacyCalls:string[]=[];
@@ -60,14 +60,14 @@ it('uses server-derived quota reservation on isolated buffered and streaming cha
   session={username:'alice',role:'user'};
   expect((await req('/api/assist/chat')).status).toBe(200);
   expect(await (await req('/api/assist/chat/stream')).text()).toContain('event: done');
-  expect(calls).toBe(4);expect(legacyCalls).toEqual(['http://atlas-quota/','http://atlas-quota/']);
+  expect(calls).toBe(4);expect(legacyCalls).toEqual([]);
   expect((await pg.query<any>("select used::int,reserved::int from public.atlas_agent_quota_periods where account_id=$1 and kind='day'",[userAccount])).rows[0]).toEqual({used:30,reserved:0});
   failSettlement=true;
   expect((await req('/api/assist/chat')).status).toBe(503);
   const failedStream=await (await req('/api/assist/chat/stream')).text();
   expect(failedStream).toContain('event: token');expect(failedStream).toContain('event: error');expect(failedStream).toContain('AGENT_QUOTA_UNAVAILABLE');expect(failedStream).not.toContain('event: done');
   expect((await pg.query<any>("select used::int,reserved::int from public.atlas_agent_quota_periods where account_id=$1 and kind='day'",[userAccount])).rows[0]).toEqual({used:30,reserved:200});
-  expect(legacyCalls).toEqual(Array(4).fill('http://atlas-quota/'));expect(calls).toBe(6);
+  expect(legacyCalls).toEqual([]);expect(calls).toBe(6);
   delete deps.agentQuotaPreviewGuardFactory;expect((await req('/api/assist/chat')).status).toBe(503);expect(calls).toBe(6);
  } finally { await pg.close(); }
 });

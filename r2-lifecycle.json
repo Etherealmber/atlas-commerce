@@ -64,7 +64,20 @@
       "deleteObjectsTransition": {
         "condition": {
           "type": "Age",
-          "maxAge": 14
+          "maxAge": 1209600
+        }
+      }
+    },
+    {
+      "id": "expire-backups-snapshots-14d",
+      "enabled": true,
+      "conditions": {
+        "prefix": "backups/snapshots/"
+      },
+      "deleteObjectsTransition": {
+        "condition": {
+          "type": "Age",
+          "maxAge": 1209600
         }
       }
     },
@@ -77,7 +90,7 @@
       "deleteObjectsTransition": {
         "condition": {
           "type": "Age",
-          "maxAge": 14
+          "maxAge": 1209600
         }
       }
     }

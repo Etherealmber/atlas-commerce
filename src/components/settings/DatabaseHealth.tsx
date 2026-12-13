@@ -24,8 +24,11 @@ export default function DatabaseHealth({ onNavigate }: { onNavigate?: (tab: stri
       if (kind === 'supabase') {
         try {
           const queue = (await api.getJournalBufferStatus()).data;
-          journalDetail = `File : au moins ${queue.pending_at_least}${queue.has_more ? '+' : ''} événement(s) en attente. ${queue.alarm_scheduled ? 'Alarme programmée.' : 'Aucune alarme programmée.'}${queue.config_valid === false ? ' Configuration invalide.' : ''}${queue.last_failure ? ' Un échec récent de transfert est signalé.' : ''} La lecture ne vérifie pas toutes les écritures.`;
-          if (queue.config_valid === false || queue.last_failure) journal = 'À vérifier';
+          const backend = queue.backend === 'rivet' ? 'Rivet' : 'inconnu';
+          const count = typeof queue.pending_count === 'number' ? queue.pending_count : queue.pending_at_least;
+          const transfer = queue.scheduled_drain === 'every-15-minutes' ? 'Drain Worker planifié toutes les 15 min.' : 'Drain Worker planifié.';
+          journalDetail = `Backend actif : ${backend}. File : ${count}${queue.has_more ? '+' : ''} événement(s) en attente. ${transfer}${queue.config_valid === false ? ' Configuration invalide.' : ''}${queue.last_failure ? ' Un échec récent de transfert est signalé.' : ''} La lecture ne vérifie pas toutes les écritures.`;
+          if (queue.config_valid === false || queue.last_failure || queue.backend !== 'rivet') journal = 'À vérifier';
         } catch { journal = 'État partiel'; journalDetail = 'Mode Supabase configuré, mais état de la file indisponible.'; }
       }
     }

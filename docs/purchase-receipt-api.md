@@ -13,14 +13,17 @@ identical request body until the outcome is known: retrying the same request as
 the same authenticated user returns a replay without adding stock. Reusing the
 ID with a different user, bill or body returns a conflict. Records do not expire
 and are included in snapshots. A backup restored to an earlier point cannot
-retain operations created after that snapshot. The current backup implementation
-reads receipt-related tables together when the receipt schema exists, but other
-tables are read separately and restore is not atomic. Merge restore can produce
-inconsistent receipt, replay and stock state. Restore requires a fresh readable
-recovery copy and stops on RestoreHub row errors; a failed or cancelled restore
-can still leave earlier tables or later chunks partially changed. Do not rely on it to recover receipt idempotency
-or stock accurately without manual reconciliation; a coherent backup/restore
-protocol remains a release blocker.
+retain operations created after that snapshot. Restore jobs are reserved and
+supervised by Rivet's `restoreCoordinator`; selected D1 tables, including the
+complete receipt group, are replaced in one transaction in either bounded or
+staged mode. Incomplete receipt groups and failed safety/schema/constraint checks
+are rejected without partially replacing earlier tables. Every restore requires
+a readable pre-restore safety copy (or a staged D1 pre-image that remains until
+its encrypted R2 export is verified). This is not a site-wide write fence:
+ordinary writers and external R2 systems do not participate in the coordinator,
+and staged replacement may supersede writes to selected tables made before its
+publication transaction. Do not treat D1 transaction atomicity as a transaction
+across R2 or other services.
 
 The receipt quantity, tracked-product stock total, location quantity, stock
 movement, placement revision and replay record are written in one D1 batch.
@@ -55,11 +58,11 @@ missing stock are refused. The allocations are transaction-local scratch rows;
 they are removed before commit. This tolerance does not make floating-point
 inventory generally exact.
 
-The admin restore endpoint requires RestoreHub; it returns
-`RESTORE_HUB_REQUIRED` when the binding is unavailable rather than attempting
-the legacy non-atomic merge. RestoreHub uses one bounded D1 batch for selected
-tables and validates a complete receipt group; larger snapshots use the staged
-mode described below.
+The admin restore endpoint requires a reachable Rivet `restoreCoordinator`; it returns
+`RESTORE_COORDINATOR_REQUIRED` with HTTP 503 when unavailable rather than attempting
+a legacy merge. The Worker processor validates the complete receipt group and
+publishes selected tables in one bounded D1 transaction; larger snapshots use
+the staged mode described below.
 The pre-restore recovery copy reads existing allowlisted D1 tables, exact table
 creation SQL and account tombstones in one bounded batch (maximum 5,000 total rows and 8 MiB
 of table data); schema changes or incomplete results fail the restore. This
@@ -77,7 +80,7 @@ unique pre-revert key and does not change latest or incremental backup files.
 Before restore starts, the copy must be retrievable, encrypted and match the
 captured plaintext hash.
 
-RestoreHub replacement is deliberately bounded to 5,000 rows and 8 MiB per
+The direct Rivet-coordinated replacement is deliberately bounded to 5,000 rows and 8 MiB per
 snapshot. Larger selected payloads, or live databases whose bounded recovery
 copy would exceed 5,000 rows, use the staged mode instead (up to 50,000 rows and
 32 MiB for both the selected payload and the current selected rows). Staged
@@ -160,18 +163,19 @@ new code, and cannot make independent R2 keys atomic. R2 scrubbing itself
 remains best-effort and reports incomplete objects.
 
 The GitHub Actions **Backup and restore simulation (local workerd)** check
-runs synthetic fixtures using ephemeral Miniflare D1, R2 and a real workerd
-RestoreHub instance. The synthetic API round trip uses stubbed authorization
-and auditing; it also verifies that an oversized pre-restore copy blocks the
-restore and preserves the latest backup. Its green result means the listed
-simulated cases passed;
-it does not certify remote Cloudflare behavior, production backups, write
-fencing or atomicity across D1 and R2. It uses no Cloudflare credentials and
-does not deploy or connect to production resources.
+runs synthetic fixtures with ephemeral Miniflare D1 and R2 plus an in-memory
+coordinator adapter; it exercises the Worker restore processor and its Rivet
+job protocol without a live Rivet service. The synthetic API round trip uses
+stubbed authorization and auditing; tests also verify that an oversized
+pre-restore copy blocks replacement and preserves the latest backup. A green
+result means the listed simulated cases passed. It does not certify remote
+Cloudflare behavior, production backups, a site-wide write fence, or atomicity
+across D1 and R2. It uses no Cloudflare credentials and does not deploy or
+connect to production resources.
 The integration harness uses compatibility date `2026-01-01`; the currently
 pinned workerd binary does not support the later date in `wrangler.jsonc`.
 
-RestoreHub requires the verified pre-restore safety copy and its recorded digest.
+The Rivet-coordinated Worker processor requires the verified pre-restore safety copy and its recorded digest.
 It compares typed rows and exact table DDL for every selected table inside the
 same D1 transaction as replacement. Selected-table edits after capture and before
 the replacement transaction therefore cause that transaction to fail. A missing,

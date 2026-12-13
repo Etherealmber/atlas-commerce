@@ -3065,5 +3065,6 @@
   "La sauvegarde ne contient aucune table exploitable.": "La sauvegarde ne contient aucune table exploitable.",
   "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.",
   "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.",
+  "La dernière sauvegarde planifiée a échoué. Code : {code}. Vérifiez le diagnostic avant de réessayer.": "La dernière sauvegarde planifiée a échoué. Code : {code}. Vérifiez le diagnostic avant de réessayer.",
   "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer."
 }

@@ -35,7 +35,8 @@ import {
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { APP_VERSION } from '../version';
 import { createPortal } from 'react-dom';
-import { api, BASE, peekCachedSettings } from '../api';
+import { api, BASE, peekCachedSettings, type BackupRunHistoryRow } from '../api';
+import { isBackupSnapshotKey } from '../../shared/backupKeys';
 import { START_PAGES, getStartPage, setStartPage } from '../lib/startPage';
 import { removePasskeyLocally, registerWebAuthn, getCachedFingerprint, getDeviceLabel, getDeviceMeta, setStoredBiometricCredentialId, isWebAuthnAvailable } from '../fingerprint';
 import { isDemoToken } from '../lib/demoSession';
@@ -52,13 +53,14 @@ import { restartOnboarding } from '../lib/onboarding';
 import { startAtlasLoading, setAtlasLoading, doneAtlasLoading } from '../components/AtlasLoadingBar';
 import { VALUATION_METHOD_OPTIONS } from '../lib/labels';
 import IntegrationsPanel from '../components/IntegrationsPanel';
-import RivetActorTestPanel from '../components/settings/RivetActorTestPanel';
+import ProviderHealthPanel from '../components/settings/ProviderHealthPanel';
 import PageSkeleton, { DesktopTableSkeleton } from '../components/PageSkeleton';
 import GithubReportsPanel from '../components/settings/GithubReportsPanel';
 import AuditIpCell from '../components/audit/AuditIpCell';
 import { AuditRequestDetails } from '../components/audit/AuditRequestDetails';
 import { AuditAgentExplanation } from '../components/audit/AuditAgentExplanation';
 import BackupStatusStrip from '../components/settings/BackupStatusStrip';
+import BackupDiagnosticsPanel from '../components/settings/BackupDiagnosticsPanel';
 import { AlertsPanel } from '../components/atlas-v209-panels';
 import AgentPermissionsPanel from '../components/AgentPermissionsPanel';
 import AppUpdatePanel from '../components/settings/AppUpdatePanel';
@@ -238,8 +240,14 @@ export default function Settings() {
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('');
   const [backupCheckedAt, setBackupCheckedAt] = useState<string | null>(null);
-  const [backupCronJob, setBackupCronJob] = useState<{ status: string; finished_at: string | null; skipped: boolean | null } | null>(null);
+  const [backupCronJob, setBackupCronJob] = useState<{ id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null; failure_stage: string | null; skip_reason: 'cooldown' | 'unchanged' | null } | null>(null);
+  const [backupStatusStatus, setBackupStatusStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [backupHistory, setBackupHistory] = useState<BackupRunHistoryRow[]>([]);
+  const [backupHistoryStatus, setBackupHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [backupHistoryTruncated, setBackupHistoryTruncated] = useState(false);
   const [backupListStatus, setBackupListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [backupListTruncated, setBackupListTruncated] = useState(false);
+  const [backupListTotal, setBackupListTotal] = useState(0);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true);
   const [restoreJob, setRestoreJob] = useState<any>(null);
@@ -257,6 +265,7 @@ export default function Settings() {
   }, [restoreBusy, backupBusy]);
   const backupListGeneration = useRef(0);
   const backupStatusGeneration = useRef(0);
+  const backupHistoryGeneration = useRef(0);
   const reportedBackupCronFailure = useRef<string | null>(null);
   const [opStartedAt, setOpStartedAt] = useState<number>(0);
   // secretaire never stays on admin tab
@@ -340,7 +349,8 @@ export default function Settings() {
   const canViewJournal = canAccessAdminSettings() || isOwner;
   const [journalMode, setJournalMode] = useState<'pending' | 'r2' | 'legacy' | 'supabase' | 'error'>('pending');
   const [journalModeRetry, setJournalModeRetry] = useState(0);
-  const [journalQueue, setJournalQueue] = useState<{ pending_at_least: number; has_more: boolean; alarm_scheduled: boolean; config_valid?: boolean; last_failure?: { reason: string; at: string } | null } | null>(null);
+  type JournalQueueStatus = Awaited<ReturnType<typeof api.getJournalBufferStatus>>['data'];
+  const [journalQueue, setJournalQueue] = useState<JournalQueueStatus | null>(null);
   const [journalQueueError, setJournalQueueError] = useState(false);
   useEffect(() => {
     if (activeTab !== 'audit' || journalMode !== 'supabase') return;
@@ -395,14 +405,20 @@ export default function Settings() {
 
   const refreshBackupStatus = useCallback(async (isCurrent: () => boolean = () => true) => {
     const generation = ++backupStatusGeneration.current;
+    setBackupStatusStatus('loading');
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15_000);
     try {
       const check = await api.backupStatus(controller.signal);
       if (!isCurrent() || generation !== backupStatusGeneration.current) return;
       setBackupCheckedAt(check.data?.last_checked || null);
+      if (check.data?.cron_status === 'unavailable') {
+        setBackupStatusStatus('error');
+        return;
+      }
       const cronJob = check.data?.cron_job || null;
       setBackupCronJob(cronJob);
+      setBackupStatusStatus('ready');
       if (cronJob?.status === 'failed') {
         const failureKey = cronJob.finished_at || 'failed';
         if (reportedBackupCronFailure.current !== failureKey) {
@@ -412,8 +428,36 @@ export default function Settings() {
       } else {
         reportedBackupCronFailure.current = null;
       }
-    } catch { /* retain the last known status when the status endpoint is unavailable */ }
-    finally { window.clearTimeout(timeout); }
+    } catch {
+      if (isCurrent() && generation === backupStatusGeneration.current) setBackupStatusStatus('error');
+    } finally { window.clearTimeout(timeout); }
+  }, []);
+
+  // A 202 means only that Rivet accepted the backup job. Keep the Settings
+  // status fresh while a queued/running job is still in flight.
+  const backupCronStatus = backupCronJob?.status;
+  useEffect(() => {
+    if (activeTab !== 'database' || !backupCronStatus || !['queued', 'running'].includes(backupCronStatus)) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshBackupStatus();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [activeTab, backupCronStatus, refreshBackupStatus]);
+
+  const refreshBackupHistory = useCallback(async () => {
+    const generation = ++backupHistoryGeneration.current;
+    setBackupHistoryStatus('loading');
+    try {
+      const result = await api.backupHistory();
+      if (generation !== backupHistoryGeneration.current) return;
+      if (!Array.isArray(result.data)) throw new Error('Historique indisponible');
+      setBackupHistory(result.data);
+      setBackupHistoryTruncated(result.truncated === true);
+      setBackupHistoryStatus('ready');
+    } catch {
+      if (generation !== backupHistoryGeneration.current) return;
+      setBackupHistoryStatus('error');
+    }
   }, []);
 
   const loadBackupList = useCallback(async (quiet = false) => {
@@ -421,17 +465,17 @@ export default function Settings() {
     setBackupListStatus('loading');
     setBackupCheckedAt(null);
     void refreshBackupStatus(() => generation === backupListGeneration.current);
+    void refreshBackupHistory();
     try {
       const r = await api.backupList();
-      if (!Array.isArray(r.data)) throw new Error('Liste indisponible');
+      if (!Array.isArray(r.data) || r.complete !== true) throw new Error('Liste indisponible ou incomplète');
       const raw = r.data;
       if (generation !== backupListGeneration.current) return raw;
-      // Only 30m snapshots + latest pointer — hide pre-revert safety copies from the UI
-      const items = raw.filter(
-        (x) =>
-          x.key === 'backups/latest.abk' ||
-          String(x.key || '').startsWith('backups/30m/')
-      );
+      // Current snapshots and legacy 30m archives are restore-compatible;
+      // pre-revert safety copies remain hidden from the restore dropdown.
+      const items = raw.filter((x) => x.key === 'backups/latest.abk' || isBackupSnapshotKey(x.key));
+      setBackupListTruncated(r.truncated === true);
+      setBackupListTotal(Number.isSafeInteger(r.total) && r.total >= 0 ? r.total : items.length);
       setBackupList(items);
       setSelectedBackupKey(current => items.some(item => item.key === current) ? current : (items.find(item => item.key === 'backups/latest.abk')?.key || items[0]?.key || ''));
       setBackupListStatus('ready');
@@ -443,22 +487,23 @@ export default function Settings() {
       if (!quiet) toast(e?.message || 'Liste indisponible', 'error');
       return [];
     }
-  }, [refreshBackupStatus, toast]);
+  }, [refreshBackupHistory, refreshBackupStatus, toast]);
 
-  const backupLoaded = useRef(false);
+  const previousBackupCronStatus = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = previousBackupCronStatus.current;
+    previousBackupCronStatus.current = backupCronStatus || null;
+    if (activeTab === 'database' && (previous === 'queued' || previous === 'running') && (backupCronStatus === 'ok' || backupCronStatus === 'failed')) {
+      void loadBackupList(true);
+    }
+  }, [activeTab, backupCronStatus, loadBackupList]);
+
   useEffect(() => {
     if (activeTab !== 'database' || !(canAccessAdminSettings() || isOwner)) return;
-    let alive = true;
-    if (!backupLoaded.current) {
-      backupLoaded.current = true;
-      void loadBackupList(true);
-    } else {
-      // Refresh on tab re-entry without polling the Durable Object while the
-      // page stays open; cron-job.org owns the schedule, not this UI.
-      void refreshBackupStatus(() => alive);
-    }
-    return () => { alive = false; };
-  }, [activeTab, isOwner, loadBackupList, refreshBackupStatus]);
+    // Refresh the cron, history, and R2 evidence on entry; do not poll while
+    // the backup tab is idle. cron-job.org owns the actual schedule.
+    void loadBackupList(true);
+  }, [activeTab, isOwner, loadBackupList]);
 
   // Persistent restore progress (survives refresh)
   useEffect(() => {
@@ -1126,7 +1171,7 @@ if (needsCompanySettings && loading && !settings) return (
       {activeTab === 'database' && adminSettings && (
         <>
           <Suspense fallback={panelLoading}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
-          {getRole() === 'owner' && <RivetActorTestPanel />}
+          {getRole() === 'owner' && <ProviderHealthPanel />}
         </>
       )}
 
@@ -2906,9 +2951,9 @@ if (needsCompanySettings && loading && !settings) return (
             </div>}
             <div className="ac-panel journal-history" aria-label="Journaux">
             <p role="note">{journalMode === 'supabase' ? 'Journal Supabase · conservation visée : 30 jours. Actualisation toutes les 2 minutes sur la première page visible ; une panne ou une file d’attente peut retarder les événements. Les anciens journaux ne sont pas importés automatiquement.' : translateText('Conservation visée : 30 jours · Archivage non vérifié, purge suspendue.')}</p>
-            {journalMode === 'supabase' && journalQueue && journalQueue.pending_at_least > 0 && <p role="status">{journalQueue.pending_at_least}{journalQueue.has_more ? '+' : ''} événement(s) en attente de transfert{journalQueue.alarm_scheduled ? '.' : ' ; aucune alarme programmée.'}</p>}
+            {journalMode === 'supabase' && journalQueue && journalQueue.pending_at_least > 0 && <p role="status">{journalQueue.pending_at_least}{journalQueue.has_more ? '+' : ''} événement(s) en attente dans la file {journalQueue.backend === 'rivet' ? 'Rivet' : 'sélectionnée'} ; drain Worker {journalQueue.scheduled_drain === 'every-15-minutes' ? 'planifié toutes les 15 minutes.' : 'planifié.'}</p>}
             {journalMode === 'supabase' && journalQueue?.config_valid === false && <p role="alert">Configuration Supabase du journal invalide : de nouveaux événements peuvent ne pas être capturés. Vérifiez les secrets du Worker.</p>}
-            {journalMode === 'supabase' && journalQueue?.last_failure && <p role="alert">Dernier échec de transfert : {({ configuration: 'configuration du Worker à vérifier', credentials: 'clé ou droits Supabase refusés', schema: 'fonction du journal introuvable ou point d’accès Supabase incorrect', event_or_schema: 'événement ou schéma refusé', rate_limit: 'limite Supabase atteinte', decrypt: 'déchiffrement impossible : vérifier la clé de la file', service: 'service ou connexion indisponible', legacy_storage: 'ancien stockage indisponible' } as Record<string, string>)[journalQueue.last_failure.reason] || 'erreur de transfert'} · {journalQueue.last_failure.at}. Les événements restent en attente.</p>}
+            {journalMode === 'supabase' && journalQueue?.last_failure && <p role="alert">Dernier échec de transfert : {({ configuration: 'configuration du Worker à vérifier', credentials: 'clé ou droits Supabase refusés', schema: 'fonction du journal introuvable ou point d’accès Supabase incorrect', event_or_schema: 'événement ou schéma refusé', rate_limit: 'limite Supabase atteinte', decrypt: 'déchiffrement impossible : vérifier la clé de la file', service: 'service ou connexion indisponible' } as Record<string, string>)[journalQueue.last_failure.reason] || 'erreur de transfert'} · {journalQueue.last_failure.at}. Les événements restent en attente.</p>}
             {journalMode === 'supabase' && journalQueueError && <p role="alert">État de la file indisponible : les données peuvent être incomplètes.</p>}
             <div className="journal-toolbar">
               <div className="ac-dash-period-pills journal-view-switch" role="group" aria-label="Type de journal">
@@ -3325,7 +3370,19 @@ if (needsCompanySettings && loading && !settings) return (
           </div>
           {/* v0.9.3 — status strip built from the R2 listing already loaded
               (no extra request, no D1 read). */}
-          <BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />
+          <BackupStatusStrip list={backupList} status={backupListStatus} truncated={backupListTruncated} total={backupListTotal} checkedAt={backupCheckedAt} cronJob={backupCronJob} cronStatus={backupStatusStatus} />
+          <BackupDiagnosticsPanel
+            cronJob={backupCronJob}
+            cronStatus={backupStatusStatus}
+            history={backupHistory}
+            historyStatus={backupHistoryStatus}
+            historyTruncated={backupHistoryTruncated}
+            r2Items={backupList}
+            r2Status={backupListStatus}
+            r2Truncated={backupListTruncated}
+            r2Total={backupListTotal}
+            onRefresh={() => { void loadBackupList(true); }}
+          />
           <div className="bk-grid">
           <section className="bk-card" aria-labelledby="bk-now-title">
             <div className="bk-card-head">

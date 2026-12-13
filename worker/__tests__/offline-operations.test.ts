@@ -7,6 +7,7 @@ import { registerStockReadRoutes } from '../routes/stock';
 import { registerInventoryOpsRoutes, adjustLocationStock } from '../routes/inventoryOps';
 import { registerAtlasV209Routes } from '../routes/atlas-v209';
 import { canonicalJson, ensureOfflineOpsSchema, purgeExpiredOfflineIdempotency, withIdempotency } from '../lib/idempotency';
+import { runInDataScope } from '../lib/dataScope';
 
 function makeSqliteD1(sqlite: DatabaseSync) {
   function prepare(sql: string) {
@@ -494,4 +495,44 @@ describe('lossless migration of offline operation metadata', () => {
     } finally {sqlite.close();}
   });
 
+});
+
+describe('inventory location cache invalidation', () => {
+  it('refreshes cached location lists after creation and patch', async () => {
+    const { app, env, sqlite } = setupTestApp('owner');
+    const cacheValues = new Map<string, string>();
+    (env as any).CACHE = {
+      get: async (key: string) => cacheValues.get(key) ?? null,
+      put: async (key: string, value: string) => { cacheValues.set(key, value); },
+    };
+    const scope = `inventory-locations-${crypto.randomUUID()}`;
+    const request = (method: string, path: string, body?: unknown) => app.fetch(new Request(`https://test.local${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }), env as any);
+
+    try {
+      await runInDataScope(scope, async () => {
+        const getLocations = () => request('GET', '/api/inventory/locations');
+        const initial = await getLocations();
+        expect(initial.status).toBe(200);
+        const warmed: any = await (await getLocations()).json();
+        expect(warmed.cached).toBe(true);
+
+        const created = await request('POST', '/api/inventory/locations', { code: 'NEW', name: 'New warehouse' });
+        expect(created.status).toBe(201);
+        const afterCreate: any = await (await getLocations()).json();
+        expect(afterCreate.cached).not.toBe(true);
+        expect(afterCreate.data.some((location: any) => location.code === 'NEW')).toBe(true);
+
+        const locationId = Number(afterCreate.data.find((location: any) => location.code === 'NEW').id);
+        const patched = await request('PATCH', `/api/inventory/locations/${locationId}`, { name: 'Renamed warehouse' });
+        expect(patched.status).toBe(200);
+        const afterPatch: any = await (await getLocations()).json();
+        expect(afterPatch.cached).not.toBe(true);
+        expect(afterPatch.data.find((location: any) => location.id === locationId)?.name).toBe('Renamed warehouse');
+      });
+    } finally { sqlite.close(); }
+  });
 });

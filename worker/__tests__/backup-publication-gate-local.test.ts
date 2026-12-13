@@ -42,7 +42,10 @@ it('retains a non-expiring gate after an uncertain R2 write, even if the write c
       get: (key: string) => bucket.get(key), head: (key: string) => bucket.head(key), list: (opts: any) => bucket.list(opts), delete: (key: string) => bucket.delete(key),
       put: async (key: string, bytes: any, opts: any) => { late = () => bucket.put(key, bytes, opts); throw new Error('lost response'); },
     } };
-    expect(await runDailyBackup(env, { forceFull: true, consistent: true })).toMatchObject({ ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN' });
+    expect(await runDailyBackup(env, { forceFull: true, consistent: true })).toMatchObject({
+      ok: false, error: 'BACKUP_PUBLICATION_GATE_UNCERTAIN',
+      failure_code: 'BACKUP_PUBLICATION_GATE_UNCERTAIN', failure_stage: 'r2_snapshot_write',
+    });
     expect(late).toBeDefined(); await late!();
     expect(await db.prepare('SELECT token FROM backup_publication_gate').first()).not.toBeNull();
     await expect(db.batch([prepareDeletedAccountTombstone(db as unknown as D1Database, 'alice'), db.prepare("DELETE FROM app_users WHERE username='alice'")])).rejects.toThrow();

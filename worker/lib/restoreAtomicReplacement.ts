@@ -110,8 +110,30 @@ export function restorePartialReceiptGuard(db: D1Database, jobId: string): D1Pre
 
 /** Do not expose database error text, which can contain customer data. */
 export function restoreBatchFailure(error: unknown): Error {
-  const detail = error instanceof Error ? error.message : '';
-  return new Error(/FOREIGN KEY constraint failed/i.test(detail) ? 'RESTORE_FOREIGN_KEY_CONSTRAINT' : 'RESTORE_BATCH_FAILED', { cause: error });
+  const known = new Set(['RESTORE_FOREIGN_KEY_CONSTRAINT', 'RESTORE_BATCH_FAILED']);
+  const details: string[] = [];
+  const seen = new Set<unknown>();
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 4 || value == null || seen.has(value)) return;
+    if (typeof value === 'string') { details.push(value.slice(0, 2000)); return; }
+    if (typeof value !== 'object') return;
+    seen.add(value);
+    const record = value as Record<string, unknown>;
+    for (const key of ['message', 'error', 'cause']) visit(record[key], depth + 1);
+  };
+  visit(error, 0);
+  const code = details.find(value => known.has(value));
+  const safeCode = code || (details.some(value => /FOREIGN KEY constraint failed/i.test(value))
+    ? 'RESTORE_FOREIGN_KEY_CONSTRAINT'
+    : 'RESTORE_BATCH_FAILED');
+  return new Error(safeCode, { cause: error });
+}
+
+/** Preserve a safe database diagnostic returned in a D1 batch result. */
+export function assertRestoreBatchSucceeded(results: unknown, expectedCount: number): void {
+  if (!Array.isArray(results) || results.length !== expectedCount) throw new Error('RESTORE_BATCH_FAILED');
+  const failed = results.find((result) => result && typeof result === 'object' && (result as { success?: unknown }).success === false);
+  if (failed) throw restoreBatchFailure(failed);
 }
 
 /** A bounded replacement of every selected table in one D1 transaction. */
@@ -139,7 +161,7 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
     restoreSchemaGuardStatement(db, jobId, order),
   ];
   // Compare captured selected tables inside the very same D1 transaction as
-  // replacement. Optional only for lower-level callers; RestoreHub always
+  // replacement. Optional only for lower-level callers; the Worker consumer
   // supplies the authenticated typed safety evidence for a new job.
   if (expected) stmts.push(...await ('typed' in expected ? restoreTypedSnapshotAssertions(db, jobId, order, expected) : restoreSnapshotAssertions(db, jobId, order, expected)));
   if (touchedReceiptGroup && !completeReceiptGroup) {
@@ -158,7 +180,7 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
   stmts.push(...restoreTailStatements(db, jobId, order, { touchedReceiptGroup, completeReceiptGroup }));
   try {
     const results = await db.batch(stmts);
-    if (!Array.isArray(results) || results.length !== stmts.length || results.some(r => (r as { success?: boolean })?.success === false)) throw new Error('RESTORE_BATCH_FAILED');
+    assertRestoreBatchSucceeded(results, stmts.length);
   } catch (error) {
     // A lost response can mean the transaction committed. Consult the marker;
     // if the check itself fails the caller must keep the result indeterminate.

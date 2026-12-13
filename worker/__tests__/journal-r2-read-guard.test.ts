@@ -15,18 +15,23 @@ it('never reads legacy D1 journal views in buffered R2 mode', async () => {
   expect(prepare).not.toHaveBeenCalled();
 });
 
-it('allows only an owner to inspect bounded outbox health', async () => {
+it('allows only an owner to inspect bounded Rivet outbox health', async () => {
   const app = new Hono<any>();
   let allowed = false;
-  registerUsersAdminRoutes(app as any, { requireOwner: (c: any) => allowed ? { ok: true, username: 'owner' } : { ok: false, response: c.json({ error: 'Forbidden' }, 403) } } as any);
-  const fetch = vi.fn(async () => Response.json({ pending_at_least: 2, has_more: false, alarm_scheduled: true }));
-  const env = { JOURNAL_ARCHIVE_MODE: 'buffered', JOURNAL_ARCHIVE: {}, JOURNAL_BUFFER: { idFromName: () => 'id', get: () => ({ fetch }) } };
+  const actor = { status: vi.fn(async () => ({ pending_count: 2, oldest_pending: null, last_failure: null })) };
+  const createRivetClient = vi.fn(() => ({ journalBuffer: { getOrCreate: () => actor } }) as any);
+  registerUsersAdminRoutes(app as any, {
+    requireOwner: (c: any) => allowed ? { ok: true, username: 'owner' } : { ok: false, response: c.json({ error: 'Forbidden' }, 403) },
+    createRivetClient,
+  } as any);
+  const env = { JOURNAL_ARCHIVE_MODE: 'buffered', JOURNAL_ARCHIVE: {}, JOURNAL_BUFFER_BACKEND: 'rivet', RIVET_TOKEN: 'test' };
   expect((await app.fetch(new Request('https://example.com/api/admin/journal-buffer-status'), env)).status).toBe(403);
-  expect(fetch).not.toHaveBeenCalled();
+  expect(createRivetClient).not.toHaveBeenCalled();
   allowed = true;
   const res = await app.fetch(new Request('https://example.com/api/admin/journal-buffer-status'), env);
   expect(res.status).toBe(200);
-  expect(await res.json()).toMatchObject({ data: { pending_at_least: 2, alarm_scheduled: true } });
+  expect(await res.json()).toMatchObject({ data: { backend: 'rivet', pending_at_least: 2, scheduled_drain: 'every-15-minutes' } });
+  expect(actor.status).toHaveBeenCalledTimes(1);
 });
 
  it('reports the active view only to authorized users, without D1 journal reads', async () => {

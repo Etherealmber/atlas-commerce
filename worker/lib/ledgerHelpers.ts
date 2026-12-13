@@ -670,6 +670,8 @@ export async function ensureInvoiceRefundColumns(db: D1Database) {
     await addColumnIfMissing(db, 'invoices', 'refund_of_invoice_id', 'INTEGER');
     await addColumnIfMissing(db, 'invoices', 'refund_reason', "TEXT DEFAULT ''");
     await addColumnIfMissing(db, 'invoices', 'refund_reason_code', "TEXT DEFAULT ''");
+    await addColumnIfMissing(db, 'company_settings', 'quote_prefix', "TEXT DEFAULT 'DEV-'");
+    await addColumnIfMissing(db, 'company_settings', 'next_quote_number', 'INTEGER DEFAULT 1');
     await addColumnIfMissing(db, 'company_settings', 'next_credit_number', 'INTEGER DEFAULT 1');
     await addColumnIfMissing(db, 'company_settings', 'credit_prefix', "TEXT DEFAULT 'WR-'");
     await addColumnIfMissing(db, 'company_settings', 'quick_sale_prefix', "TEXT DEFAULT 'VR-'");

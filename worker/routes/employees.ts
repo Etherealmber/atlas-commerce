@@ -2,6 +2,7 @@ import { extractDocumentVision, readVisionRequest } from '../lib/documentVision'
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
 import { addColumnIfMissing } from '../lib/schema';
+import { reserveBusinessNumber } from '../lib/numberSequences';
 import { round2, roundCurrency, roundTo } from '../lib/financeCore';
 import { extractIdempotencyKey, idempotencyGet, idempotencyPut } from '../lib/ledgerHelpers';
 import type { AtlasApp } from './types';
@@ -125,38 +126,7 @@ async function backfillEmpNumbers(db: D1Database): Promise<void> {
   }
 }
 
-async function nextEmpNumber(db: D1Database, env?: any): Promise<string> {
-  // Prefer Durable Object NumberHub for atomic EMP sequences
-  try {
-    if (env?.NUMBER_HUB) {
-      const id = env.NUMBER_HUB.idFromName('doc-numbers');
-      const stub = env.NUMBER_HUB.get(id);
-      // seed from DB max once
-      const { results: empRows } = await db
-        .prepare(`SELECT emp_number FROM employees WHERE emp_number IS NOT NULL AND trim(emp_number) != ''`)
-        .all();
-      let floor = 1;
-      for (const r of empRows || []) {
-        const m = String((r as any).emp_number || '').match(/(\d+)\s*$/);
-        if (m) floor = Math.max(floor, parseInt(m[1], 10) + 1);
-      }
-      const res = await stub.fetch('https://number-hub/next', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ series: 'employee', floor }),
-      });
-      if (res.ok) {
-        const j = (await res.json()) as any;
-        const n = Number(j?.data?.next || 0);
-        if (n > 0) {
-          const st = await empNumberStyle(db);
-          return `${st.prefix}${String(Math.max(n, st.floor)).padStart(st.pad, '0')}`;
-        }
-      }
-    }
-  } catch {
-    /* fallback D1 */
-  }
+async function nextEmpNumber(db: D1Database): Promise<string> {
   return nextEmpNumberDb(db);
 }
 
@@ -176,21 +146,26 @@ async function empNumberStyle(db: D1Database): Promise<{ prefix: string; pad: nu
 }
 
 async function nextEmpNumberDb(db: D1Database): Promise<string> {
-  const { prefix, pad, floor } = await empNumberStyle(db);
-  const like = prefix.replace(/%/g, '') + '%';
-  const row = (await db
-    .prepare(
-      `SELECT emp_number FROM employees WHERE emp_number LIKE ? ORDER BY length(emp_number) DESC, emp_number DESC LIMIT 1`,
-    )
-    .bind(like)
-    .first()) as any;
-  let n = floor;
-  if (row?.emp_number) {
-    const tail = String(row.emp_number).slice(prefix.length);
-    const m = tail.match(/^(\d+)/);
-    if (m) n = Math.max(floor, Number(m[1]) + 1);
+  const { prefix, pad, floor: configuredFloor } = await empNumberStyle(db);
+  const rows = await db.prepare(`SELECT emp_number FROM employees WHERE emp_number IS NOT NULL AND trim(emp_number) != ''`).all();
+  let floor = configuredFloor;
+  for (const row of (rows.results || []) as any[]) {
+    const number = String(row.emp_number || '');
+    if (!number.startsWith(prefix)) continue;
+    const match = number.slice(prefix.length).match(/^(\d+)/);
+    const value = Number(match?.[1]);
+    if (Number.isSafeInteger(value) && value >= floor) floor = value + 1;
   }
-  return `${prefix}${String(n).padStart(pad, '0')}`;
+
+  let counter = await reserveBusinessNumber(db, 'employee', floor);
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const number = `${prefix}${String(counter).padStart(pad, '0')}`;
+    const clash = await db.prepare(`SELECT id FROM employees WHERE emp_number = ? LIMIT 1`).bind(number).first();
+    if (!clash) return number;
+    if (counter >= Number.MAX_SAFE_INTEGER - 1) break;
+    counter = await reserveBusinessNumber(db, 'employee', counter + 1);
+  }
+  throw new Error('EMPLOYEE_NUMBER_SEQUENCE_EXHAUSTED');
 }
 
 /** Calendar date YYYY-MM-DD in Africa/Casablanca (Morocco). */
@@ -644,7 +619,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
     const category = String(c.req.query('category') || '').trim();
     const cacheKey = !q ? `employees:list:s=${status}:c=${category}` : '';
     if (cacheKey && hasLiveCache(c.env)) {
-      const hit = await doCacheGet<{ data: any[]; categories: string[] }>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300);
+      const hit = await doCacheGet<{ data: any[]; categories: string[] }>(c.env.CACHE, cacheKey, 300, c.env);
       if (hit) return c.json({ success: true, data: hit.data, categories: hit.categories, cached: true });
     }
     let sql = `SELECT * FROM employees WHERE 1=1`;
@@ -702,7 +677,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
       ),
     ].sort((a, b) => a.localeCompare(b, 'fr'));
     if (cacheKey && hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, { data: rows, categories: cats }, 300);
+      await doCachePut(c.env.CACHE, cacheKey, { data: rows, categories: cats }, 300, c.env);
     }
     return c.json({ success: true, data: rows, categories: cats });
   });
@@ -728,7 +703,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
     const last = str(body, 'last_name');
     const name = str(body, 'name') || `${first} ${last}`.trim();
     if (!name) return c.json({ success: false, error: 'Nom obligatoire' }, 400);
-    const emp_number = str(body, 'emp_number') || (await nextEmpNumber(c.env.DB, c.env));
+    const emp_number = str(body, 'emp_number') || (await nextEmpNumber(c.env.DB));
     const pay_amount = Math.max(0, Number(body.pay_amount || 0));
     const pay_cycle_type = body.pay_cycle_type === 'days' ? 'days' : 'monthly';
     const pay_cycle_days =
@@ -780,7 +755,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
     const id = r.meta?.last_row_id;
     // Contract / RIB / CNSS declaration live outside the base INSERT — persist them too.
     if (id) { try { await persistHrExtras(c.env.DB, Number(id), body); } catch { /* */ } }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     const row = id
       ? await c.env.DB.prepare(`SELECT * FROM employees WHERE id = ?`).bind(id).first()
       : null;
@@ -870,7 +845,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
       )
       .run();
     try { await persistHrExtras(c.env.DB, Number(id), body); } catch { /* */ }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM employees WHERE id = ?`).bind(id).first();
     return c.json({ success: true, data: enrich(row), message: 'Employé mis à jour' });
   });
@@ -892,7 +867,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
     )
       .bind(day, reason, id)
       .run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM employees WHERE id = ?`).bind(id).first();
     return c.json({
       success: true,
@@ -913,7 +888,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
     )
       .bind(returned, id)
       .run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM employees WHERE id = ?`).bind(id).first();
     return c.json({ success: true, data: enrich(row), message: 'Employé réactivé' });
   });
@@ -999,7 +974,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
     )
       .bind(key, fileName, id)
       .run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
 
 
     return c.json({
@@ -1189,13 +1164,7 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
         code: 'ADVANCE_CONFLICT',
       }, 409);
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
-    try {
-      // Notify list/badge listeners (same channel as other mutations)
-      if (typeof (c.env as any).MOBILE_HUB !== 'undefined') {
-        /* optional hub */
-      }
-    } catch { /* */ }
+    await afterBusinessMutation(c.env.CACHE, c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM employees WHERE id = ?`).bind(id).first();
     const adv2 = await sumAdvancesInPeriod(c.env.DB, Number(id), acc.period_from, day);
     const enriched = enrich({ ...row, __acompte_rules: acompteRules }, adv2);
@@ -1321,7 +1290,7 @@ app.post('/api/employees/:id/pay', async (c) => {
       }, 409);
     }
 
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     try {
       if (c.env.CACHE) await c.env.CACHE.delete('dashboard:v1');
     } catch {
@@ -1360,7 +1329,7 @@ app.post('/api/employees/:id/pay', async (c) => {
     if (emp.id_doc_key && c.env.IMAGES) {
       try { await c.env.IMAGES.delete(String(emp.id_doc_key)); } catch { /* best effort */ }
     }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     return c.json({
       success: true,
       message: `Employé ${emp.name || id} supprimé. L’historique des paiements est conservé.`,

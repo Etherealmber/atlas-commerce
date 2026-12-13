@@ -12,7 +12,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     vi.restoreAllMocks();
   });
 
-  it('POST /api/cron/backup-execute skips redundant D1 table dumps when no business mutation occurred', async () => {
+  it('the explicit wait=1 cron path skips redundant D1 table dumps when no business mutation occurred', async () => {
     const { registerBackupRoutes } = await import('../routes/backups');
     const app = new Hono<{ Bindings: any }>();
     registerBackupRoutes(app, {
@@ -45,8 +45,8 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       },
       DB: {
         batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())),
-        prepare: () => {
-          d1Queries++;
+        prepare: (sql: string) => {
+          if (!sql.includes('backup_run_history')) d1Queries++;
           return {
             all: async () => ({ results: [] }),
             first: async () => null,
@@ -62,7 +62,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     };
 
     const run1 = await app.request(
-      '/api/cron/backup-execute',
+      '/api/cron/backup-execute?wait=1',
       { method: 'POST', headers: { Authorization: 'Bearer cron-secret' } },
       env as any,
     );
@@ -74,7 +74,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(queriesOnFirstRun).toBeGreaterThan(0);
 
     const run2 = await app.request(
-      '/api/cron/backup-execute',
+      '/api/cron/backup-execute?wait=1',
       { method: 'POST', headers: { Authorization: 'Bearer cron-secret' } },
       env as any,
     );
@@ -88,7 +88,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const { bumpCacheGen } = await import('../lib/cache');
     await bumpCacheGen(env.CACHE as any);
     const run3 = await app.request(
-      '/api/cron/backup-execute',
+      '/api/cron/backup-execute?wait=1',
       { method: 'POST', headers: { Authorization: 'Bearer cron-secret' } },
       env as any,
     );
@@ -98,7 +98,7 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     // Past the cooldown the next cron call runs again.
     uploads.set('backups/v5/index.abk', new Date(Date.now() - 12 * 3600 * 1000));
     const run4 = await app.request(
-      '/api/cron/backup-execute',
+      '/api/cron/backup-execute?wait=1',
       { method: 'POST', headers: { Authorization: 'Bearer cron-secret' } },
       env as any,
     );
@@ -318,11 +318,14 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     const { runDailyBackup, purgeExpiredBackups } = await import('../routes/backups');
     const r2Store = new Map<string, { bytes: Uint8Array; uploaded: Date }>();
     const now = Date.now();
-    // 4 snapshots all older than 7 days -> newest 2 must remain, older 2 must be deleted
+    // Six snapshots across the current and legacy prefixes are older than
+    // seven days -> keep the two newest globally, delete the other four.
     r2Store.set('backups/30m/atlas-1.abk', { bytes: new Uint8Array([1]), uploaded: new Date(now - 12 * 86400_000) });
     r2Store.set('backups/30m/atlas-2.abk', { bytes: new Uint8Array([2]), uploaded: new Date(now - 10 * 86400_000) });
     r2Store.set('backups/30m/atlas-3.abk', { bytes: new Uint8Array([3]), uploaded: new Date(now - 9 * 86400_000) });
     r2Store.set('backups/30m/atlas-4.abk', { bytes: new Uint8Array([4]), uploaded: new Date(now - 8 * 86400_000) });
+    r2Store.set('backups/snapshots/atlas-5.abk', { bytes: new Uint8Array([5]), uploaded: new Date(now - 8.5 * 86400_000) });
+    r2Store.set('backups/snapshots/atlas-6.abk', { bytes: new Uint8Array([6]), uploaded: new Date(now - 7.5 * 86400_000) });
     r2Store.set('backups/pre-revert/old.abk', { bytes: new Uint8Array([5]), uploaded: new Date(now - 9 * 86400_000) });
     r2Store.set('backups/restore-work/stale.abk', { bytes: new Uint8Array([6]), uploaded: new Date(now - 36 * 3600_000) });
     r2Store.set('backups/restore-work/active.abk', { bytes: new Uint8Array([7]), uploaded: new Date(now - 2 * 3600_000) });
@@ -357,9 +360,11 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     };
 
     const purgeRes = await purgeExpiredBackups(env);
-    expect(purgeRes.deleted).toBe(4); // atlas-1, atlas-2, pre-revert/old, restore-work/stale
-    expect(r2Store.has('backups/30m/atlas-3.abk')).toBe(true);
+    expect(purgeRes.deleted).toBe(6); // four old snapshots across both prefixes + pre-revert/old + stale restore-work
+    expect(r2Store.has('backups/30m/atlas-3.abk')).toBe(false);
     expect(r2Store.has('backups/30m/atlas-4.abk')).toBe(true);
+    expect(r2Store.has('backups/snapshots/atlas-5.abk')).toBe(false);
+    expect(r2Store.has('backups/snapshots/atlas-6.abk')).toBe(true);
     expect(r2Store.has('backups/restore-work/active.abk')).toBe(true);
 
     const snap = await runDailyBackup(env, { forceFull: true });
@@ -368,41 +373,29 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
     expect(new TextDecoder().decode(latest.slice(0, 4))).toBe('ABK2');
   });
 
-  it('POST /api/cron/backup-execute answers immediately (202) and runs the backup in the Durable Object alarm', async () => {
+  it('POST /api/cron/backup-execute queues in Rivet and the minute Worker consumer runs the backup', async () => {
     const { registerBackupRoutes } = await import('../routes/backups');
-    const { RestoreHub } = await import('../durable/RestoreHub');
+    const { processRivetScheduledWork } = await import('../lib/restoreJobProcessor');
+    const { createMemoryRestoreCoordinator } = await import('./fixtures/memory-restore-coordinator');
     const app = new Hono<{ Bindings: any }>();
     const agentPurge = vi.fn(async () => ({ deleted: 0 }));
+    const coordinator = createMemoryRestoreCoordinator();
+    let actorAvailable = true;
     registerBackupRoutes(app, {
       requireOwner: () => ({ ok: true, username: 'owner' }),
       hmacSha256Hex: async () => 'hmac',
       writeAudit: async () => {},
       purgeAgentConversationsOlderThan: agentPurge,
+      createRestoreCoordinator: () => { if (!actorAvailable) throw new Error('actor unavailable'); return coordinator.actor; },
     });
-    const store = new Map<string, unknown>();
-    let alarmAt: number | null = null;
-    const state = {
-      blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(),
-      storage: {
-        get: async (k: string) => store.get(k),
-        put: async (k: string, v: unknown) => { store.set(k, structuredClone(v)); },
-        delete: async (k: string) => store.delete(k),
-        setAlarm: async (t: number) => { alarmAt = t; },
-        deleteAlarm: async () => { alarmAt = null; },
-        transaction: async (fn: (txn: any) => Promise<unknown>) => fn({
-          get: async (k: string) => store.get(k),
-          put: async (k: string, v: unknown) => { store.set(k, structuredClone(v)); },
-          setAlarm: async (t: number) => { alarmAt = t; },
-          deleteAlarm: async () => { alarmAt = null; },
-        }),
-      },
-    };
     const uploads = new Map<string, Date>();
     let d1Queries = 0;
     const stmt = { all: async () => ({ results: [] }), first: async () => null, run: async () => ({ success: true }) };
     const env: any = {
       CRON_SECRET: 'cron-secret',
       BACKUP_ENCRYPTION_KEY: 'bkp-secret',
+      RIVET_ENDPOINT: 'https://haytamhgghts02-api.onrivet.dev',
+      RIVET_TOKEN: 'test-rivet-token',
       IMAGES: {
         list: async () => ({ objects: [], truncated: false }),
         put: async (k: string) => { uploads.set(k, new Date()); },
@@ -411,52 +404,56 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
       },
       DB: { prepare: () => { d1Queries++; return { ...stmt, bind: () => stmt }; }, batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) },
     };
-    const hub = new RestoreHub(state as any, env);
-    env.RESTORE_HUB = {
-      idFromName: (n: string) => n,
-      get: () => ({ fetch: (u: string, init?: RequestInit) => hub.fetch(new Request(u, init)) }),
-    };
     const headers = { Authorization: 'Bearer cron-secret' };
 
     const res = await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env);
     expect(res.status).toBe(202);
-    const j = (await res.json()) as any;
-    expect(j).toMatchObject({ success: true, accepted: true, queued: true, skipped: false });
-    expect(d1Queries).toBe(0); // no table was read while the HTTP caller received 202
-    const pendingStatus = await (await app.request('/api/cron/backup-status', { headers }, env)).json() as any;
-    expect(pendingStatus.data).toMatchObject({ id: j.job_id, status: 'queued' });
-    expect(alarmAt).not.toBeNull();
+    const j = await res.json() as any;
+    expect(j).toMatchObject({ success: true, accepted: true, queued: true, skipped: false, status: 'queued' });
+    expect(d1Queries).toBe(0); // the HTTP request only reserves a durable Rivet job
+    const pendingStatusResponse = await app.request(`/api/cron/backup-status?job_id=${encodeURIComponent(j.job_id)}`, { headers }, env);
+    expect(pendingStatusResponse.headers.get('Cache-Control')).toContain('no-store');
+    expect(await pendingStatusResponse.json()).toMatchObject({ data: { id: j.job_id, status: 'queued' } });
 
-    // A second call while queued does not start another run.
-    const again = (await (await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env)).json()) as any;
-    expect(again.already_running).toBe(true);
+    const again = await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env);
+    expect((await again.json() as any).already_running).toBe(true);
+    expect(d1Queries).toBe(0);
 
-    await hub.alarm();
+    const clientFactory = () => ({ restoreCoordinator: { getOrCreate: () => coordinator.actor } }) as any;
+    await processRivetScheduledWork(env, clientFactory);
     expect(d1Queries).toBeGreaterThan(0);
-    const status = (await (await app.request('/api/cron/backup-status', { headers }, env)).json()) as any;
-    expect(status.data).toMatchObject({ status: 'ok', attempts: 1 });
-    expect(status.data.result.success).toBe(true);
+    const status = await (await app.request(`/api/cron/backup-status?job_id=${encodeURIComponent(j.job_id)}`, { headers }, env)).json() as any;
+    expect(status.data).toMatchObject({ id: j.job_id, status: 'ok', attempts: 1, result: { success: true, snapshot_written: true } });
+    expect(JSON.stringify(status.data)).not.toMatch(/backup_id|key|data:/);
+    expect((await app.request('/api/cron/backup-status?job_id=not-this-job', { headers }, env)).status).toBe(503);
     const ownerStatus = await (await app.request('/api/admin/backup-status', {}, env)).json() as any;
-    expect(ownerStatus.data.cron_job).toMatchObject({ status: 'ok', skipped: false });
-    store.set('cron_job', { id: 'old', status: 'failed', queued_at: new Date().toISOString(), error: 'private diagnostic data' });
-    const failedStatus = await (await app.request('/api/admin/backup-status', {}, env)).json() as any;
-    expect(failedStatus.data.cron_job).toMatchObject({ status: 'failed' });
-    expect(JSON.stringify(failedStatus)).not.toContain('private diagnostic data');
+    expect(ownerStatus.data.cron_job).toMatchObject({ status: 'ok', skipped: false, snapshot_written: true });
 
-    // A failed or malformed Durable Object response is not an accepted job.
-    env.RESTORE_HUB.get = () => ({ fetch: async () => new Response('{}', { status: 503 }) });
+    coordinator.setBackup({
+      id: 'old', status: 'failed', queued_at: new Date().toISOString(), error: 'private diagnostic data',
+      failure_stage: 'private-stage', result: { backup_id: 'private-key', failure_code: 'private-code', failure_stage: 'private-stage', data: { key: 'private-key' } },
+    });
+    const failedStatus = await (await app.request('/api/admin/backup-status', {}, env)).json() as any;
+    expect(failedStatus.data.cron_job).toMatchObject({ status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: null });
+    expect(JSON.stringify(failedStatus)).not.toMatch(/private diagnostic data|private-stage|private-code|private-key/);
+    const failedCronStatus = await (await app.request('/api/cron/backup-status', { headers }, env)).json() as any;
+    expect(failedCronStatus.data).toMatchObject({ status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', result: { failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: null } });
+    expect(JSON.stringify(failedCronStatus)).not.toMatch(/private diagnostic data|private-stage|private-code|private-key/);
+
+    coordinator.setBackup({ id: 'legacy-ok', status: 'ok', queued_at: new Date().toISOString(), result: { success: true, skipped: false, backup_id: 'legacy-private-key' } });
+    const legacyStatus = await (await app.request('/api/cron/backup-status', { headers }, env)).json() as any;
+    expect(legacyStatus.data.result.snapshot_written).toBe(true);
+    expect(JSON.stringify(legacyStatus)).not.toContain('legacy-private-key');
+
+    coordinator.actor.enqueueBackup = async () => ({ ok: true });
     const rejected = await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env);
     expect(rejected.status).toBe(503);
     expect(await rejected.json()).toMatchObject({ success: false, code: 'BACKUP_QUEUE_UNAVAILABLE' });
-    env.RESTORE_HUB.get = () => ({ fetch: async () => Response.json({ success: true }) });
+    actorAvailable = false;
     expect((await app.request('/api/cron/backup-execute', { method: 'POST', headers }, env)).status).toBe(503);
-    const unavailableStatus = await app.request('/api/cron/backup-status', { headers }, env);
-    expect(unavailableStatus.status).toBe(503);
-    expect(await unavailableStatus.json()).toMatchObject({ success: false, code: 'BACKUP_STATUS_UNAVAILABLE' });
-    env.RESTORE_HUB = undefined;
     expect((await app.request('/api/cron/backup-status', { headers }, env)).status).toBe(503);
-
-    // Unauthorized callers get nothing.
+    const unavailableAdminStatus = await (await app.request('/api/admin/backup-status', {}, env)).json() as any;
+    expect(unavailableAdminStatus).toMatchObject({ success: true, data: { cron_status: 'unavailable' } });
     expect((await app.request('/api/cron/backup-status', {}, env)).status).toBe(401);
   });
 });
@@ -481,96 +478,143 @@ it('does not start restore without a fresh readable and saved pre-restore backup
   expect(r2.has(key)).toBe(true);
 });
 
-it('reads the selected latest snapshot before creating the pre-restore backup', async () => {
-  const { registerBackupRoutes, runDailyBackup } = await import('../routes/backups');
+it('reads the selected snapshot first and reconciles lost Rivet reservation/start responses', async () => {
+  const { registerBackupRoutes, runDailyBackup, decryptRestoreWork } = await import('../routes/backups');
+  const { createMemoryRestoreCoordinator } = await import('./fixtures/memory-restore-coordinator');
   const app = new Hono<{ Bindings: any }>();
-  registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const coordinator = createMemoryRestoreCoordinator();
+  registerBackupRoutes(app, {
+    requireOwner: () => ({ ok: true, username: 'owner' }),
+    hmacSha256Hex: async () => '',
+    writeAudit: async () => {},
+    purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }),
+    createRestoreCoordinator: () => coordinator.actor,
+  });
   const r2 = new Map<string, Uint8Array>();
+  const cache = new Map<string, string>();
   let value = 'old';
-  const env: any = { BACKUP_ENCRYPTION_KEY: 'restore-latest-test', DB: { prepare: (sql: string) => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: sql.includes('sqlite_master') ? [{ name: 'products', sql: 'CREATE TABLE products(id INTEGER, name TEXT)' }] : sql.includes('pragma_table_xinfo') ? [{ name: 'id', hidden: 0 }, { name: 'name', hidden: 0 }] : sql.includes(' AS typed FROM') ? [{ typed: JSON.stringify([['integer', '1'], ['text', Buffer.from(value).toString('hex').toUpperCase()]]) }] : sql.includes('FROM products') ? [{ id: 1, name: value }] : [] }) }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) }, IMAGES: {
-    get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
-    put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
-    list: async () => ({ objects: [], truncated: false }),
-  }, RESTORE_HUB: { idFromName: () => 'id', get: () => ({ fetch: async () => Response.json({ success: true }) }) } };
+  const env: any = {
+    BACKUP_ENCRYPTION_KEY: 'restore-latest-test',
+    CACHE: { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null },
+    DB: { prepare: (sql: string) => ({ bind() { return this; }, first: async () => null, run: async () => ({ success: true }), all: async () => ({ results: sql.includes('sqlite_master') ? [{ name: 'products', sql: 'CREATE TABLE products(id INTEGER, name TEXT)' }] : sql.includes('pragma_table_xinfo') ? [{ name: 'id', hidden: 0 }, { name: 'name', hidden: 0 }] : sql.includes(' AS typed FROM') ? [{ typed: JSON.stringify([['integer', '1'], ['text', Buffer.from(value).toString('hex').toUpperCase()]]) }] : sql.includes('FROM products') ? [{ id: 1, name: value }] : [] }) }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) },
+    IMAGES: {
+      get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
+      put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
+      list: async () => ({ objects: [], truncated: false }),
+    },
+  };
   expect((await runDailyBackup(env, { forceFull: true })).ok).toBe(true);
   value = 'current';
-  const response = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
-  expect(response.status).toBe(200);
+  const restoreRequest = () => app.request('/api/admin/backups/restore', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: 'backups/latest.abk' }),
+  }, env);
+
+  const firstResponse = await restoreRequest();
+  expect(firstResponse.status).toBe(200);
+  const firstId = (await firstResponse.json() as any).data.job_id;
   const workKey = [...r2.keys()].find(k => k.startsWith('backups/restore-work/'))!;
   expect(workKey).toMatch(/^backups\/restore-work\/.+\.abk$/);
-  const { decryptRestoreWork } = await import('../routes/backups');
-  const jobId = workKey.slice('backups/restore-work/'.length, -'.abk'.length);
-  const work = await decryptRestoreWork(env, jobId, r2.get(workKey)!.slice().buffer);
+  const work = await decryptRestoreWork(env, firstId, r2.get(workKey)!.slice().buffer);
   expect(work.products).toEqual([{ id: 1, name: 'old' }]);
+  expect(coordinator.getRestore()).toMatchObject({ id: firstId, status: 'running', start: true, work_key: workKey, table_order: ['products'], restore_mode: 'atomic' });
 
-  // A lost reservation response is reconciled by its own job ID, not
-  // mistaken for a conflicting reservation or launched a second time.
-  let reservation: any = null; let loseReservation = true; let starts = 0;
-  env.RESTORE_HUB.get = () => ({ fetch: async (url: string, init?: RequestInit) => {
-    if (url.endsWith('/job') || url.endsWith('/reserve')) {
-      reservation = { ...reservation, ...JSON.parse(String(init?.body)) };
-      if (loseReservation) { loseReservation = false; throw new Error('lost reservation response'); }
-      return Response.json({ success: true });
-    }
-    if (url.endsWith('/start')) { starts++; return Response.json({ success: true }); }
-    return Response.json({ success: true, data: reservation });
-  } });
-  const recovered = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
-  expect(recovered.status).toBe(200);
-  expect(reservation.id).toBe((await recovered.json() as any).data.job_id);
+  // A reserve response can be lost after its transaction commits. Recover only
+  // this request's own job ID, then start it once; never launch a second job.
+  coordinator.setRestore({ ...coordinator.getRestore()!, status: 'ok', finished_at: new Date().toISOString() });
+  const reserveAction = coordinator.actor.reserveRestore.bind(coordinator.actor);
+  let loseReservationResponse = true;
+  coordinator.actor.reserveRestore = async (job) => {
+    const accepted = await reserveAction(job);
+    if (loseReservationResponse) { loseReservationResponse = false; throw new Error('lost reservation response'); }
+    return accepted;
+  };
+  const startAction = coordinator.actor.startRestore.bind(coordinator.actor);
+  let starts = 0;
+  coordinator.actor.startRestore = async (request) => { starts++; return startAction(request); };
+  const recoveredResponse = await restoreRequest();
+  expect(recoveredResponse.status).toBe(200);
+  const recoveredId = (await recoveredResponse.json() as any).data.job_id;
+  expect(coordinator.getRestore()).toMatchObject({ id: recoveredId, status: 'running', reservation_required: true, start: true });
   expect(starts).toBe(1);
 
-  // A lost start response might mean the DO started: do not execute a second
-  // restore in the Worker. Record an explicitly indeterminate result instead.
-  const cache = new Map<string, string>();
-  env.CACHE = { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null };
-  env.RESTORE_HUB.get = () => ({ fetch: async (url: string) => { if (url.endsWith('/start')) throw new Error('connection lost'); return Response.json({ success: true }); } });
-  const again = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
-  const id = (await again.json() as any).data.job_id;
-  expect(JSON.parse(cache.get(`restore_job:${id}`)!)).toMatchObject({ status: 'running' });
-  expect(cache.get(`restore_handoff_uncertain:${id}`)).toBe('1');
-  const status = await app.request(`/api/admin/backups/restore-status?id=${id}`, {}, env);
-  expect((await status.json() as any).data).toMatchObject({ status: 'running', handoff_uncertain: true });
-
-  // The accepted job remains authoritative even when the /start response is lost.
-  let job: any = null; let startAttempts = 0;
-  env.RESTORE_HUB.get = () => ({ fetch: async (url: string, init?: RequestInit) => {
-    if (url.endsWith('/job')) { job = JSON.parse(String(init?.body)); return Response.json({ success: true }); }
-    if (url.endsWith('/start')) {
-      if (++startAttempts === 1) { job = { ...JSON.parse(String(init?.body)), table_index: 1, status: 'running' }; throw new Error('response lost after acceptance'); }
-      return Response.json({ success: true, data: job });
-    }
-    return Response.json({ success: true, data: job });
-  } });
-  const accepted = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'backups/latest.abk' }) }, env);
-  const acceptedId = (await accepted.json() as any).data.job_id;
-  expect(job).toMatchObject({ id: acceptedId, status: 'running', start: true, table_index: 1 });
-  expect(startAttempts).toBe(2);
+  // A lost start response is reconciled from Rivet's durable started state.
+  coordinator.setRestore({ ...coordinator.getRestore()!, status: 'ok', finished_at: new Date().toISOString() });
+  starts = 0;
+  let loseStartResponse = true;
+  coordinator.actor.startRestore = async (request) => {
+    starts++;
+    const accepted = await startAction(request);
+    if (loseStartResponse) { loseStartResponse = false; throw new Error('response lost after acceptance'); }
+    return accepted;
+  };
+  const acceptedResponse = await restoreRequest();
+  expect(acceptedResponse.status).toBe(200);
+  const acceptedId = (await acceptedResponse.json() as any).data.job_id;
+  expect(coordinator.getRestore()).toMatchObject({ id: acceptedId, status: 'running', start: true, table_index: 0 });
+  expect(starts).toBe(1);
   expect(cache.has(`restore_handoff_uncertain:${acceptedId}`)).toBe(false);
-
 });
 
-it('refuses unsafe fallback without touching data and still accepts empty replacement via RestoreHub', async () => {
-  const { registerBackupRoutes } = await import('../routes/backups');
+it('fails closed without Rivet and queues even an empty replacement once coordination is available', async () => {
+  const { registerBackupRoutes, decryptRestoreWork } = await import('../routes/backups');
+  const { createMemoryRestoreCoordinator } = await import('./fixtures/memory-restore-coordinator');
   const app = new Hono<{ Bindings: any }>();
-  registerBackupRoutes(app, { requireOwner: () => ({ ok: true, username: 'owner' }), hmacSha256Hex: async () => '', writeAudit: async () => {}, purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }) });
+  const coordinator = createMemoryRestoreCoordinator();
+  let coordinatorAvailable = false;
+  registerBackupRoutes(app, {
+    requireOwner: () => ({ ok: true, username: 'owner' }),
+    hmacSha256Hex: async () => '',
+    writeAudit: async () => {},
+    purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }),
+    createRestoreCoordinator: () => { if (!coordinatorAvailable) throw new Error('Rivet unavailable'); return coordinator.actor; },
+  });
   const r2 = new Map<string, Uint8Array>(), cache = new Map<string, string>();
-  const env: any = { BACKUP_ENCRYPTION_KEY: 'empty-restore-test', DB: { prepare: () => ({ bind() { return this; }, first: async () => null, all: async () => ({ results: [] }) }), batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())) }, CACHE: { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null }, IMAGES: {
-    get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
-    put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
-    list: async () => ({ objects: [], truncated: false }),
-  } };
-  const request = () => app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload: { app: 'atlas-commerce', tables: { products: [] } } }) }, env);
-  const fallback = await request();
-  expect(fallback.status).toBe(503);
-  expect(await fallback.json()).toMatchObject({ success: false, code: 'RESTORE_HUB_REQUIRED' });
+  const env: any = {
+    BACKUP_ENCRYPTION_KEY: 'empty-restore-test',
+    CACHE: { put: async (k: string, v: string) => { cache.set(k, v); }, get: async (k: string) => cache.get(k) || null },
+    DB: {
+      prepare: (sql: string) => ({
+        bind() { return this; },
+        first: async () => null,
+        run: async () => ({ success: true }),
+        all: async () => {
+          let results: any[] = [];
+          if (sql.includes('sqlite_master')) results = [{ name: 'products', sql: 'CREATE TABLE products(id INTEGER, name TEXT)' }];
+          else if (sql.includes('pragma_table_xinfo')) results = [{ name: 'id', hidden: 0 }, { name: 'name', hidden: 0 }];
+          else if (sql.includes(' AS typed FROM')) results = [{ typed: JSON.stringify([['integer', '1'], ['text', '']]) }];
+          else if (sql.includes('FROM products')) results = [{ id: 1, name: '' }];
+          return { results };
+        },
+      }),
+      batch: async (stmts: any[]) => Promise.all(stmts.map(s => s.all())),
+    },
+    IMAGES: {
+      get: async (k: string) => r2.has(k) ? { arrayBuffer: async () => r2.get(k)!.slice().buffer } : null,
+      put: async (k: string, data: string | ArrayBuffer | Uint8Array) => { r2.set(k, typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); },
+      list: async () => ({ objects: [], truncated: false }),
+    },
+  };
+  const request = (products: unknown[]) => app.request('/api/admin/backups/restore', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ payload: { app: 'atlas-commerce', tables: { products } } }),
+  }, env);
+  const missing = await request([]);
+  expect(missing.status).toBe(503);
+  expect(await missing.json()).toMatchObject({ success: false, code: 'RESTORE_COORDINATOR_REQUIRED' });
   expect(cache.size).toBe(0);
   expect(r2.size).toBe(0);
-  const nonempty = await app.request('/api/admin/backups/restore', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload: { app: 'atlas-commerce', tables: { products: [{ id: 1 }] } } }) }, env);
+  const nonempty = await request([{ id: 1, name: 'unsafe without coordination' }]);
   expect(nonempty.status).toBe(503);
   expect(cache.size).toBe(0);
   expect(r2.size).toBe(0);
-  let started = false;
-  env.RESTORE_HUB = { idFromName: () => 'id', get: () => ({ fetch: async (url: string) => { if (url.endsWith('/start')) started = true; return Response.json({ success: true }); } }) };
-  await request(); expect(started).toBe(true);
+
+  coordinatorAvailable = true;
+  const accepted = await request([]);
+  expect(accepted.status).toBe(200);
+  const id = (await accepted.json() as any).data.job_id;
+  expect(coordinator.getRestore()).toMatchObject({ id, status: 'running', start: true, table_order: ['products'] });
+  const workKey = coordinator.getRestore()!.work_key!;
+  const work = await decryptRestoreWork(env, id, r2.get(workKey)!.slice().buffer);
+  expect(work.products).toEqual([]);
 });

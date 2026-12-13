@@ -28,7 +28,7 @@ Sommaire :
 | **Cloudflare** | oui (plan Free suffit) | https://dash.cloudflare.com/sign-up | Worker, D1 (base), KV (cache), R2 (images/APK), e-mail OTP |
 | Node.js ≥ 20 | — | https://nodejs.org | Uniquement pour le développement local / chemin B |
 
-Comptes **optionnels** selon les fonctions voulues (tout est en plan gratuit au démarrage) :
+Comptes **optionnels** selon les fonctions voulues :
 
 | Fournisseur | Lien console | Fonction dans Atlas |
 |---|---|---|
@@ -37,9 +37,10 @@ Comptes **optionnels** selon les fonctions voulues (tout est en plan gratuit au 
 | Resend | https://resend.com/api-keys | E-mails transactionnels — `RESEND_API_KEY` |
 | Cloudflare Turnstile | https://dash.cloudflare.com/?to=/:account/turnstile | Anti-bot login — `TURNSTILE_SECRET_KEY` (clé publique déjà dans `wrangler.jsonc`, remplacez par la vôtre) |
 | Firebase | https://console.firebase.google.com | Push notifications Android (FCM) — `FIREBASE_*` |
+| Rivet Actors | [`services/rivet-actors/README.md`](services/rivet-actors/README.md) | Stockage isolé du mode démo (`demoHub`), déployé séparément du Worker |
 
 > Aucune de ces clés n'est obligatoire pour démarrer : sans elles, la fonction correspondante
-> se désactive proprement (l'Agent répond « non configuré », pas d'OTP e-mail, etc.).
+> se désactive proprement (l'Agent répond « non configuré », pas d'OTP e-mail, mode démo indisponible, etc.).
 
 ## 2. Récupérer le code
 

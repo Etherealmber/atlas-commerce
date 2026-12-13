@@ -1,6 +1,5 @@
 import type { AtlasApp } from './types';
 import { otpCopy } from '../lib/otpCopy';
-import type { Env } from '../env';
 import { addColumnIfMissing } from '../lib/schema';
 import { normalizeRole } from '../lib/rbac';
 import { inDemoScope } from '../lib/dataScope';
@@ -728,14 +727,9 @@ app.post('/api/auth/qr/pc-session', async (c) => {
   if (c.req.query('format') !== 'url') {
     try { qrSvg = qrToSvg(qrUrl, 200, 2); } catch { /* */ }
   }
-  // D1 remains authoritative for approval and one-time redemption. The DO is
-  // only a best-effort notification cache and may be initialized concurrently.
-  await Promise.all([
-    c.env.DB.prepare(
-      `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
-    ).bind(token, expiresAt).run(),
-    qrDoPut(c.env, token, { status: 'pending', username: '', role: '', created_by: 'pc-login', expires_at: expiresAt, _schedule_alarm: true }),
-  ]);
+  await c.env.DB.prepare(
+    `INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'pc-login', 'pending', ?)`
+  ).bind(token, expiresAt).run();
   return c.json({
     success: true,
     data: { token, expires_at: expiresAt, expires_in: 60, qr_url: qrUrl, qr_svg: qrSvg },
@@ -744,60 +738,6 @@ app.post('/api/auth/qr/pc-session', async (c) => {
 
 
 /** Deterministic default avatar (SVG data URI) when user has no photo */
-
-/** QR session DO (idFromName qr:token) — hot path off D1 for free-tier CPU. */
-function qrSessionStub(env: Env, token: string) {
-  if (!env.MOBILE_HUB || !token) return null;
-  try {
-    const id = env.MOBILE_HUB.idFromName('qr:' + String(token).slice(0, 64));
-    return env.MOBILE_HUB.get(id);
-  } catch {
-    return null;
-  }
-}
-
-async function qrDoGet(env: Env, token: string): Promise<any | null> {
-  const stub = qrSessionStub(env, token);
-  if (!stub) return null;
-  try {
-    const res = await stub.fetch('https://do/qr', { method: 'GET' });
-    if (!res.ok) return null;
-    const j = await res.json().catch(() => null) as any;
-    return j?.data || null;
-  } catch {
-    return null;
-  }
-}
-
-async function qrDoPut(env: Env, token: string, body: Record<string, unknown>): Promise<any | null> {
-  const stub = qrSessionStub(env, token);
-  if (!stub) return null;
-  try {
-    const res = await stub.fetch('https://do/qr', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) return null;
-    const j = await res.json().catch(() => null) as any;
-    return j?.data || null;
-  } catch {
-    return null;
-  }
-}
-
-
-/** Same-origin WebSocket gives an invalidation hint only; status and redemption remain server-checked. */
-app.get('/api/auth/qr/session/:token/watch', async (c) => {
-  const token = c.req.param('token');
-  if (!/^[a-f0-9]{48}$/.test(token) || c.req.header('Upgrade')?.toLowerCase() !== 'websocket') return c.json({ success: false }, 400);
-  const origin = c.req.header('Origin');
-  if (!origin || origin !== new URL(c.req.url).origin) return c.json({ success: false }, 403);
-  const stub = qrSessionStub(c.env, token);
-  if (!stub) return c.json({ success: false }, 503);
-  try { return await stub.fetch('https://do/qr/watch', { headers: { Upgrade: 'websocket' } }); }
-  catch { return c.json({ success: false }, 503); }
-});
 
 /** Phone (already logged in): bind account to PC QR session and approve */
 app.post('/api/auth/qr/session/:token/phone-bind', async (c) => {
@@ -831,16 +771,6 @@ app.post('/api/auth/qr/session/:token/phone-bind', async (c) => {
   ).bind(nextStatus, session.username, session.role, phoneFp, ua, ip, token).run();
 
   const profile = await resolveUserProfileAvatar(c.env, session.username);
-  try {
-    await qrDoPut(c.env, token, {
-      status: nextStatus,
-      username: session.username,
-      role: session.role,
-      claim_fingerprint: phoneFp,
-      display_name: profile.display_name,
-      avatar_url: profile.avatar_url,
-    });
-  } catch { /* */ }
 
   return c.json({
     success: true,
@@ -905,16 +835,6 @@ app.post('/api/auth/qr/session', async (c) => {
     qrSvg = '';
   }
 
-  try {
-    await qrDoPut(c.env, token, {
-      status: 'pending',
-      username: targetUser,
-      role: targetRole,
-      created_by: session.username,
-      expires_at: expiresAt,
-      _schedule_alarm: true,
-    });
-  } catch { /* */ }
   return c.json({
     success: true,
     data: {
@@ -929,55 +849,10 @@ app.post('/api/auth/qr/session', async (c) => {
   });
 });
 
-/** Public: status — Durable Object first (fast), D1 fallback */
+/** Public: the D1 row is the single source of truth for QR session state. */
 app.get('/api/auth/qr/session/:token', async (c) => {
   const token = String(c.req.param('token') || '').slice(0, 64);
-  if (!token) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
-
-  const fromDoRaw = await qrDoGet(c.env, token);
-  // v0.7.7 — self-heal : une copie DO bloquée à « pending » ne doit plus masquer
-  // un claim écrit en D1 (sessions créées avant le write-through).
-  const fromDo =
-    fromDoRaw && String(fromDoRaw.status || 'pending') === 'pending'
-      ? await (async () => {
-          try {
-            const d1 = await c.env.DB.prepare(
-              `SELECT status, username, role FROM qr_login_sessions WHERE token = ?`,
-            ).bind(token).first() as any;
-            if (d1 && String(d1.status || 'pending') !== 'pending') {
-              await qrDoPut(c.env, token, { status: String(d1.status), username: d1.username, role: d1.role });
-              return { ...fromDoRaw, status: String(d1.status), username: d1.username || fromDoRaw.username, role: d1.role || fromDoRaw.role };
-            }
-          } catch { /* */ }
-          return fromDoRaw;
-        })()
-      : fromDoRaw;
-  if (fromDo) {
-    const uname = String(fromDo.username || '').trim();
-    let displayName = String(fromDo.display_name || uname);
-    let avatarUrl = String(fromDo.avatar_url || '');
-    if (uname && (!avatarUrl || avatarUrl.startsWith('data:image/svg'))) {
-      try {
-        const profile = await resolveUserProfileAvatar(c.env, uname);
-        if (profile.display_name) displayName = profile.display_name;
-        if (profile.avatar_url) avatarUrl = profile.avatar_url;
-      } catch { /* */ }
-    }
-    return c.json({
-      success: true,
-      data: {
-        status: fromDo.status || 'pending',
-        username: uname,
-        display_name: displayName,
-        avatar_url: avatarUrl,
-        role: fromDo.role || '',
-        created_by: fromDo.created_by || '',
-        expires_at: fromDo.expires_at,
-        claim_fingerprint: fromDo.claim_fingerprint || '',
-        has_device: !!fromDo.has_device,
-      },
-    });
-  }
+  if (!/^[a-f0-9]{48}$/.test(token)) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
 
   let row: any = null;
   try {
@@ -989,9 +864,7 @@ app.get('/api/auth/qr/session/:token', async (c) => {
   }
   if (!row) return c.json({ success: false, error: 'Session introuvable', code: 'NOT_FOUND' }, 404);
   let status = String(row.status || 'pending');
-  if (status !== 'consumed' && status !== 'denied' && row.expires_at && new Date(row.expires_at) < new Date()) {
-    status = 'expired';
-  }
+  if (status !== 'consumed' && status !== 'denied' && row.expires_at && new Date(row.expires_at) < new Date()) status = 'expired';
   const uname = String(row.username || '').trim();
   const profile = uname ? await resolveUserProfileAvatar(c.env, uname) : { display_name: '', avatar_url: '' };
   return c.json({
@@ -1023,7 +896,6 @@ app.post('/api/auth/qr/session/:token/claim', async (c) => {
   if (!row) return c.json({ success: false, error: 'QR invalide', code: 'NOT_FOUND' }, 404);
   if (new Date(row.expires_at) < new Date()) {
     await c.env.DB.prepare(`UPDATE qr_login_sessions SET status = 'expired' WHERE token = ?`).bind(token).run();
-    try { await qrDoPut(c.env, token, { status: 'expired' }); } catch { /* */ }
     return c.json({ success: false, error: 'QR expiré — regénérez-le sur l’ordinateur', code: 'EXPIRED' }, 410);
   }
   if (row.status === 'consumed' || row.status === 'denied' || row.status === 'expired') {
@@ -1036,16 +908,6 @@ app.post('/api/auth/qr/session/:token/claim', async (c) => {
   await c.env.DB.prepare(
     `UPDATE qr_login_sessions SET status = 'claimed', claim_fingerprint = ?, claim_ua = ?, claim_ip = ? WHERE token = ?`
   ).bind(fingerprint, ua, ip, token).run();
-  // v0.7.7 — write-through : le poll PC lit le Durable Object EN PREMIER ;
-  // sans ce put la copie DO restait « pending » et le PC ne voyait jamais le scan.
-  try {
-    await qrDoPut(c.env, token, {
-      status: 'claimed',
-      username: row.username,
-      role: row.role,
-      claim_fingerprint: fingerprint,
-    });
-  } catch { /* */ }
 
   return c.json({
     success: true,
@@ -1079,7 +941,6 @@ app.post('/api/auth/qr/session/:token/approve', async (c) => {
     return c.json({ success: false, error: 'Expiré', code: 'EXPIRED' }, 410);
   }
   await c.env.DB.prepare(`UPDATE qr_login_sessions SET status = 'approved' WHERE token = ?`).bind(token).run();
-  try { await qrDoPut(c.env, token, { status: 'approved', username: row.username, role: row.role }); } catch { /* */ }
   await writeAudit(c.env.DB, {
     username: session.username,
     role: session.role,
@@ -1105,7 +966,6 @@ app.post('/api/auth/qr/session/:token/deny', async (c) => {
     return c.json({ success: false, error: 'Non autorisé', code: 'FORBIDDEN' }, 403);
   }
   await c.env.DB.prepare(`UPDATE qr_login_sessions SET status = 'denied' WHERE token = ?`).bind(token).run();
-  try { await qrDoPut(c.env, token, { status: 'denied' }); } catch { /* */ }
   return c.json({ success: true, data: { status: 'denied' } });
 });
 
@@ -1156,7 +1016,6 @@ app.post('/api/auth/qr/session/:token/complete', async (c) => {
   if (Number((upd as any)?.meta?.changes) !== 1) {
     return c.json({ success: false, error: 'Déjà utilisé ou indisponible', code: 'USED' }, 409);
   }
-  try { await qrDoPut(c.env, token, { status: 'consumed', username: row.username, role: row.role }); } catch { /* */ }
 
   const authToken = await makeTokenV2(row.username, row.role, secretMaterial, ip, fingerprint);
   try {
@@ -1178,15 +1037,6 @@ app.post('/api/auth/qr/session/:token/complete', async (c) => {
     const profile = await resolveUserProfileAvatar(c.env, String(row.username || ''));
     displayName = profile.display_name || displayName;
     avatarUrl = profile.avatar_url || '';
-  } catch { /* */ }
-  try {
-    await qrDoPut(c.env, token, {
-      status: 'consumed',
-      username: row.username,
-      role: row.role,
-      display_name: displayName,
-      avatar_url: avatarUrl,
-    });
   } catch { /* */ }
 
   return c.json({

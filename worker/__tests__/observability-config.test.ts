@@ -14,6 +14,22 @@ describe('tracked Worker observability', () => {
     expect(config.previews?.observability).toBeUndefined();
   });
 
+  it('moves restore and backup execution to Rivet while preserving published Wrangler migration history', () => {
+    const result = ts.parseConfigFileTextToJson('wrangler.jsonc', readFileSync('wrangler.jsonc', 'utf8'));
+    expect(result.error).toBeUndefined();
+    const config = result.config;
+    expect(config.durable_objects?.bindings).toBeUndefined();
+    expect(config.migrations?.map((migration: { tag: string }) => migration.tag)).toEqual([
+      'v1-mobile-hub', 'v2-restore-hub', 'v3-number-hub', 'v4-agent-quota-hub',
+      'v5-demo-hub', 'v6-journal-buffer', 'v7-french-speech', 'v8-remove-french-speech',
+      'v9-remove-restore-hub',
+    ]);
+    expect(config.migrations?.at(-1)).toMatchObject({ deleted_classes: ['RestoreHub'] });
+    expect(config.triggers.crons).toContain('* * * * *');
+    expect(readFileSync('worker/index.ts', 'utf8')).not.toContain("export { RestoreHub }");
+    expect(readFileSync('services/rivet-actors/actors.js', 'utf8')).toContain('restoreCoordinator');
+  });
+
   it('prevents previews from using production D1, KV, R2, or Email bindings', () => {
     const result = ts.parseConfigFileTextToJson('wrangler.jsonc', readFileSync('wrangler.jsonc', 'utf8'));
     expect(result.error).toBeUndefined();

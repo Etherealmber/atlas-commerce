@@ -1,42 +1,42 @@
-# JournalBuffer → Rivet migration (staging prototype)
+# JournalBuffer on Rivet
 
-## Agreed scope
+## Runtime behavior
 
-- Prototype a migration of the existing encrypted `JournalBuffer` queue to a RivetKit Actor.
-- Keep the standalone Rivet counter demo as-is; it is not a production data migration.
-- Do not migrate `NumberHub`, `RestoreHub`, `MobileHub`, `DemoHub`, or any other production Durable Object.
+The production Worker selects `JOURNAL_BUFFER_BACKEND=rivet` for every new API and audit journal event. It fails closed if Rivet is not selected, configured, or available; there is no Cloudflare Durable Object, local-memory, D1, or direct-to-sink queue fallback. The legacy `JOURNAL_BUFFER` binding is not present in the Worker environment or Wrangler config, and the scheduled drain does not copy legacy DO queue entries.
 
-## Current checkpoint
+The Worker encrypts each journal envelope with `JOURNAL_ENCRYPTION_KEY` before sending it to the `journalBuffer / journal-v1` Actor. Rivet stores only opaque `AJR1` ciphertext, stable event paths, and destination metadata. It never receives the encryption key, journal plaintext, or Supabase credentials. The existing `*/15 * * * *` Worker trigger runs a bounded consumer. The Worker decrypts server-side, delivers events to the configured Supabase or private R2 sink, and acknowledges queue entries only after sink confirmation. Stable event keys make retries idempotent.
 
-A local-only `journalBuffer` Actor is registered beside the counter demo in `services/rivet-actors/`. It stores `AJR1` ciphertext and the existing stable event path/destination; actions implement bounded/idempotent batch enqueue, cursor-based reads, explicit per-event acknowledgement, failure-category metadata, and a metadata-only status response. `worker/__tests__/rivet-journal-buffer.test.ts` is an opt-in integration test against the local Rivet engine.
+`JOURNAL_ARCHIVE_MODE=supabase` selects the production sink; Rivet replaces only the encrypted queue. Historical Cloudflare Durable Object queue contents are not imported by this code. Do not treat a local test, a configured variable, or a Rivet health response as proof that production credentials or sinks are live.
 
-This does **not** move any queue record, change a Worker binding, configure a secret, call a Supabase project, deploy to Rivet, or send production events to the Actor. The existing Cloudflare `JOURNAL_BUFFER` class, object name `journal-v1`, and its alarm remain authoritative and unchanged. The local Actor has not yet been given a production consumer or the Rivet API access controls needed for rollout.
+Backup snapshots remain encrypted R2 objects. Rivet's `restoreCoordinator` stores restore and scheduled-backup jobs and execution leases; Cloudflare's `* * * * *` Worker trigger claims one job at a time and performs D1/R2 work. The coordinator does not fence ordinary application writers or external systems. An HTTP `202` from `/api/cron/backup-execute` confirms queue acceptance only, not a saved snapshot. Use authenticated `GET /api/cron/backup-status?job_id=<job_id>` or Settings → Database → Sauvegarde & restauration to inspect the matching terminal job result and R2 listing.
 
-## Security boundary
+## Settings health
 
-The Rivet prototype stores opaque encrypted envelopes only. It must not receive `JOURNAL_ENCRYPTION_KEY`, `SUPABASE_JOURNAL_SECRET(_KEY)`, or journal plaintext. The Cloudflare Worker should remain the only component that decrypts events and calls `journalRpc`. Rivet access tokens must stay server-side and must never be exposed to the browser; the currently documented cluster token is highly privileged. The prototype contains no production credentials.
+The owner-only Settings → Database page performs read-only RPCs against Atlas's registered `counter`, production `journalBuffer`, isolated `demoHub`, and `restoreCoordinator` Actors, plus a read-only Upstash `PING` when configured. It reports the selected backend, Actor availability, Rivet queue depth/age/failure category, restore/backup coordinator health, and Upstash connectivity without returning provider credentials or journal content. The status route no longer queries or reports a legacy Cloudflare queue.
 
-## Remaining work before any staging cutover
+The older owner-only `POST /api/admin/rivet/journal-buffer/probe` route is reserved for isolated integration testing. It uses the separate `settings-probe` Actor key, rejects a non-empty probe queue, and never calls R2 or Supabase. The Settings UI does not expose or run this synthetic write probe.
 
-1. **Confirm the live source/destination contract.** Resolve existing Supabase schema, credential, retention, and queue-delivery issues first. Verify the dedicated journal RPCs and the 30-day cleanup job in a separate test project. The repository's mocked or local tests do not establish that a live project is ready.
-2. **Finish the Worker adapter without changing production selection.** Add a server-only Rivet client path for enqueue/read/ack. Keep the current Durable Object path selectable and fail closed. Validate request/response size limits, authentication, stable event-key deduplication, partial acknowledgements, concurrent consumers, and sanitized errors.
-3. **Design durable retry scheduling.** The current Durable Object owns a native alarm; this spike has no durable alarm. Choose and test a bounded Worker schedule/consumer (or another explicitly durable trigger), including fairness past poison events, retry backoff, lost acknowledgements, restarts, and backlog recovery. Do not use an in-process timer as a replacement for the alarm.
-4. **Build and test a reversible queue export/import.** Preserve each pending path, ciphertext, destination, cursor, last-failure diagnostic, and the original encryption key. Compare exported/imported item counts and ciphertext hashes. Test migration while producers are active and while a sink acknowledgement is lost. Keep the original DO and its alarm intact for rollback; never recreate it under a different identity.
-5. **Run isolated staging only.** Use a separate Rivet cluster/pool, Worker environment, encryption key, and dedicated Supabase project, with no production events. Exercise API and audit events, both destinations where applicable, batch limits, duplicate/conflicting IDs, outages, 401/403, 404/422 fallback, 429, partial sink acknowledgements, retention, alarms/schedule, restarts, and export/rollback. Monitor queue age/count, delivery latency, errors, cost, and duplicate policy.
-6. **Obtain explicit cutover approval.** Define backlog-drain conditions, success/error thresholds, rollback triggers, operator ownership, and a tested reverse path. Only then consider routing new production events to Rivet. Keep the old queue and its key until every pending item is reconciled and the rollback window is closed.
+The `counter`, `journalBuffer`, `demoHub`, and `restoreCoordinator` Actors are registered by this repository's Rivet service. Other Actors shown in the Rivet dashboard are not claimed healthy by this page.
 
-## Local test
+## Credentials and permissions
 
-Start the service from `services/rivet-actors/`:
+These credentials serve different jobs. Do not reuse one token for all of them or place any of them in browser code, a website setting, Git, logs, or chat.
 
-```sh
-npm start
-```
+| Credential | Stored in | Used for | Permission boundary |
+| --- | --- | --- | --- |
+| `RIVET_CLOUD_TOKEN` | Optional GitHub Actions secret | Manual `.github/workflows/rivet-deploy.yml` deployment of the Actor service | If used, it must be a Rivet Cloud deployment credential (not an Engine admin token) that permits build/deploy to the configured org/cluster. Grant only the narrowest deploy scope Rivet offers. If omitted, the action can use GitHub OIDC when the cluster trust is configured. |
+| `RIVET_TOKEN` | Cloudflare Worker secret | Worker-to-Rivet runtime RPCs | Must allow the Worker to invoke Actor actions: counter read and journal enqueue/read/ack/status/failure recording. Treat it as highly privileged if Rivet only offers cluster-wide access. |
+| `CLOUDFLARE_API_TOKEN` | GitHub Actions secret or local Wrangler auth | Deploying the Cloudflare Worker or applying Cloudflare migrations/secrets | Separate from Rivet. Use account-scoped Workers Scripts edit for Worker deployment/secret updates; add D1 edit only to a workflow that applies D1 migrations. Do not use a Global API Key or grant unrelated Zone permissions. |
+| `JOURNAL_ENCRYPTION_KEY` | Cloudflare Worker secret | Worker-side encryption/decryption of journal envelopes | Never sent to Rivet or the browser. |
+| Supabase journal credential | Cloudflare Worker secret | Worker-to-Supabase sink writes | Never sent to Rivet or the browser. |
+| Upstash REST URL/token | Cloudflare Worker secrets | Shared read-through/settings cache only | Separate from Rivet and from direct Cloudflare KV operational consumers. |
 
-Then, from the repository root:
+The pinned Rivet deploy action accepts a scoped Rivet Cloud deploy credential through `RIVET_CLOUD_TOKEN`, or GitHub OIDC when that secret is omitted and the cluster trust is configured; the workflow already grants `id-token: write`. The credential is for deployment, not Worker RPCs, and must not be an Engine admin token. This workflow does not deploy the Cloudflare Worker; deploy that separately through the configured Cloudflare path. A browser-facing website never needs either provider token: Settings calls owner-authenticated Worker routes, and the Worker keeps credentials server-side.
 
-```sh
-RIVET_LOCAL_ENDPOINT=http://127.0.0.1:6420 npx vitest run worker/__tests__/rivet-journal-buffer.test.ts
-```
+**Known deployment gate:** the pinned third-party action also verifies a `runner-pools/default` endpoint. This Rivet v3 setup has no runner pools, and a previous rollout failed at the runner-pool step. Do not create a pool or assume a deploy token will fix this. Keep the workflow manual-only until its no-pool deployment path is verified.
 
-The test uses a throwaway Actor key and synthetic AES-GCM ciphertext. It verifies local persistence, idempotent retry, rejection of conflicting reuse without partial enqueue, cursor reads that do not implicitly acknowledge, explicit acknowledgement, and sanitized failure cleanup. It does not call Supabase or prove cluster durability, production isolation, alarm/retry delivery, or state migration.
+`RIVET_ENDPOINT` is a non-secret Worker variable pinned to the configured Rivet API host. The Worker also needs its existing journal and sink secrets before the migration can deliver entries. Configure secrets through the provider's secure secret UI or a trusted secret prompt; never put values on a command line, in workflow inputs, or in source files.
+
+## Deployment and verification
+
+The repository's selection and workflow configuration do not prove that live credentials or service versions are valid. Deploy the Rivet Actor service and Cloudflare Worker separately, then verify both Actors and the Upstash `PING` in Settings → Database → Rivet & Upstash. Confirm the production Supabase/R2 sink configuration separately. Do not declare the cutover live until production status is checked and any required historical journal retention/export has been handled outside this no-fallback runtime.

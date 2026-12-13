@@ -6,6 +6,7 @@ import { discoverModels, readDiscoveredModels } from '../lib/agentModelDiscovery
 import { fetchActiveGroqModels, isVisionModel, MODEL_POLICY, readModelSelections, reconcileModelSelections, recoverUnavailableModels, readModelSettingsBody, validModels, writeModelSelections } from '../lib/agentModels';
 import { rateLimit } from '../lib/security';
 import { getOwnerUsername } from '../lib/authHelpers';
+import { afterBusinessMutation } from '../lib/delete-coord';
 import { deleteActiveAgentConversations } from '../lib/agentConversationDeletion';
 import { classifyAgentSafety } from '../lib/agentSafetyModeration';
 import { agentImageFailure, prepareAgentChatImages } from '../lib/agentChatImages';
@@ -79,7 +80,6 @@ interface AssistRouteDeps {
   issueDeleteOtp: (...args: any[]) => Promise<any>;
   verifyDeleteOtp: (...args: any[]) => Promise<any>;
   userMail: (db: D1Database, username: string) => Promise<string | null>;
-  syncMobileHub: (env: Env, extra?: { lastBarcode?: string | null; lastProductId?: number | null }) => Promise<void>;
   notifyAssistApproval: (env: any, username: string, title: string, body: string, data?: Record<string, string>) => Promise<any>;
   /** Injected by isolated tests only; never configured by the production Worker. */
   agentQuotaPreviewGuardFactory?: (env: Env, account: string) => AgentProviderRoundGuard;
@@ -190,74 +190,29 @@ function nextMondayUtc(): string {
   return d.toISOString();
 }
 
-/* ── Agent quota counters live in a Durable Object (survives deploys/restarts) ── */
-function agentQuotaStub(env: Env, username: string) {
-  if (!env.AGENT_QUOTA_HUB) return null;
-  const id = env.AGENT_QUOTA_HUB.idFromName('agent-quota:' + username);
-  return env.AGENT_QUOTA_HUB.get(id);
-}
+/* Agent quota counters are atomically maintained in D1. */
 function validQuotaCounter(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
-async function agentQuotaCounters(env: Env, db: D1Database, username: string) {
-  const stub = agentQuotaStub(env, username);
-  if (!stub) {
-    const row = await getAgentControlRow(db, username);
-    if (!validQuotaCounter(row.daily_tokens) || !validQuotaCounter(row.weekly_tokens)) throw new Error('Invalid quota counters');
-    return { dailyUsed: row.daily_tokens, weeklyUsed: row.weekly_tokens };
-  }
-  const res = await stub.fetch('http://atlas-quota/');
-  if (!res.ok) throw new Error('Quota object unavailable');
-  const j = (await res.json()) as any;
-  if (!j?.data || typeof j.data.initialized !== 'boolean' || !validQuotaCounter(j.data.dailyUsed) || !validQuotaCounter(j.data.weeklyUsed)) throw new Error('Invalid quota object');
-  let { dailyUsed, weeklyUsed } = j.data;
-  if (!j.data.initialized) {
-    const row = await getAgentControlRow(db, username);
-    if (!validQuotaCounter(row.daily_tokens) || !validQuotaCounter(row.weekly_tokens)) throw new Error('Invalid quota seed');
-    const seed = await stub.fetch('http://atlas-quota/seed', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ daily: row.daily_tokens, dailyDate: row.daily_date, weekly: row.weekly_tokens, weeklyStart: row.weekly_start }),
-    });
-    if (!seed.ok) throw new Error('Quota seed unavailable');
-    const j2 = (await seed.json()) as any;
-    if (!j2?.data || j2.data.initialized !== true || !validQuotaCounter(j2.data.dailyUsed) || !validQuotaCounter(j2.data.weeklyUsed)) throw new Error('Invalid quota seed result');
-    dailyUsed = j2.data.dailyUsed; weeklyUsed = j2.data.weeklyUsed;
-    await logAgentUsage(db, username, 'seed', 0, dailyUsed, weeklyUsed);
-  }
-  return { dailyUsed, weeklyUsed };
+async function agentQuotaCounters(_env: Env, db: D1Database, username: string) {
+  const row = await getAgentControlRow(db, username);
+  if (!validQuotaCounter(row.daily_tokens) || !validQuotaCounter(row.weekly_tokens)) throw new Error('Invalid quota counters');
+  return { dailyUsed: row.daily_tokens, weeklyUsed: row.weekly_tokens };
 }
-export async function agentQuotaAdd(env: Env, db: D1Database, username: string, tokens: number) {
+export async function agentQuotaAdd(_env: Env, db: D1Database, username: string, tokens: number) {
   if (!validQuotaCounter(tokens) || tokens === 0) throw new Error('Invalid quota charge');
-  const stub = agentQuotaStub(env, username);
-  if (!stub) {
-    await getAgentControlRow(db, username);
-    // Atomic increments avoid losing concurrent charges. SQLite computes UTC
-    // period boundaries in the same statement as the update.
-    const row = await db.prepare(`UPDATE agent_controls SET
-      daily_tokens = CASE WHEN daily_date = date('now') THEN daily_tokens + ? ELSE ? END,
-      daily_date = date('now'),
-      weekly_tokens = CASE WHEN weekly_start = date('now','weekday 0','-6 days') THEN weekly_tokens + ? ELSE ? END,
-      weekly_start = date('now','weekday 0','-6 days'), updated_at = datetime('now')
-      WHERE username = ? RETURNING daily_tokens, weekly_tokens`).bind(tokens,tokens,tokens,tokens,username).first() as any;
-    if (!row || !validQuotaCounter(row.daily_tokens) || !validQuotaCounter(row.weekly_tokens)) throw new Error('Invalid quota charge result');
-    await logAgentUsage(db, username, 'add', tokens, row.daily_tokens, row.weekly_tokens);
-    return { dailyUsed: row.daily_tokens, weeklyUsed: row.weekly_tokens };
-  }
-  const res = await stub.fetch('http://atlas-quota/add', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tokens }),
-  });
-  if (!res.ok) throw new Error('Quota charge unavailable');
-  const j = (await res.json()) as any;
-  if (!j?.data || !validQuotaCounter(j.data.dailyUsed) || !validQuotaCounter(j.data.weeklyUsed)) throw new Error('Invalid quota charge result');
-  await logAgentUsage(db, username, 'add', tokens, j.data.dailyUsed, j.data.weeklyUsed);
-  // best-effort mirror into D1 for admin tooling
-  try {
-    await db.prepare(`UPDATE agent_controls SET daily_tokens = ?, weekly_tokens = ?, updated_at = datetime('now') WHERE username = ?`).bind(j.data.dailyUsed, j.data.weeklyUsed, username).run();
-  } catch { /* mirror only */ }
-  return { dailyUsed: j.data.dailyUsed, weeklyUsed: j.data.weeklyUsed };
+  await getAgentControlRow(db, username);
+  // Atomic increments avoid losing concurrent charges. SQLite computes UTC
+  // period boundaries in the same statement as the update.
+  const row = await db.prepare(`UPDATE agent_controls SET
+    daily_tokens = CASE WHEN daily_date = date('now') THEN daily_tokens + ? ELSE ? END,
+    daily_date = date('now'),
+    weekly_tokens = CASE WHEN weekly_start = date('now','weekday 0','-6 days') THEN weekly_tokens + ? ELSE ? END,
+    weekly_start = date('now','weekday 0','-6 days'), updated_at = datetime('now')
+    WHERE username = ? RETURNING daily_tokens, weekly_tokens`).bind(tokens, tokens, tokens, tokens, username).first() as any;
+  if (!row || !validQuotaCounter(row.daily_tokens) || !validQuotaCounter(row.weekly_tokens)) throw new Error('Invalid quota charge result');
+  await logAgentUsage(db, username, 'add', tokens, row.daily_tokens, row.weekly_tokens);
+  return { dailyUsed: row.daily_tokens, weeklyUsed: row.weekly_tokens };
 }
 
 /**
@@ -265,8 +220,8 @@ export async function agentQuotaAdd(env: Env, db: D1Database, username: string, 
  * exhausted daily/weekly token quotas are refused HERE, before any LLM call.
  * Until now these checks lived only in the SPA (agentPolicy) — a crafted
  * client could bypass them entirely. Owner/admin stay unlimited (established
- * product rule); counters come from the durable quota object (D1 mirror as
- * fallback) exactly like GET /api/agent/policy.
+ * product rule); counters come from D1 (or the explicitly selected production Supabase quota)
+ * exactly like GET /api/agent/policy.
  */
 export async function agentAccessVerdict(
   env: Env,
@@ -454,7 +409,6 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     issueDeleteOtp,
     verifyDeleteOtp,
     userMail,
-    syncMobileHub,
     notifyAssistApproval,
   } = deps;
 
@@ -1081,7 +1035,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const usageObserver: AgentProviderUsageObserver | undefined = !roundGuard && (role === 'owner' || role === 'admin') ? async usage => {
       const tokens = usage.input + usage.output;
       if (Number.isSafeInteger(tokens) && tokens > 0) {
-        await agentQuotaCounters(c.env, c.env.DB, username); // Seed an existing Durable Object before the first increment.
+        await agentQuotaCounters(c.env, c.env.DB, username); // Ensure the D1 counter row exists before charging.
         await agentQuotaAdd(c.env, c.env.DB, username, tokens);
       }
     } : undefined;
@@ -1370,7 +1324,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
     const usageObserver: AgentProviderUsageObserver | undefined = !roundGuard && (role === 'owner' || role === 'admin') ? async usage => {
       const tokens = usage.input + usage.output;
       if (Number.isSafeInteger(tokens) && tokens > 0) {
-        await agentQuotaCounters(c.env, c.env.DB, username); // Seed an existing Durable Object before the first increment.
+        await agentQuotaCounters(c.env, c.env.DB, username); // Ensure the D1 counter row exists before charging.
         await agentQuotaAdd(c.env, c.env.DB, username, tokens);
       }
     } : undefined;
@@ -1614,6 +1568,7 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           return c.json({ success: false, error: e2?.message || e?.message || 'Insert action échoué' }, 500);
         }
       }
+      await afterBusinessMutation(c.env.CACHE, c.env);
       await c.env.CACHE.delete(`assist_prop:${proposalId}`);
       try {
         await notifyAssistApproval(
@@ -1627,7 +1582,6 @@ export function registerAssistRoutes(app: Hono<any>, deps: AssistRouteDeps): voi
           },
         );
       } catch { /* */ }
-      try { await syncMobileHub(c.env); } catch { /* */ }
       return c.json({
         success: true,
         data: {

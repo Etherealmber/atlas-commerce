@@ -1,6 +1,6 @@
 /**
- * D1Database look-alike that forwards every statement to the demo sandbox
- * (a SQLite Durable Object). The rest of the Worker keeps using
+ * D1Database look-alike that forwards every statement to the per-session
+ * Rivet SQLite actor. The rest of the Worker keeps using
  * `c.env.DB.prepare(...).bind(...).all()` unchanged.
  */
 import { decodeResult, encodeValue, rowsToObjects, type StatementResult, type WireStatement } from './sqlEngine';

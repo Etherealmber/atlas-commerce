@@ -126,7 +126,7 @@ npm install
 printf 'ADMIN_USERNAME=admin\nADMIN_PASSWORD=ChangeMo123!\n' > .dev.vars
 ```
 
-`.dev.vars` n'est **jamais commité** (gitignore). Choisissez un mot de passe fort.
+`.dev.vars` n'est **jamais commité** (gitignore). Choisissez un mot de passe fort. Pour essayer le mode démo, ajoutez également `RIVET_TOKEN=<jeton-runtime-Rivet>` à `.dev.vars` : il reste côté Worker, ne le publiez jamais et n'utilisez qu'un jeton autorisé pour le cluster configuré. Sans ce secret, le mode démo échoue volontairement de façon fermée ; le reste de l'application locale reste disponible.
 
 ### 3. Base locale D1
 
@@ -149,12 +149,14 @@ en production l'**OTP par e-mail** protège chaque nouvel appareil.
 origine**, donc l'API et la base D1 locales. Pour développer contre l'API de production,
 lancez avec `VITE_API_URL=https://stock.afmarbre.com npm run dev`.
 
-**Mode démo** : `test` / `test` ouvre une base fictive isolée (Durable Object SQLite, données de
-démonstration modifiables), jamais votre vraie base — elle est réinitialisée après 15 minutes sans
-activité et le délai repart lorsqu’elle est utilisée. Une nouvelle session peut démarrer aussitôt après
-la remise à zéro. En ligne, chaque adresse IP est limitée à 8 nouvelles sessions de démo et 120
-connexions de démo par jour ; ces limites réseau ne s'appliquent pas en local (localhost / adresse du réseau
-local). Le mode fonctionne aussi en production, sur le web mobile et Android.
+**Mode démo** : `test` / `test` ouvre une base SQLite fictive et isolée dans un acteur Rivet, avec
+des données de démonstration modifiables, jamais votre vraie base — elle est réinitialisée après 15
+minutes sans activité et le délai repart lorsqu’elle est utilisée. Une nouvelle session peut démarrer
+aussitôt après la remise à zéro. En ligne, chaque adresse IP est limitée à 8 nouvelles sessions de
+démo et 120 connexions de démo par jour ; ces limites réseau ne s'appliquent pas en local (localhost /
+adresse du réseau local). Le mode conserve les mêmes routes et fonctionne aussi en production, sur le
+web mobile et Android. Voir [`services/rivet-actors/README.md`](services/rivet-actors/README.md) pour
+le déploiement de l'acteur et ses prérequis.
 
 Vérifiez l'API : `curl http://localhost:36521/api/health`.
 
