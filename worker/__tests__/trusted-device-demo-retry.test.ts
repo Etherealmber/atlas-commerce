@@ -31,12 +31,12 @@ function makeSqliteBackend(sqlite: DatabaseSync): SqlBackend {
   };
 }
 
-it('retries missing trusted_devices columns after demo schemaOnce has completed', async () => {
+it('retries missing trusted_devices login and logout columns after demo schemaOnce has completed', async () => {
   const sqlite = new DatabaseSync(':memory:');
   const backend = makeSqliteBackend(sqlite);
   let failDeviceColumnAdds = true;
   const isRetryColumn = (sql: string) =>
-    /^\s*ALTER TABLE trusted_devices ADD COLUMN (?:username|user_agent)\b/i.test(sql);
+    /^\s*ALTER TABLE trusted_devices ADD COLUMN (?:username|user_agent|resume_until)\b/i.test(sql);
 
   const transport: DemoTransport = async (op, payload) => {
     try {
@@ -65,8 +65,8 @@ it('retries missing trusted_devices columns after demo schemaOnce has completed'
 
   try {
     await runInDataScope(scope, async () => {
-      // An older demo actor already has the table, but lacks the two columns
-      // used by trustDevice's UPSERT. The batched upgrades then fail transiently.
+      // An older demo actor already has the table, but lacks the columns used
+      // by trustDevice and the voluntary-logout resume UPDATE. The upgrades fail transiently.
       await db.prepare(`CREATE TABLE trusted_devices (
         fingerprint TEXT PRIMARY KEY,
         last_ip TEXT DEFAULT '',
@@ -77,16 +77,22 @@ it('retries missing trusted_devices columns after demo schemaOnce has completed'
         .rejects.toThrow(/username/);
 
       // ensureSecurityTables has now been memoized. trustDevice must still retry
-      // username and user_agent rather than trusting the incomplete schemaOnce.
+      // all three columns rather than trusting the incomplete schemaOnce.
       failDeviceColumnAdds = false;
       await expect(trustDevice(db, 'device-fp', '203.0.113.7', 'demo-user', 'Demo Browser')).resolves.toBeUndefined();
+      // Match the logout's write to verify resume_until is ready before use.
+      await db.prepare(`UPDATE trusted_devices SET resume_until = datetime('now', '+30 days') WHERE fingerprint = ? AND lower(username) = ?`)
+        .bind('device-fp', 'demo-user').run();
     });
 
     const columns = new Set((sqlite.prepare('PRAGMA table_info(trusted_devices)').all() as { name: string }[]).map(row => row.name));
     expect(columns.has('username')).toBe(true);
     expect(columns.has('user_agent')).toBe(true);
+    expect(columns.has('resume_until')).toBe(true);
     expect(sqlite.prepare('SELECT username, user_agent FROM trusted_devices WHERE fingerprint = ?').get('device-fp'))
       .toEqual({ username: 'demo-user', user_agent: 'Demo Browser' });
+    expect((sqlite.prepare('SELECT resume_until FROM trusted_devices WHERE fingerprint = ?').get('device-fp') as { resume_until: string }).resume_until)
+      .not.toBe('');
   } finally {
     sqlite.close();
   }

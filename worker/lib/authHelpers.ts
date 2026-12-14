@@ -738,14 +738,15 @@ export async function trustDevice(db: D1Database, fingerprint: string, ip: strin
   if (demoDb) await ensureSecurityTables(db);
   // addColumnsIfMissing intentionally tolerates old or temporarily unavailable
   // demo schemas. Retry these columns on every trustDevice call so schemaOnce
-  // cannot leave a missing username/user_agent column cached for the isolate.
+  // cannot cache incomplete setup and leave login/logout columns unrepaired.
   await addColumnIfMissing(db, 'trusted_devices', 'username', "TEXT DEFAULT ''");
   await addColumnIfMissing(db, 'trusted_devices', 'user_agent', "TEXT DEFAULT ''");
+  // Voluntary logout updates this marker; a failed DemoD1 repair must be
+  // retried even after ensureSecurityTables has memoized its setup.
+  await addColumnIfMissing(db, 'trusted_devices', 'resume_until', "TEXT DEFAULT ''");
   if (!demoDb) {
     // v0.7.1 — city/country captured from Cloudflare cf at login/touch (IP-based).
     await addColumnIfMissing(db, 'trusted_devices', 'city', "TEXT DEFAULT ''");
-    // v0.7.5 — reprise après auto-déconnexion (30 j, même compte + même appareil)
-    await addColumnIfMissing(db, 'trusted_devices', 'resume_until', "TEXT DEFAULT ''");
     await addColumnIfMissing(db, 'trusted_devices', 'country', "TEXT DEFAULT ''");
     // v0.7.1 — main company email = OTP fallback destination until a user has one.
     await addColumnIfMissing(db, 'company_settings', 'email', "TEXT DEFAULT ''");
