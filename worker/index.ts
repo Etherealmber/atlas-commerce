@@ -256,9 +256,12 @@ app.use('/api/*', async (c, next) => {
       const path = new URL(c.req.url).pathname;
       const auth = c.req.header('Authorization');
       const db = (c.env as any)?.DB as D1Database | undefined;
+      // The first demo login has no wrapped Authorization token yet. Exclude it
+      // by sandbox env too, otherwise this journal creates DDL/INSERT RPCs in
+      // the disposable database before the client receives its demo token.
       let ctx: { waitUntil(p: Promise<unknown>): void } | undefined;
       try { ctx = c.executionCtx; } catch { ctx = undefined; }
-      if (db && ctx && shouldLogApiCall(path, auth)) {
+      if (db && ctx && c.env.ATLAS_DEMO !== '1' && shouldLogApiCall(path, auth)) {
         const who = sessionUserFromHeader(auth);
         const row = {
           method: c.req.method.toUpperCase(),

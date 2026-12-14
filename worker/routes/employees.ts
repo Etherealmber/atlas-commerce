@@ -1,7 +1,7 @@
 import { extractDocumentVision, readVisionRequest } from '../lib/documentVision';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
-import { addColumnIfMissing } from '../lib/schema';
+import { addColumnIfMissing, addColumnsIfMissing } from '../lib/schema';
 import { reserveBusinessNumber } from '../lib/numberSequences';
 import { round2, roundCurrency, roundTo } from '../lib/financeCore';
 import { extractIdempotencyKey, idempotencyGet, idempotencyPut } from '../lib/ledgerHelpers';
@@ -55,7 +55,7 @@ export async function ensureEmployeeTables(db: D1Database): Promise<void> {
     )`,
     )
     .run();
-  const cols = [
+  const cols: [string, string][] = [
     ['emp_number', "TEXT DEFAULT ''"],
     ['first_name', "TEXT DEFAULT ''"],
     ['last_name', "TEXT DEFAULT ''"],
@@ -95,10 +95,9 @@ export async function ensureEmployeeTables(db: D1Database): Promise<void> {
     // v256 — link an employee file to a login account so GET /api/me/payroll
     // can expose ONLY that employee's own pay date to their own session.
     ['user_username', "TEXT DEFAULT ''"],
+    ['returned_at', 'TEXT'],
   ];
-  for (const [col, typ] of cols) {
-    await addColumnIfMissing(db, 'employees', col, typ);
-  }
+  await addColumnsIfMissing(db, cols.map(([column, typeSql]) => ({ table: 'employees', column, typeSql })));
   await db
     .prepare(
       `CREATE TABLE IF NOT EXISTS employee_payments (
@@ -112,7 +111,6 @@ export async function ensureEmployeeTables(db: D1Database): Promise<void> {
     )`,
     )
     .run();
-  await addColumnIfMissing(db, 'employees', 'returned_at', 'TEXT');
   _empSchemaOnce.add(db);
 }
 

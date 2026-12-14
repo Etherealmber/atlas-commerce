@@ -177,6 +177,53 @@ export async function knownTableColumns(db: D1Database, table: string): Promise<
   }
 }
 
+export async function addColumnsIfMissing(
+  db: D1Database,
+  definitions: Array<{ table: string; column: string; typeSql: string }>,
+): Promise<void> {
+  if (!db || typeof (db as any).prepare !== 'function' || !definitions.length) return;
+  const grouped = new Map<string, Array<{ table: string; column: string; typeSql: string }>>();
+  for (const definition of definitions) {
+    const list = grouped.get(definition.table) || [];
+    list.push(definition);
+    grouped.set(definition.table, list);
+  }
+
+  const pending: Array<{ table: string; column: string; typeSql: string }> = [];
+  for (const [table, columns] of grouped) {
+    const known = await knownTableColumns(db, table);
+    if (!known) {
+      // Preserve the single-column helper's guarded missing-table behavior.
+      for (const column of columns) await addColumnIfMissing(db, table, column.column, column.typeSql);
+      continue;
+    }
+    for (const column of columns) if (!known.has(column.column.toLowerCase())) pending.push(column);
+  }
+  if (!pending.length) return;
+
+  const applyIndividually = async (columns: typeof pending) => {
+    for (const column of columns) await addColumnIfMissing(db, column.table, column.column, column.typeSql);
+  };
+  if (typeof (db as any).batch !== 'function') {
+    await applyIndividually(pending);
+    return;
+  }
+
+  // Batch schema changes so adapters that proxy D1 over a network do not turn
+  // each safe, independent ALTER into its own outbound request. If another
+  // request wins a race on an older schema, the idempotent fallback preserves
+  // the existing duplicate-column handling.
+  for (let i = 0; i < pending.length; i += 100) {
+    const chunk = pending.slice(i, i + 100);
+    try {
+      await db.batch(chunk.map(({ table, column, typeSql }) => db.prepare(`ALTER TABLE ${table} ADD COLUMN ${column} ${typeSql}`)));
+      for (const { table, column } of chunk) knownColumnsFor(db)?.get(table)?.add(column.toLowerCase());
+    } catch {
+      await applyIndividually(chunk);
+    }
+  }
+}
+
 export async function addColumnIfMissing(
   db: D1Database,
   table: string,

@@ -136,14 +136,18 @@ app.post('/api/auth/login', async (c) => {
     return c.json({ success: false, error: ts.error, code: 'TURNSTILE_FAILED' }, 403);
   }
 
-  await ensureSecurityTables(c.env.DB);
-  try { await purgeEphemeralSecurityData(c.env.DB); } catch { /* */ }
-
   // Only the gateway-verified public demo identity inside disposable SQLite
   // bypasses the account attempt budget. The gateway's Turnstile and bounded
   // session/network quotas still apply; normal accounts keep all protections.
   const verifiedDemo = c.env.ATLAS_DEMO === '1' && inDemoScope() && isDemoD1(c.env.DB)
     && username === DEMO_USERNAME && password === DEMO_PASSWORD;
+  await ensureSecurityTables(c.env.DB);
+  // Demo sessions are wiped after 15 minutes of inactivity and never create OTP
+  // attempts; background housekeeping here would only add proxy subrequests.
+  if (!verifiedDemo) {
+    try { await purgeEphemeralSecurityData(c.env.DB); } catch { /* */ }
+  }
+
   if (!verifiedDemo) {
     const limitResponse = await credentialAttemptGate(c, username, 'password');
     if (limitResponse) return limitResponse;
