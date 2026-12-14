@@ -9,7 +9,54 @@ import { upstashRustProtocol, upstashRustProtocolReady } from './upstashRustWasm
  */
 export type UpstashRedisConfig = {
   UPSTASH_REDIS_REST_URL?: string;
+  /** Read/write token used by the cache data path. */
   UPSTASH_REDIS_REST_TOKEN?: string;
+  /** Optional read-only token, used only by the provider-health PING. */
+  UPSTASH_REDIS_REST_READONLY_TOKEN?: string;
+};
+
+export type UpstashCredentialSource = 'worker_env' | 'none';
+export type UpstashReadTokenMode = 'readonly' | 'fallback_rw' | 'unavailable';
+export type UpstashDiagnosticStage = 'configuration' | 'protocol' | 'fetch' | 'upstash_http' | 'response';
+export type UpstashDiagnosticReason =
+  | 'url_missing'
+  | 'url_invalid'
+  | 'token_missing'
+  | 'token_masked'
+  | 'fetch_rejected'
+  | 'request_timeout'
+  | 'upstream_http_error'
+  | 'auth_rejected'
+  | 'redirect_rejected'
+  | 'redis_command_error'
+  | 'invalid_response'
+  | 'json_parse_failed'
+  | 'response_read_failed'
+  | 'response_too_large'
+  | 'rust_core_unavailable'
+  | 'command_build_failed'
+  | 'unknown_failure';
+
+/** Safe-to-return diagnostic fields only. Never add upstream text or credentials. */
+export type UpstashDiagnostic = {
+  stage: UpstashDiagnosticStage | null;
+  httpStatus: number | null;
+  credentialSource: UpstashCredentialSource;
+  reason: UpstashDiagnosticReason | null;
+};
+
+export type UpstashResolvedCredentials = {
+  source: UpstashCredentialSource;
+  url: string | null;
+  urlReason: 'url_missing' | 'url_invalid' | null;
+  readWriteToken: string | null;
+  readWriteReason: 'token_missing' | 'token_masked' | null;
+  readOnlyToken: string | null;
+  readOnlyReason: 'token_missing' | 'token_masked' | null;
+  /** Effective read credential; uses the read/write token only when the read-only binding is blank. */
+  readToken: string | null;
+  readTokenMode: UpstashReadTokenMode;
+  readTokenReason: 'token_missing' | 'token_masked' | null;
 };
 
 export type UpstashFailureCategory =
@@ -24,14 +71,58 @@ export type UpstashFailureCategory =
   | 'rust_core_unavailable'
   | 'unknown';
 
+export type UpstashPingResult = {
+  attempted: boolean;
+  connected: boolean;
+  latencyMs: number | null;
+  category: UpstashFailureCategory | null;
+  diagnostic: UpstashDiagnostic;
+};
+
 const REQUEST_TIMEOUT_MS = 1_500;
 const MAX_RESPONSE_BYTES = 2_100_000;
 const MAX_VALUE_BYTES = 2_000_000;
 
+type DiagnosticOverrides = Partial<Pick<UpstashDiagnostic, 'stage' | 'httpStatus' | 'reason'>>;
+type RequestMetrics = { attempted: boolean; latencyMs: number | null; httpStatus: number | null };
+
+function reasonForCategory(category: UpstashFailureCategory): UpstashDiagnosticReason {
+  switch (category) {
+    case 'auth_rejected': return 'auth_rejected';
+    case 'redirect_rejected': return 'redirect_rejected';
+    case 'http_error': return 'upstream_http_error';
+    case 'command_error': return 'redis_command_error';
+    case 'network_error': return 'fetch_rejected';
+    case 'timeout': return 'request_timeout';
+    case 'response_too_large': return 'response_too_large';
+    case 'rust_core_unavailable': return 'rust_core_unavailable';
+    case 'invalid_response': return 'invalid_response';
+    default: return 'unknown_failure';
+  }
+}
+
+function defaultStage(category: UpstashFailureCategory): UpstashDiagnosticStage {
+  if (category === 'rust_core_unavailable' || category === 'invalid_response') return 'protocol';
+  if (category === 'network_error' || category === 'timeout') return 'fetch';
+  if (category === 'auth_rejected' || category === 'redirect_rejected' || category === 'http_error') return 'upstash_http';
+  return 'response';
+}
+
 export class UpstashRedisError extends Error {
-  constructor(readonly category: UpstashFailureCategory) {
+  readonly diagnostic: UpstashDiagnostic;
+
+  constructor(
+    readonly category: UpstashFailureCategory,
+    diagnostic: DiagnosticOverrides = {},
+  ) {
     super(`upstash_cache_${category}`);
     this.name = 'UpstashRedisError';
+    this.diagnostic = {
+      stage: diagnostic.stage ?? defaultStage(category),
+      httpStatus: diagnostic.httpStatus ?? null,
+      credentialSource: 'none',
+      reason: diagnostic.reason ?? reasonForCategory(category),
+    };
   }
 }
 
@@ -45,6 +136,91 @@ export function upstashFailureCategory(error: unknown): UpstashFailureCategory {
   for (const category of categories) if (message === `upstash_cache_${category}`) return category;
   if (message === 'upstash_cache_rust_command_invalid' || message === 'upstash_cache_rust_core_allocation_failed') return 'invalid_response';
   return 'unknown';
+}
+
+function normalizedUpstashUrl(rawUrl: string): string | null {
+  try {
+    const url = new URL(rawUrl.trim());
+    if (
+      url.protocol !== 'https:' ||
+      !url.hostname.endsWith('.upstash.io') ||
+      url.port ||
+      url.username ||
+      url.password ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash
+    ) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function resolveToken(value: string | undefined): { token: string | null; reason: 'token_missing' | 'token_masked' | null } {
+  const token = String(value || '').trim();
+  if (!token) return { token: null, reason: 'token_missing' };
+  // A masked placeholder must never be sent as if it were the actual secret.
+  if (/^(?:\*{3,}|•{3,}|redacted|masked|\[redacted\]|\[masked\])$/i.test(token) || /[•*]{4,}/.test(token)) {
+    return { token: null, reason: 'token_masked' };
+  }
+  return { token, reason: null };
+}
+
+/**
+ * Resolve only Worker environment bindings. There is no D1/settings fallback or
+ * decryption path for Upstash credentials in this application.
+ */
+export function resolveUpstashRedisCredentials(env: UpstashRedisConfig | undefined): UpstashResolvedCredentials {
+  const rawUrl = String(env?.UPSTASH_REDIS_REST_URL || '').trim();
+  const rawReadWrite = String(env?.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  const rawReadOnly = String(env?.UPSTASH_REDIS_REST_READONLY_TOKEN || '').trim();
+  const readWrite = resolveToken(rawReadWrite);
+  const readOnly = resolveToken(rawReadOnly);
+  const url = rawUrl ? normalizedUpstashUrl(rawUrl) : null;
+  const readToken = readOnly.token || (!rawReadOnly ? readWrite.token : null);
+  const readTokenMode: UpstashReadTokenMode = readOnly.token
+    ? 'readonly'
+    : !rawReadOnly && readWrite.token
+      ? 'fallback_rw'
+      : 'unavailable';
+  const readTokenReason = readToken
+    ? null
+    : rawReadOnly
+      ? readOnly.reason
+      : readWrite.reason || 'token_missing';
+
+  return {
+    source: rawUrl || rawReadWrite || rawReadOnly ? 'worker_env' : 'none',
+    url,
+    urlReason: rawUrl ? (url ? null : 'url_invalid') : 'url_missing',
+    readWriteToken: readWrite.token,
+    readWriteReason: readWrite.reason,
+    readOnlyToken: readOnly.token,
+    readOnlyReason: readOnly.reason,
+    readToken,
+    readTokenMode,
+    readTokenReason,
+  };
+}
+
+/** Accept only the standard HTTPS Upstash REST endpoint and the read/write token. */
+export function upstashRedisConfig(env: UpstashRedisConfig | undefined): { url: string; token: string } | null {
+  const resolved = resolveUpstashRedisCredentials(env);
+  if (!resolved.url || !resolved.readWriteToken) return null;
+  return { url: resolved.url, token: resolved.readWriteToken };
+}
+
+export function upstashRustReady(): boolean {
+  return upstashRustProtocolReady();
+}
+
+function monotonicNow(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
+
+function elapsedMs(startedAt: number): number {
+  return Math.round(Math.max(0, monotonicNow() - startedAt) * 10) / 10;
 }
 
 async function cancelReaderWithinTimeout(reader: ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal): Promise<void> {
@@ -77,7 +253,9 @@ async function readResponseBody(response: Response, controller: AbortController)
       totalBytes += value.byteLength;
       if (totalBytes > MAX_RESPONSE_BYTES) {
         await cancelReaderWithinTimeout(reader, controller.signal);
-        throw new UpstashRedisError('response_too_large');
+        throw new UpstashRedisError('response_too_large', {
+          stage: 'response', httpStatus: response.status, reason: 'response_too_large',
+        });
       }
       chunks.push(value);
     }
@@ -94,45 +272,66 @@ async function readResponseBody(response: Response, controller: AbortController)
   return new TextDecoder().decode(bytes);
 }
 
-/** Accept only the standard Upstash HTTPS REST endpoint; never follow redirects. */
-export function upstashRedisConfig(env: UpstashRedisConfig | undefined): { url: string; token: string } | null {
-  if (!env) return null;
-  const token = String(env.UPSTASH_REDIS_REST_TOKEN || '').trim();
-  const rawUrl = String(env.UPSTASH_REDIS_REST_URL || '').trim();
-  if (!token || !rawUrl) return null;
-
-  try {
-    const url = new URL(rawUrl);
-    if (
-      url.protocol !== 'https:' ||
-      !url.hostname.endsWith('.upstash.io') ||
-      url.port ||
-      url.username ||
-      url.password ||
-      url.pathname !== '/' ||
-      url.search ||
-      url.hash
-    ) return null;
-    return { url: url.origin, token };
-  } catch {
-    return null;
-  }
-}
-
-export function upstashRustReady(): boolean {
-  return upstashRustProtocolReady();
-}
-
 export class UpstashRedisRestCache {
+  private readonly url: string;
+  private readonly token: string;
+
   constructor(
-    private readonly url: string,
-    private readonly token: string,
+    url: string,
+    token: string,
     private readonly fetcher: typeof fetch = fetch,
-  ) {}
+    private readonly credentialSource: UpstashCredentialSource = 'worker_env',
+  ) {
+    this.url = String(url || '').trim();
+    this.token = String(token || '').trim();
+  }
 
   /** Read-only connectivity check; it does not create or alter cache keys. */
   async ping(): Promise<boolean> {
     return (await this.command('PING')) === 'PONG';
+  }
+
+  /** One PING with secret-free diagnostics and fetch-to-response round-trip timing. */
+  async probePing(): Promise<UpstashPingResult> {
+    const metrics: RequestMetrics = { attempted: false, latencyMs: null, httpStatus: null };
+    try {
+      const result = await this.command('PING', '', undefined, 0, 0, metrics);
+      if (result !== 'PONG') {
+        return {
+          attempted: metrics.attempted,
+          connected: false,
+          latencyMs: metrics.latencyMs,
+          category: 'invalid_response',
+          diagnostic: {
+            stage: 'response', httpStatus: metrics.httpStatus,
+            credentialSource: this.credentialSource, reason: 'invalid_response',
+          },
+        };
+      }
+      return {
+        attempted: metrics.attempted,
+        connected: true,
+        latencyMs: metrics.latencyMs,
+        category: null,
+        diagnostic: {
+          stage: null, httpStatus: metrics.httpStatus,
+          credentialSource: this.credentialSource, reason: null,
+        },
+      };
+    } catch (error) {
+      const safeError = error instanceof UpstashRedisError ? error : new UpstashRedisError('unknown');
+      return {
+        attempted: metrics.attempted,
+        connected: false,
+        latencyMs: metrics.latencyMs,
+        category: safeError.category,
+        diagnostic: {
+          ...safeError.diagnostic,
+          httpStatus: safeError.diagnostic.httpStatus ?? metrics.httpStatus,
+          credentialSource: this.credentialSource,
+        },
+      };
+    }
   }
 
   async get(key: string): Promise<string | null> {
@@ -158,12 +357,13 @@ export class UpstashRedisRestCache {
     value?: string,
     ttlSeconds = 0,
     minimum = 0,
+    metrics?: RequestMetrics,
   ): Promise<unknown> {
     let protocol;
     try {
       protocol = upstashRustProtocol();
     } catch {
-      throw new UpstashRedisError('rust_core_unavailable');
+      throw new UpstashRedisError('rust_core_unavailable', { stage: 'protocol', reason: 'rust_core_unavailable' });
     }
 
     let requestBody: string;
@@ -172,20 +372,32 @@ export class UpstashRedisRestCache {
     } catch (error) {
       if (error instanceof UpstashRedisError) throw error;
       const category = upstashFailureCategory(error);
-      throw new UpstashRedisError(category === 'unknown' ? 'invalid_response' : category);
+      throw new UpstashRedisError(category === 'unknown' ? 'invalid_response' : category, {
+        stage: 'protocol', reason: 'command_build_failed',
+      });
     }
 
     const validate = (status: number, payload: unknown): number => {
       try {
         return protocol.validateResponse(command, status, payload);
       } catch {
-        throw new UpstashRedisError('invalid_response');
+        throw new UpstashRedisError('invalid_response', {
+          stage: 'response', httpStatus: status, reason: 'invalid_response',
+        });
       }
     };
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    let requestStartedAt: number | null = null;
+    const finishRoundTrip = () => {
+      if (metrics && requestStartedAt !== null && metrics.latencyMs === null) {
+        metrics.latencyMs = elapsedMs(requestStartedAt);
+      }
+    };
     try {
       let response: Response;
+      requestStartedAt = monotonicNow();
+      if (metrics) metrics.attempted = true;
       try {
         response = await this.fetcher(this.url, {
           method: 'POST',
@@ -200,38 +412,81 @@ export class UpstashRedisRestCache {
           body: requestBody,
         });
       } catch {
-        throw new UpstashRedisError(controller.signal.aborted ? 'timeout' : 'network_error');
+        finishRoundTrip();
+        const timedOut = controller.signal.aborted;
+        throw new UpstashRedisError(timedOut ? 'timeout' : 'network_error', {
+          stage: 'fetch',
+          reason: timedOut ? 'request_timeout' : 'fetch_rejected',
+        });
+      }
+      if (metrics) metrics.httpStatus = response.status;
+
+      if (!response.ok) {
+        finishRoundTrip();
+        throw rustResponseError(validate(response.status, null), response.status, 'upstash_http');
       }
 
-      if (!response.ok) throw rustResponseError(validate(response.status, null));
-
-      const body = await readResponseBody(response, controller);
-      let payload: unknown;
       try {
-        payload = JSON.parse(body);
-      } catch {
-        throw new UpstashRedisError('invalid_response');
+        const body = await readResponseBody(response, controller);
+        let payload: unknown;
+        try {
+          payload = JSON.parse(body);
+        } catch {
+          finishRoundTrip();
+          throw new UpstashRedisError('invalid_response', {
+            stage: 'response', httpStatus: response.status, reason: 'json_parse_failed',
+          });
+        }
+        const result = validate(response.status, payload);
+        finishRoundTrip();
+        if (result !== 0) throw rustResponseError(result, response.status, 'response');
+        return (payload as { result: unknown }).result;
+      } catch (error) {
+        finishRoundTrip();
+        if (error instanceof UpstashRedisError) throw error;
+        if (controller.signal.aborted) {
+          throw new UpstashRedisError('timeout', {
+            stage: 'response', httpStatus: response.status, reason: 'request_timeout',
+          });
+        }
+        throw new UpstashRedisError('network_error', {
+          stage: 'response', httpStatus: response.status, reason: 'response_read_failed',
+        });
       }
-      const result = validate(response.status, payload);
-      if (result !== 0) throw rustResponseError(result);
-      return (payload as { result: unknown }).result;
     } catch (error) {
+      finishRoundTrip();
       if (error instanceof UpstashRedisError) throw error;
-      if (controller.signal.aborted) throw new UpstashRedisError('timeout');
-      throw new UpstashRedisError('network_error');
+      if (controller.signal.aborted) {
+        throw new UpstashRedisError('timeout', {
+          stage: 'fetch', reason: 'request_timeout',
+        });
+      }
+      throw new UpstashRedisError('network_error', {
+        stage: 'fetch', reason: 'fetch_rejected',
+      });
     } finally {
       clearTimeout(timeout);
     }
   }
 }
 
-function rustResponseError(code: number): UpstashRedisError {
+function rustResponseError(
+  code: number,
+  httpStatus: number,
+  stage: 'upstash_http' | 'response',
+): UpstashRedisError {
+  let category: UpstashFailureCategory;
   switch (code) {
-    case 1: return new UpstashRedisError('auth_rejected');
-    case 2: return new UpstashRedisError('redirect_rejected');
-    case 3: return new UpstashRedisError('http_error');
-    case 4: return new UpstashRedisError('command_error');
-    case 5: return new UpstashRedisError('invalid_response');
-    default: return new UpstashRedisError('invalid_response');
+    case 1: category = 'auth_rejected'; break;
+    case 2: category = 'redirect_rejected'; break;
+    case 3: category = 'http_error'; break;
+    case 4: category = 'command_error'; break;
+    case 5: category = 'invalid_response'; break;
+    default: category = 'invalid_response'; break;
   }
+  return new UpstashRedisError(category, {
+    stage,
+    httpStatus,
+    reason: reasonForCategory(category),
+  });
 }

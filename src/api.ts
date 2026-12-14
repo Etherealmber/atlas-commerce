@@ -439,6 +439,16 @@ export const api = {
   getSystemHealth: () => request<{ data: { d1: boolean } }>('/api/admin/database-health', { silent: true }),
   getProviderHealth: () => request<{ data: {
     checked_at: string;
+    cache: {
+      backend: 'upstash' | 'cloudflare_kv' | 'memory';
+      scope: 'worker_isolate';
+      hits: number;
+      misses: number;
+      errors: number;
+      writes: number;
+      write_errors: number;
+      skipped_writes: number;
+    };
     rivet: {
       selected: boolean;
       configured: boolean;
@@ -458,6 +468,44 @@ export const api = {
       status: string;
       failure_category: string | null;
       latency_ms: number | null;
+      credential_source: 'worker_env' | 'none';
+      readTokenMode: 'readonly' | 'fallback_rw' | 'unavailable';
+      diagnostic: {
+        stage: string | null;
+        httpStatus: number | null;
+        credentialSource: 'worker_env' | 'none';
+        reason: string | null;
+      };
+      probes: {
+        read_write: {
+          configured: boolean;
+          attempted: boolean;
+          connected: boolean | null;
+          status: string;
+          failure_category: string | null;
+          latency_ms: number | null;
+          diagnostic: {
+            stage: string | null;
+            httpStatus: number | null;
+            credentialSource: 'worker_env' | 'none';
+            reason: string | null;
+          };
+        };
+        read_only: {
+          configured: boolean;
+          attempted: boolean;
+          connected: boolean | null;
+          status: string;
+          failure_category: string | null;
+          latency_ms: number | null;
+          diagnostic: {
+            stage: string | null;
+            httpStatus: number | null;
+            credentialSource: 'worker_env' | 'none';
+            reason: string | null;
+          };
+        };
+      };
     };
   } }>('/api/admin/providers-health', { cache: 'no-store', silent: true }),
   getEmployees: (opts?: { status?: string; q?: string; category?: string }) => {

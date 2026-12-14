@@ -127,6 +127,22 @@ const localRivetEndpoint = process.env.RIVET_LOCAL_ENDPOINT;
 const localRivetIntegrationTest = localRivetEndpoint ? it : it.skip;
 
 describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
+  it('requires owner access before any provider-health probe', async () => {
+    const h = setup({ owner: false });
+    const fetcher = vi.fn(async () => Response.json({ result: 'PONG' }));
+    vi.stubGlobal('fetch', fetcher);
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: 'test-only-upstash-secret',
+    });
+
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    expect(response.status).toBe(403);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(h.createRivetClient).not.toHaveBeenCalled();
+  });
+
   it('includes the Rivet-backed business demo in read-only provider health', async () => {
     const h = setup();
     const response = await h.app.request('/api/admin/providers-health', {}, h.env);
@@ -142,16 +158,21 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
   it('reports Upstash only after a real REST PING and never returns its token', async () => {
     const h = setup();
     const upstashToken = 'test-only-upstash-secret';
+    const upstashReadOnlyToken = 'test-only-upstash-readonly-secret';
     Object.assign(h.env, {
       CACHE_BACKEND: 'upstash',
-      UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
-      UPSTASH_REDIS_REST_TOKEN: upstashToken,
+      UPSTASH_REDIS_REST_URL: ' \nhttps://atlas-cache-test.upstash.io\r\n',
+      UPSTASH_REDIS_REST_TOKEN: ` ${upstashToken}\n`,
+      UPSTASH_REDIS_REST_READONLY_TOKEN: `\t${upstashReadOnlyToken} \r\n`,
     });
+    const probedTokens: string[] = [];
     const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe('https://atlas-cache-test.upstash.io');
       expect(init?.method).toBe('POST');
       expect(init?.redirect).toBe('manual');
-      expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${upstashToken}`);
+      const authorization = new Headers(init?.headers).get('authorization');
+      expect(authorization).toMatch(/^Bearer /);
+      probedTokens.push(authorization!.slice('Bearer '.length));
       expect(JSON.parse(String(init?.body))).toEqual(['PING']);
       return Response.json({ result: 'PONG' });
     });
@@ -160,9 +181,27 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
     const response = await h.app.request('/api/admin/providers-health', {}, h.env);
     expect(response.status).toBe(200);
     const body = await response.json() as any;
-    expect(body.data.upstash).toMatchObject({ selected: true, configured: true, connected: true, status: 'connected' });
+    expect(body.data.upstash).toMatchObject({
+      selected: true,
+      configured: true,
+      connected: true,
+      status: 'connected',
+      credential_source: 'worker_env',
+      readTokenMode: 'readonly',
+      diagnostic: { stage: null, httpStatus: 200, credentialSource: 'worker_env', reason: null },
+      probes: {
+        read_write: { configured: true, attempted: true, connected: true, status: 'connected' },
+        read_only: { configured: true, attempted: true, connected: true, status: 'connected' },
+      },
+    });
+    expect(body.data.cache).toEqual({
+      backend: 'upstash', scope: 'worker_isolate',
+      hits: 0, misses: 0, errors: 0, writes: 0, write_errors: 0, skipped_writes: 0,
+    });
+    expect(probedTokens).toEqual(expect.arrayContaining([upstashToken, upstashReadOnlyToken]));
     expect(JSON.stringify(body)).not.toContain(upstashToken);
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(body)).not.toContain(upstashReadOnlyToken);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it('returns a sanitized failure category when Upstash rejects its credential', async () => {
@@ -179,9 +218,123 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
     expect(response.status).toBe(200);
     const body = await response.json() as any;
     expect(body.data.upstash).toMatchObject({
-      configured: true, connected: false, status: 'auth_rejected', failure_category: 'auth_rejected',
+      configured: true,
+      connected: false,
+      status: 'auth_rejected',
+      failure_category: 'auth_rejected',
+      readTokenMode: 'fallback_rw',
+      diagnostic: {
+        stage: 'upstash_http',
+        httpStatus: 401,
+        credentialSource: 'worker_env',
+        reason: 'auth_rejected',
+      },
+      probes: {
+        read_write: {
+          configured: true, attempted: true, connected: false, status: 'auth_rejected',
+          diagnostic: { httpStatus: 401, reason: 'auth_rejected' },
+        },
+        read_only: {
+          configured: true, attempted: true, connected: false, status: 'auth_rejected',
+          diagnostic: { httpStatus: 401, reason: 'auth_rejected' },
+        },
+      },
     });
     expect(JSON.stringify(body)).not.toContain(upstashToken);
+  });
+
+  it('does not mistake a healthy read-only token for a usable read/write cache credential', async () => {
+    const h = setup();
+    const readOnlyToken = 'test-only-upstash-readonly-secret';
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
+      UPSTASH_REDIS_REST_READONLY_TOKEN: readOnlyToken,
+    });
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get('authorization')).toBe(`Bearer ${readOnlyToken}`);
+      return Response.json({ result: 'PONG' });
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    const body = await response.json() as any;
+    expect(body.data.upstash).toMatchObject({
+      configured: false,
+      connected: false,
+      status: 'not_configured',
+      failure_category: null,
+      readTokenMode: 'readonly',
+      probes: {
+        read_write: { configured: false, attempted: false, connected: null, diagnostic: { reason: 'token_missing' } },
+        read_only: { configured: true, attempted: true, connected: true, status: 'connected' },
+      },
+    });
+    expect(JSON.stringify(body)).not.toContain(readOnlyToken);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to the trimmed read/write token for the read probe when the read-only binding is blank', async () => {
+    const h = setup();
+    const readWriteToken = 'test-only-upstash-rw-fallback';
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: ' \nhttps://atlas-cache-test.upstash.io\t',
+      UPSTASH_REDIS_REST_TOKEN: ` ${readWriteToken}\r\n `,
+      UPSTASH_REDIS_REST_READONLY_TOKEN: ' \n\t ',
+    });
+    const probedTokens: string[] = [];
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://atlas-cache-test.upstash.io');
+      const authorization = new Headers(init?.headers).get('authorization');
+      expect(authorization).toBe(`Bearer ${readWriteToken}`);
+      probedTokens.push(authorization!.slice('Bearer '.length));
+      expect(JSON.parse(String(init?.body))).toEqual(['PING']);
+      return Response.json({ result: 'PONG' });
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    const body = await response.json() as any;
+    expect(body.data.upstash).toMatchObject({
+      configured: true,
+      connected: true,
+      status: 'connected',
+      readTokenMode: 'fallback_rw',
+      probes: {
+        read_write: { attempted: true, connected: true, status: 'connected' },
+        read_only: { configured: true, attempted: true, connected: true, status: 'connected' },
+      },
+    });
+    expect(probedTokens).toEqual([readWriteToken]);
+    expect(JSON.stringify(body)).not.toContain(readWriteToken);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a fetch rejection stage without returning the exception text', async () => {
+    const h = setup();
+    const upstashToken = 'test-only-upstash-secret';
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: upstashToken,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError(`failed to reach ${upstashToken}`); }));
+
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    const body = await response.json() as any;
+    expect(body.data.upstash).toMatchObject({
+      configured: true,
+      connected: false,
+      status: 'network_error',
+      failure_category: 'network_error',
+      diagnostic: {
+        stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected',
+      },
+    });
+    expect(body.data.upstash.latency_ms).toEqual(expect.any(Number));
+    expect(JSON.stringify(body)).not.toContain(upstashToken);
+    expect(JSON.stringify(body)).not.toContain('failed to reach');
   });
 
   it('requires the owner before creating an SDK client', async () => {

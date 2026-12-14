@@ -734,11 +734,14 @@ export async function ensureSecurityTables(db: D1Database) {
 
 export async function trustDevice(db: D1Database, fingerprint: string, ip: string, username?: string, userAgent?: string) {
   if (!fingerprint || fingerprint === 'none') return;
-  if (isDemoD1(db)) {
-    await ensureSecurityTables(db);
-  } else {
-    await addColumnIfMissing(db, 'trusted_devices', 'username', "TEXT DEFAULT ''");
-    await addColumnIfMissing(db, 'trusted_devices', 'user_agent', "TEXT DEFAULT ''");
+  const demoDb = isDemoD1(db);
+  if (demoDb) await ensureSecurityTables(db);
+  // addColumnsIfMissing intentionally tolerates old or temporarily unavailable
+  // demo schemas. Retry these columns on every trustDevice call so schemaOnce
+  // cannot leave a missing username/user_agent column cached for the isolate.
+  await addColumnIfMissing(db, 'trusted_devices', 'username', "TEXT DEFAULT ''");
+  await addColumnIfMissing(db, 'trusted_devices', 'user_agent', "TEXT DEFAULT ''");
+  if (!demoDb) {
     // v0.7.1 — city/country captured from Cloudflare cf at login/touch (IP-based).
     await addColumnIfMissing(db, 'trusted_devices', 'city', "TEXT DEFAULT ''");
     // v0.7.5 — reprise après auto-déconnexion (30 j, même compte + même appareil)

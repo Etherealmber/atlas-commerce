@@ -1,7 +1,14 @@
 import { createClient } from 'rivetkit/client';
 import type { Hono } from 'hono';
 import { PRODUCTION_JOURNAL_ACTOR_KEY, isRivetJournalSelected } from '../lib/journalRivet';
-import { UpstashRedisRestCache, upstashFailureCategory, upstashRedisConfig, upstashRustReady, type UpstashFailureCategory } from '../lib/upstashRedisCache';
+import { getCacheMetrics } from '../lib/cache';
+import {
+  UpstashRedisRestCache,
+  resolveUpstashRedisCredentials,
+  type UpstashDiagnostic,
+  type UpstashDiagnosticReason,
+  type UpstashFailureCategory,
+} from '../lib/upstashRedisCache';
 import { rivetConfig, type RivetClientConfig } from '../lib/rivetConfig';
 import { RESTORE_COORDINATOR_KEY } from '../lib/restoreCoordinator';
 const COUNTER_KEY = ['atlas-demo'] as const;
@@ -175,28 +182,72 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
     }
 
     const upstashSelected = String(c.env.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash';
-    const redisConfig = upstashRedisConfig(c.env);
-    let upstashStatus: 'not_configured' | 'connected' | UpstashFailureCategory = 'not_configured';
-    let upstashLatency: number | null = null;
-    if (redisConfig) {
-      const startedAt = Date.now();
-      if (!upstashRustReady()) {
-        upstashStatus = 'rust_core_unavailable';
-      } else {
-        try {
-          const pinged = await new UpstashRedisRestCache(redisConfig.url, redisConfig.token).ping();
-          upstashStatus = pinged ? 'connected' : 'invalid_response';
-        } catch (error) {
-          upstashStatus = upstashFailureCategory(error);
-        }
+    const redisCredentials = resolveUpstashRedisCredentials(c.env);
+    type HealthProbe = {
+      attempted: boolean;
+      connected: boolean | null;
+      latencyMs: number | null;
+      category: UpstashFailureCategory | null;
+      diagnostic: UpstashDiagnostic;
+    };
+    const noProbe = (reason: UpstashDiagnosticReason, credentialSource: UpstashDiagnostic['credentialSource']): HealthProbe => ({
+      attempted: false,
+      connected: null,
+      latencyMs: null,
+      category: null,
+      diagnostic: { stage: 'configuration', httpStatus: null, credentialSource, reason },
+    });
+    const probeToken = async (
+      token: string | null,
+      tokenReason: 'token_missing' | 'token_masked' | null,
+    ): Promise<HealthProbe> => {
+      if (!redisCredentials.url) {
+        const source = token || tokenReason === 'token_masked' ? redisCredentials.source : 'none';
+        return noProbe(redisCredentials.urlReason || 'url_invalid', source);
       }
-      upstashLatency = Date.now() - startedAt;
-    }
+      if (!token) {
+        const source = tokenReason === 'token_masked' ? redisCredentials.source : 'none';
+        return noProbe(tokenReason || 'token_missing', source);
+      }
+      return new UpstashRedisRestCache(
+        redisCredentials.url,
+        token,
+        fetch,
+        redisCredentials.source,
+      ).probePing();
+    };
+    const [readWriteProbe, explicitReadProbe] = await Promise.all([
+      probeToken(redisCredentials.readWriteToken, redisCredentials.readWriteReason),
+      redisCredentials.readTokenMode === 'fallback_rw'
+        ? Promise.resolve(null)
+        : probeToken(redisCredentials.readToken, redisCredentials.readTokenReason),
+    ]);
+    // With no read-only binding, the already-verified read/write PING is also
+    // the read-probe result; avoid an unnecessary duplicate request.
+    const readProbe: HealthProbe = redisCredentials.readTokenMode === 'fallback_rw'
+      ? readWriteProbe
+      : explicitReadProbe!;
+    const readWriteConfigured = Boolean(redisCredentials.url && redisCredentials.readWriteToken);
+    const readTokenConfigured = Boolean(redisCredentials.url && redisCredentials.readToken);
+    const upstashStatus: 'not_configured' | 'connected' | UpstashFailureCategory = readWriteProbe.connected
+      ? 'connected'
+      : readWriteProbe.category || 'not_configured';
+
+    const serializeProbe = (probe: HealthProbe, configured: boolean) => ({
+      configured,
+      attempted: probe.attempted,
+      connected: probe.connected,
+      status: probe.connected === true ? 'connected' : probe.category || 'not_configured',
+      failure_category: probe.category,
+      latency_ms: probe.latencyMs,
+      diagnostic: probe.diagnostic,
+    });
 
     return c.json({
       success: true,
       data: {
         checked_at: checkedAt,
+        cache: getCacheMetrics(c.env.CACHE, c.env),
         rivet: {
           selected: isRivetJournalSelected(c.env),
           configured: Boolean(config),
@@ -206,11 +257,18 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
         },
         upstash: {
           selected: upstashSelected,
-          configured: Boolean(redisConfig),
-          connected: upstashStatus === 'connected',
+          configured: readWriteConfigured,
+          connected: readWriteProbe.connected === true,
           status: upstashStatus,
-          failure_category: upstashStatus === 'connected' || upstashStatus === 'not_configured' ? null : upstashStatus,
-          latency_ms: upstashLatency,
+          failure_category: readWriteProbe.category,
+          latency_ms: readWriteProbe.latencyMs,
+          credential_source: redisCredentials.source,
+          readTokenMode: redisCredentials.readTokenMode,
+          diagnostic: readWriteProbe.diagnostic,
+          probes: {
+            read_write: serializeProbe(readWriteProbe, readWriteConfigured),
+            read_only: serializeProbe(readProbe, readTokenConfigured),
+          },
         },
       },
     });

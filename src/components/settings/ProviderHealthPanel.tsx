@@ -12,8 +12,34 @@ type ActorHealth = {
   schema?: number | null;
   read_rpc?: string;
 };
+type UpstashDiagnostic = {
+  stage: string | null;
+  httpStatus: number | null;
+  credentialSource: 'worker_env' | 'none';
+  reason: string | null;
+};
+type UpstashTokenProbe = {
+  configured: boolean;
+  attempted: boolean;
+  connected: boolean | null;
+  status: string;
+  failure_category: string | null;
+  latency_ms: number | null;
+  diagnostic: UpstashDiagnostic;
+};
+type CacheActivity = {
+  backend: 'upstash' | 'cloudflare_kv' | 'memory';
+  scope: 'worker_isolate';
+  hits: number;
+  misses: number;
+  errors: number;
+  writes: number;
+  write_errors: number;
+  skipped_writes: number;
+};
 type Health = {
   checked_at: string;
+  cache?: CacheActivity;
   rivet: {
     selected: boolean;
     configured: boolean;
@@ -28,6 +54,10 @@ type Health = {
     status: string;
     failure_category: string | null;
     latency_ms: number | null;
+    credential_source?: 'worker_env' | 'none';
+    readTokenMode?: 'readonly' | 'fallback_rw' | 'unavailable';
+    diagnostic?: UpstashDiagnostic;
+    probes?: { read_write: UpstashTokenProbe; read_only: UpstashTokenProbe };
   };
 };
 
@@ -57,8 +87,72 @@ function upstashStatusLabel(status?: string, failureCategory?: string | null): s
   return failure ? UPSTASH_FAILURE_LABELS[failure] || 'Erreur fournisseur inconnue' : statusLabel(status);
 }
 
+const UPSTASH_STAGE_LABELS: Record<string, string> = {
+  configuration: 'configuration Worker',
+  protocol: 'protocole Rust/WASM',
+  fetch: 'appel fetch HTTPS',
+  upstash_http: 'réponse HTTP Upstash',
+  response: 'lecture de la réponse',
+};
+
+const UPSTASH_REASON_LABELS: Record<string, string> = {
+  url_missing: 'URL absente des bindings Worker',
+  url_invalid: 'URL absente ou non conforme au point REST Upstash HTTPS',
+  token_missing: 'jeton absent des bindings Worker',
+  token_masked: 'valeur masquée, non envoyée',
+  fetch_rejected: 'fetch() rejeté avant réponse HTTP',
+  request_timeout: 'délai maximal de requête dépassé',
+  upstream_http_error: 'réponse HTTP en erreur',
+  auth_rejected: 'Upstash a refusé le jeton',
+  redirect_rejected: 'redirection refusée pour protéger le jeton',
+  redis_command_error: 'commande PING refusée par Redis',
+  invalid_response: 'réponse Redis non conforme',
+  json_parse_failed: 'corps HTTP non JSON',
+  response_read_failed: 'lecture du corps HTTP interrompue',
+  response_too_large: 'corps HTTP au-delà de la limite',
+  rust_core_unavailable: 'noyau Rust/WASM indisponible',
+  command_build_failed: 'commande non construite',
+  unknown_failure: 'échec non classifié',
+};
+
 function latency(value?: number | null): string {
-  return Number.isFinite(value) ? `${Math.max(0, Math.round(Number(value)))} ms` : '—';
+  if (!Number.isFinite(value)) return '—';
+  const milliseconds = Math.max(0, Number(value));
+  return milliseconds < 1 ? '<1 ms' : `${Math.round(milliseconds)} ms`;
+}
+
+function diagnosticDetail(diagnostic?: UpstashDiagnostic): string {
+  if (!diagnostic) return '';
+  const stage = diagnostic.stage ? UPSTASH_STAGE_LABELS[diagnostic.stage] || diagnostic.stage : '';
+  const reason = diagnostic.reason ? UPSTASH_REASON_LABELS[diagnostic.reason] || diagnostic.reason : '';
+  const source = diagnostic.credentialSource === 'worker_env' ? 'liaison Worker' : 'aucun jeton';
+  const httpStatus = diagnostic.httpStatus == null ? '' : ` · HTTP ${diagnostic.httpStatus}`;
+  const details = [stage, reason].filter(Boolean).join(' · ');
+  return details ? `Diagnostic : ${details}${httpStatus} · source : ${source}.` : '';
+}
+
+function probeDetail(probe?: UpstashTokenProbe): string {
+  if (!probe) return 'non vérifié';
+  if (!probe.configured) {
+    return probe.diagnostic.reason === 'token_masked' ? 'valeur masquée' : 'jeton absent ou URL non configurée';
+  }
+  if (!probe.attempted) return diagnosticDetail(probe.diagnostic) || 'non sondé';
+  if (probe.connected) return `PING réussi · ${latency(probe.latency_ms)}`;
+  const status = upstashStatusLabel(probe.status, probe.failure_category);
+  const httpStatus = probe.diagnostic.httpStatus == null ? '' : ` · HTTP ${probe.diagnostic.httpStatus}`;
+  const stage = probe.diagnostic.stage ? UPSTASH_STAGE_LABELS[probe.diagnostic.stage] || probe.diagnostic.stage : '';
+  const reason = probe.diagnostic.reason ? UPSTASH_REASON_LABELS[probe.diagnostic.reason] || probe.diagnostic.reason : '';
+  const cause = [stage, reason].filter(Boolean).join(' · ');
+  return `${status}${httpStatus}${cause ? ` · ${cause}` : ''}`;
+}
+
+function cacheActivityDetail(cache?: CacheActivity): string {
+  if (!cache) return '';
+  const backend = cache.backend === 'upstash' ? 'Upstash'
+    : cache.backend === 'cloudflare_kv' ? 'Cloudflare KV'
+      : 'mémoire locale';
+  const count = (value: number) => Number.isSafeInteger(value) && value >= 0 ? String(value) : '—';
+  return `Activité locale · ${backend} · hit ${count(cache.hits)} · miss ${count(cache.misses)} · erreurs ${count(cache.errors)} · écritures fournisseur réussies ${count(cache.writes)} · erreurs d’écriture ${count(cache.write_errors)} · écritures ignorées ${count(cache.skipped_writes)}. Compteurs de cet isolate Worker uniquement.`;
 }
 
 export default function ProviderHealthPanel() {
@@ -122,7 +216,15 @@ export default function ProviderHealthPanel() {
       : 'Rivet est joignable, mais le journal de production ne l’utilise pas.';
   const upstashDetail = !upstash
     ? 'Vérification du cache partagé…'
-    : `${upstash.selected ? 'Sélectionné pour le cache partagé' : 'Non sélectionné'} · ${upstash.configured ? 'identifiants présents' : 'identifiants absents'} · PING ${latency(upstash.latency_ms)}${upstash.failure_category ? ` · Échec : ${upstashStatusLabel(upstash.status, upstash.failure_category)}.` : '.'}`;
+    : `${upstash.selected ? 'Sélectionné pour le cache partagé' : 'Non sélectionné'} · configuration lecture/écriture ${upstash.configured ? 'complète' : 'incomplète'} · PING ${latency(upstash.latency_ms)}${upstash.failure_category ? ` · Échec : ${upstashStatusLabel(upstash.status, upstash.failure_category)}.` : '.'}`;
+  const upstashProbeDetail = upstash?.probes
+    ? `Sondes : lecture/écriture — ${probeDetail(upstash.probes.read_write)} · lecture seule — ${probeDetail(upstash.probes.read_only)}.`
+    : '';
+  const upstashDiagnostic = diagnosticDetail(upstash?.diagnostic);
+  const cacheActivity = cacheActivityDetail(health?.cache);
+  const upstashReadFallbackNote = upstash?.readTokenMode === 'fallback_rw'
+    ? 'Mode de lecture : repli sur le jeton lecture/écriture (jeton lecture seule absent ou vide).'
+    : '';
 
   return (
     <section className="database-health" data-settings-anchor="provider-health" aria-labelledby="provider-health-title">
@@ -188,7 +290,11 @@ export default function ProviderHealthPanel() {
             <strong>{upstashStatusLabel(upstash?.status, upstash?.failure_category)}</strong>
           </div>
           <p>{upstashDetail}</p>
-          <p>{upstash?.connected ? 'Connectivité HTTPS vérifiée par PING.' : 'La connexion au fournisseur n’est pas confirmée.'} Aucun secret n’est renvoyé au navigateur.</p>
+          <p>{upstash?.connected ? 'PING lecture/écriture vérifié ; la durée indique le trajet de la requête REST et de sa réponse.' : 'La connexion du cache lecture/écriture n’est pas confirmée.'} Aucun secret n’est renvoyé au navigateur.</p>
+          {upstashProbeDetail && <p>{upstashProbeDetail}</p>}
+          {cacheActivity && <p>{cacheActivity}</p>}
+          {upstashReadFallbackNote && <p>{upstashReadFallbackNote}</p>}
+          {upstashDiagnostic && <p>{upstashDiagnostic}</p>}
         </article>
       </div>
 
