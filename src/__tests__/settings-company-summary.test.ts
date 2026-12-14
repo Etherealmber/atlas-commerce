@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import Settings from '../pages/Settings';
@@ -15,6 +15,11 @@ vi.mock('motion/react', async () => {
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
+
+function SettingsRouteButton({ to }: { to: string }) {
+  const navigate = useNavigate();
+  return createElement('button', { type: 'button', 'data-route-to': to, onClick: () => navigate(to) }, 'Navigate');
+}
 
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
@@ -53,6 +58,79 @@ it('loads a fresh configured company name and mirrors edits into the summary imm
     companyInput.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(host.querySelector('[data-company-name]')?.textContent).toBe('Updated Marble Co.');
+});
+
+it('keeps the PDF settings skeleton until a missing settings object is available', async () => {
+  localStorage.setItem('stock_auth_token', 'test-owner-token');
+  localStorage.setItem('stock_role', 'owner');
+  const getSettings = vi.spyOn(api, 'getSettings').mockImplementation(() => new Promise(() => {}));
+  vi.spyOn(api, 'getMe').mockResolvedValue({ data: { is_owner: true, role: 'owner', username: 'owner' } } as any);
+  vi.spyOn(api, 'getCategories').mockResolvedValue({ data: [] } as any);
+  vi.spyOn(api, 'getUnits').mockResolvedValue({ data: [] } as any);
+
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(createElement(
+      MemoryRouter,
+      { initialEntries: ['/settings?tab=categories'] },
+      createElement(SettingsRouteButton, { to: '/settings?tab=documents' }),
+      createElement(Settings),
+    ));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(getSettings).not.toHaveBeenCalled();
+
+  await act(async () => {
+    host!.querySelector<HTMLButtonElement>('[data-route-to="/settings?tab=documents"]')!.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(getSettings).toHaveBeenCalledWith(true);
+  expect(host.querySelector('[aria-label="Chargement des paramètres"]')).not.toBeNull();
+  expect(host.querySelector('[data-settings-anchor="pdf_signature"]')).toBeNull();
+});
+
+it('settles the company summary when a legal-form edit abandons a refresh', async () => {
+  localStorage.setItem('stock_auth_token', 'dirty-owner-token');
+  localStorage.setItem('stock_role', 'owner');
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, data: {
+    company_name: 'Cached Company', legal_form: 'SARL', currency: 'MAD', tax_rate: 20,
+  } })));
+  await api.getSettings();
+
+  let resolveFresh!: (result: any) => void;
+  const getSettings = vi.spyOn(api, 'getSettings').mockImplementation(() => new Promise(resolve => { resolveFresh = resolve; }));
+  vi.spyOn(api, 'getMe').mockResolvedValue({ data: { is_owner: true, role: 'owner', username: 'owner' } } as any);
+
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  await act(async () => root!.render(createElement(
+    MemoryRouter,
+    { initialEntries: ['/settings?tab=company'] },
+    createElement(Settings),
+  )));
+  expect(getSettings).toHaveBeenCalledWith(true);
+  const summaryMeta = host.querySelector('[data-settings-company-summary] .ac-metric-meta')!;
+  expect(summaryMeta.textContent).toContain('Actualisation…');
+
+  const legalForm = host.querySelector<HTMLInputElement>('[data-settings-anchor="legal_form"] input')!;
+  await act(async () => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    setValue.call(legalForm, 'SA');
+    legalForm.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(legalForm.value).toBe('SA');
+  expect(summaryMeta.textContent).not.toContain('Actualisation…');
+  expect(summaryMeta.textContent).toContain('MAD · TVA 20%');
+
+  await act(async () => resolveFresh({ data: {
+    company_name: 'Server Company', legal_form: 'SARL', currency: 'EUR', tax_rate: 10,
+  } }));
+  expect(legalForm.value).toBe('SA');
+  expect(host.querySelector('[data-company-name]')?.textContent).toBe('Cached Company');
+  expect(summaryMeta.textContent).not.toContain('Actualisation…');
 });
 
 it('refreshes a cached Settings snapshot on mount rather than trusting it for the company card', async () => {

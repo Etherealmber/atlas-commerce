@@ -448,6 +448,17 @@ export const api = {
       writes: number;
       write_errors: number;
       skipped_writes: number;
+      last_failure?: {
+        operation: 'generation_read' | 'generation_bump' | 'cache_read' | 'cache_write';
+        category: string;
+        at: string;
+        diagnostic: {
+          stage: string | null;
+          httpStatus: number | null;
+          credentialSource: 'worker_env' | 'none';
+          reason: string | null;
+        };
+      } | null;
     };
     rivet: {
       selected: boolean;

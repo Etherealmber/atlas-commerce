@@ -27,6 +27,7 @@ export default function AgentModelSettings() {
   const [checked, setChecked] = useState<string | null>(null);
   const [speechValues, setSpeechValues] = useState<Record<string, string>>({});
   const [speech, setSpeech] = useState<{ voices: Record<string, string>; frenchOk: boolean; models: Array<{ language: string; label: string; voices: readonly string[] }> } | null>(null);
+  const [speechStatus, setSpeechStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [savedSpeech, setSavedSpeech] = useState<Record<string, string> | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -50,8 +51,8 @@ export default function AgentModelSettings() {
     void api.getAgentSpeech().then(r => {
       if (!active) return;
       setSpeech({ voices: r.data.voices, frenchOk: r.data.french_available, models: r.data.models });
-      setSavedSpeech(r.data.voices); setSpeechValues(r.data.voices);
-    }).catch(() => { if (active) setSpeech(null); });
+      setSavedSpeech(r.data.voices); setSpeechValues(r.data.voices); setSpeechStatus('ready');
+    }).catch(() => { if (active) { setSpeech(null); setSpeechStatus('error'); } });
     return () => { active = false; };
   }, []);
   const save = async () => {
@@ -156,7 +157,7 @@ export default function AgentModelSettings() {
         <span className="agent-model-settings__section-icon" aria-hidden="true"><Volume2 size={17} /></span>
         <div><h3 id="agent-voice-title">Lecture vocale des réponses</h3><p>Voix à la demande · après la réponse complète</p></div>
       </div>
-      <p className="agent-model-settings__voice-intro">Groq Orpheus est utilisé pour l’anglais et l’arabe saoudien ; le français utilise Speechify et nécessite une clé configurée côté serveur. Le texte est envoyé au fournisseur vocal. Aucune traduction ni voix du navigateur n’est utilisée. Chaque test envoie une courte phrase et consomme du quota ; les requêtes sont limitées à 200 caractères et un quota quotidien protège le compte.</p>
+      <p className="agent-model-settings__voice-intro">Groq Orpheus est utilisé pour l’anglais et l’arabe saoudien ; le français utilise Speechify et nécessite une clé configurée côté serveur. Le texte est envoyé au fournisseur vocal. Aucune traduction ni voix du navigateur n’est utilisée. Chaque test envoie une courte phrase et consomme du quota. Groq limite chaque requête à 200 caractères ; pour le français, Speechify reçoit au plus un bloc de 1 200 caractères. Un quota quotidien protège le compte.</p>
       <div className="agent-model-settings__voices">
         {speech?.models.map(model => <div key={model.language} className="agent-model-settings__voice-row">
           <div className="agent-model-settings__voice-copy">
@@ -170,7 +171,8 @@ export default function AgentModelSettings() {
             <button type="button" className="secondary" disabled={busy || (model.language === 'fr' && !speech.frenchOk)} onClick={() => void testVoice(model.language)}>Tester la voix</button>
           </div>
         </div>)}
-        {!speech && <div className="agent-model-settings__voice-empty" role="status">Réglages de voix indisponibles. La lecture vocale reste désactivée tant que la liste n’est pas chargée.</div>}
+        {!speech && speechStatus === 'loading' && <div className="agent-model-settings__voice-empty" role="status">Chargement des réglages de voix…</div>}
+        {!speech && speechStatus === 'error' && <div className="agent-model-settings__voice-empty" role="status">Réglages de voix indisponibles. La lecture vocale reste désactivée tant que la liste n’est pas chargée.</div>}
         {speech && !speech.frenchOk && <div className="agent-model-settings__voice-warning" role="status"><Info size={15} aria-hidden="true" /> Français indisponible sur ce déploiement : la clé Speechify n’est pas configurée.</div>}
       </div>
       <div className="agent-model-settings__actions agent-model-settings__actions--voice">

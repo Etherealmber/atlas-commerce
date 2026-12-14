@@ -302,7 +302,7 @@ describe('optional Upstash shared read cache', () => {
     expect(fetcher).toHaveBeenCalled();
   });
 
-  it('keeps cache writes fail-soft and counts only sanitized provider error totals', async () => {
+  it('keeps cache writes fail-soft and exposes only sanitized operation failure metadata', async () => {
     const scope = `upstash-set-error-${crypto.randomUUID()}`;
     const key = `private-cache-key-${crypto.randomUUID()}`;
     const privateValue = 'private-cache-value';
@@ -320,6 +320,13 @@ describe('optional Upstash shared read cache', () => {
     expect(after).toMatchObject({
       backend: 'upstash', scope: 'worker_isolate',
       errors: before.errors + 1, write_errors: before.write_errors + 1,
+      last_failure: {
+        operation: 'cache_write',
+        category: 'network_error',
+        diagnostic: {
+          stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected',
+        },
+      },
     });
     expect(after.writes).toBe(before.writes);
     expect(JSON.stringify(after)).not.toContain(key);
@@ -359,6 +366,41 @@ describe('optional Upstash shared read cache', () => {
 
     const settingsKey = await runInDataScope(scope, () => settingsCacheKey(undefined, env));
     expect(settingsKey).toBe('settings:g7');
+  });
+
+  it('reports sanitized generation-read failures and clears the detail after a successful retry', async () => {
+    const host = `cache-${crypto.randomUUID().replace(/-/g, '')}.upstash.io`;
+    const diagnosticEnv = { ...env, UPSTASH_REDIS_REST_URL: `https://${host}` };
+    let rejectGenerationRead = true;
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const command = JSON.parse(String(init?.body)) as unknown[];
+      if (rejectGenerationRead && command[0] === 'GET' && String(command[1]).endsWith('|cache:gen')) {
+        rejectGenerationRead = false;
+        return Response.json({ error: `private upstream detail ${TOKEN}` }, { status: 503 });
+      }
+      return Response.json({ result: null });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const key = `private-cache-key-${crypto.randomUUID()}`;
+    const scope = `upstash-diagnostic-${crypto.randomUUID()}`;
+
+    expect(await runInDataScope(scope, () => doCacheGet(undefined, key, 60, diagnosticEnv))).toBeNull();
+    const failed = getCacheMetrics(undefined, diagnosticEnv);
+    expect(failed.last_failure).toMatchObject({
+      operation: 'generation_read',
+      category: 'http_error',
+      diagnostic: {
+        stage: 'upstash_http', httpStatus: 503,
+        credentialSource: 'worker_env', reason: 'upstream_http_error',
+      },
+    });
+    expect(JSON.stringify(failed)).not.toContain(TOKEN);
+    expect(JSON.stringify(failed)).not.toContain('private upstream detail');
+    expect(JSON.stringify(failed)).not.toContain(key);
+
+    await runInDataScope(scope, () => doCacheGet(undefined, key, 60, diagnosticEnv));
+    expect(getCacheMetrics(undefined, diagnosticEnv).last_failure).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it('skips generic and settings cache reads and writes when generation lookup is unavailable', async () => {

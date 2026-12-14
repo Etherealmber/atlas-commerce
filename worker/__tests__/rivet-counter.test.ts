@@ -218,6 +218,7 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
     expect(body.data.cache).toEqual({
       backend: 'upstash', scope: 'worker_isolate',
       hits: 0, misses: 0, errors: 0, writes: 0, write_errors: 0, skipped_writes: 0,
+      last_failure: null,
     });
     expect(probedTokens).toEqual(expect.arrayContaining([upstashToken, upstashReadOnlyToken]));
     expect(JSON.stringify(body)).not.toContain(upstashToken);
