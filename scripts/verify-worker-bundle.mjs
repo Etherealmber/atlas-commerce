@@ -4,11 +4,9 @@
  * after `vite build`:
  *   1. `dist/company_stock/wrangler.json` and `dist/company_stock/index.js` exist
  *   2. `dist/client/index.html` exists
- *   3. `worker/wasm/atlas_finance_core.wasm` was bundled into
- *      `dist/company_stock/assets/*atlas_finance_core*.wasm`
- *   4. The bundled `.wasm` asset inside `dist/company_stock/assets/` matches
- *      `worker/wasm/atlas_finance_core.wasm` byte-for-byte and passes full
- *      ABI v2 + 0-import + 19-export + memory safety verification.
+ *   3. Finance and Upstash Rust WASM binaries were bundled into Worker assets.
+ *   4. Each bundled `.wasm` asset matches its source byte-for-byte and passes
+ *      its C ABI, zero-import, command/result, and finance memory-safety checks.
  *
  * Never substitutes a fake binary or passes silently on missing WASM.
  */
@@ -17,10 +15,12 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { verifyWasmBinary } from './build-finance-wasm.mjs';
+import { verifyUpstashWasmBinary } from './build-upstash-wasm.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
 const sourceWasm = resolve(rootDir, 'worker/wasm/atlas_finance_core.wasm');
+const sourceUpstashWasm = resolve(rootDir, 'worker/wasm/atlas_upstash_core.wasm');
 const workerWrangler = resolve(rootDir, 'dist/company_stock/wrangler.json');
 const workerEntry = resolve(rootDir, 'dist/company_stock/index.js');
 const workerAssetsDir = resolve(rootDir, 'dist/company_stock/assets');
@@ -32,6 +32,7 @@ async function main() {
     ['Worker bundle entry', workerEntry],
     ['Client index.html', clientIndex],
     ['Source finance WASM binary', sourceWasm],
+    ['Source Upstash Rust WASM binary', sourceUpstashWasm],
   ]) {
     if (!existsSync(path)) {
       throw new Error(`${label} missing at ${path}`);
@@ -74,6 +75,21 @@ async function main() {
     console.log(
       `[verify-bundle] Production bundle OK: dist/company_stock/assets/${file} (${info.sizeKiB} KiB, sha256=${info.sha256.slice(0, 16)}…, ABI v${info.abi}).`,
     );
+  }
+
+  const bundledUpstashFiles = assets.filter((name) => name.includes('atlas_upstash_core') && name.endsWith('.wasm'));
+  if (bundledUpstashFiles.length === 0) {
+    throw new Error(`Compiled Upstash Rust WASM binary was NOT bundled into ${workerAssetsDir}. Check worker/lib/upstashRustWasm.ts and vite.config.ts.`);
+  }
+  const expectedUpstashSha = createHash('sha256').update(readFileSync(sourceUpstashWasm)).digest('hex');
+  for (const file of bundledUpstashFiles) {
+    const bundledPath = resolve(workerAssetsDir, file);
+    const info = await verifyUpstashWasmBinary(bundledPath);
+    if (info.sha256 !== expectedUpstashSha) {
+      throw new Error(`Bundled Upstash WASM ${bundledPath} sha256 (${info.sha256}) differs from ${sourceUpstashWasm} (${expectedUpstashSha}).`);
+    }
+    if (!workerBundleSource.includes(file)) throw new Error(`Bundled Upstash WASM asset ${file} is not referenced in ${workerEntry}.`);
+    console.log(`[verify-bundle] Upstash Rust bundle OK: dist/company_stock/assets/${file} (${info.sizeKiB} KiB, sha256=${info.sha256.slice(0, 16)}…, ABI v${info.abi}).`);
   }
 }
 

@@ -1,7 +1,7 @@
 import { createClient } from 'rivetkit/client';
 import type { Hono } from 'hono';
 import { PRODUCTION_JOURNAL_ACTOR_KEY, isRivetJournalSelected } from '../lib/journalRivet';
-import { UpstashRedisRestCache, upstashRedisConfig } from '../lib/upstashRedisCache';
+import { UpstashRedisRestCache, upstashFailureCategory, upstashRedisConfig, upstashRustReady, type UpstashFailureCategory } from '../lib/upstashRedisCache';
 import { rivetConfig, type RivetClientConfig } from '../lib/rivetConfig';
 import { RESTORE_COORDINATOR_KEY } from '../lib/restoreCoordinator';
 const COUNTER_KEY = ['atlas-demo'] as const;
@@ -176,18 +176,21 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
 
     const upstashSelected = String(c.env.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash';
     const redisConfig = upstashRedisConfig(c.env);
-    let upstashStatus: 'not_configured' | 'connected' | 'unreachable' = 'not_configured';
+    let upstashStatus: 'not_configured' | 'connected' | UpstashFailureCategory = 'not_configured';
     let upstashLatency: number | null = null;
     if (redisConfig) {
       const startedAt = Date.now();
-      try {
-        const pinged = await new UpstashRedisRestCache(redisConfig.url, redisConfig.token).ping();
-        upstashLatency = Date.now() - startedAt;
-        upstashStatus = pinged ? 'connected' : 'unreachable';
-      } catch {
-        upstashLatency = Date.now() - startedAt;
-        upstashStatus = 'unreachable';
+      if (!upstashRustReady()) {
+        upstashStatus = 'rust_core_unavailable';
+      } else {
+        try {
+          const pinged = await new UpstashRedisRestCache(redisConfig.url, redisConfig.token).ping();
+          upstashStatus = pinged ? 'connected' : 'invalid_response';
+        } catch (error) {
+          upstashStatus = upstashFailureCategory(error);
+        }
       }
+      upstashLatency = Date.now() - startedAt;
     }
 
     return c.json({
@@ -206,6 +209,7 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
           configured: Boolean(redisConfig),
           connected: upstashStatus === 'connected',
           status: upstashStatus,
+          failure_category: upstashStatus === 'connected' || upstashStatus === 'not_configured' ? null : upstashStatus,
           latency_ms: upstashLatency,
         },
       },

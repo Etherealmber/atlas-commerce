@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bumpCacheGen, doCacheGet, doCachePut, hasLiveCache, kvGetJson, settingsCacheKey } from '../lib/cache';
 import { runInDataScope } from '../lib/dataScope';
-import { UpstashRedisRestCache, upstashRedisConfig } from '../lib/upstashRedisCache';
+import { installUpstashRustProtocolForTest } from '../lib/upstashRustWasm';
+import { UpstashRedisRestCache, upstashFailureCategory, upstashRedisConfig } from '../lib/upstashRedisCache';
+import { upstashTestRustProtocol } from './fixtures/upstashRustProtocol';
 
 const URL = 'https://atlas-cache-test.upstash.io';
 const TOKEN = 'test-only-upstash-token';
@@ -11,7 +13,17 @@ const env = {
   UPSTASH_REDIS_REST_TOKEN: TOKEN,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+let restoreUpstashProtocol: (() => void) | undefined;
+
+beforeEach(() => {
+  restoreUpstashProtocol = installUpstashRustProtocolForTest(upstashTestRustProtocol);
+});
+
+afterEach(() => {
+  restoreUpstashProtocol?.();
+  restoreUpstashProtocol = undefined;
+  vi.unstubAllGlobals();
+});
 
 function mockRedis() {
   const values = new Map<string, string>();
@@ -72,6 +84,37 @@ describe('optional Upstash shared read cache', () => {
       redirect: 'manual',
     });
     expect(redis.calls[0].headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('classifies an upstream credential rejection without retaining provider details', async () => {
+    const client = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ error: `invalid token ${TOKEN}` }, { status: 401 }));
+    let failure: unknown;
+    try { await client.ping(); } catch (error) { failure = error; }
+    expect(upstashFailureCategory(failure)).toBe('auth_rejected');
+    expect(String(failure)).not.toContain(TOKEN);
+  });
+
+  it('rejects any upstream error field, even when its value is null', async () => {
+    const client = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ result: 'PONG', error: null }));
+    await expect(client.ping()).rejects.toMatchObject({ category: 'command_error' });
+  });
+
+  it('classifies Upstash error-only payloads as command errors', async () => {
+    const client = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ error: 'ERR invalid command' }));
+    await expect(client.ping()).rejects.toMatchObject({ category: 'command_error' });
+  });
+
+  it('classifies a Rust command-builder failure as invalid response, not a network outage', async () => {
+    const restore = installUpstashRustProtocolForTest({
+      ...upstashTestRustProtocol,
+      buildCommand() { throw new Error('upstash_cache_rust_command_invalid'); },
+    });
+    try {
+      const client = new UpstashRedisRestCache(URL, TOKEN);
+      await expect(client.ping()).rejects.toMatchObject({ category: 'invalid_response' });
+    } finally {
+      restore();
+    }
   });
 
   it('does not report KV as live when an explicitly selected Upstash backend is unconfigured', () => {

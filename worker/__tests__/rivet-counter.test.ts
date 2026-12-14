@@ -1,13 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import { createClient } from 'rivetkit/client';
 import type { Env } from '../env';
 import { registerRivetCounterRoutes } from '../routes/rivetCounter';
+import { installUpstashRustProtocolForTest } from '../lib/upstashRustWasm';
+import { upstashTestRustProtocol } from './fixtures/upstashRustProtocol';
 
 const ENDPOINT = 'https://haytamhgghts02-api.onrivet.dev';
 const TOKEN = 'test-only-rivet-token';
 
-afterEach(() => vi.unstubAllGlobals());
+let restoreUpstashProtocol: (() => void) | undefined;
+beforeEach(() => { restoreUpstashProtocol = installUpstashRustProtocolForTest(upstashTestRustProtocol); });
+afterEach(() => { restoreUpstashProtocol?.(); restoreUpstashProtocol = undefined; vi.unstubAllGlobals(); });
 
 type ProbeItem = { path: string; ciphertext: string; destination: 'r2' };
 type FakeClient = {
@@ -159,6 +163,25 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
     expect(body.data.upstash).toMatchObject({ selected: true, configured: true, connected: true, status: 'connected' });
     expect(JSON.stringify(body)).not.toContain(upstashToken);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a sanitized failure category when Upstash rejects its credential', async () => {
+    const h = setup();
+    const upstashToken = 'test-only-upstash-secret';
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: upstashToken,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: `invalid token ${upstashToken}` }, { status: 401 })));
+
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    expect(response.status).toBe(200);
+    const body = await response.json() as any;
+    expect(body.data.upstash).toMatchObject({
+      configured: true, connected: false, status: 'auth_rejected', failure_category: 'auth_rejected',
+    });
+    expect(JSON.stringify(body)).not.toContain(upstashToken);
   });
 
   it('requires the owner before creating an SDK client', async () => {

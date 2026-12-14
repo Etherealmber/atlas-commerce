@@ -8,7 +8,7 @@
  */
 
 import { currentDataScope, scopedKey } from './dataScope';
-import { UpstashRedisRestCache, upstashRedisConfig, type UpstashRedisConfig } from './upstashRedisCache';
+import { UpstashRedisRestCache, upstashRedisConfig, upstashRustReady, type UpstashRedisConfig } from './upstashRedisCache';
 
 export type CacheProviderBindings = UpstashRedisConfig & {
   CACHE_BACKEND?: string;
@@ -70,18 +70,19 @@ function canKvWrite(): boolean {
 function cacheBackend(kv: KVNamespace | undefined, env?: CacheProviderBindings): CacheBackend {
   if (String(env?.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash') {
     const config = upstashRedisConfig(env);
-    if (config) {
+    if (config && upstashRustReady()) {
       // The non-secret endpoint host namespaces in-isolate cache entries if
-      // a staged environment changes Redis databases.
+      // a staged environment changes Redis databases. Redis commands are
+      // available only when the verified Rust/WASM protocol core is bundled.
       return {
         kind: 'upstash',
         identity: `upstash:${new URL(config.url).hostname}`,
         client: new UpstashRedisRestCache(config.url, config.token),
       };
     }
-    // Explicit Upstash selection with invalid/missing credentials is memory-only;
-    // do not silently use KV and hide a broken staging configuration.
-    return { kind: 'memory', identity: 'upstash-unconfigured' };
+    // Explicit Upstash selection with invalid credentials or no verified Rust
+    // protocol core is memory-only; never silently switch to another provider.
+    return { kind: 'memory', identity: config ? 'upstash-rust-unavailable' : 'upstash-unconfigured' };
   }
   return kv && typeof (kv as any).get === 'function'
     ? { kind: 'kv', identity: 'cloudflare-kv', kv }
