@@ -6,7 +6,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { apiFail } from '../lib/api-response';
 import { validateClientWrite } from '../lib/validate';
 import { ensureClientTaxExempt, ensureClientCreditLimit } from '../lib/clients-schema';
-import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 import { afterBusinessMutation } from '../lib/delete-coord';
 
 
@@ -48,8 +48,10 @@ export function registerClientRoutes(app: Hono<any>, deps: ClientRouteDeps): voi
   app.get('/api/clients', async (c) => {
     const gate = gateBiz(c);
     if (!gate.ok) return gate.response;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, 'clients:list', 300);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, 'clients:list', 300, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureClientTaxExempt(c.env.DB);
@@ -75,8 +77,8 @@ export function registerClientRoutes(app: Hono<any>, deps: ClientRouteDeps): voi
       const r = await c.env.DB.prepare(`SELECT * FROM clients ORDER BY name LIMIT 1000`).all();
       results = r.results || [];
     }
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'clients:list', results, 300);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'clients:list', results, 300, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: results });
   });
@@ -104,7 +106,7 @@ export function registerClientRoutes(app: Hono<any>, deps: ClientRouteDeps): voi
       ).bind(name, ice, if_number, address, city, phone, email, tax_exempt).run();
     }
     const client = await c.env.DB.prepare(`SELECT * FROM clients WHERE id = ?`).bind(result.meta.last_row_id).first();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     return c.json({ success: true, data: client, message: 'Client enregistré dans la base de données.' }, 201);
   });
 
@@ -143,7 +145,7 @@ export function registerClientRoutes(app: Hono<any>, deps: ClientRouteDeps): voi
     values.push(id);
     await c.env.DB.prepare(`UPDATE clients SET ${updates.join(', ')} WHERE id = ?`).bind(...values).run();
     const client = await c.env.DB.prepare(`SELECT * FROM clients WHERE id = ?`).bind(id).first();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     return c.json({ success: true, data: client, message: 'Client mis à jour.' });
   });
 
@@ -173,7 +175,7 @@ export function registerClientRoutes(app: Hono<any>, deps: ClientRouteDeps): voi
         return c.json({ success: false, error: block, code: 'CLIENT_HAS_HISTORY' }, 400);
       }
       await c.env.DB.prepare(`DELETE FROM clients WHERE id = ?`).bind(id).run();
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env);
       await writeAudit(c.env.DB, {
         username: gate.username, role: gate.role, action: 'client.delete',
         entity: 'clients', entity_id: id, detail: client.name || '',
@@ -217,7 +219,7 @@ export function registerClientRoutes(app: Hono<any>, deps: ClientRouteDeps): voi
     }
     const placeholders = ids.map(() => '?').join(',');
     await c.env.DB.prepare(`DELETE FROM clients WHERE id IN (${placeholders})`).bind(...ids).run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     await writeAudit(c.env.DB, {
       username: gate.username, role: gate.role, action: 'client.bulk_delete',
       entity: 'clients', entity_id: ids.join(','), detail: `${ids.length} client(s)`,

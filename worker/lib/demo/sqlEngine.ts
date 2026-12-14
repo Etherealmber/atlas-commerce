@@ -1,11 +1,9 @@
 /**
- * Minimal D1-compatible SQL engine used by the demo sandbox.
+ * D1-compatible SQL result helpers used by demo sandbox tests.
  *
- * The demo database lives in a SQLite-backed Durable Object (DemoHub). This
- * module turns `{ sql, params, mode }` requests into D1-shaped results on top
- * of any synchronous SQLite backend: `ctx.storage.sql` in production, and
- * `node:sqlite` in the unit tests. Keeping it backend-agnostic lets the tests
- * exercise exactly the code the Durable Object runs.
+ * Production SQL executes against the Rivet actor's SQLite database. This
+ * backend-agnostic module keeps deterministic statement/batch semantics easy
+ * to exercise on `node:sqlite` without binding tests to a hosted Rivet cluster.
  */
 
 export type SqlValue = string | number | null | ArrayBuffer;

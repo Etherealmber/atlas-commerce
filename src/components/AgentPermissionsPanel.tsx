@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { RefreshCw, Settings2, ShieldCheck } from 'lucide-react';
 import { api } from '../api';
 import { friendlyError } from '../lib/errors';
 
@@ -271,16 +272,17 @@ export default function AgentPermissionsPanel({ compact = false, onSaved, asTrig
   if (asTrigger) {
     return (
       <>
-        <div className="agent-perm-summary">
-          <div className="agent-perm-summary-txt">
-            <strong>Permissions Atlas Agent</strong>
-            <span>
-              Mode : {modeLabel}
-              {mode === 'custom' ? ` · ${tools.length} outil(s) choisi(s)` : ''}
-            </span>
+        <div className="agent-perm-summary agent-perm-summary--settings">
+          <div className="agent-perm-summary__identity">
+            <span className="agent-perm-summary__icon" aria-hidden="true"><ShieldCheck size={18} /></span>
+            <div className="agent-perm-summary-txt" aria-label="Mode actuel des permissions">
+              <span className="agent-perm-summary__eyebrow">MODE D’ACCÈS</span>
+              <strong>{err ? 'Indisponible' : modeLabel}</strong>
+              <span>{err ? 'Les permissions n’ont pas pu être chargées.' : mode === 'custom' ? `${tools.length} outil(s) sélectionné(s)` : MODES.find(item => item.id === mode)?.desc}</span>
+            </div>
           </div>
-          <button type="button" className="secondary" onClick={() => setOpen(true)}>
-            Gérer les permissions
+          <button type="button" className="secondary agent-perm-summary__button" onClick={() => { if (err) { void load(); return; } setOpen(true); }}>
+            {err ? <><RefreshCw size={15} aria-hidden="true" /> Réessayer</> : <><Settings2 size={15} aria-hidden="true" /> Gérer les permissions</>}
           </button>
         </div>
         {open &&

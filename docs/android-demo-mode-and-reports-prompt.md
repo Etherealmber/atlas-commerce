@@ -218,7 +218,7 @@ The chip appears on every signed-in screen.
   - show three stats:
     - « Dernière sauvegarde » (relative time, with a dot: green under 36 h, amber when older, grey when none);
     - « Taille »;
-    - « Points de restauration » (count of keys under `backups/30m/`);
+    - « Points de restauration » (count of current `backups/snapshots/` and compatible legacy `backups/30m/` archive keys);
   - then three chips: « AES-256-GCM », « Toutes les 12 h », « Rétention 7 j »;
   - the button **« Sauvegarder maintenant »** calls `POST /api/admin/backup-now`. In demo it returns `DEMO_DISABLED` (§2.5).
   - Do not build restore on Android.

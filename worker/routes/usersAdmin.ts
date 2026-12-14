@@ -5,6 +5,7 @@ import { API_LOG_RETENTION_DAYS, classifyNetwork, ensureApiLogTable, geoForIps }
 import { explainLogLine } from '../lib/auditExplain';
 import { listArchivedJournal, readArchivedJournal } from '../lib/journalArchive';
 import { journalRpc, supabaseJournalConfig, JournalConfigurationError, JournalServiceError } from '../lib/journalSupabase';
+import { getRivetJournalStatus, isRivetJournalSelected, type RivetJournalClientFactory } from '../lib/journalRivet';
 import { schemaOnce, addColumnIfMissing } from '../lib/schema';
 import { ensureDocAssetColumns } from '../lib/printTemplates';
 import {
@@ -49,7 +50,6 @@ interface UsersAdminDeps {
   normalizePassword: any;
   parseToken: any;
   randomChallenge: any;
-  readProfileFromDo: any;
   refreshLimitGate: any;
   requireBizMutator: any;
   requireOwner: any;
@@ -58,9 +58,10 @@ interface UsersAdminDeps {
   setConfig: any;
   touchTrustedDevice: any;
   writeAudit: any;
-  writeProfileToDo: any;
   ensureHrSettings: any;
   issueDeleteOtp: any;
+  /** Injection seam for bounded local queue-health tests. */
+  createRivetClient?: RivetJournalClientFactory;
 }
 
 export function registerUsersAdminRoutes(app: AtlasApp, deps: UsersAdminDeps) {
@@ -80,7 +81,6 @@ export function registerUsersAdminRoutes(app: AtlasApp, deps: UsersAdminDeps) {
     normalizePassword,
     parseToken,
     randomChallenge,
-    readProfileFromDo,
     refreshLimitGate,
     requireOwner,
     resolveUserProfileAvatar,
@@ -88,7 +88,6 @@ export function registerUsersAdminRoutes(app: AtlasApp, deps: UsersAdminDeps) {
     setConfig,
     touchTrustedDevice,
     writeAudit,
-    writeProfileToDo,
   } = deps;
 
 app.post('/api/admin/users', async (c) => {
@@ -445,20 +444,38 @@ app.get('/api/admin/journal-buffer-status', async (c) => {
   const gate = requireOwner(c);
   if (!gate.ok) return gate.response;
   c.header('Cache-Control', 'no-store');
-  if (!c.env.JOURNAL_BUFFER || (c.env.JOURNAL_ARCHIVE_MODE !== 'supabase' && (c.env.JOURNAL_ARCHIVE_MODE !== 'buffered' || !c.env.JOURNAL_ARCHIVE || c.env.JOURNAL_ARCHIVE === c.env.IMAGES))) {
+  const mode = c.env.JOURNAL_ARCHIVE_MODE;
+  if (mode !== 'supabase' && mode !== 'buffered') {
     return c.json({ success: false, code: 'JOURNAL_UNCONFIGURED', error: 'File du journal non configurée.' }, 503);
   }
+  let configValid = true;
+  if (mode === 'supabase') {
+    try { supabaseJournalConfig(c.env); } catch { configValid = false; }
+  } else {
+    configValid = Boolean(c.env.JOURNAL_ARCHIVE && c.env.JOURNAL_ARCHIVE !== c.env.IMAGES);
+  }
+
+  if (!isRivetJournalSelected(c.env)) {
+    return c.json({ success: false, code: 'JOURNAL_RIVET_REQUIRED', error: 'Le backend Rivet du journal n’est pas sélectionné.' }, 503);
+  }
   try {
-    const stub = c.env.JOURNAL_BUFFER.get(c.env.JOURNAL_BUFFER.idFromName('journal-v1'));
-    const res = await stub.fetch('https://journal-buffer/health');
-    if (!res.ok) throw new Error('unavailable');
-    const data = await res.json() as Record<string, unknown>;
-    let configValid = true;
-    if (c.env.JOURNAL_ARCHIVE_MODE === 'supabase') {
-      try { supabaseJournalConfig(c.env); } catch { configValid = false; }
-    }
-    return c.json({ success: true, data: { ...data, config_valid: configValid } });
-  } catch { return c.json({ success: false, code: 'JOURNAL_UNAVAILABLE', error: 'État du journal indisponible.' }, 503); }
+    const data = await getRivetJournalStatus(c.env, undefined, deps.createRivetClient);
+    return c.json({
+      success: true,
+      data: {
+        backend: 'rivet',
+        pending_at_least: Math.min(data.pending_count, 100),
+        pending_count: data.pending_count,
+        has_more: data.pending_count > 100,
+        oldest_pending: data.oldest_pending,
+        scheduled_drain: 'every-15-minutes',
+        last_failure: data.last_failure,
+        config_valid: configValid,
+      },
+    });
+  } catch {
+    return c.json({ success: false, code: 'RIVET_JOURNAL_UNAVAILABLE', error: 'État de la file Rivet indisponible.' }, 503);
+  }
 });
 
 /** Owner/admin access to the optional private shadow archive; never expose bucket URLs. */
@@ -839,49 +856,21 @@ app.get('/api/me/avatar', async (c) => {
       headers: { 'Content-Type': meta.split(';')[0] || 'image/svg+xml', 'Cache-Control': 'private, no-store' },
     });
   }
-  // v243 — Durable-Object blob cache first (warm DO = sub-ms), then edge-cached
-  // origin fetch; both keyed by a hash of the avatar URL so uploads invalidate.
-  let version = 5381;
-  for (let i2 = 0; i2 < url.length; i2++) version = ((version * 33) ^ url.charCodeAt(i2)) >>> 0;
-  const vkey = String(version);
-  let bytes: Uint8Array | null = null;
+  // The profile record remains in D1; avatar bytes are fetched from the
+  // configured CDN with Cloudflare edge caching and never copied to a local queue.
+  let bytes: Uint8Array;
   let ctype = 'image/jpeg';
-  let doStub: DurableObjectStub | null = null;
   try {
-    if (c.env.MOBILE_HUB) {
-      doStub = c.env.MOBILE_HUB.get(c.env.MOBILE_HUB.idFromName('profile:' + session.username));
-      const hit = await doStub.fetch(`https://do/avatar?v=${vkey}`);
-      // A cold / version-mismatched cache returns 204, not image bytes.
-      if (hit.status === 200) {
-        bytes = new Uint8Array(await hit.arrayBuffer());
-        ctype = hit.headers.get('x-avatar-ctype') || ctype;
-      }
-    }
-  } catch { /* DO cold/unavailable — fall through to origin */ }
-  if (!bytes) {
-    try {
-      const r = await fetch(url, {
-        headers: { Accept: 'image/*' },
-        cf: { cacheTtl: 86400, cacheEverything: true } as any,
-      });
-      if (!r.ok) return c.json({ success: false, error: 'Avatar indisponible' }, 502);
-      ctype = r.headers.get('Content-Type') || ctype;
-      bytes = new Uint8Array(await r.arrayBuffer());
-      if (doStub && bytes.byteLength <= 4_000_000) {
-        c.executionCtx?.waitUntil(
-          doStub
-            .fetch(`https://do/avatar?v=${vkey}`, {
-              method: 'PUT',
-              headers: { 'x-avatar-ctype': ctype },
-              body: bytes.slice() as unknown as BodyInit,
-            })
-            .catch(() => {}),
-        );
-      }
-    } catch (e) {
-      console.error('avatar proxy', String((e as any)?.message || e).slice(0, 200));
-      return c.json({ success: false, error: 'Avatar indisponible' }, 502);
-    }
+    const r = await fetch(url, {
+      headers: { Accept: 'image/*' },
+      cf: { cacheTtl: 86400, cacheEverything: true } as any,
+    });
+    if (!r.ok) return c.json({ success: false, error: 'Avatar indisponible' }, 502);
+    ctype = r.headers.get('Content-Type') || ctype;
+    bytes = new Uint8Array(await r.arrayBuffer());
+  } catch (e) {
+    console.error('avatar proxy', String((e as any)?.message || e).slice(0, 200));
+    return c.json({ success: false, error: 'Avatar indisponible' }, 502);
   }
   return new Response(bytes as unknown as BodyInit, {
     headers: {
@@ -1075,14 +1064,7 @@ app.get('/api/auth/me', async (c) => {
     avatar_url: '',
     notes: '',
   };
-  // Prefer free-tier Durable Object profile (fast, survives D1 free limits)
-  const fromDo = await readProfileFromDo(c.env, session.username);
-  if (fromDo && (fromDo.display_name || fromDo.email || fromDo.phone || fromDo.avatar_url || fromDo.notes)) {
-    profile = { ...profile, ...fromDo };
-    if (!profile.display_name) {
-      profile.display_name = session.role === 'owner' ? 'Administrateur' : session.username;
-    }
-  } else if (session.username === ownerUser || session.role === 'owner') {
+  if (session.username === ownerUser || session.role === 'owner') {
     const keys = ['owner_display_name', 'owner_email', 'owner_phone', 'owner_avatar_url', 'owner_notes'];
     for (const k of keys) {
       const r = await c.env.DB.prepare(`SELECT value FROM app_config WHERE key = ?`).bind(k).first() as any;
@@ -1239,54 +1221,34 @@ app.patch('/api/auth/me', async (c) => {
     return c.json({ success: false, error: 'Impossible d’enregistrer le profil. Réessayez.', code: 'PROFILE_SAVE_FAILED' }, 500);
   }
 
-  // Always write to free-tier Durable Object first (source of truth for profile UX)
-  const existingDo = await readProfileFromDo(c.env, session.username);
-  const mergedForDo = {
-    display_name:
-      display_name != null
-        ? display_name
-        : existingDo?.display_name || (session.role === 'owner' ? 'Administrateur' : session.username),
-    email: email != null ? email : existingDo?.email || '',
-    phone: phone != null ? phone : existingDo?.phone || '',
-    avatar_url: avatar_url != null ? avatar_url : existingDo?.avatar_url || '',
-    notes: notes != null ? notes : existingDo?.notes || '',
-  };
-  const savedDo = await writeProfileToDo(c.env, session.username, mergedForDo);
-
   if (session.username === ownerUser || session.role === 'owner') {
-    const put = async (k: string, v: string) => {
-      await c.env.DB.prepare(
+    const keys = ['owner_display_name', 'owner_email', 'owner_phone', 'owner_avatar_url', 'owner_notes'];
+    const existing = await c.env.DB.prepare(`SELECT key, value FROM app_config WHERE key IN (?, ?, ?, ?, ?)`).bind(...keys).all() as any;
+    const values = new Map<string, string>((existing.results || []).map((row: any) => [String(row.key), String(row.value || '')]));
+    const out = {
+      display_name: display_name ?? values.get('owner_display_name') ?? 'Administrateur',
+      email: email ?? values.get('owner_email') ?? '',
+      phone: phone ?? values.get('owner_phone') ?? '',
+      avatar_url: avatar_url ?? values.get('owner_avatar_url') ?? '',
+      notes: notes ?? values.get('owner_notes') ?? '',
+    };
+    const updates = [
+      ['owner_display_name', display_name], ['owner_email', email], ['owner_phone', phone],
+      ['owner_avatar_url', avatar_url], ['owner_notes', notes],
+    ].filter((entry): entry is [string, string] => entry[1] != null);
+    try {
+      if (updates.length) await c.env.DB.batch(updates.map(([key, value]) => c.env.DB.prepare(
         `INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, datetime('now'))
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
-      ).bind(k, v).run();
-    };
-    if (display_name != null) await put('owner_display_name', display_name);
-    if (email != null) await put('owner_email', email);
-    if (phone != null) await put('owner_phone', phone);
-    if (avatar_url != null) await put('owner_avatar_url', avatar_url);
-    if (notes != null) await put('owner_notes', notes);
-    const out = savedDo || {
-      display_name: display_name ?? mergedForDo.display_name,
-      email: email ?? mergedForDo.email,
-      phone: phone ?? mergedForDo.phone,
-      avatar_url: avatar_url ?? mergedForDo.avatar_url,
-      notes: notes ?? mergedForDo.notes,
-    };
-    return c.json({
-      success: true,
-      message: 'Profil mis à jour',
-      data: { ...out, ...prefsOut },
-    });
+      ).bind(key, value)));
+    } catch {
+      return c.json({ success: false, error: 'Impossible d’enregistrer le profil. Réessayez.', code: 'PROFILE_SAVE_FAILED' }, 500);
+    }
+    return c.json({ success: true, message: 'Profil mis à jour', data: { ...out, ...prefsOut } });
   }
 
   const row = await c.env.DB.prepare(`SELECT id FROM app_users WHERE username = ?`).bind(session.username).first() as any;
-  if (!row) {
-    // Still ok if DO wrote — owner-only secret user may not be in app_users
-    if (savedDo) {
-      return c.json({ success: true, message: 'Profil mis à jour', data: { ...savedDo, ...prefsOut } });
-    }
-    return c.json({ success: false, error: 'Utilisateur introuvable' }, 404);
-  }
+  if (!row) return c.json({ success: false, error: 'Utilisateur introuvable' }, 404);
   const cur = await c.env.DB.prepare(`SELECT * FROM app_users WHERE id = ?`).bind(row.id).first() as any;
   const nextAvatar = avatar_url != null ? avatar_url : (cur.avatar_url || '');
   const nextDisplay = display_name != null ? display_name : (cur.display_name || '');
@@ -1294,24 +1256,15 @@ app.patch('/api/auth/me', async (c) => {
   const nextPhone = phone != null ? phone : (cur.phone || '');
   const nextNotes = notes != null ? notes : (cur.notes || '');
   try {
-    await c.env.DB.prepare(
+    const result = await c.env.DB.prepare(
       `UPDATE app_users SET display_name = ?, email = ?, phone = ?, avatar_url = ?, notes = ? WHERE id = ?`
     ).bind(nextDisplay, nextEmail, nextPhone, nextAvatar, nextNotes, row.id).run();
+    if ((result as any)?.success === false) throw new Error('profile_update_failed');
   } catch {
-    /* DO is primary; D1 mirror is best-effort */
+    return c.json({ success: false, error: 'Impossible d’enregistrer le profil. Réessayez.', code: 'PROFILE_SAVE_FAILED' }, 500);
   }
-  const out = savedDo || {
-    display_name: nextDisplay,
-    email: nextEmail,
-    phone: nextPhone,
-    avatar_url: nextAvatar,
-    notes: nextNotes,
-  };
-  return c.json({
-    success: true,
-    message: 'Profil mis à jour',
-    data: { ...out, ...prefsOut },
-  });
+  const out = { display_name: nextDisplay, email: nextEmail, phone: nextPhone, avatar_url: nextAvatar, notes: nextNotes };
+  return c.json({ success: true, message: 'Profil mis à jour', data: { ...out, ...prefsOut } });
 });
 
 }
@@ -1328,8 +1281,11 @@ app.get('/api/settings' , async (c) => {
   try { await ensureHrSettings(c.env.DB); } catch { /* */ }
 
   const ttl = Math.max(60, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL));
-  const cached = await kvGetJson<any>(c.env.CACHE, await settingsCacheKey(c.env.CACHE));
-  if (cached) return c.json({ success: true, data: cached, meta: { cache: 'hit' } });
+  const cacheKey = await settingsCacheKey(c.env.CACHE, c.env);
+  if (cacheKey) {
+    const cached = await kvGetJson<any>(c.env.CACHE, cacheKey, c.env);
+    if (cached) return c.json({ success: true, data: cached, meta: { cache: 'hit' } });
+  }
 
   await ensureDocAssetColumns(c.env.DB);
   await ensureHmacKeyColumns(c.env.DB);
@@ -1343,7 +1299,7 @@ app.get('/api/settings' , async (c) => {
       hmac_rotated_at: settings.hmac_rotated_at || null,
       hmac_rotate_days: settings.hmac_rotate_days ?? 90,
     };
-    await kvPutJson(c.env.CACHE, await settingsCacheKey(c.env.CACHE), data, ttl);
+    if (cacheKey) await kvPutJson(c.env.CACHE, cacheKey, data, ttl, c.env);
     return c.json({ success: true, data, meta: { cache: 'miss' } });
   }
   return c.json({ success: true, data: settings });
@@ -1497,7 +1453,7 @@ app.put('/api/settings', async (c) => {
       detail: String(e?.message || e),
     }, 500);
   }
-  await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+  await invalidateDashboardCache(c.env.CACHE, c.env);
   try {
     const su = sessionUserFromHeader(c.req.header('Authorization'));
     const changed = fields.filter((f) => body[f] !== undefined).slice(0, 24);

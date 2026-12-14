@@ -1,8 +1,17 @@
 import { createClient } from 'rivetkit/client';
 import type { Hono } from 'hono';
-import type { Env } from '../env';
-
-const DEFAULT_RIVET_ENDPOINT = 'https://haytamhgghts02-api.onrivet.dev';
+import { PRODUCTION_JOURNAL_ACTOR_KEY, isRivetJournalSelected } from '../lib/journalRivet';
+import { getCacheMetrics } from '../lib/cache';
+import {
+  UpstashRedisRestCache,
+  resolveUpstashRedisCredentials,
+  type UpstashDiagnostic,
+  type UpstashDiagnosticReason,
+  type UpstashFailureCategory,
+} from '../lib/upstashRedisCache';
+import { rivetConfig, type RivetClientConfig } from '../lib/rivetConfig';
+import { RESTORE_COORDINATOR_KEY } from '../lib/restoreCoordinator';
+import { AUTH_QR_ACTOR_KEY } from '../lib/authQrRivet';
 const COUNTER_KEY = ['atlas-demo'] as const;
 const MAX_INCREMENT = 1000;
 
@@ -16,8 +25,11 @@ type JournalBufferProbeActor = {
   enqueueBatch: (payload: { items: JournalProbeItem[] }) => Promise<{ accepted: boolean; accepted_count?: number }>;
   nextBatch: (options: { limit: number }) => Promise<{ items: JournalProbeItem[] }>;
   acknowledge: (payload: { paths: string[] }) => Promise<{ acknowledged: boolean; removed_count?: number; pending_count?: number }>;
-  status: () => Promise<{ pending_count: number }>;
+  status: () => Promise<{ pending_count: number; oldest_pending?: string | null; last_failure?: { reason?: string; at?: string | null } | null }>;
 };
+type DemoHubProbeActor = { health: () => Promise<{ ok: boolean }> };
+type RestoreCoordinatorProbeActor = { health: () => Promise<{ ok: boolean; schema?: number }> };
+type AuthQrProbeActor = { health: () => Promise<{ ok: boolean; schema?: number }> };
 
 type CounterClient = {
   counter: {
@@ -26,9 +38,17 @@ type CounterClient = {
   journalBuffer?: {
     getOrCreate: (key: readonly string[]) => JournalBufferProbeActor;
   };
+  demoHub?: {
+    getOrCreate: (key: readonly string[]) => DemoHubProbeActor;
+  };
+  restoreCoordinator?: {
+    getOrCreate: (key: readonly string[]) => RestoreCoordinatorProbeActor;
+  };
+  authQr?: {
+    getOrCreate: (key: readonly string[]) => AuthQrProbeActor;
+  };
 };
 
-type RivetClientConfig = { endpoint: string; token: string };
 type RivetClientFactory = (config: RivetClientConfig) => CounterClient;
 type OwnerCheck = (c: any) => { ok: true; username: string } | { ok: false; response: Response };
 
@@ -38,31 +58,19 @@ interface RivetCounterRouteDeps {
   createRivetClient?: RivetClientFactory;
 }
 
-function rivetConfig(env: Env): RivetClientConfig | null {
-  const token = String(env.RIVET_TOKEN || '').trim();
-  const endpoint = String(env.RIVET_ENDPOINT || DEFAULT_RIVET_ENDPOINT).trim();
-  if (!token) return null;
+const JOURNAL_PROBE_KEY = ['settings-probe'] as const;
 
+async function boundedHealthCheck<T>(promise: Promise<T>, timeoutMs = 4_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const url = new URL(endpoint);
-    // This demo is pinned to the cluster supplied by the owner. Reject URLs
-    // with credentials, paths, queries, or other hosts to avoid SSRF/misroutes.
-    if (
-      url.protocol !== 'https:' ||
-      url.hostname !== 'haytamhgghts02-api.onrivet.dev' ||
-      url.username ||
-      url.password ||
-      url.pathname !== '/' ||
-      url.search ||
-      url.hash
-    ) return null;
-    return { endpoint: url.origin, token };
-  } catch {
-    return null;
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('health_check_timeout')), timeoutMs); }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
-
-const JOURNAL_PROBE_KEY = ['settings-probe'] as const;
 
 async function syntheticJournalCiphertext(path: string, createdAt: string): Promise<string> {
   const rawKey = crypto.getRandomValues(new Uint8Array(32));
@@ -105,6 +113,200 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
       console.error('rivet_counter_read_failed');
       return c.json({ success: false, code: 'RIVET_ACTOR_UNAVAILABLE', error: 'Le compteur Rivet est temporairement indisponible.' }, 502);
     }
+  });
+
+  app.get('/api/admin/providers-health', async (c) => {
+    const auth = deps.requireOwner(c);
+    if (!auth.ok) return auth.response;
+    c.header('Cache-Control', 'no-store');
+
+    const checkedAt = new Date().toISOString();
+    const config = rivetConfig(c.env);
+    let rivetStatus: 'not_configured' | 'connected' | 'partial' | 'unreachable' = 'not_configured';
+    let counter: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
+    let journalBuffer: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
+    let demoHub: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
+    let restoreCoordinator: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
+    let authQr: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
+    if (config) {
+      const client = createRivetClient(config);
+      const probe = async <T,>(read: () => Promise<T>) => {
+        const startedAt = Date.now();
+        try {
+          const value = await boundedHealthCheck(Promise.resolve().then(read));
+          return { ok: true, latency_ms: Date.now() - startedAt, value };
+        } catch {
+          return { ok: false, latency_ms: Date.now() - startedAt, value: null };
+        }
+      };
+      const [counterResult, journalResult, demoHubResult, restoreResult, authQrResult] = await Promise.all([
+        probe(() => client.counter.getOrCreate(COUNTER_KEY).getCount()),
+        probe(async () => {
+          const actor = client.journalBuffer?.getOrCreate(PRODUCTION_JOURNAL_ACTOR_KEY);
+          if (!actor) throw new Error('journal_actor_not_registered');
+          const status = await actor.status();
+          if (!Number.isSafeInteger(status.pending_count) || status.pending_count < 0) throw new Error('journal_status_invalid');
+          const allowedFailures = new Set(['configuration', 'credentials', 'schema', 'event_or_schema', 'rate_limit', 'decrypt', 'service']);
+          const reason = String(status.last_failure?.reason || '');
+          return {
+            pending_count: status.pending_count,
+            oldest_pending: typeof status.oldest_pending === 'string' ? status.oldest_pending : null,
+            last_failure: allowedFailures.has(reason)
+              ? { reason, at: typeof status.last_failure?.at === 'string' ? status.last_failure.at : null }
+              : null,
+          };
+        }),
+        probe(async () => {
+          const actor = client.demoHub?.getOrCreate(['provider-health']);
+          if (!actor) throw new Error('demo_actor_not_registered');
+          const status = await actor.health();
+          if (status?.ok !== true) throw new Error('demo_health_invalid');
+          return { read_rpc: 'pass' };
+        }),
+        probe(async () => {
+          const actor = client.restoreCoordinator?.getOrCreate(RESTORE_COORDINATOR_KEY);
+          if (!actor) throw new Error('restore_coordinator_not_registered');
+          const status = await actor.health();
+          if (status?.ok !== true) throw new Error('restore_coordinator_health_invalid');
+          return { read_rpc: 'pass', schema: status.schema ?? null };
+        }),
+        probe(async () => {
+          const actor = client.authQr?.getOrCreate(AUTH_QR_ACTOR_KEY);
+          if (!actor) throw new Error('auth_qr_actor_not_registered');
+          const status = await actor.health();
+          if (status?.ok !== true) throw new Error('auth_qr_health_invalid');
+          return { read_rpc: 'pass', schema: status.schema ?? null };
+        }),
+      ]);
+      counter = counterResult.ok
+        ? { status: 'healthy', latency_ms: counterResult.latency_ms, read_rpc: 'pass' }
+        : { status: 'unavailable', latency_ms: counterResult.latency_ms, read_rpc: 'fail' };
+      journalBuffer = journalResult.ok
+        ? { status: 'healthy', latency_ms: journalResult.latency_ms, ...journalResult.value as object }
+        : { status: 'unavailable', latency_ms: journalResult.latency_ms };
+      demoHub = demoHubResult.ok
+        ? { status: 'healthy', latency_ms: demoHubResult.latency_ms, ...demoHubResult.value as object }
+        : { status: 'unavailable', latency_ms: demoHubResult.latency_ms };
+      restoreCoordinator = restoreResult.ok
+        ? { status: 'healthy', latency_ms: restoreResult.latency_ms, ...restoreResult.value as object }
+        : { status: 'unavailable', latency_ms: restoreResult.latency_ms };
+      authQr = authQrResult.ok
+        ? { status: 'healthy', latency_ms: authQrResult.latency_ms, ...authQrResult.value as object }
+        : { status: 'unavailable', latency_ms: authQrResult.latency_ms };
+      const healthyActors = Number(counterResult.ok) + Number(journalResult.ok) + Number(demoHubResult.ok) + Number(restoreResult.ok) + Number(authQrResult.ok);
+      rivetStatus = healthyActors === 5 ? 'connected' : healthyActors > 0 ? 'partial' : 'unreachable';
+    }
+
+    const upstashSelected = String(c.env.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash';
+    const redisCredentials = resolveUpstashRedisCredentials(c.env);
+    type HealthProbe = {
+      attempted: boolean;
+      connected: boolean | null;
+      latencyMs: number | null;
+      category: UpstashFailureCategory | null;
+      diagnostic: UpstashDiagnostic;
+    };
+    const noProbe = (
+      reason: UpstashDiagnosticReason,
+      credentialSource: UpstashDiagnostic['credentialSource'],
+      tokenDetails: Pick<UpstashDiagnostic, 'tokenByteLength' | 'invalidCharacterPosition'> = {},
+    ): HealthProbe => ({
+      attempted: false,
+      connected: null,
+      latencyMs: null,
+      category: null,
+      diagnostic: { stage: 'configuration', httpStatus: null, credentialSource, reason, ...tokenDetails },
+    });
+    const probeToken = async (
+      token: string | null,
+      tokenReason: 'token_missing' | 'token_masked' | 'invalid_token_header_chars' | null,
+      tokenByteLength?: number,
+      invalidCharacterPosition?: number,
+    ): Promise<HealthProbe> => {
+      if (!redisCredentials.url) {
+        const configured = Boolean(token || tokenReason === 'token_masked' || tokenReason === 'invalid_token_header_chars');
+        return noProbe(redisCredentials.urlReason || 'url_invalid', configured ? redisCredentials.source : 'none');
+      }
+      if (!token) {
+        const configured = tokenReason === 'token_masked' || tokenReason === 'invalid_token_header_chars';
+        return noProbe(tokenReason || 'token_missing', configured ? redisCredentials.source : 'none', {
+          ...(tokenByteLength !== undefined ? { tokenByteLength } : {}),
+          ...(invalidCharacterPosition !== undefined ? { invalidCharacterPosition } : {}),
+        });
+      }
+      return new UpstashRedisRestCache(
+        redisCredentials.url,
+        token,
+        fetch,
+        redisCredentials.source,
+      ).probePing();
+    };
+    const [readWriteProbe, explicitReadProbe] = await Promise.all([
+      probeToken(
+        redisCredentials.readWriteToken,
+        redisCredentials.readWriteReason,
+        redisCredentials.readWriteTokenByteLength,
+        redisCredentials.readWriteInvalidCharacterPosition,
+      ),
+      redisCredentials.readTokenMode === 'fallback_rw'
+        ? Promise.resolve(null)
+        : probeToken(
+          redisCredentials.readToken,
+          redisCredentials.readTokenReason,
+          redisCredentials.readTokenByteLength,
+          redisCredentials.readTokenInvalidCharacterPosition,
+        ),
+    ]);
+    // With no read-only binding, the already-verified read/write PING is also
+    // the read-probe result; avoid an unnecessary duplicate request.
+    const readProbe: HealthProbe = redisCredentials.readTokenMode === 'fallback_rw'
+      ? readWriteProbe
+      : explicitReadProbe!;
+    const readWriteConfigured = Boolean(redisCredentials.url && redisCredentials.readWriteToken);
+    const readTokenConfigured = Boolean(redisCredentials.url && redisCredentials.readToken);
+    const upstashStatus: 'not_configured' | 'connected' | UpstashFailureCategory = readWriteProbe.connected
+      ? 'connected'
+      : readWriteProbe.category || 'not_configured';
+
+    const serializeProbe = (probe: HealthProbe, configured: boolean) => ({
+      configured,
+      attempted: probe.attempted,
+      connected: probe.connected,
+      status: probe.connected === true ? 'connected' : probe.category || 'not_configured',
+      failure_category: probe.category,
+      latency_ms: probe.latencyMs,
+      diagnostic: probe.diagnostic,
+    });
+
+    return c.json({
+      success: true,
+      data: {
+        checked_at: checkedAt,
+        cache: getCacheMetrics(c.env.CACHE, c.env),
+        rivet: {
+          selected: isRivetJournalSelected(c.env),
+          configured: Boolean(config),
+          connected: rivetStatus === 'connected' || rivetStatus === 'partial',
+          status: rivetStatus,
+          actors: { counter, journalBuffer, demoHub, restoreCoordinator, authQr },
+        },
+        upstash: {
+          selected: upstashSelected,
+          configured: readWriteConfigured,
+          connected: readWriteProbe.connected === true,
+          status: upstashStatus,
+          failure_category: readWriteProbe.category,
+          latency_ms: readWriteProbe.latencyMs,
+          credential_source: redisCredentials.source,
+          readTokenMode: redisCredentials.readTokenMode,
+          diagnostic: readWriteProbe.diagnostic,
+          probes: {
+            read_write: serializeProbe(readWriteProbe, readWriteConfigured),
+            read_only: serializeProbe(readProbe, readTokenConfigured),
+          },
+        },
+      },
+    });
   });
 
   app.post('/api/admin/rivet/journal-buffer/probe', async (c) => {

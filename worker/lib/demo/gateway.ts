@@ -25,10 +25,14 @@ import {
   demoIntroMessage,
 } from './policy';
 import { seedDemoData } from './seed';
+import { createDemoRivetClient, demoHubActor, type DemoHubActor, type DemoRivetClient, type DemoRivetClientFactory } from './rivet';
+import { rivetConfig } from '../rivetConfig';
 
 export const DEMO_TOKEN_PREFIX = 'atlasdemo.';
 const MAX_NEW_SANDBOXES_PER_IP_PER_DAY = 8;
 const MAX_DEMO_LOGINS_PER_IP_PER_DAY = 120;
+const DEMO_ACTOR_RETRY_DELAYS_MS = [50, 150] as const;
+const ACTOR_STOPPED_BEFORE_ACCEPTING_RE = /actor stopped before accepting the request/i;
 
 type AppFetch = (req: Request, env: Env, ctx: ExecutionContext) => Response | Promise<Response>;
 type TurnstileCheck = (env: Env, token: string, ip: string, native: boolean) => Promise<{ ok: boolean; error?: string }>;
@@ -36,7 +40,7 @@ type TurnstileCheck = (env: Env, token: string, ip: string, native: boolean) => 
 interface DemoClaims {
   fp: string;
   gen: number;
-  /** Signed login-time deadline snapshot; DemoHub's idle deadline slides and is authoritative. */
+  /** Signed login-time deadline snapshot; Rivet's generation-fenced idle deadline is authoritative. */
   exp: number;
 }
 
@@ -45,6 +49,52 @@ function json(data: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
+}
+
+function isActorStoppedBeforeAccepting(value: unknown): boolean {
+  let current: unknown = value;
+  for (let depth = 0; depth < 6 && current != null; depth++) {
+    if (typeof current === 'string') {
+      if (ACTOR_STOPPED_BEFORE_ACCEPTING_RE.test(current)) return true;
+      break;
+    }
+    if (typeof current !== 'object') break;
+    const record = current as { message?: unknown; error?: unknown; cause?: unknown };
+    if ([record.message, record.error].some(message => typeof message === 'string' && ACTOR_STOPPED_BEFORE_ACCEPTING_RE.test(message))) return true;
+    current = record.cause;
+  }
+  return false;
+}
+
+/** Rivet can stop an actor between routing and dispatch. Retry only the explicit
+ * pre-acceptance failure: the actor has not run the operation, so replay is safe. */
+async function retryDemoActorCall<T>(operation: () => Promise<T>): Promise<T> {
+  for (let retry = 0; ; retry++) {
+    try {
+      const result = await operation();
+      if (!isActorStoppedBeforeAccepting(result) || retry >= DEMO_ACTOR_RETRY_DELAYS_MS.length) return result;
+    } catch (error) {
+      if (!isActorStoppedBeforeAccepting(error) || retry >= DEMO_ACTOR_RETRY_DELAYS_MS.length) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, DEMO_ACTOR_RETRY_DELAYS_MS[retry]));
+  }
+}
+
+function demoNotConfiguredResponse(): Response {
+  return json({
+    success: false,
+    code: 'DEMO_UNAVAILABLE',
+    reason: 'not_configured',
+    error: 'Le mode démo n’est pas configuré sur ce déploiement. Contactez l’administrateur.',
+  }, 503);
+}
+
+function demoUnavailableResponse(): Response {
+  return json({
+    success: false,
+    code: 'DEMO_UNAVAILABLE',
+    error: 'Le mode démo est temporairement indisponible. Réessayez dans quelques instants.',
+  }, 503);
 }
 
 function nextUtcDay(now = new Date()): number {
@@ -123,50 +173,30 @@ export function isLocalOrPreview(url: URL, env: Env): boolean {
   );
 }
 
-function hubStub(env: Env, name: string): DurableObjectStub | null {
-  const ns = (env as any).DEMO_HUB as DurableObjectNamespace | undefined;
-  if (!ns) return null;
-  return ns.get(ns.idFromName(name));
-}
-
-async function callHub(stub: DurableObjectStub, path: string, body?: unknown, extraHeaders?: HeadersInit): Promise<any> {
-  const headers = new Headers(extraHeaders);
-  headers.set('Content-Type', 'application/json');
-  const res = await stub.fetch(`https://demo-hub${path}`, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  return res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
-}
-
-/**
- * Durable Object stubs are request-bound I/O objects: each request carries
- * its own stub in async-local storage, while the proxy object itself is
- * shared per sandbox generation so per-DB memo caches (schema checks…) work.
- */
-type DemoRequestScope = { stub: DurableObjectStub; gen: number; expiresAt?: number };
-const requestStub = new AsyncLocalStorage<DemoRequestScope>();
+type DemoRequestScope = { actor: DemoHubActor; gen: number; expiresAt?: number };
+const requestActor = new AsyncLocalStorage<DemoRequestScope>();
 const transport: DemoTransport = async (op, payload) => {
-  const scope = requestStub.getStore();
+  const scope = requestActor.getStore();
   if (!scope) return { ok: false, error: 'Sandbox indisponible (contexte de requête manquant)' };
-  const response = await scope.stub.fetch(`https://demo-hub/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Demo-Generation': String(scope.gen) }, body: JSON.stringify(payload) });
-  const expiresAt = Number(response.headers.get('X-Demo-Expires-At'));
+  const response = await retryDemoActorCall(() => op === 'query'
+    ? scope.actor.query({ generation: scope.gen, statement: payload })
+    : op === 'batch'
+      ? scope.actor.batch({ generation: scope.gen, ...(payload as { statements: unknown[] }) })
+      : scope.actor.exec({ generation: scope.gen, ...(payload as { sql: string }) }));
+  const expiresAt = Number(response?.expires_at);
   if (Number.isFinite(expiresAt) && expiresAt > 0) scope.expiresAt = Math.max(scope.expiresAt || 0, expiresAt);
-  return response.json();
+  return response;
 };
 
-async function withSandboxStub<T>(env: Env, claims: DemoClaims, fn: () => T | Promise<T>): Promise<{ value: T; scope: DemoRequestScope } | null> {
-  const stub = hubStub(env, `demo:${claims.fp}`);
-  if (!stub) return null;
-  const scope: DemoRequestScope = { stub, gen: claims.gen };
-  return { value: await requestStub.run(scope, fn), scope };
+async function withSandboxActor<T>(client: DemoRivetClient, claims: DemoClaims, fn: () => T | Promise<T>): Promise<{ value: T; scope: DemoRequestScope } | null> {
+  const scope: DemoRequestScope = { actor: demoHubActor(client, `demo:${claims.fp}`), gen: claims.gen };
+  return { value: await requestActor.run(scope, fn), scope };
 }
 
 const demoDbs = new Map<string, DemoD1>();
 
-function demoDbFor(env: Env, claims: DemoClaims): DemoD1 | null {
-  if (!(env as any).DEMO_HUB) return null;
+function demoDbFor(client: DemoRivetClient | null, claims: DemoClaims): DemoD1 | null {
+  if (!client) return null;
   const key = `${claims.fp}:${claims.gen}`;
   const hit = demoDbs.get(key);
   if (hit) return hit;
@@ -211,23 +241,24 @@ function withDemoExpiryHeader(response: Response, expiresAt?: number): Response 
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, claims: DemoClaims, req: Request): Promise<Response> {
-  const db = demoDbFor(env, claims);
-  if (!db) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible sur ce déploiement.' }, 503);
+async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, claims: DemoClaims, req: Request, client: DemoRivetClient | null): Promise<Response> {
+  if (!client) return demoNotConfiguredResponse();
+  const db = demoDbFor(client, claims);
+  if (!db) return demoUnavailableResponse();
   const sandboxKey = `${claims.fp}:${claims.gen}`;
   const path = new URL(req.url).pathname;
+  const actor = demoHubActor(client, `demo:${claims.fp}`);
   // Do not spend the shared demo-AI budget or invoke an external model for an
   // idle-expired sandbox. Ordinary API traffic is checked by its D1 operation.
   if (req.method === 'POST' && (path === '/api/assist/chat' || path === '/api/assist/chat/stream')) {
-    const stub = hubStub(env, `demo:${claims.fp}`);
-    const status = stub ? await callHub(stub, '/status') : null;
+    const status = await retryDemoActorCall(() => actor.status());
     if (status?.ok !== true || !status.meta) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
     if (Number(status.meta.gen) !== claims.gen || status.meta.wiped || Date.now() >= Number(status.meta.expires_at)) return expiredResponse();
   }
   const demoEnv = await buildDemoEnv(env, db as unknown as D1Database, sandboxKey);
-  const aiGate = await configureDemoAi(env, demoEnv, sandboxKey, req);
+  const aiGate = await configureDemoAi(env, demoEnv, sandboxKey, req, () => client as DemoRivetClient);
   if (aiGate) return aiGate;
-  const pending = await withSandboxStub(env, claims, () => runInDataScope(`demo:${sandboxKey}`, async () => {
+  const pending = await withSandboxActor(client, claims, () => runInDataScope(`demo:${sandboxKey}`, async () => {
     try {
       return await app(req, demoEnv, ctx);
     } catch (e) {
@@ -241,7 +272,7 @@ async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, clai
 
 /** Inject only the dedicated demo credential on assistant routes, with a
  * fail-closed request budget before invoking the provider. */
-export async function configureDemoAi(env: Env, demoEnv: Env, sandboxKey: string, req: Request): Promise<Response | null> {
+export async function configureDemoAi(env: Env, demoEnv: Env, sandboxKey: string, req: Request, createClientFactory?: DemoRivetClientFactory): Promise<Response | null> {
   const path = new URL(req.url).pathname;
   const demoGroq = String(env.DEMO_GROQ_API_KEY || env.GROQ_API_KEY || '').trim();
   const chat = req.method === 'POST' && (path === '/api/assist/chat' || path === '/api/assist/chat/stream');
@@ -251,9 +282,10 @@ export async function configureDemoAi(env: Env, demoEnv: Env, sandboxKey: string
       // Count requests before any provider call, including failures. Both limits
       // are shared durable counters; do not rely on the demo owner's unlimited quota.
       try {
+        const client = createDemoRivetClient(env, createClientFactory);
+        if (!client) throw new Error('RIVET_UNAVAILABLE');
         for (const [name, max] of [[`demo-ai-session:${sandboxKey}`, 5], ['demo-ai-global', 20]] as const) {
-          const stub = hubStub(env, name);
-          if (!stub || (await callHub(stub, '/ip-quota', { max }))?.ok !== true) {
+          if ((await retryDemoActorCall(() => demoHubActor(client, name).ipQuota({ max })))?.ok !== true) {
             const lang = (req.headers.get('Accept-Language') || '').toLowerCase();
             const error = lang.startsWith('ar') ? 'بلغت النسخة التجريبية حد استخدام Atlas Agent. استضف خادمك الخاص أو حاول مجددًا بعد منتصف الليل بالتوقيت العالمي.' : lang.startsWith('en') ? 'The demo Atlas Agent limit has been reached. Self-host your own server or try again after midnight UTC.' : 'La limite de l’Agent en démo est atteinte. Hébergez votre propre serveur ou réessayez après minuit UTC.';
             const resetAt = new Date(); resetAt.setUTCHours(24, 0, 0, 0);
@@ -339,6 +371,7 @@ async function handleDemoLogin(
   ctx: ExecutionContext,
   body: Record<string, unknown>,
   verifyTurnstile: TurnstileCheck,
+  createClientFactory?: DemoRivetClientFactory,
 ): Promise<Response> {
   // Match the existing Android app's LoginRequest (client: android). This
   // only selects the already-supported native Turnstile policy for demo login;
@@ -349,21 +382,23 @@ async function handleDemoLogin(
   const ts = await verifyTurnstile(env, String(body.turnstile_token || body['cf-turnstile-response'] || ''), ip, native);
   if (!ts.ok) return json({ success: false, code: 'TURNSTILE_FAILED', error: ts.error || 'Vérification anti-robot requise.' }, 403);
 
+  const rivetClient = createDemoRivetClient(env, createClientFactory);
+  if (!rivetClient) return demoNotConfiguredResponse();
+
   // Separate public-demo abuse budget; never consume a real-account budget.
   // Limit even resumed sessions so the gateway cannot be used without bound.
   if (!isDevMachineHost(new URL(request.url))) {
-    const loginQuota = hubStub(env, `demo-login-ip:${(await sha256Hex(`atlas-demo-ip|${ip}`)).slice(0, 32)}`);
+    const loginQuota = demoHubActor(rivetClient, `demo-login-ip:${(await sha256Hex(`atlas-demo-ip|${ip}`)).slice(0, 32)}`);
     let result: any;
-    try { result = loginQuota && await callHub(loginQuota, '/ip-quota', { max: MAX_DEMO_LOGINS_PER_IP_PER_DAY }); }
+    try { result = await retryDemoActorCall(() => loginQuota.ipQuota({ max: MAX_DEMO_LOGINS_PER_IP_PER_DAY })); }
     catch { result = null; }
     if (!result || typeof result.ok !== 'boolean') return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
     if (!result.ok) return json({ success: false, code: 'DEMO_QUOTA', quota_scope: 'network_login', retry_at: nextUtcDay(), error: 'Trop de connexions de démo depuis ce réseau aujourd’hui. Réessayez après minuit UTC.' }, 429);
   }
   const fp = await fingerprintHash(request, body);
-  const stub = hubStub(env, `demo:${fp}`);
-  if (!stub) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible sur ce déploiement.' }, 503);
+  const sandboxActor = demoHubActor(rivetClient, `demo:${fp}`);
 
-  const status = await callHub(stub, '/status');
+  const status = await retryDemoActorCall(() => sandboxActor.status());
   if (status?.ok !== true) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
   const decision = decideDemoSession(status.meta, Date.now());
   const hasLive = decision.action === 'active';
@@ -371,21 +406,21 @@ async function handleDemoLogin(
   // consumes the existing daily network sandbox budget. A dev machine
   // (localhost / LAN) skips this shared-IP cap for local testing.
   if (!hasLive && !isDevMachineHost(new URL(request.url))) {
-    const ipStub = hubStub(env, `demo-ip:${(await sha256Hex(`atlas-demo-ip|${ip}`)).slice(0, 32)}`);
-    const quota = ipStub ? await callHub(ipStub, '/ip-quota', { max: MAX_NEW_SANDBOXES_PER_IP_PER_DAY }) : null;
+    const ipActor = demoHubActor(rivetClient, `demo-ip:${(await sha256Hex(`atlas-demo-ip|${ip}`)).slice(0, 32)}`);
+    const quota = await retryDemoActorCall(() => ipActor.ipQuota({ max: MAX_NEW_SANDBOXES_PER_IP_PER_DAY }));
     if (typeof quota?.ok !== 'boolean') return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
     if (!quota.ok) {
       return json({ success: false, code: 'DEMO_QUOTA', quota_scope: 'network_new_session', retry_at: nextUtcDay(), error: 'Trop de sessions de démo depuis ce réseau aujourd’hui. Réessayez après minuit UTC.' }, 429);
     }
   }
 
-  const session = await callHub(stub, '/session', {});
+  const session = await retryDemoActorCall(() => sandboxActor.session());
   if (!session?.ok) {
     return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
   }
 
   const claims: DemoClaims = { fp, gen: Number(session.gen), exp: Number(session.expires_at) };
-  const db = demoDbFor(env, claims);
+  const db = demoDbFor(rivetClient, claims);
   if (!db) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible.' }, 503);
 
   const loginBody = JSON.stringify({ ...body, username: DEMO_USERNAME, password: DEMO_PASSWORD, turnstile_token: '' });
@@ -396,10 +431,10 @@ async function handleDemoLogin(
 
   const sandboxKey = `${claims.fp}:${claims.gen}`;
   const demoEnv = await buildDemoEnv(env, db as unknown as D1Database, sandboxKey);
-  const pending = await withSandboxStub(env, claims, async () => runInDataScope(`demo:${sandboxKey}`, async () => {
+  const pending = await withSandboxActor(rivetClient, claims, async () => runInDataScope(`demo:${sandboxKey}`, async () => {
     if (!session.seeded) {
       await seedDemoData(db as unknown as D1Database, Date.now());
-      await callHub(stub, '/seeded', {});
+      await retryDemoActorCall(() => sandboxActor.seeded({ generation: claims.gen }));
     }
     return app(innerReq, demoEnv, ctx);
   }));
@@ -417,6 +452,16 @@ async function handleDemoLogin(
   return withDemoExpiryHeader(json(data, res.status), pending.scope.expiresAt);
 }
 
+async function handleDemoLoginSafely(...args: Parameters<typeof handleDemoLogin>): Promise<Response> {
+  try {
+    return await handleDemoLogin(...args);
+  } catch {
+    // Actor/SQLite startup errors must not leak raw platform internals to login.
+    console.error('demo_login_unavailable');
+    return demoUnavailableResponse();
+  }
+}
+
 /**
  * Returns a Response when the request belongs to the demo sandbox (or is the
  * demo config endpoint); `null` lets the caller serve it normally.
@@ -428,6 +473,7 @@ export async function handleDemoRequest(
   app: AppFetch,
   verifyTurnstile: TurnstileCheck,
   verifyRealSession?: (request: Request) => Promise<boolean>,
+  createClientFactory?: DemoRivetClientFactory,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (!url.pathname.startsWith('/api/')) return null;
@@ -436,7 +482,7 @@ export async function handleDemoRequest(
     return json({
       success: true,
       data: {
-        enabled: !!(env as any).DEMO_HUB,
+        enabled: !!rivetConfig(env),
         highlight: isLocalOrPreview(url, env),
         username: DEMO_USERNAME,
         password: DEMO_PASSWORD,
@@ -459,13 +505,13 @@ export async function handleDemoRequest(
     const headers = new Headers(request.headers);
     headers.delete('Authorization'); headers.delete('Content-Length');
     const loginRequest = new Request(loginUrl, { method: 'POST', headers });
-    return handleDemoLogin(app, loginRequest, env, ctx, {}, async () => ({ ok: true }));
+    return handleDemoLoginSafely(app, loginRequest, env, ctx, {}, async () => ({ ok: true }), createClientFactory);
   }
 
   if (url.pathname === '/api/auth/login' && request.method === 'POST') {
     const body = (await request.clone().json().catch(() => null)) as Record<string, unknown> | null;
     if (body && String(body.username ?? '').trim().toLowerCase() === DEMO_USERNAME && String(body.password ?? '') === DEMO_PASSWORD) {
-      return handleDemoLogin(app, request, env, ctx, body, verifyTurnstile);
+      return handleDemoLoginSafely(app, request, env, ctx, body, verifyTurnstile, createClientFactory);
     }
     return null;
   }
@@ -486,14 +532,13 @@ export async function handleDemoRequest(
   const parsed = await unwrapDemoToken(env, wrapped);
   if (!parsed) return json({ success: false, code: 'UNAUTHORIZED', error: 'Session de démo invalide.' }, 401);
   // `claims.exp` is a signed login-time snapshot, not a fixed token lifetime.
-  // DemoHub's generation-checked idle deadline is authoritative and slides on activity.
+  // Rivet's generation-checked idle deadline is authoritative and slides on activity.
   if (url.pathname === '/api/demo/session' && request.method === 'GET') {
     try {
-      const stub = hubStub(env, `demo:${parsed.claims.fp}`);
-      if (!stub) return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
-      // This visible-client sync also clamps pre-rollout 60-minute deadlines
-      // to the new 15-minute idle window without allocating a new generation.
-      const touch = await callHub(stub, '/touch', {}, { 'X-Demo-Generation': String(parsed.claims.gen) });
+      const client = createDemoRivetClient(env, createClientFactory);
+      if (!client) return demoNotConfiguredResponse();
+      // This visible-client sync clamps stale deadlines without allocating a new generation.
+      const touch = await retryDemoActorCall(() => demoHubActor(client, `demo:${parsed.claims.fp}`).touch({ generation: parsed.claims.gen }));
       if (touch?.ok !== true) return touch?.expired ? expiredResponse() : json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
       return json({ success: true, data: { expires_at: touch.expires_at, server_now: touch.server_now, idle_minutes: DEMO_IDLE_MINUTES } });
     } catch { return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503); }
@@ -513,7 +558,8 @@ export async function handleDemoRequest(
     init.duplex = 'half';
   }
   const innerReq = new Request(nextUrl.toString(), init);
-  const res = await runInSandbox(app, env, ctx, parsed.claims, innerReq);
+  const client = createDemoRivetClient(env, createClientFactory);
+  const res = await runInSandbox(app, env, ctx, parsed.claims, innerReq, client);
   return viaTicket ? relinkTicket(res, parsed.inner, wrapped) : res;
 }
 

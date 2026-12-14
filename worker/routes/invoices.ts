@@ -1,7 +1,7 @@
 import type { AtlasApp } from './types';
 import { canMutateBusiness } from '../lib/rbac';
 import { sessionUserFromHeader } from '../lib/authHelpers';
-import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 
 interface InvoiceReadRouteDeps {
   requireBizMutator?: (
@@ -34,8 +34,10 @@ export function registerInvoiceReadRoutes(app: AtlasApp, deps?: InvoiceReadRoute
     const kind = String(c.req.query('kind') || '').trim();
     const limit = Math.max(1, Math.min(2000, Number(c.req.query('limit') || 500)));
     const cacheKey = `invoices:list:s=${status}:c=${clientId}:k=${kind}:l=${limit}`;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, cacheKey, 300, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     let sql = `SELECT * FROM invoices`;
@@ -62,8 +64,8 @@ export function registerInvoiceReadRoutes(app: AtlasApp, deps?: InvoiceReadRoute
     sql += ` ORDER BY id DESC LIMIT ?`;
     binds.push(limit);
     const { results } = await c.env.DB.prepare(sql).bind(...binds).all();
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, results || [], 300);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, cacheKey, results || [], 300, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: results });
   });

@@ -68,14 +68,14 @@ describe('avatar cache observability', () => {
     expect((await hub.fetch(avatarRequest('1', { method: 'DELETE' }))).status).toBe(405);
   });
 
-  it('the authenticated avatar proxy falls back on 204, warms the cache, then serves a hit', async () => {
+  it('proxies authenticated avatar bytes from the D1 profile and surfaces upstream failures', async () => {
     const { db, sqlite } = makeD1();
-    const { hub, values } = makeHub();
-    values.set('avatar_url', 'https://cdn1.afmarbre.com/test-avatar.png');
+    const avatarUrl = 'https://cdn1.afmarbre.com/test-avatar.png';
     sqlite.exec(`
       CREATE TABLE app_users (username TEXT, display_name TEXT, avatar_url TEXT, role TEXT);
       CREATE TABLE app_config (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE trusted_devices (fingerprint TEXT PRIMARY KEY, username TEXT);
+      INSERT INTO app_users VALUES ('admin', 'Administrator', '${avatarUrl}', 'owner');
       INSERT INTO trusted_devices VALUES ('avatar-fp', 'admin');
     `);
     const digest = async (value: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))].map((v) => v.toString(16).padStart(2, '0')).join('');
@@ -84,29 +84,26 @@ describe('avatar cache observability', () => {
     const material = await digest(`owner-key|admin|${secret}`);
     const proof = await digest(`proof|admin|owner|${material}|${ip}|avatar-fp`);
     const token = btoa(`stock-auth-v2|admin|owner|${ip}|avatar-fp|${proof}`);
-    const stub = { fetch: vi.fn((url: string, init?: RequestInit) => hub.fetch(new Request(url, init))) };
-    const env: any = { DB: db, ADMIN_PASSWORD: secret, MOBILE_HUB: { idFromName: (name: string) => name, get: () => stub } };
     const origin = vi.fn(async () => new Response(new Uint8Array([7, 8, 9]), { headers: { 'Content-Type': 'image/png' } }));
     vi.stubGlobal('fetch', origin);
+    const env: any = { DB: db, ADMIN_PASSWORD: secret };
     const { default: app } = await import('../index');
-    const pending: Promise<unknown>[] = [];
-    const ctx: any = { waitUntil: (p: Promise<unknown>) => pending.push(p), passThroughOnException() {} };
+    const ctx: any = { waitUntil() {}, passThroughOnException() {} };
     const call = (authorized = true) => app.fetch(new Request('https://test.local/api/me/avatar', { headers: {
       ...(authorized ? { Authorization: `Bearer ${token}` } : {}), 'CF-Connecting-IP': ip,
     } }), env, ctx);
     try {
-      const cold = await call();
-      expect(cold.status).toBe(200);
-      expect(cold.headers.get('Content-Type')).toBe('image/png');
-      expect([...new Uint8Array(await cold.arrayBuffer())]).toEqual([7, 8, 9]);
-      await Promise.all(pending);
-      const warm = await call();
-      expect(warm.status).toBe(200);
-      expect([...new Uint8Array(await warm.arrayBuffer())]).toEqual([7, 8, 9]);
+      const first = await call();
+      expect(first.status).toBe(200);
+      expect(first.headers.get('Content-Type')).toBe('image/png');
+      expect([...new Uint8Array(await first.arrayBuffer())]).toEqual([7, 8, 9]);
       expect(origin).toHaveBeenCalledTimes(1);
       expect((await call(false)).status).toBe(401);
+      // The edge cache option belongs to Cloudflare; a Node mock observes each origin request.
+      expect((await call()).status).toBe(200);
+      expect(origin).toHaveBeenCalledTimes(2);
       // Genuine upstream failures remain errors, not successful empty images.
-      values.set('avatar_url', 'https://cdn1.afmarbre.com/missing.png');
+      sqlite.prepare('UPDATE app_users SET avatar_url = ? WHERE username = ?').run('https://cdn1.afmarbre.com/missing.png', 'admin');
       origin.mockImplementation(async () => new Response('missing', { status: 404 }));
       expect((await call()).status).toBe(502);
     } finally { sqlite.close(); }

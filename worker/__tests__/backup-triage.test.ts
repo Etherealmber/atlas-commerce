@@ -4,19 +4,33 @@ const calls = vi.hoisted(() => ({ ensure: vi.fn(async () => {}), report: vi.fn(a
 vi.mock('../lib/reports', () => ({ ensureReportTables: calls.ensure, reportCrash: calls.report }));
 vi.mock('../routes/backups', () => ({ executeCronBackup: vi.fn(async () => ({ success: false, error: 'secret internal detail' })) }));
 
-it('sends a fixed deduplicable cron failure signal without exposing job data', async () => {
-  const { RestoreHub } = await import('../durable/RestoreHub');
-  const store = new Map<string, any>([['cron_job', { id: 'sensitive-job', status: 'queued', queued_at: '2026-01-01T00:00:00Z' }]]);
-  const put = async (k: string, value: any) => { store.set(k, structuredClone(value)); };
-  const state = { storage: {
-    get: async (k: string) => store.get(k), put, setAlarm: async () => {},
-    transaction: async (fn: (txn: any) => Promise<unknown>) => fn({ get: async (k: string) => store.get(k), put, setAlarm: async () => {} }),
-  }, blockConcurrencyWhile: async (f: () => Promise<unknown>) => f() };
+it('sends a fixed deduplicable scheduled-backup failure signal without exposing job data', async () => {
+  const { processRivetScheduledWork } = await import('../lib/restoreJobProcessor');
+  const { createMemoryRestoreCoordinator } = await import('./fixtures/memory-restore-coordinator');
+  const coordinator = createMemoryRestoreCoordinator();
+  const queued = await coordinator.actor.enqueueBackup({ force: false, skip_backup: false });
   const records: unknown[][] = [];
-  const db = { prepare: (sql: string) => { let args: unknown[] = []; const stmt = { bind: (...v: unknown[]) => { args = v; return stmt; }, run: async () => { if (sql.startsWith('INSERT INTO backup_run_history')) records.push(args); return { success: true }; } }; return stmt; } };
-  const hub = new RestoreHub(state as any, { DB: db } as any);
-  await hub.alarm();
-  expect(store.get('cron_job').status).toBe('failed');
+  const db = {
+    prepare: (sql: string) => {
+      let args: unknown[] = [];
+      const stmt = {
+        bind: (...values: unknown[]) => { args = values; return stmt; },
+        run: async () => {
+          if (sql.startsWith('INSERT INTO backup_run_history')) records.push(args);
+          return { success: true };
+        },
+      };
+      return stmt;
+    },
+  };
+  const env: any = {
+    RIVET_ENDPOINT: 'https://haytamhgghts02-api.onrivet.dev', RIVET_TOKEN: 'local-test-token',
+    DB: db, IMAGES: { head: async () => null },
+  };
+  const factory = () => ({ restoreCoordinator: { getOrCreate: () => coordinator.actor } }) as any;
+
+  await processRivetScheduledWork(env, factory);
+  expect(coordinator.getBackup()).toMatchObject({ id: queued.data?.id, status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED' });
   expect(records).toHaveLength(1);
   expect(records[0][3]).toBe('failed');
   expect(JSON.stringify(records)).not.toMatch(/secret|sensitive-job/);
@@ -26,7 +40,6 @@ it('sends a fixed deduplicable cron failure signal without exposing job data', a
   expect(body.message).toBe('Database backup diagnostic: BACKUP_SCHEDULED_JOB_FAILED');
   expect(JSON.stringify(body)).not.toMatch(/secret|sensitive-job/);
 });
-
 
 it('bounds a delayed scheduled-backup notification attempt', async () => {
   let signalStarted!: () => void;

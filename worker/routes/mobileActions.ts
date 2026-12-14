@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { doCacheGet, doCachePut, hasLiveCache, invalidateDashboardCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache, invalidateDashboardCache } from '../lib/cache';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { canMutateBusiness, normalizeRole } from '../lib/rbac';
 
@@ -10,8 +10,6 @@ interface MobileActionsRouteDeps {
   productImageFailure: (c: any, e: unknown) => Response;
   normalizeProductImageReference: (env: any, productId: any, source: string) => Promise<{ url: string }>;
   sessionUserFromHeader: (authHeader?: string) => { username?: string; role?: string };
-  syncMobileHub: (env: any, extra?: { lastBarcode?: string | null; lastProductId?: number | null }) => Promise<void>;
-  syncMobileHubPending: (env: any) => Promise<void>;
   applyStockDelta: (db: D1Database, productId: number, delta: number, reason: string, ref: string, opts?: any) => Promise<any>;
   notifyAssistApproval: (env: any, target: string, title: string, body: string, data: any) => Promise<any>;
   requireBizMutator: (c: any) => { ok: true; username: string; role: string } | { ok: false; response: Response };
@@ -26,13 +24,15 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
     productImageFailure,
     normalizeProductImageReference,
     sessionUserFromHeader,
-    syncMobileHub,
-    syncMobileHubPending,
     applyStockDelta,
     notifyAssistApproval,
     requireBizMutator,
     requireFloorStock,
   } = deps;
+
+  async function syncPendingMutation(env: any): Promise<void> {
+    try { await invalidateDashboardCache(env.CACHE, env); } catch { /* cache invalidation is best-effort */ }
+  }
 
   async function ensureMobileActionsTable(db: D1Database) {
     await schemaOnce('ensureMobileActionsTable', async () => {
@@ -66,8 +66,10 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
     const limit = Math.min(Number(c.req.query('limit') || 50), 200);
     const compact = c.req.query('compact') !== '0';
     const cacheKey = `mobile-actions:list:s=${status}:l=${limit}:c=${compact ? 1 : 0}`;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 120);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, cacheKey, 120, c.env, cacheGeneration);
       if (hit) {
         return c.json({ success: true, data: hit, meta: { compact }, cached: true }, 200, {
           'Cache-Control': 'private, max-age=8',
@@ -108,8 +110,8 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
         return row;
       }
     });
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, rows, 120);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, cacheKey, rows, 120, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: rows, meta: { compact } }, 200, {
       'Cache-Control': 'private, max-age=8',
@@ -119,39 +121,27 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
   app.get('/api/mobile-actions/stats', async (c) => {
     const limited = refreshLimitGate(c, 'mobile-actions-stats', 60);
     if (limited) return limited;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'mobile-actions:stats', 120);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any>(c.env.CACHE, 'mobile-actions:stats', 120, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureMobileActionsTable(c.env.DB);
-    let pendingN: number | null = null;
-    try {
-      if (c.env.MOBILE_HUB) {
-        const id = c.env.MOBILE_HUB.idFromName('atlas-main');
-        const stub = c.env.MOBILE_HUB.get(id);
-        const res = await stub.fetch('https://do/stats');
-        if (res.ok) {
-          const j = await res.json() as any;
-          if (j?.data?.pending != null) pendingN = Number(j.data.pending);
-        }
-      }
-    } catch { /* fall through to D1 */ }
-    if (pendingN == null) {
-      const pending = await c.env.DB.prepare(
-        `SELECT COUNT(*) as n FROM mobile_actions WHERE status = 'pending'`,
-      ).first() as any;
-      pendingN = Number(pending?.n || 0);
-    }
+    const pending = await c.env.DB.prepare(
+      `SELECT COUNT(*) as n FROM mobile_actions WHERE status = 'pending'`,
+    ).first() as any;
+    const pendingN = Number(pending?.n || 0);
     const today = await c.env.DB.prepare(
       `SELECT COUNT(*) as n FROM mobile_actions WHERE created_at >= date('now') AND created_at < date('now', '+1 day')`,
     ).first() as any;
     const statsData = {
       pending: pendingN,
       today: Number(today?.n || 0),
-      source: pendingN != null ? 'do-or-d1' : 'd1',
+      source: 'd1',
     };
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'mobile-actions:stats', statsData, 120);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'mobile-actions:stats', statsData, 120, cacheGeneration, c.env);
     }
     return c.json({
       success: true,
@@ -225,11 +215,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
        VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
     ).bind(type, title, detail, barcode, product_id, sourceNorm, created_by, meta_json).run();
     const row = await c.env.DB.prepare(`SELECT * FROM mobile_actions WHERE id = ?`).bind(r.meta.last_row_id).first();
-    await syncMobileHub(c.env, {
-      lastBarcode: barcode || null,
-      lastProductId: product_id,
-    });
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     return c.json({ success: true, data: row }, 201);
   });
 
@@ -304,10 +290,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
     await c.env.DB.prepare(
       `UPDATE mobile_actions SET status = 'done', completed_by = ?, completed_at = datetime('now') WHERE id = ?`,
     ).bind(completed_by, id).run();
-    if (body.apply_stock) {
-      await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
-    }
-    await syncMobileHubPending(c.env);
+    await syncPendingMutation(c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM mobile_actions WHERE id = ?`).bind(id).first() as any;
     try {
       const target = String(existing.created_by || '').trim();
@@ -355,7 +338,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
            detail = CASE WHEN detail IS NULL OR detail = '' THEN ? ELSE detail || ' | Refus: ' || ? END
        WHERE id = ?`,
     ).bind(gate.username, JSON.stringify(meta), `Refus: ${reason}`, reason, id).run();
-    await syncMobileHubPending(c.env);
+    await syncPendingMutation(c.env);
     const row = await c.env.DB.prepare(`SELECT * FROM mobile_actions WHERE id = ?`).bind(id).first();
     return c.json({ success: true, data: row, message: 'Demande refusée.' });
   });
@@ -384,7 +367,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
         gate.username,
         JSON.stringify({ cycle_batch: true, lines, note }),
       ).run();
-      await syncMobileHubPending(c.env);
+      await syncPendingMutation(c.env);
       const row = await c.env.DB.prepare(`SELECT * FROM mobile_actions WHERE id = ?`).bind(r.meta.last_row_id).first();
       return c.json({ success: true, data: row, message: 'Inventaire envoyé au PC pour validation.', queued: true }, 201);
     }
@@ -410,7 +393,7 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       });
       results.push({ product_id: productId, delta, counted, theoretical });
     }
-    await afterBusinessMutation(c.env.CACHE);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     return c.json({ success: true, data: results, message: `${results.length} ligne(s) inventoriée(s).` });
   });
 
@@ -418,23 +401,15 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
   app.get('/api/hub/snapshot', async (c) => {
     const limited = refreshLimitGate(c, 'hub-snapshot', 60);
     if (limited) return limited;
-    try {
-      if (c.env.MOBILE_HUB) {
-        const id = c.env.MOBILE_HUB.idFromName('atlas-main');
-        const stub = c.env.MOBILE_HUB.get(id);
-        const res = await stub.fetch('https://do/snapshot');
-        if (res.ok) {
-          const j = await res.json() as any;
-          return c.json({ success: true, data: j.data || j, meta: { source: 'do' } });
-        }
-      }
-    } catch { /* fall through */ }
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'hub:snapshot', 120);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any>(c.env.CACHE, 'hub:snapshot', 120, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, meta: { source: 'cache' } });
     }
     await ensureMobileActionsTable(c.env.DB);
     const pending = await c.env.DB.prepare(`SELECT COUNT(*) as n FROM mobile_actions WHERE status = 'pending'`).first() as any;
+    const lastAction = await c.env.DB.prepare(`SELECT barcode, product_id, created_at FROM mobile_actions ORDER BY id DESC LIMIT 1`).first() as any;
     const products = await c.env.DB.prepare(
       `SELECT COUNT(*) as count,
               COALESCE(SUM(CASE WHEN is_active = 1 AND track_inventory = 1 AND stock_quantity <= low_stock_threshold THEN 1 ELSE 0 END), 0) as low,
@@ -446,13 +421,13 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       productCount: Number(products?.count || 0),
       lowStock: Number(products?.low || 0),
       stockValue: Number(products?.stock_value || 0),
-      lastBarcode: null,
-      lastProductId: null,
-      lastActionAt: null,
-      updatedAt: null,
+      lastBarcode: lastAction?.barcode ? String(lastAction.barcode) : null,
+      lastProductId: lastAction?.product_id == null ? null : Number(lastAction.product_id),
+      lastActionAt: lastAction?.created_at ? String(lastAction.created_at) : null,
+      updatedAt: lastAction?.created_at ? String(lastAction.created_at) : null,
     };
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'hub:snapshot', snap, 120);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'hub:snapshot', snap, 120, cacheGeneration, c.env);
     }
     return c.json({
       success: true,

@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashUserPassword } from '../lib/authHelpers';
+import { resetAuthQrTestActor } from './fixtures/authQrTestActor';
+
+vi.mock('../lib/authQrRivet', async () => {
+  const { authQrTestActorFactory } = await import('./fixtures/authQrTestActor');
+  return {
+    createAuthQrActor: authQrTestActorFactory,
+    boundedAuthQrCall: (operation: () => Promise<unknown>) => operation(),
+  };
+});
 
 const SQLITE_MODULE = ['node:', 'sqlite'].join('');
 const { DatabaseSync } = await import(SQLITE_MODULE);
@@ -179,6 +188,7 @@ function extractOtp(text: string): string {
 }
 
 beforeEach(async () => {
+  resetAuthQrTestActor();
   const made = makeD1();
   db = made.db;
   sqlite = made.sqlite;
@@ -197,7 +207,6 @@ beforeEach(async () => {
     CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, role TEXT, action TEXT, entity TEXT, entity_id TEXT, detail TEXT, ip TEXT, created_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS app_config (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', updated_at TEXT DEFAULT (datetime('now')));
     CREATE TABLE IF NOT EXISTS trusted_devices (fingerprint TEXT PRIMARY KEY, label TEXT DEFAULT '', last_ip TEXT DEFAULT '', last_seen TEXT DEFAULT (datetime('now')), created_at TEXT DEFAULT (datetime('now')), biometric_credential_id TEXT DEFAULT '', username TEXT DEFAULT '', user_agent TEXT DEFAULT '', city TEXT DEFAULT '', country TEXT DEFAULT '', resume_until TEXT DEFAULT '');
-    CREATE TABLE IF NOT EXISTS qr_login_sessions (token TEXT PRIMARY KEY, username TEXT, role TEXT, created_by TEXT, status TEXT DEFAULT 'pending', claim_fingerprint TEXT DEFAULT '', claim_ua TEXT DEFAULT '', claim_ip TEXT DEFAULT '', expires_at TEXT, consumed_at TEXT, created_at TEXT DEFAULT (datetime('now')));
   `);
 
   ipSeq += 1;
@@ -484,6 +493,23 @@ describe('Desktop v3 browser-free native login (password+OTP, QR, passkey)', () 
 
     const wrongKey = await proofCall(other, 'qr/exchange', id);
     expect(wrongKey.status).toBe(401);
+
+    // A D1 outage after the Actor reservation must leave the approved QR
+    // retryable; the next proof can commit the D1 session and finalize it.
+    const originalBatch = db.batch;
+    let failNextBatch = true;
+    db.batch = async (statements: any[]) => {
+      if (failNextBatch) {
+        failNextBatch = false;
+        throw new Error('simulated D1 commit failure');
+      }
+      return originalBatch(statements);
+    };
+    const interrupted = await proofCall(dev, 'qr/exchange', id);
+    db.batch = originalBatch;
+    expect(interrupted.status).toBe(503);
+    expect(interrupted.body.code).toBe('UNAVAILABLE');
+    expect(sqlite.prepare('SELECT COUNT(*) AS n FROM desktop_v3_sessions').get().n).toBe(0);
 
     const done = await proofCall(dev, 'qr/exchange', id);
     expect(done.status).toBe(200);

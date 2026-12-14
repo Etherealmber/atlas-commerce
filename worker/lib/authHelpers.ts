@@ -2,7 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Env } from '../env';
 import { enqueueAuditShadow } from './auditShadow';
 import { enqueueBufferedAudit } from './journalBuffered';
-import { schemaOnce, addColumnIfMissing } from './schema';
+import { schemaOnce, addColumnIfMissing, addColumnsIfMissing } from './schema';
+import { isDemoD1 } from './demo/demoD1';
 import { normalizeIp } from './security';
 import { reserveCredentialAttempt, type CredentialAttemptPurpose } from './credential-attempt-limits';
 import { parseNativePilotToken, validateNativePilotToken } from './desktop-native-session';
@@ -474,8 +475,126 @@ export function parseToken(token: string): {
   return null;
 }
 
+const DEMO_AUTH_TABLES_SQL = `
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  username TEXT, role TEXT, action TEXT NOT NULL, entity TEXT, entity_id TEXT, detail TEXT, ip TEXT
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL, fingerprint TEXT DEFAULT '', success INTEGER DEFAULT 0,
+  reputation_delta INTEGER DEFAULT 0, user_agent TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS ip_reputation (
+  ip TEXT PRIMARY KEY, score INTEGER NOT NULL DEFAULT 50, failed_count INTEGER DEFAULT 0,
+  success_count INTEGER DEFAULT 0, blocked_until TEXT, updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS otp_codes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, resource_type TEXT NOT NULL,
+  resource_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(resource_type, resource_id)
+);
+CREATE TABLE IF NOT EXISTS trusted_devices (
+  fingerprint TEXT PRIMARY KEY, label TEXT DEFAULT '', last_ip TEXT DEFAULT '', last_seen TEXT DEFAULT (datetime('now')),
+  created_at TEXT DEFAULT (datetime('now')), biometric_credential_id TEXT DEFAULT '', username TEXT DEFAULT '',
+  user_agent TEXT DEFAULT '', city TEXT DEFAULT '', country TEXT DEFAULT '', resume_until TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+  id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, device_type TEXT DEFAULT 'platform', transports TEXT DEFAULT '',
+  label TEXT DEFAULT '', username TEXT DEFAULT '', role TEXT DEFAULT '', created_at TEXT DEFAULT (datetime('now')),
+  last_used TEXT, device_info TEXT DEFAULT '', public_key_jwk TEXT DEFAULT '', counter INTEGER DEFAULT 0,
+  backup_eligible INTEGER DEFAULT 0, backup_state INTEGER DEFAULT 0, rp_id TEXT DEFAULT '', origin TEXT DEFAULT '',
+  cred_user_handle TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+  id TEXT PRIMARY KEY, challenge TEXT NOT NULL, fingerprint TEXT NOT NULL, purpose TEXT NOT NULL,
+  expires_at TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')), username TEXT DEFAULT '', rp_id TEXT DEFAULT '',
+  origin TEXT DEFAULT '', consumed INTEGER DEFAULT 0, consumed_at TEXT DEFAULT NULL
+);
+CREATE TABLE IF NOT EXISTS app_users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+  password_salt TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', display_name TEXT DEFAULT '', email TEXT DEFAULT '',
+  phone TEXT DEFAULT '', avatar_url TEXT DEFAULT '', notes TEXT DEFAULT '', active INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT DEFAULT 'admin', created_at TEXT DEFAULT (datetime('now')), last_login TEXT
+);
+CREATE TABLE IF NOT EXISTS app_config (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS mail_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, direction TEXT NOT NULL CHECK(direction IN ('in','out')),
+  mailbox TEXT NOT NULL DEFAULT 'admin@afmarbre.com', from_addr TEXT NOT NULL DEFAULT '', to_addr TEXT NOT NULL DEFAULT '',
+  cc_addr TEXT DEFAULT '', subject TEXT DEFAULT '', body_text TEXT DEFAULT '', body_html TEXT DEFAULT '', resend_id TEXT DEFAULT '',
+  r2_key TEXT DEFAULT '', thread_key TEXT DEFAULT '', status TEXT DEFAULT 'received', meta_json TEXT DEFAULT '{}',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+`;
+
+const DEMO_AUTH_INDEX_SQL = [
+  `CREATE INDEX IF NOT EXISTS idx_audit_log_id_desc ON audit_log(id DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_log_action ON audit_log(action)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_log_username ON audit_log(username)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_log_created ON audit_log(created_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_mail_created ON mail_messages(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_mail_mailbox ON mail_messages(mailbox, direction)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_mail_resend ON mail_messages(resend_id) WHERE resend_id IS NOT NULL AND resend_id != ''`,
+] as const;
+
+async function ensureDemoSecurityTables(db: D1Database): Promise<void> {
+  // Rivet-backed DemoD1 turns each query into an external actor invocation.
+  // Apply the static table DDL as one script, then batch indexes and any legacy
+  // column upgrades while retaining the same schema compatibility guarantees.
+  await (db as any).exec(DEMO_AUTH_TABLES_SQL);
+  if (typeof (db as any).batch === 'function') {
+    try {
+      await db.batch(DEMO_AUTH_INDEX_SQL.map(sql => db.prepare(sql)));
+    } catch {
+      for (const sql of DEMO_AUTH_INDEX_SQL) {
+        try { await db.prepare(sql).run(); } catch { /* optional index on older demo schema */ }
+      }
+    }
+  } else {
+    for (const sql of DEMO_AUTH_INDEX_SQL) {
+      try { await db.prepare(sql).run(); } catch { /* optional index on older demo schema */ }
+    }
+  }
+  await addColumnsIfMissing(db, [
+    { table: 'trusted_devices', column: 'biometric_credential_id', typeSql: "TEXT DEFAULT ''" },
+    { table: 'trusted_devices', column: 'last_ip', typeSql: "TEXT DEFAULT ''" },
+    { table: 'trusted_devices', column: 'last_seen', typeSql: "TEXT DEFAULT ''" },
+    { table: 'trusted_devices', column: 'username', typeSql: "TEXT DEFAULT ''" },
+    { table: 'trusted_devices', column: 'user_agent', typeSql: "TEXT DEFAULT ''" },
+    { table: 'trusted_devices', column: 'city', typeSql: "TEXT DEFAULT ''" },
+    { table: 'trusted_devices', column: 'country', typeSql: "TEXT DEFAULT ''" },
+    { table: 'trusted_devices', column: 'resume_until', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_credentials', column: 'username', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_credentials', column: 'role', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_credentials', column: 'device_info', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_credentials', column: 'public_key_jwk', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_credentials', column: 'counter', typeSql: 'INTEGER DEFAULT 0' },
+    { table: 'webauthn_credentials', column: 'backup_eligible', typeSql: 'INTEGER DEFAULT 0' },
+    { table: 'webauthn_credentials', column: 'backup_state', typeSql: 'INTEGER DEFAULT 0' },
+    { table: 'webauthn_credentials', column: 'rp_id', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_credentials', column: 'origin', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_credentials', column: 'cred_user_handle', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_challenges', column: 'username', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_challenges', column: 'rp_id', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_challenges', column: 'origin', typeSql: "TEXT DEFAULT ''" },
+    { table: 'webauthn_challenges', column: 'consumed', typeSql: 'INTEGER DEFAULT 0' },
+    { table: 'webauthn_challenges', column: 'consumed_at', typeSql: 'TEXT DEFAULT NULL' },
+    { table: 'app_users', column: 'email', typeSql: "TEXT DEFAULT ''" },
+    { table: 'app_users', column: 'phone', typeSql: "TEXT DEFAULT ''" },
+    { table: 'app_users', column: 'avatar_url', typeSql: "TEXT DEFAULT ''" },
+    { table: 'app_users', column: 'notes', typeSql: "TEXT DEFAULT ''" },
+    { table: 'company_settings', column: 'email', typeSql: "TEXT DEFAULT ''" },
+  ]);
+}
+
 export async function ensureSecurityTables(db: D1Database) {
   await schemaOnce('security_tables', async () => {
+    if (isDemoD1(db)) {
+      await ensureDemoSecurityTables(db);
+      return;
+    }
 
   await db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -499,20 +618,7 @@ export async function ensureSecurityTables(db: D1Database) {
   await db.prepare(`CREATE TABLE IF NOT EXISTS ip_reputation (ip TEXT PRIMARY KEY, score INTEGER NOT NULL DEFAULT 50, failed_count INTEGER DEFAULT 0, success_count INTEGER DEFAULT 0, blocked_until TEXT, updated_at TEXT DEFAULT (datetime('now')))`).run();
   await db.prepare(`CREATE TABLE IF NOT EXISTS otp_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL, expires_at TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')), UNIQUE(resource_type, resource_id))`).run();
 
-  await db.prepare(`CREATE TABLE IF NOT EXISTS qr_login_sessions (
-    token TEXT PRIMARY KEY,
-    username TEXT NOT NULL,
-    role TEXT NOT NULL,
-    created_by TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    claim_fingerprint TEXT DEFAULT '',
-    claim_ua TEXT DEFAULT '',
-    claim_ip TEXT DEFAULT '',
-    expires_at TEXT NOT NULL,
-    consumed_at TEXT,
-    created_at TEXT DEFAULT (datetime('now'))
-  )`).run();
-  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_qr_login_status ON qr_login_sessions(status, expires_at)`).run();
+  // QR login/session state is stored by the Rivet `authQr` actor, not D1.
   // Devices that completed password+OTP once — subsequent logins only need password (or WebAuthn)
   await db.prepare(`CREATE TABLE IF NOT EXISTS trusted_devices (
     fingerprint TEXT PRIMARY KEY,
@@ -628,15 +734,23 @@ export async function ensureSecurityTables(db: D1Database) {
 
 export async function trustDevice(db: D1Database, fingerprint: string, ip: string, username?: string, userAgent?: string) {
   if (!fingerprint || fingerprint === 'none') return;
+  const demoDb = isDemoD1(db);
+  if (demoDb) await ensureSecurityTables(db);
+  // addColumnsIfMissing intentionally tolerates old or temporarily unavailable
+  // demo schemas. Retry these columns on every trustDevice call so schemaOnce
+  // cannot cache incomplete setup and leave login/logout columns unrepaired.
   await addColumnIfMissing(db, 'trusted_devices', 'username', "TEXT DEFAULT ''");
   await addColumnIfMissing(db, 'trusted_devices', 'user_agent', "TEXT DEFAULT ''");
-  // v0.7.1 — city/country captured from Cloudflare cf at login/touch (IP-based).
-  await addColumnIfMissing(db, 'trusted_devices', 'city', "TEXT DEFAULT ''");
-  // v0.7.5 — reprise après auto-déconnexion (30 j, même compte + même appareil)
+  // Voluntary logout updates this marker; a failed DemoD1 repair must be
+  // retried even after ensureSecurityTables has memoized its setup.
   await addColumnIfMissing(db, 'trusted_devices', 'resume_until', "TEXT DEFAULT ''");
-  await addColumnIfMissing(db, 'trusted_devices', 'country', "TEXT DEFAULT ''");
-  // v0.7.1 — main company email = OTP fallback destination until a user has one.
-  await addColumnIfMissing(db, 'company_settings', 'email', "TEXT DEFAULT ''");
+  if (!demoDb) {
+    // v0.7.1 — city/country captured from Cloudflare cf at login/touch (IP-based).
+    await addColumnIfMissing(db, 'trusted_devices', 'city', "TEXT DEFAULT ''");
+    await addColumnIfMissing(db, 'trusted_devices', 'country', "TEXT DEFAULT ''");
+    // v0.7.1 — main company email = OTP fallback destination until a user has one.
+    await addColumnIfMissing(db, 'company_settings', 'email', "TEXT DEFAULT ''");
+  }
   const u = String(username || '').slice(0, 80);
   const ua = String(userAgent || '').slice(0, 200);
   const cleanIp = String(ip || '').slice(0, 64);
@@ -789,18 +903,29 @@ export async function recordLogin(db: D1Database, ip: string, fingerprint: strin
   // but don't turn five unrelated failures into an automatic shared-IP score ban.
   // Legacy methods retain their existing reputation behavior.
   const delta = success ? 5 : accountBudgeted ? 0 : -8;
-  await db.prepare(`INSERT INTO login_attempts (ip, fingerprint, success, reputation_delta, user_agent) VALUES (?, ?, ?, ?, ?)`).bind(ip, fingerprint || '', success ? 1 : 0, delta, userAgent || '').run();
-  await getReputation(db, ip);
+  const attempt = db.prepare(`INSERT INTO login_attempts (ip, fingerprint, success, reputation_delta, user_agent) VALUES (?, ?, ?, ?, ?)`)
+    .bind(ip, fingerprint || '', success ? 1 : 0, delta, userAgent || '');
+  const ensureReputation = db.prepare(`INSERT OR IGNORE INTO ip_reputation (ip, score, failed_count, success_count) VALUES (?, 50, 0, 0)`).bind(ip);
+  let update: D1PreparedStatement;
   if (accountBudgeted) {
-    await db.prepare(`UPDATE ip_reputation SET score = CASE WHEN ? = 1 THEN MAX(11, MIN(100, score + 5)) ELSE score END,
+    update = db.prepare(`UPDATE ip_reputation SET score = CASE WHEN ? = 1 THEN MAX(11, MIN(100, score + 5)) ELSE score END,
       success_count = success_count + ?, failed_count = failed_count + ?,
       updated_at = CASE WHEN ? = 0 AND score <= 10 THEN updated_at ELSE datetime('now') END WHERE ip = ?`)
-      .bind(success ? 1 : 0, success ? 1 : 0, success ? 0 : 1, success ? 1 : 0, ip).run();
+      .bind(success ? 1 : 0, success ? 1 : 0, success ? 0 : 1, success ? 1 : 0, ip);
   } else if (success) {
-    await db.prepare(`UPDATE ip_reputation SET score = MIN(100, score + 5), success_count = success_count + 1, failed_count = failed_count, blocked_until = NULL, updated_at = datetime('now') WHERE ip = ?`).bind(ip).run();
+    update = db.prepare(`UPDATE ip_reputation SET score = MIN(100, score + 5), success_count = success_count + 1, failed_count = failed_count, blocked_until = NULL, updated_at = datetime('now') WHERE ip = ?`).bind(ip);
   } else {
-    await db.prepare(`UPDATE ip_reputation SET score = MAX(0, score - 8), failed_count = failed_count + 1, updated_at = datetime('now') WHERE ip = ?`).bind(ip).run();
+    update = db.prepare(`UPDATE ip_reputation SET score = MAX(0, score - 8), failed_count = failed_count + 1, updated_at = datetime('now') WHERE ip = ?`).bind(ip);
   }
+
+  if (typeof (db as any).batch === 'function') {
+    // One atomic D1 round-trip instead of insert → select/ensure → update.
+    await db.batch([attempt, ensureReputation, update]);
+    return;
+  }
+  await attempt.run();
+  await getReputation(db, ip);
+  await update.run();
 }
 
 export async function authFailReason(

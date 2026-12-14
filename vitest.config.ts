@@ -2,12 +2,15 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vitest/config';
 
-function atlasFinanceWasmVitestPlugin(): Plugin {
+function atlasRustWasmVitestPlugin(): Plugin {
   return {
-    name: 'atlas-finance-wasm-vitest',
+    name: 'atlas-rust-wasm-vitest',
     load(id) {
       const cleanId = id.split('?')[0];
-      if (cleanId.endsWith('/atlas_finance_core.wasm') || cleanId.endsWith('\\atlas_finance_core.wasm')) {
+      if (
+        cleanId.endsWith('/atlas_finance_core.wasm') || cleanId.endsWith('\\atlas_finance_core.wasm') ||
+        cleanId.endsWith('/atlas_upstash_core.wasm') || cleanId.endsWith('\\atlas_upstash_core.wasm')
+      ) {
         return `import { readFileSync } from 'node:fs';\nexport default new WebAssembly.Module(readFileSync(${JSON.stringify(cleanId)}));\n`;
       }
       return null;
@@ -18,7 +21,7 @@ function atlasFinanceWasmVitestPlugin(): Plugin {
 // Deliberately standalone (does NOT extend vite.config.ts, which loads the
 // @cloudflare/vite-plugin dev-server machinery we don't need in tests).
 export default defineConfig({
-  plugins: [atlasFinanceWasmVitestPlugin()],
+  plugins: [atlasRustWasmVitestPlugin()],
   resolve: { alias: [{ find: '@jsquash/webp/codec/enc/webp_enc.wasm', replacement: fileURLToPath(new URL('./worker/__tests__/webp-wasm-loader.ts', import.meta.url)) }] },
   test: {
     environment: 'node',

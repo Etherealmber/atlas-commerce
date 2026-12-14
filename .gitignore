@@ -8,8 +8,10 @@ dist/
 /experiments/windows-webauthn/target/
 /rust/atlas-finance-core/target/
 /rust/atlas-auth-core/target/
+/rust/atlas-upstash-core/target/
 /worker/wasm/*.wasm
 /worker/wasm/.finance-wasm-build.json
+/worker/wasm/.upstash-wasm-build.json
 .wrangler/
 .dev.vars
 .mf/

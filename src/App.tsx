@@ -163,6 +163,49 @@ function roleLabelFr(role: string | null | undefined) {
 
 
 
+/** Login-shaped placeholder while the authentication chunk is being fetched. */
+function LoginLoadingFallback() {
+  return (
+    <main className="atlas-login-loading" aria-busy="true" aria-describedby="atlas-login-loading-label">
+      <span id="atlas-login-loading-label" className="sr-only" role="status">Chargement de la connexion…</span>
+      <section className="atlas-login-loading__card" aria-hidden="true">
+        <div className="atlas-login-loading__form">
+          <div className="atlas-login-loading__lockup">
+            <span className="atlas-login-loading__glyph">
+              <span className="atlas-login-loading__mark" />
+              <span className="atlas-login-loading__beam" />
+            </span>
+            <span className="atlas-login-loading__word">Atlas</span>
+          </div>
+          <div className="atlas-login-loading__heading">
+            <span className="atlas-login-loading__bar atlas-login-loading__bar--title" />
+            <span className="atlas-login-loading__bar atlas-login-loading__bar--subtitle" />
+          </div>
+          <div className="atlas-login-loading__fields">
+            <div className="atlas-login-loading__field">
+              <span className="atlas-login-loading__bar atlas-login-loading__bar--label" />
+              <span className="atlas-login-loading__bar atlas-login-loading__bar--input" />
+            </div>
+            <div className="atlas-login-loading__field">
+              <span className="atlas-login-loading__bar atlas-login-loading__bar--label" />
+              <span className="atlas-login-loading__bar atlas-login-loading__bar--input" />
+            </div>
+          </div>
+          <span className="atlas-login-loading__bar atlas-login-loading__bar--remember" />
+          <span className="atlas-login-loading__bar atlas-login-loading__bar--challenge" />
+          <span className="atlas-login-loading__bar atlas-login-loading__bar--submit" />
+        </div>
+        <aside className="atlas-login-loading__qr">
+          <span className="atlas-login-loading__bar atlas-login-loading__bar--qr" />
+          <span className="atlas-login-loading__bar atlas-login-loading__bar--qr-title" />
+          <span className="atlas-login-loading__bar atlas-login-loading__bar--qr-copy" />
+          <span className="atlas-login-loading__bar atlas-login-loading__bar--qr-button" />
+        </aside>
+      </section>
+    </main>
+  );
+}
+
 /** If already logged in, skip the login screen.
  * Prefer getToken() so the check remains correct even if a bundler
  * ever fails to keep the isLoggedIn binding in a split chunk.
@@ -174,7 +217,7 @@ function LoginGate() {
     // choisie (tableau de bord par défaut), plus jamais vers la vitrine.
     return <Navigate to={desktopLoginReturn() || startDestination()} replace />;
   }
-  return <Suspense fallback={<PageSkeleton variant="landing" />}><Login /></Suspense>;
+  return <Suspense fallback={<LoginLoadingFallback />}><Login /></Suspense>;
 }
 
 function Protected({ children }: { children: React.ReactNode }) {

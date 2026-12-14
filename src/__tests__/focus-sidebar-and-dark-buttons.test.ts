@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import FocusSidebar from '../components/FocusSidebar';
 import { PublicSettingsTopbar } from '../components/PublicChrome';
@@ -20,6 +20,11 @@ import { vi } from 'vitest';
 
 let host: HTMLDivElement;
 let root: Root;
+
+function SettingsLocationProbe() {
+  const location = useLocation();
+  return createElement('output', { 'data-testid': 'settings-location' }, `${location.pathname}${location.search}`);
+}
 
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,6 +61,8 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(aside.textContent).toContain('Facturation');
     expect(aside.textContent).toContain('Atlas Agent');
     expect(aside.textContent).toContain('Base de données');
+    expect(aside.textContent).toContain('API & Clés');
+    expect(aside.textContent).toContain('Intégrations / santé système');
 
     const active = aside.querySelector('button.atlas-focus-nav-item.is-active');
     expect(active?.textContent).toContain('Facturation');
@@ -66,17 +73,47 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(localStorage.getItem('atlas-focus-sidebar-collapsed')).toBe('1');
   });
 
-  it('shows the database link only to administrators and navigates to it', async () => {
-    await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/settings?tab=profile'] }, createElement(FocusSidebar, { authenticated: true }))));
-    const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Base de données'))!;
-    expect(button).toBeTruthy();
-    await act(async () => button.click());
-    expect(button.classList.contains('is-active')).toBe(true);
+  it('keeps Database, API & Keys, and owner-only Provider Health on distinct routes', async () => {
+    await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/settings?tab=profile'] }, createElement('div', null,
+      createElement(FocusSidebar, { authenticated: true }), createElement(SettingsLocationProbe),
+    ))));
+
+    const getButton = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('button.atlas-focus-nav-item'))
+      .find(button => button.textContent?.includes(label));
+    const database = getButton('Base de données');
+    const apiKeys = getButton('API & Clés');
+    const providerHealth = getButton('Intégrations / santé système');
+    const currentRoute = () => host.querySelector('[data-testid="settings-location"]')?.textContent;
+
+    expect(database).toBeTruthy();
+    expect(apiKeys).toBeTruthy();
+    expect(providerHealth).toBeTruthy();
+    expect(database?.querySelector('svg.lucide-activity')).not.toBeNull();
+    expect(apiKeys?.querySelector('svg.lucide-heart-pulse')).not.toBeNull();
+    expect(providerHealth?.querySelector('svg.lucide-activity')).not.toBeNull();
+
+    await act(async () => database?.click());
+    expect(currentRoute()).toBe('/settings?tab=database');
+    await act(async () => apiKeys?.click());
+    expect(currentRoute()).toBe('/settings?tab=integrations');
+    await act(async () => providerHealth?.click());
+    expect(currentRoute()).toBe('/settings?tab=provider-health');
+
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    localStorage.setItem('stock_role', 'admin');
+    await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/settings'] }, createElement(FocusSidebar, { authenticated: true }))));
+    expect(host.textContent).toContain('Base de données');
+    expect(host.textContent).toContain('API & Clés');
+    expect(host.textContent).not.toContain('Intégrations / santé système');
+
     await act(async () => root.unmount());
     root = createRoot(host);
     localStorage.setItem('stock_role', 'user');
     await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/settings'] }, createElement(FocusSidebar, { authenticated: true }))));
     expect(host.textContent).not.toContain('Base de données');
+    expect(host.textContent).not.toContain('API & Clés');
+    expect(host.textContent).not.toContain('Intégrations / santé système');
   });
 
   it('renders filter links on /whats-new and section links on /about', async () => {

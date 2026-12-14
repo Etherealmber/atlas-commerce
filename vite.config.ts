@@ -30,11 +30,7 @@ function atlasFinanceWasmPlugin(): Plugin {
     configureServer(server) {
       server.watcher.add([rustSrcDir, rustManifest, rustToolchain]);
       const onRustChange = (changedPath: string) => {
-        if (
-          changedPath.startsWith(rustSrcDir) ||
-          changedPath === rustManifest ||
-          changedPath === rustToolchain
-        ) {
+        if (changedPath.startsWith(rustSrcDir) || changedPath === rustManifest || changedPath === rustToolchain) {
           try {
             runFinanceWasmBuild();
           } catch (err) {
@@ -50,9 +46,46 @@ function atlasFinanceWasmPlugin(): Plugin {
   };
 }
 
+function atlasUpstashWasmPlugin(): Plugin {
+  const rootDir = process.cwd();
+  const buildScript = resolve(rootDir, 'scripts/build-upstash-wasm.mjs');
+  const rustSrcDir = resolve(rootDir, 'rust/atlas-upstash-core/src');
+  const rustManifest = resolve(rootDir, 'rust/atlas-upstash-core/Cargo.toml');
+  const rustToolchain = resolve(rootDir, 'rust-toolchain.toml');
+  const runUpstashWasmBuild = () => {
+    execFileSync(process.execPath, [buildScript], { cwd: rootDir, stdio: 'inherit' });
+  };
+  let builtInProcess = false;
+  return {
+    name: 'atlas-upstash-wasm',
+    buildStart() {
+      if (builtInProcess) return;
+      builtInProcess = true;
+      // WASM is an optimization; a missing toolchain/artifact is served by the TS/JSON protocol.
+      runUpstashWasmBuild();
+    },
+    configureServer(server) {
+      server.watcher.add([rustSrcDir, rustManifest, rustToolchain]);
+      const onRustChange = (changedPath: string) => {
+        if (changedPath.startsWith(rustSrcDir) || changedPath === rustManifest || changedPath === rustToolchain) {
+          try {
+            runUpstashWasmBuild();
+          } catch (err) {
+            server.config.logger.error(
+              `[atlas-upstash-wasm] Rebuild failed: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+      };
+      server.watcher.on('change', onRustChange);
+      server.watcher.on('add', onRustChange);
+    },
+  };
+}
+
 export default defineConfig({
   base: '/',
-  plugins: [atlasFinanceWasmPlugin(), react(), cloudflare()],
+  plugins: [atlasFinanceWasmPlugin(), atlasUpstashWasmPlugin(), react(), cloudflare()],
   resolve: {
     // Single instance — do NOT path-alias react-router (breaks react-router/dom subpath)
     dedupe: ['react', 'react-dom', 'react-router', 'react-router-dom'],

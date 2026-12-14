@@ -1,26 +1,40 @@
-/** Buffered R2 journal candidate. Capture is acknowledged only after the
- * encrypted item and alarm are committed by the Durable Object. */
+/** Buffered journal producer. Every accepted event is encrypted in the Worker
+ * before being handed to the selected Rivet outbox. No local or Cloudflare DO
+ * queue is permitted as a fallback. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Env } from '../env';
 import { inDemoScope } from './dataScope';
 import { normalizeApiPath, type ApiLogRow } from './apiLog';
 import { resolveRootDb } from './schema';
 import { supabaseJournalConfig } from './journalSupabase';
+import { enqueueRivetJournal, isRivetJournalSelected, type RivetJournalItem } from './journalRivet';
 
 type AuditRequestContext = { journal_trace_id?: string; ip?: string | null; ua?: string | null; surface?: string | null; device_context?: Record<string, unknown>; country?: string | null; city?: string | null; region?: string | null; asn?: number | null; as_org?: string | null };
-const scope = new AsyncLocalStorage<{ env: Env; root: object | null; request?: AuditRequestContext }>();
-export function withBufferedJournal<T>(env: Env, fn: () => T, request?: AuditRequestContext): T {
-  if (env.JOURNAL_ARCHIVE_MODE !== 'buffered' && env.JOURNAL_ARCHIVE_MODE !== 'supabase' || env.ATLAS_DEMO === '1' || inDemoScope()) return fn();
+export type RivetJournalEnqueuer = (env: Env, item: RivetJournalItem) => Promise<void>;
+type JournalScope = { env: Env; root: object | null; request?: AuditRequestContext; enqueue: RivetJournalEnqueuer };
+const scope = new AsyncLocalStorage<JournalScope>();
+export function withBufferedJournal<T>(
+  env: Env,
+  fn: () => T,
+  request?: AuditRequestContext,
+  enqueue: RivetJournalEnqueuer = enqueueRivetJournal,
+): T {
+  if ((env.JOURNAL_ARCHIVE_MODE !== 'buffered' && env.JOURNAL_ARCHIVE_MODE !== 'supabase') || env.ATLAS_DEMO === '1' || inDemoScope()) return fn();
   const root = resolveRootDb(env.DB);
   const parent = scope.getStore();
   const inherited = parent && parent.root === root && parent.env === env ? parent.request : undefined;
-  return scope.run({ env, root, request: request ?? inherited }, fn);
+  return scope.run({ env, root, request: request ?? inherited, enqueue }, fn);
 }
 
-export async function enqueueBufferedJournal(env: Env, kind: 'api' | 'audit', data: unknown): Promise<void> {
-  if (!env.JOURNAL_BUFFER) throw new Error('Journal buffer configuration missing');
+export async function enqueueBufferedJournal(
+  env: Env,
+  kind: 'api' | 'audit',
+  data: unknown,
+  enqueue: RivetJournalEnqueuer = enqueueRivetJournal,
+): Promise<void> {
+  if (!isRivetJournalSelected(env)) throw new Error('Rivet journal backend required');
   if (env.JOURNAL_ARCHIVE_MODE === 'supabase') supabaseJournalConfig(env);
-  else if (!env.JOURNAL_ARCHIVE || env.JOURNAL_ARCHIVE === env.IMAGES) throw new Error('Journal buffer configuration missing');
+  else if (env.JOURNAL_ARCHIVE_MODE !== 'buffered' || !env.JOURNAL_ARCHIVE || env.JOURNAL_ARCHIVE === env.IMAGES) throw new Error('Journal sink configuration missing');
   let secret: Uint8Array;
   try { secret = Uint8Array.from(atob(env.JOURNAL_ENCRYPTION_KEY || ''), c => c.charCodeAt(0)); } catch { throw new Error('Journal encryption key invalid'); }
   if (secret.length !== 32) throw new Error('Journal encryption key invalid');
@@ -33,24 +47,16 @@ export async function enqueueBufferedJournal(env: Env, kind: 'api' | 'audit', da
   const bytes = new Uint8Array(16 + encrypted.length); bytes.set(new TextEncoder().encode('AJR1')); bytes.set(iv, 4); bytes.set(encrypted, 16);
   if (bytes.length > 100_000) throw new Error('Journal event too large');
   let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
-  const stub = env.JOURNAL_BUFFER.get(env.JOURNAL_BUFFER.idFromName('journal-v1'));
-  // Reuse exactly the same id and ciphertext if the acknowledgement is lost.
-  // A new id here would duplicate an event that was already accepted.
-  const body = JSON.stringify({ path, ciphertext: btoa(binary), destination: env.JOURNAL_ARCHIVE_MODE === 'supabase' ? 'supabase' : 'r2' });
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const response = await stub.fetch('https://journal-buffer/enqueue', { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-      if (response.ok) return;
-      if (response.status < 500) throw new Error('Journal buffer rejected event');
-    } catch (error) {
-      if (error instanceof Error && error.message === 'Journal buffer rejected event') throw error;
-    }
-  }
-  throw new Error('Journal buffer unavailable');
+  const ciphertext = btoa(binary);
+  const destination = env.JOURNAL_ARCHIVE_MODE === 'supabase' ? 'supabase' : 'r2';
+
+  // Retries use the same path and ciphertext inside enqueueRivetJournal. A
+  // backend outage is visible to the caller; no alternate queue is attempted.
+  await enqueue(env, { path, ciphertext, destination });
 }
 
-export async function enqueueBufferedApi(env: Env, row: ApiLogRow): Promise<void> {
-  await enqueueBufferedJournal(env, 'api', { ...row, path: normalizeApiPath(row.path) });
+export async function enqueueBufferedApi(env: Env, row: ApiLogRow, enqueue: RivetJournalEnqueuer = enqueueRivetJournal): Promise<void> {
+  await enqueueBufferedJournal(env, 'api', { ...row, path: normalizeApiPath(row.path) }, enqueue);
 }
 
 /** Returns false only when this request is not using the buffered mode. */
@@ -58,6 +64,6 @@ export async function enqueueBufferedAudit(db: D1Database, row: Record<string, u
   const current = scope.getStore();
   if (!current || inDemoScope()) return false;
   if (!current.root || resolveRootDb(db) !== current.root) throw new Error('Journal database scope mismatch');
-  await enqueueBufferedJournal(current.env, 'audit', { ...current.request, ...row, ip: row.ip || current.request?.ip || null });
+  await enqueueBufferedJournal(current.env, 'audit', { ...current.request, ...row, ip: row.ip || current.request?.ip || null }, current.enqueue);
   return true;
 }

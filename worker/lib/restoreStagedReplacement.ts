@@ -1,7 +1,7 @@
 import { hashCanonicalPayload } from './idempotency';
 import { restoreAbsentTableAssertions } from './restoreSnapshotGuard';
 import {
-  restoreBatchFailure, restorePartialReceiptGuard, restoreSchemaGuardStatement, restoreTableColumns, restoreTailStatements,
+  assertRestoreBatchSucceeded, restoreBatchFailure, restorePartialReceiptGuard, restoreSchemaGuardStatement, restoreTableColumns, restoreTailStatements,
   validateRestoreSelection, validatedRestoreRow,
 } from './restoreAtomicReplacement';
 import { planTypedRestoreSnapshot, typedRestoreRowExpression } from './typedRestoreSnapshot';
@@ -194,7 +194,7 @@ export async function restoreStagedReplacement(
   stmts.push(...restoreTailStatements(db, jobId, order, receipt));
   try {
     const results = await db.batch(stmts);
-    if (!Array.isArray(results) || results.length !== stmts.length || results.some(r => (r as { success?: boolean })?.success === false)) throw new Error('RESTORE_BATCH_FAILED');
+    assertRestoreBatchSucceeded(results, stmts.length);
   } catch (error) {
     const marker = await readMarker(db, jobId);
     if (marker?.payload_hash === hash) { await cleanupRestoreStage(db, jobId); return { rows, alreadyApplied: true }; }

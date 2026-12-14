@@ -1,5 +1,5 @@
 import type { Env } from '../env';
-import { schemaOnce, addColumnIfMissing } from './schema';
+import { schemaOnce, addColumnIfMissing, addColumnsIfMissing } from './schema';
 import { ensureMovementApprover } from './inventory-actors';
 import { creatorsForDocuments } from './documentCreators';
 import { bumpPlacementRevision } from './idempotency';
@@ -666,14 +666,18 @@ export async function ensureInvoiceTaxExempt(db: D1Database) {
 /** Remboursement / avoir (WR-) columns */
 export async function ensureInvoiceRefundColumns(db: D1Database) {
   await schemaOnce('invoice_refund_cols', async () => {
-    await addColumnIfMissing(db, 'invoices', 'doc_kind', "TEXT DEFAULT 'invoice'");
-    await addColumnIfMissing(db, 'invoices', 'refund_of_invoice_id', 'INTEGER');
-    await addColumnIfMissing(db, 'invoices', 'refund_reason', "TEXT DEFAULT ''");
-    await addColumnIfMissing(db, 'invoices', 'refund_reason_code', "TEXT DEFAULT ''");
-    await addColumnIfMissing(db, 'company_settings', 'next_credit_number', 'INTEGER DEFAULT 1');
-    await addColumnIfMissing(db, 'company_settings', 'credit_prefix', "TEXT DEFAULT 'WR-'");
-    await addColumnIfMissing(db, 'company_settings', 'quick_sale_prefix', "TEXT DEFAULT 'VR-'");
-    await addColumnIfMissing(db, 'company_settings', 'next_quick_sale_number', 'INTEGER DEFAULT 1');
+    await addColumnsIfMissing(db, [
+      { table: 'invoices', column: 'doc_kind', typeSql: "TEXT DEFAULT 'invoice'" },
+      { table: 'invoices', column: 'refund_of_invoice_id', typeSql: 'INTEGER' },
+      { table: 'invoices', column: 'refund_reason', typeSql: "TEXT DEFAULT ''" },
+      { table: 'invoices', column: 'refund_reason_code', typeSql: "TEXT DEFAULT ''" },
+      { table: 'company_settings', column: 'quote_prefix', typeSql: "TEXT DEFAULT 'DEV-'" },
+      { table: 'company_settings', column: 'next_quote_number', typeSql: 'INTEGER DEFAULT 1' },
+      { table: 'company_settings', column: 'next_credit_number', typeSql: 'INTEGER DEFAULT 1' },
+      { table: 'company_settings', column: 'credit_prefix', typeSql: "TEXT DEFAULT 'WR-'" },
+      { table: 'company_settings', column: 'quick_sale_prefix', typeSql: "TEXT DEFAULT 'VR-'" },
+      { table: 'company_settings', column: 'next_quick_sale_number', typeSql: 'INTEGER DEFAULT 1' },
+    ]);
   });
 }
 

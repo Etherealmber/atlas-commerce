@@ -6,19 +6,46 @@ import AgentSecurityPanel from '../components/AgentSecurityPanel';
 import { api } from '../api';
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => { await cleanup?.(); cleanup = undefined; vi.restoreAllMocks(); });
-async function render() {
+async function render(isOwner = false, role = 'user') {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
   cleanup = async () => { await act(async () => root.unmount()); host.remove(); };
-  await act(async () => root.render(createElement(AgentSecurityPanel, { isOwner: false, role: 'user' })));
+  await act(async () => root.render(createElement(AgentSecurityPanel, { isOwner, role })));
   return host;
 }
+it('keeps the administrator account list in a loading state until it has been fetched', async () => {
+  let resolve!: (value: any) => void;
+  vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { blocked: false, isAdmin: true, dailyUsed: 0, dailyLimit: 1000, weeklyUsed: 0, weeklyLimit: 4000 } });
+  vi.spyOn(api, 'getAgentControls').mockReturnValueOnce(new Promise(result => { resolve = result; }) as any);
+  const host = await render(true, 'admin');
+  expect(host.textContent).toContain('Chargement des comptes…');
+  expect(host.textContent).not.toContain('Aucun compte utilisateur répertorié');
+  await act(async () => resolve({ data: [] }));
+  expect(host.textContent).toContain('Aucun compte utilisateur répertorié.');
+});
+
+it('shows the security and quota cards immediately without treating pending data as zero', async () => {
+  let resolve!: (value: any) => void;
+  vi.spyOn(api, 'getAgentPolicy').mockReturnValueOnce(new Promise(result => { resolve = result; }) as any);
+  const host = await render();
+  expect(host.textContent).toContain('Atlas Agent & Sécurité');
+  expect(host.textContent).toContain('Consommation & quotas');
+  expect(host.textContent).toContain('Chargement des quotas');
+  expect(host.textContent).not.toContain('0 utilisés');
+  expect(host.textContent).not.toContain('Indisponible pour ce compte');
+  expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(0);
+  await act(async () => resolve({data:{userId:47,blocked:false,isAdmin:false,dailyUsed:0,dailyReserved:0,dailyLimit:40000,weeklyUsed:0,weeklyReserved:0,weeklyLimit:200000}}));
+  expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(2);
+});
+
 it('shows the real account ID and quota progress in Agent settings', async () => {
   vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { userId: 47, blocked: false, isAdmin: false, dailyUsed: 100, dailyLimit: 1000, weeklyUsed: 300, weeklyLimit: 4000 } });
   const host = await render();
   expect(host.textContent).toContain('Identifiant du compte Atlas'); expect(host.textContent).toContain('47');
   expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(2);
   expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('100');
+  expect(host.textContent).toContain('réservations non suivies');
+  expect(host.textContent).not.toContain('0 réservés');
 });
 it('does not claim access is active if quota status fails', async () => {
   vi.spyOn(api, 'getAgentPolicy').mockRejectedValue(new Error('offline'));

@@ -1,119 +1,33 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
+import { setup } from 'rivetkit';
+import { setupTest } from 'rivetkit/test';
+import { restoreCoordinator } from '../../services/rivet-actors/restore-coordinator.js';
 
-const { executeCronBackup } = vi.hoisted(() => ({ executeCronBackup: vi.fn() }));
-vi.mock('../routes/backups', () => ({ executeCronBackup }));
+const registry = setup({ use: { restoreCoordinator } });
+const KEY = ['backup-retry-test'];
 
-import { RestoreHub } from '../durable/RestoreHub';
+it('reclaims a stale backup under a fresh Rivet lease without changing its identity or first start time', async (ctx) => {
+  const { client } = await setupTest(ctx, registry);
+  const actor = client.restoreCoordinator.getOrCreate(KEY);
+  const queued = await actor.enqueueBackup({ force: true, skip_backup: false });
+  expect(queued).toMatchObject({ ok: true, already_running: false, data: { status: 'queued', attempts: 0 } });
+  const id = queued.data!.id;
+  const firstClaimAt = Date.now();
+  const first = await actor.claimNext({ now: firstClaimAt });
+  expect(first).toMatchObject({ claimed: true, kind: 'backup', job: { id, status: 'running', attempts: 1 } });
+  const firstStartedAt = first.job!.started_at;
+  const firstToken = first.lease_token!;
+  expect(await actor.claimNext({ now: firstClaimAt + 60_000 })).toMatchObject({ claimed: false, reason: 'busy' });
 
-function stateFor(store: Map<string, any>, put: (key: string, value: any) => Promise<void>) {
-  const storage = {
-    get: async (key: string) => store.get(key),
-    put,
-    setAlarm: async () => {},
-    transaction: async (fn: (txn: any) => Promise<unknown>) => fn({
-      get: async (key: string) => store.get(key),
-      put,
-      setAlarm: async () => {},
-    }),
-  };
-  return { storage, blockConcurrencyWhile: async (fn: () => Promise<unknown>) => fn() };
-}
-
-describe('Durable Object cron backup alarm recovery', () => {
-  beforeEach(() => { vi.clearAllMocks(); });
-
-  it('resumes a durably-running job when terminal status writes fail and workerd retries', async () => {
-    const store = new Map<string, any>();
-    let failTerminalWrites = true;
-    const put = async (key: string, value: any) => {
-      if (key === 'cron_job' && (value.status === 'ok' || value.status === 'failed') && failTerminalWrites) throw new Error('simulated storage interruption');
-      store.set(key, structuredClone(value));
-    };
-    const hub = new RestoreHub(stateFor(store, put) as any, {} as any);
-    executeCronBackup.mockResolvedValue({ success: true, skipped: false, bytes: 64, backup_id: 'private-object-key' });
-
-    const accepted = await hub.fetch(new Request('https://cron-backup/cron-backup/start', { method: 'POST', body: JSON.stringify({ force: false }) }));
-    expect(accepted.status).toBe(200);
-    await expect(hub.alarm()).rejects.toThrow('BACKUP_STORAGE_UNAVAILABLE');
-    const interrupted = store.get('cron_job');
-    expect(interrupted).toMatchObject({ status: 'running', attempts: 1 });
-
-    failTerminalWrites = false;
-    await hub.alarm();
-    expect(executeCronBackup).toHaveBeenCalledTimes(2);
-    expect(store.get('cron_job')).toMatchObject({ id: interrupted.id, status: 'ok', attempts: 2 });
-    expect(store.get('cron_job').started_at).toBe(interrupted.started_at);
-  });
-
-  it('rethrows when both the running-state write and sanitized failed-state fallback fail', async () => {
-    const store = new Map<string, any>();
-    let failStatusWrites = true;
-    const put = async (key: string, value: any) => {
-      if (key === 'cron_job' && (value.status === 'running' || value.status === 'failed') && failStatusWrites) throw new Error('simulated storage interruption');
-      store.set(key, structuredClone(value));
-    };
-    const hub = new RestoreHub(stateFor(store, put) as any, {} as any);
-    const accepted = await hub.fetch(new Request('https://cron-backup/cron-backup/start', { method: 'POST', body: '{}' }));
-    const queued = await accepted.json() as any;
-
-    await expect(hub.alarm()).rejects.toThrow('BACKUP_STORAGE_UNAVAILABLE');
-    expect(store.get('cron_job')).toMatchObject({ id: queued.data.id, status: 'queued', attempts: 0 });
-    expect(executeCronBackup).not.toHaveBeenCalled();
-
-    failStatusWrites = false;
-    await hub.alarm();
-    expect(executeCronBackup).toHaveBeenCalledOnce();
-    expect(store.get('cron_job')).toMatchObject({ id: queued.data.id, status: 'ok', attempts: 1 });
-  });
-
-  it('returns normally when the sanitized failed state is persisted after a running-state write failure', async () => {
-    const store = new Map<string, any>();
-    let failRunningOnce = true;
-    const put = async (key: string, value: any) => {
-      if (key === 'cron_job' && value.status === 'running' && failRunningOnce) {
-        failRunningOnce = false;
-        throw new Error('simulated storage interruption');
-      }
-      store.set(key, structuredClone(value));
-    };
-    const hub = new RestoreHub(stateFor(store, put) as any, {} as any);
-    const accepted = await hub.fetch(new Request('https://cron-backup/cron-backup/start', { method: 'POST', body: '{}' }));
-    const queued = await accepted.json() as any;
-
-    await expect(hub.alarm()).resolves.toBeUndefined();
-    expect(store.get('cron_job')).toMatchObject({ id: queued.data.id, status: 'failed', error: 'BACKUP_STORAGE_UNAVAILABLE', attempts: 1 });
-    expect(executeCronBackup).not.toHaveBeenCalled();
-  });
-
-  it('keeps a resumed attempt live and prevents its terminal write from replacing a newer job', async () => {
-    const store = new Map<string, any>();
-    const firstStart = new Date(Date.now() - 40 * 60_000).toISOString();
-    store.set('cron_job', {
-      id: 'cron-resumed', status: 'running', queued_at: firstStart, started_at: firstStart,
-      attempt_started_at: firstStart, attempts: 1,
-    });
-    const put = async (key: string, value: any) => { store.set(key, structuredClone(value)); };
-    const hub = new RestoreHub(stateFor(store, put) as any, {} as any);
-    let resolveBackup!: (value: any) => void;
-    let markStarted!: () => void;
-    const started = new Promise<void>(resolve => { markStarted = resolve; });
-    executeCronBackup.mockImplementationOnce(() => new Promise(resolve => { resolveBackup = resolve; markStarted(); }));
-
-    const alarm = hub.alarm();
-    await started;
-    const resumed = store.get('cron_job');
-    expect(resumed).toMatchObject({ id: 'cron-resumed', status: 'running', attempts: 2, started_at: firstStart });
-    expect(Date.parse(resumed.attempt_started_at)).toBeGreaterThan(Date.parse(firstStart));
-
-    const competingRequest = await hub.fetch(new Request('https://cron-backup/cron-backup/start', { method: 'POST', body: '{}' }));
-    expect(await competingRequest.json()).toMatchObject({ success: true, already_running: true, data: { id: 'cron-resumed' } });
-
-    const replacement = { id: 'cron-replacement', status: 'queued', queued_at: new Date().toISOString(), attempts: 0 };
-    store.set('cron_job', replacement);
-    resolveBackup({ success: true, skipped: false, bytes: 32 });
-    await alarm;
-    expect(store.get('cron_job')).toEqual(replacement);
-    const status = await hub.fetch(new Request('https://cron-backup/cron-backup/status'));
-    expect(await status.json()).toMatchObject({ success: true, data: { id: 'cron-replacement', status: 'queued' } });
-  });
+  // A restarted consumer may recover an abandoned attempt after its bounded
+  // lease/staleness period. The stale token cannot publish over the new run.
+  const retryAt = firstClaimAt + 20 * 60_000 + 1;
+  const retry = await actor.claimNext({ now: retryAt });
+  expect(retry).toMatchObject({ claimed: true, kind: 'backup', job: { id, status: 'running', attempts: 2, started_at: firstStartedAt } });
+  expect(retry.lease_token).not.toBe(firstToken);
+  expect(await actor.finishBackup({ id, lease_token: firstToken, status: 'ok', result: { success: true } }))
+    .toMatchObject({ ok: false, code: 'BACKUP_LEASE_LOST' });
+  expect(await actor.finishBackup({ id, lease_token: retry.lease_token!, status: 'ok', result: { success: true, snapshot_written: true } }))
+    .toMatchObject({ ok: true, data: { id, status: 'ok', attempts: 2, result: { snapshot_written: true } } });
+  expect((await actor.status()).backup).toMatchObject({ id, status: 'ok', attempts: 2, started_at: firstStartedAt });
 });
