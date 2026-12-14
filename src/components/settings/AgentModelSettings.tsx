@@ -1,16 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Info, RefreshCw, Save, Volume2 } from 'lucide-react';
 import { api } from '../../api';
 import Select from '../ui/Select';
+import './agent-model-settings.css';
 
 type Selections = { agent: string; agent_vision: string; identity: string; invoice: string; description: string };
 type Model = { id: string; agent: boolean; vision: boolean; available: boolean | null };
 const fields = [
-  { id: 'agent', label: 'Atlas Agent · conversation texte' },
-  { id: 'agent_vision', label: 'Atlas Agent · images' },
-  { id: 'description', label: 'Génération de descriptions produits' },
-  { id: 'identity', label: 'Analyse des pièces d’identité' },
-  { id: 'invoice', label: 'Analyse des factures d’achat' },
+  { id: 'agent', label: 'Conversation texte', help: 'Réponses Atlas Agent sans image jointe.', modelGroup: 'agent' },
+  { id: 'agent_vision', label: 'Images dans Atlas Agent', help: 'Compréhension visuelle des images jointes à une conversation.', modelGroup: 'vision' },
+  { id: 'description', label: 'Descriptions produits', help: 'Rédaction de descriptions commerciales à partir des informations saisies.', modelGroup: 'agent' },
+  { id: 'identity', label: 'Pièces d’identité', help: 'Lecture assistée des documents d’identité. Vérifiez toujours les résultats.', modelGroup: 'vision' },
+  { id: 'invoice', label: 'Factures d’achat', help: 'Extraction des informations de facture. Vérifiez les montants et les dates.', modelGroup: 'vision' },
 ] as const;
+
+function checkedLabel(value: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString() : null;
+}
 
 export default function AgentModelSettings() {
   const [values, setValues] = useState<Selections | null>(null);
@@ -91,35 +99,87 @@ export default function AgentModelSettings() {
   };
   const changed = !!values && JSON.stringify(values) !== JSON.stringify(saved);
   const voicesChanged = !!speech && JSON.stringify(speechValues) !== JSON.stringify(savedSpeech);
-  return <div className="ac-panel" data-settings-anchor="agent-models">
-    <div className="ac-settings-panel-head"><div><h2>Modèles Agent et analyse de documents</h2><span className="ac-settings-panel-sub">Cinq réglages indépendants pour Groq. Les prix et limites dépendent du modèle et de votre compte.</span></div></div>
-    <p className="muted">Cette liste ne contient pas tous les modèles Groq : seuls les modèles compatibles avec chaque usage y figurent. La disponibilité est vérifiée à l’ouverture. Le bouton et la récupération après retrait testent jusqu’à deux nouveaux modèles avec des données fictives : ces tests consomment du quota Groq et peuvent être facturés. Un modèle absent peut être retiré ou inaccessible à ce compte.</p>
-    {values && fields.map(field => <div key={field.id} style={{ margin: '12px 0' }}>
-      <label htmlFor={`model-${field.id}`}>{field.label}</label>
-      <Select id={`model-${field.id}`} value={values[field.id]} disabled={busy} onChange={e => setValues({ ...values, [field.id]: e.target.value })}>
-        {models.filter(m => (m.available !== false || values[field.id] === m.id) && (field.id === 'agent' || field.id === 'description' ? m.agent : m.vision)).map(m => <option key={m.id} value={m.id} disabled={m.available === false && values[field.id] !== m.id}>{m.id}{m.available === false ? ' — indisponible' : m.available === null ? ' — état inconnu' : ''}</option>)}
-      </Select>
-    </div>)}
-    <p className="muted">Atlas utilise le modèle texte pour les messages sans image et le modèle images quand une image est jointe. Pour les images, pièces d’identité et factures, seul un modèle vision vérifié peut être choisi. Les tests ne garantissent pas la qualité de l’analyse. Le réglage d’effort de raisonnement est disponible avec Qwen 3.8 et GPT-OSS ; il est ignoré pour les autres modèles découverts. Un effort supérieur peut consommer plus de quota et prendre plus de temps.</p>
-    <div style={{ marginTop: 20 }}>
-      <h3 style={{ marginBottom: 4 }}>Lecture vocale des réponses Atlas Agent</h3>
-      <p className="muted">Groq Orpheus lit les réponses à la demande, après chaque réponse terminée. L’audio est facturé au caractère (environ 22 $ par million de caractères en anglais, 40 $ en arabe saoudien) et chaque requête est limitée à 200 caractères. Le français utilise Speechify : le texte est envoyé à ce prestataire et une clé API configurée côté serveur est nécessaire. Aucune traduction ni voix du navigateur n’est utilisée. Une limite quotidienne protège le compte.</p>
-      {speech?.models.map(model => <div key={model.language} className="agent-voice-setting">
-        <label htmlFor={`speech-${model.language}`}>{model.label}</label>
-        <div className="agent-voice-setting__controls"><Select id={`speech-${model.language}`} value={speechValues[model.language] || speech.voices[model.language]} disabled={busy} onChange={e => setSpeechValues({ ...speechValues, [model.language]: e.target.value })}>
-          {model.voices.map(voice => <option key={voice} value={voice}>{voice}</option>)}
-        </Select><button type="button" className="secondary" disabled={busy || (model.language === 'fr' && !speech.frenchOk)} onClick={() => void testVoice(model.language)}>Tester la voix</button></div>
-      </div>)}
-      <p className="muted">Chaque test envoie une courte phrase au fournisseur et consomme du quota. Il teste la voix sélectionnée, même avant son enregistrement.</p>
-      {speech && !speech.frenchOk && <p className="muted" role="status">Français : la clé Speechify est absente dans ce déploiement.</p>}
-      {!speech && <p className="muted" role="status">Réglages de voix indisponibles. La lecture vocale reste désactivée tant que la liste n’est pas chargée.</p>}
-      <button type="button" className="secondary" disabled={busy || !voicesChanged} onClick={() => void saveVoices()}>Enregistrer les voix</button>
+  const checkedAtLabel = checkedLabel(checked);
+
+  return <div className="ac-panel agent-model-settings" data-settings-anchor="agent-models" aria-busy={busy}>
+    <div className="ac-settings-panel-head agent-model-settings__header">
+      <div>
+        <span className="agent-model-settings__eyebrow">CONFIGURATION IA</span>
+        <h2>Modèles Agent et analyse de documents</h2>
+        <span className="ac-settings-panel-sub">Choisissez un modèle adapté à chaque tâche. Les prix et les limites dépendent du fournisseur et de votre compte.</span>
+      </div>
+      {checkedAtLabel && <span className="agent-model-settings__checked"><CheckCircle2 size={15} aria-hidden="true" /> Vérifié · {checkedAtLabel}</span>}
     </div>
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-      <button type="button" className="secondary" disabled={busy} onClick={() => void refresh(true)}>{busy ? 'Vérification…' : 'Vérifier les modèles'}</button>
-      <button type="button" className="primary" disabled={busy || !checked || !changed} onClick={() => void save()}>Enregistrer les modèles</button>
+
+    <div className="agent-model-settings__notice" role="note">
+      <Info size={17} aria-hidden="true" />
+      <p>La liste affiche seulement les modèles compatibles avec chaque usage, pas tout le catalogue Groq. La disponibilité est vérifiée à l’ouverture. Vérifier ou récupérer des modèles peut tester jusqu’à deux nouveaux modèles avec des données fictives, consommer du quota et entraîner des frais. Un modèle absent peut avoir été retiré ou être inaccessible à ce compte.</p>
     </div>
-    {checked && <small>Vérifié : {new Date(checked).toLocaleString()}</small>}
-    {message && <p role="status" aria-live="polite">{message}</p>}
+
+    <section className="agent-model-settings__section" aria-labelledby="agent-models-title">
+      <div className="agent-model-settings__section-heading">
+        <span className="agent-model-settings__section-icon" aria-hidden="true">01</span>
+        <div><h3 id="agent-models-title">Modèles par usage</h3><p>Cinq réglages indépendants · fournisseur Groq</p></div>
+      </div>
+      {values ? <div className="agent-model-settings__grid">
+        {fields.map(field => <div className="agent-model-settings__field" key={field.id}>
+          <div className="agent-model-settings__field-copy">
+            <label htmlFor={`model-${field.id}`}>{field.label}</label>
+            <p id={`model-${field.id}-help`}>{field.help}</p>
+          </div>
+          <Select
+            id={`model-${field.id}`}
+            className="agent-model-settings__select"
+            aria-describedby={`model-${field.id}-help`}
+            value={values[field.id]}
+            disabled={busy}
+            onChange={e => setValues({ ...values, [field.id]: e.target.value })}
+          >
+            {models.filter(m => (m.available !== false || values[field.id] === m.id) && (field.modelGroup === 'agent' ? m.agent : m.vision)).map(m => <option key={m.id} value={m.id} disabled={m.available === false && values[field.id] !== m.id}>{m.id}{m.available === false ? ' — indisponible' : m.available === null ? ' — état inconnu' : ''}</option>)}
+          </Select>
+        </div>)}
+      </div> : <div className="agent-model-settings__loading" role="status"><span className="agent-settings__skeleton" /><span className="agent-settings__skeleton" /><span className="agent-settings__skeleton" /><span className="agent-model-settings__loading-label">{busy ? 'Chargement des modèles…' : 'Liste des modèles indisponible.'}</span></div>}
+
+      <p className="agent-model-settings__footnote">Atlas utilise le modèle texte quand aucun fichier image n’est joint et le modèle vision lorsqu’une image est envoyée. Pour les pièces d’identité et les factures, seul un modèle vision vérifié peut être choisi. Le réglage d’effort de raisonnement est pris en charge par Qwen 3.8 et GPT-OSS seulement ; un effort supérieur peut augmenter le coût et le temps de réponse.</p>
+      <div className="agent-model-settings__actions">
+        <button type="button" className="secondary" disabled={busy} onClick={() => void refresh(true)}>
+          <RefreshCw size={15} aria-hidden="true" /> {busy ? 'Vérification…' : 'Vérifier les modèles'}
+        </button>
+        <button type="button" className="primary" disabled={busy || !checked || !changed} onClick={() => void save()}>
+          <Save size={15} aria-hidden="true" /> Enregistrer les modèles
+        </button>
+      </div>
+    </section>
+
+    <section className="agent-model-settings__section agent-model-settings__voice" aria-labelledby="agent-voice-title">
+      <div className="agent-model-settings__section-heading">
+        <span className="agent-model-settings__section-icon" aria-hidden="true"><Volume2 size={17} /></span>
+        <div><h3 id="agent-voice-title">Lecture vocale des réponses</h3><p>Voix à la demande · après la réponse complète</p></div>
+      </div>
+      <p className="agent-model-settings__voice-intro">Groq Orpheus est utilisé pour l’anglais et l’arabe saoudien ; le français utilise Speechify et nécessite une clé configurée côté serveur. Le texte est envoyé au fournisseur vocal. Aucune traduction ni voix du navigateur n’est utilisée. Chaque test envoie une courte phrase et consomme du quota ; les requêtes sont limitées à 200 caractères et un quota quotidien protège le compte.</p>
+      <div className="agent-model-settings__voices">
+        {speech?.models.map(model => <div key={model.language} className="agent-model-settings__voice-row">
+          <div className="agent-model-settings__voice-copy">
+            <label htmlFor={`speech-${model.language}`}>{model.label}</label>
+            <span>{model.language === 'fr' ? speech.frenchOk ? 'Speechify · configuration disponible' : 'Speechify · clé serveur manquante' : 'Groq Orpheus · à la demande'}</span>
+          </div>
+          <div className="agent-model-settings__voice-controls">
+            <Select id={`speech-${model.language}`} className="agent-model-settings__select" value={speechValues[model.language] || speech.voices[model.language]} disabled={busy} onChange={e => setSpeechValues({ ...speechValues, [model.language]: e.target.value })}>
+              {model.voices.map(voice => <option key={voice} value={voice}>{voice}</option>)}
+            </Select>
+            <button type="button" className="secondary" disabled={busy || (model.language === 'fr' && !speech.frenchOk)} onClick={() => void testVoice(model.language)}>Tester la voix</button>
+          </div>
+        </div>)}
+        {!speech && <div className="agent-model-settings__voice-empty" role="status">Réglages de voix indisponibles. La lecture vocale reste désactivée tant que la liste n’est pas chargée.</div>}
+        {speech && !speech.frenchOk && <div className="agent-model-settings__voice-warning" role="status"><Info size={15} aria-hidden="true" /> Français indisponible sur ce déploiement : la clé Speechify n’est pas configurée.</div>}
+      </div>
+      <div className="agent-model-settings__actions agent-model-settings__actions--voice">
+        <button type="button" className="primary" disabled={busy || !voicesChanged} onClick={() => void saveVoices()}>
+          <Save size={15} aria-hidden="true" /> Enregistrer les voix
+        </button>
+      </div>
+    </section>
+
+    {message && <p className="agent-model-settings__message" role="status" aria-live="polite">{message}</p>}
   </div>;
 }

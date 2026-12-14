@@ -16,7 +16,10 @@ type OtpFlow = { kind: 'account'; message: string; code?: string } | null;
 export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boolean; role: string }) {
   useLang();
   const [twoFa, setTwoFa] = useState<boolean | null>(null);
+  const [twoFaStatus, setTwoFaStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [devices, setDevices] = useState<Device[] | null>(null);
+  const [devicesStatus, setDevicesStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [securityMessage, setSecurityMessage] = useState('');
   const [showDevices, setShowDevices] = useState(false);
   const [revokedNote, setRevokedNote] = useState(false);
   const [otp, setOtp] = useState<OtpFlow>(null);
@@ -24,9 +27,13 @@ export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boole
   const [busy, setBusy] = useState('');
 
   const load = useCallback(async () => {
-    try { const d = await api.getDevices(); setDevices(d?.data || []); } catch { setDevices([]); }
+    setDevicesStatus('loading');
+    try { const d = await api.getDevices(); setDevices(d?.data || []); setDevicesStatus('ready'); }
+    catch { setDevices(null); setDevicesStatus('error'); }
     if (isOwner) {
-      try { const t = await api.get2fa(); setTwoFa(!!t?.data?.enabled); } catch { /* */ }
+      setTwoFaStatus('loading');
+      try { const t = await api.get2fa(); setTwoFa(!!t?.data?.enabled); setTwoFaStatus('ready'); }
+      catch { setTwoFa(null); setTwoFaStatus('error'); }
     }
   }, [isOwner]);
 
@@ -62,55 +69,63 @@ export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boole
 
   return (
     <>
-      <div className="card" style={{ marginBottom: 16 }}>
-        <h3 style={{ marginTop: 0 }}>Sécurité du compte</h3>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Double authentification, appareils connectés et suppression de compte —
-          tout ce qui touche au compte, au même endroit.
-        </p>
-
-        {isOwner && (
-          <div className="form-row">
-            <label>Double authentification (2FA)</label>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <button
-                type="button"
-                className={twoFa ? 'btn primary' : 'btn secondary'}
-                disabled={twoFa === null || busy === '2fa'}
-                onClick={async () => {
-                  setBusy('2fa');
-                  try {
-                    const res = await api.put2fa(!twoFa);
-                    setTwoFa(!!res?.data?.enabled);
-                  } catch { /* */ } finally { setBusy(''); }
-                }}
-              >
-                {twoFa ? '2FA activée' : '2FA désactivée'}
-              </button>
-              <span className="muted">OTP exigé à chaque connexion, même sur appareil de confiance.</span>
-            </div>
-          </div>
-        )}
-
-        <div className="form-row">
-          <label>Appareils connectés</label>
+      <section className="ac-panel ac-settings-security-card ac-account-security" aria-labelledby="account-security-title">
+        <div className="ac-settings-panel-head">
           <div>
-            <button type="button" className="btn secondary" onClick={() => setShowDevices(true)}>
-              Voir les appareils ({devices?.length ?? '…'})
-            </button>
+            <h2 id="account-security-title">Sécurité du compte</h2>
+            <span className="ac-settings-panel-sub">Authentification, appareils connectés et protection du compte.</span>
           </div>
         </div>
 
-        {role !== 'owner' && (
-          <div className="form-row">
-            <label>Compte</label>
-            <div>
-              <button type="button" className="btn danger" disabled={busy === 'account'} onClick={() => void startOtp()}>
-                Supprimer mon compte (OTP)
+        <div className="ac-account-security__rows">
+          {isOwner && (
+            <div className="ac-account-security__row">
+              <div className="ac-account-security__copy">
+                <strong>Double authentification (2FA)</strong>
+                <span>OTP demandé à chaque connexion, y compris sur un appareil de confiance.</span>
+              </div>
+              <button
+                type="button"
+                className={twoFa ? 'btn primary' : 'btn secondary'}
+                aria-pressed={twoFa === true}
+                disabled={twoFa === null || busy === '2fa'}
+                onClick={async () => {
+                  setBusy('2fa'); setSecurityMessage('');
+                  try {
+                    const res = await api.put2fa(!twoFa);
+                    setTwoFa(!!res?.data?.enabled); setTwoFaStatus('ready');
+                  } catch { setSecurityMessage('Impossible de modifier la 2FA. Réessayez.'); }
+                  finally { setBusy(''); }
+                }}
+              >
+                {busy === '2fa' ? 'Enregistrement…' : twoFa !== null ? twoFa ? '2FA activée' : '2FA désactivée' : twoFaStatus === 'loading' ? 'Vérification…' : 'État indisponible'}
               </button>
             </div>
+          )}
+
+          <div className="ac-account-security__row">
+            <div className="ac-account-security__copy">
+              <strong>Appareils connectés</strong>
+              <span>{devicesStatus === 'ready' ? `${devices?.length || 0} appareil(s) enregistré(s). Révoquez ceux que vous ne reconnaissez pas.` : devicesStatus === 'error' ? 'La liste n’a pas pu être chargée.' : 'Chargement de la liste…'}</span>
+            </div>
+            <button type="button" className="btn secondary" disabled={devicesStatus === 'loading'} onClick={() => setShowDevices(true)}>
+              {devicesStatus === 'loading' ? 'Chargement…' : `Voir les appareils (${devices?.length ?? 0})`}
+            </button>
+            {devicesStatus === 'error' && <button type="button" className="btn secondary" onClick={() => void load()}>Réessayer</button>}
           </div>
-        )}
+
+          {role !== 'owner' && (
+            <div className="ac-account-security__row">
+              <div className="ac-account-security__copy"><strong>Suppression du compte</strong><span>Un code OTP est exigé avant toute suppression.</span></div>
+              <button type="button" className="btn danger" disabled={busy === 'account'} onClick={() => void startOtp()}>
+                Supprimer mon compte
+              </button>
+            </div>
+          )}
+        </div>
+
+        {securityMessage && <p className="ac-account-security__message" role="alert">{securityMessage}</p>}
+        {isOwner && twoFaStatus === 'error' && <div className="ac-account-security__retry"><p className="ac-account-security__message" role="status">État de la double authentification indisponible. Réessayez plus tard.</p><button type="button" className="btn secondary" onClick={() => void load()}>Actualiser la sécurité</button></div>}
 
         {otp && (
           <div className="modal-note" style={{ marginTop: 12 }}>
@@ -132,7 +147,7 @@ export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boole
             </div>
           </div>
         )}
-      </div>
+      </section>
 
       {showDevices && createPortal(
         <div className="modal-overlay" onClick={() => setShowDevices(false)}>
@@ -144,7 +159,9 @@ export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boole
             <p className="muted" style={{ marginTop: 0 }}>
               Chaque appareil qui s’est connecté à ce compte. Révoquez ceux que vous ne reconnaissez pas.
             </p>
-            {(devices || []).length === 0 && <p className="muted">Aucun appareil enregistré.</p>}
+            {devicesStatus === 'loading' && <p className="muted" role="status">Chargement de la liste des appareils…</p>}
+            {devicesStatus === 'error' && <p className="ac-account-security__message" role="alert">La liste des appareils est indisponible. Fermez cette fenêtre puis réessayez.</p>}
+            {devicesStatus === 'ready' && (devices || []).length === 0 && <p className="muted">Aucun appareil enregistré.</p>}
             <div className="ac-device-list">
               {(devices || []).map((d) => {
                 const isAndroid = /android/i.test(String(d.user_agent || ''));

@@ -360,3 +360,21 @@ html[data-theme="dark"] body .agent-usage-preview__skeleton > i { background: li
   .agent-settings__skeleton,
   .agent-usage-preview__skeleton > i { animation: none; }
 }
+
+/* Permissions summary: the surrounding panel already supplies the heading. */
+.agent-perm-summary--settings { margin: 0; padding: 13px; border-radius: 13px; }
+.agent-perm-summary--settings .agent-perm-summary__identity { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.agent-perm-summary--settings .agent-perm-summary__icon { display: grid; place-items: center; flex: 0 0 auto; width: 37px; height: 37px; border: 1px solid #dce6f5; border-radius: 11px; color: #496891; background: #f1f6fd; }
+.agent-perm-summary--settings .agent-perm-summary-txt { gap: 2px; }
+.agent-perm-summary--settings .agent-perm-summary__eyebrow { color: #69758a; font-size: 9px; font-weight: 800; letter-spacing: .1em; }
+.agent-perm-summary--settings .agent-perm-summary-txt strong { color: var(--ink, #202633); font-size: 14px; }
+.agent-perm-summary--settings .agent-perm-summary-txt > span:last-child { font-size: 11px; line-height: 1.45; }
+.agent-perm-summary--settings .agent-perm-summary__button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+html[data-theme="dark"] body .agent-perm-summary--settings { background: #1c1c1f; border-color: #39383a; }
+html[data-theme="dark"] body .agent-perm-summary--settings .agent-perm-summary__icon { color: #d2c2a6; border-color: #4a4338; background: #302c25; }
+html[data-theme="dark"] body .agent-perm-summary--settings .agent-perm-summary__eyebrow { color: #aaa69e; }
+html[data-theme="dark"] body .agent-perm-summary--settings .agent-perm-summary-txt strong { color: #f1eee8; }
+@media (max-width: 720px) {
+  .agent-perm-summary--settings { align-items: stretch; }
+  .agent-perm-summary--settings .agent-perm-summary__button { width: 100%; }
+}

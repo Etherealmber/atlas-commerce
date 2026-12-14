@@ -143,6 +143,23 @@ describe('optional Upstash shared read cache', () => {
     expect(String(failure)).not.toContain(TOKEN);
   });
 
+  it('classifies a safe transport cause without returning the error text or credentials', async () => {
+    const transportError = new TypeError(`connect failed with secret ${TOKEN}`);
+    Object.defineProperty(transportError, 'cause', {
+      value: Object.assign(new Error(`connect ECONNREFUSED to private endpoint ${TOKEN}`), { code: 'ECONNREFUSED' }),
+    });
+    const client = new UpstashRedisRestCache(URL, TOKEN, async () => { throw transportError; });
+    const probe = await client.probePing();
+    expect(probe).toMatchObject({
+      attempted: true,
+      connected: false,
+      category: 'network_error',
+      diagnostic: { stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'connection_refused' },
+    });
+    expect(JSON.stringify(probe)).not.toContain(TOKEN);
+    expect(JSON.stringify(probe)).not.toContain('private endpoint');
+  });
+
   it('returns secret-free fetch and HTTP diagnostics with measured REST round-trip time', async () => {
     const networkFailure = new UpstashRedisRestCache(URL, TOKEN, async () => {
       throw new TypeError(`network blocked for ${TOKEN}`);

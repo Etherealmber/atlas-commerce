@@ -24,6 +24,11 @@ export type UpstashDiagnosticReason =
   | 'token_missing'
   | 'token_masked'
   | 'fetch_rejected'
+  | 'dns_lookup_failed'
+  | 'tls_handshake_failed'
+  | 'connection_refused'
+  | 'connection_reset'
+  | 'network_unreachable'
   | 'request_timeout'
   | 'upstream_http_error'
   | 'auth_rejected'
@@ -106,6 +111,33 @@ function defaultStage(category: UpstashFailureCategory): UpstashDiagnosticStage 
   if (category === 'network_error' || category === 'timeout') return 'fetch';
   if (category === 'auth_rejected' || category === 'redirect_rejected' || category === 'http_error') return 'upstash_http';
   return 'response';
+}
+
+/** Map only known, stable transport indicators; never return an exception message or cause. */
+function fetchFailureReason(error: unknown): UpstashDiagnosticReason {
+  const seen = new Set<object>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && typeof current === 'object' && !seen.has(current); depth += 1) {
+    seen.add(current);
+    let code = '';
+    let message = '';
+    let cause: unknown;
+    try {
+      const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+      code = typeof record.code === 'string' ? record.code.toUpperCase() : '';
+      message = typeof record.message === 'string' ? record.message.toUpperCase() : '';
+      cause = record.cause;
+    } catch {
+      break;
+    }
+    if (['ENOTFOUND', 'EAI_AGAIN', 'EAI_NONAME', 'EAI_FAIL'].includes(code) || /\b(?:ENOTFOUND|EAI_AGAIN|DNS_LOOKUP_FAILED)\b|DNS RESOLUTION/.test(message)) return 'dns_lookup_failed';
+    if (/^(?:ERR_TLS|ERR_SSL|CERT_|SELF_SIGNED|UNABLE_TO_VERIFY)/.test(code) || /TLS HANDSHAKE|CERTIFICATE VERIFY|SSL HANDSHAKE/.test(message)) return 'tls_handshake_failed';
+    if (code === 'ECONNREFUSED' || /\bECONNREFUSED\b|CONNECTION REFUSED/.test(message)) return 'connection_refused';
+    if (['ECONNRESET', 'EPIPE', 'ERR_SOCKET_CLOSED', 'UND_ERR_SOCKET'].includes(code) || /\b(?:ECONNRESET|EPIPE)\b|CONNECTION RESET/.test(message)) return 'connection_reset';
+    if (['ENETUNREACH', 'EHOSTUNREACH'].includes(code) || /\b(?:ENETUNREACH|EHOSTUNREACH)\b|NETWORK UNREACHABLE/.test(message)) return 'network_unreachable';
+    current = cause;
+  }
+  return 'fetch_rejected';
 }
 
 export class UpstashRedisError extends Error {
@@ -411,12 +443,12 @@ export class UpstashRedisRestCache {
           },
           body: requestBody,
         });
-      } catch {
+      } catch (error) {
         finishRoundTrip();
         const timedOut = controller.signal.aborted;
         throw new UpstashRedisError(timedOut ? 'timeout' : 'network_error', {
           stage: 'fetch',
-          reason: timedOut ? 'request_timeout' : 'fetch_rejected',
+          reason: timedOut ? 'request_timeout' : fetchFailureReason(error),
         });
       }
       if (metrics) metrics.httpStatus = response.status;

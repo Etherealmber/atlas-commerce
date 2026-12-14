@@ -1,3 +1,4 @@
+import '../styles/settings-experience.css';
 import { reportBackupDiagnostic } from '../lib/backupDiagnostics';
 import { describeRestoreFailure } from '../lib/restoreFeedback';
 import BackupRestoreScope, { isSupportedAbk, restoreScopeExplanation, restoreScopeOption } from '../components/settings/BackupRestoreScope';
@@ -121,6 +122,7 @@ export default function Settings() {
   const [profileSaving, setProfileSaving] = useState(false);
 
   const [loading, setLoading] = useState(!initialSettings);
+  const [companySummaryStatus, setCompanySummaryStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(initialSettings ? 'ready' : 'idle');
   const [settingsLoadError, setSettingsLoadError] = useState(false);
   const [settingsRetry, setSettingsRetry] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -560,22 +562,31 @@ export default function Settings() {
 
 
   useEffect(() => {
-    if (!needsCompanySettings || (savedSettingsRef.current && settingsRetry === 0)) return;
+    const refreshSummary = activeTab === 'profile' || activeTab === 'admin';
+    const shouldLoad = refreshSummary || needsCompanySettings || settingsRetry > 0;
+    if (!shouldLoad) { setLoading(false); return; }
+    if (settingsDirty) return;
     let alive = true;
-    setLoading(true);
+    if (needsCompanySettings && !savedSettingsRef.current) setLoading(true);
+    setCompanySummaryStatus('loading');
     setSettingsLoadError(false);
-    api.getSettings()
+    api.getSettings(true)
       .then((r) => {
         if (!alive) return;
         const next = r.data;
         if (!next || typeof next !== 'object') throw new Error('Invalid settings');
         savedSettingsRef.current = next;
         setSettings(next);
+        setCompanySummaryStatus('ready');
       })
-      .catch(() => { if (alive && !savedSettingsRef.current) setSettingsLoadError(true); })
+      .catch(() => {
+        if (!alive) return;
+        setCompanySummaryStatus('error');
+        if (!savedSettingsRef.current) setSettingsLoadError(true);
+      })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [settingsRetry, needsCompanySettings]);
+  }, [activeTab, settingsRetry, needsCompanySettings, settingsDirty]);
 
   useEffect(() => {
     api.getMe().then((r) => {
@@ -670,6 +681,7 @@ export default function Settings() {
 
   const update = (field: string, value: any) => {
     setSettings((prev: any) => ({ ...prev, [field]: value }));
+    if (field === 'company_name') setCompanySummaryStatus('ready');
   };
   /** Settings dirtiness is derived from the edited values and saved snapshot. */
   const editSettings = (fn: (prev: any) => any) => {
@@ -1068,10 +1080,12 @@ if (needsCompanySettings && loading && !settings) return (
           <strong className="ac-metric-val">{profileForm.display_name || profileData.fullName || 'Utilisateur'}</strong>
           <span className="ac-metric-meta">{profileForm.role || 'Compte'}</span>
         </article>
-        <article className="ac-metric">
+        <article className="ac-metric ac-settings-company-metric" data-settings-company-summary>
           <span className="ac-metric-label">Société</span>
-          <strong className="ac-metric-val">{settings?.company_name || 'Atlas Commerce'}</strong>
-          <span className="ac-metric-meta">{settings ? `${settings.currency || 'MAD'} · TVA ${settings.tax_rate ?? 20}%` : '—'}</span>
+          <strong className="ac-metric-val" data-company-name aria-live="polite">{typeof settings?.company_name === 'string' && settings.company_name.trim()
+            ? settings.company_name.trim()
+            : companySummaryStatus === 'loading' ? 'Chargement…' : companySummaryStatus === 'error' ? 'Indisponible' : companySummaryStatus === 'idle' ? 'Nom non chargé' : 'Nom à renseigner'}</strong>
+          <span className="ac-metric-meta">{settings ? `${settings.currency || 'MAD'} · TVA ${settings.tax_rate ?? 20}%${companySummaryStatus === 'loading' ? ' · Actualisation…' : companySummaryStatus === 'error' ? ' · non actualisé' : ''}` : companySummaryStatus === 'error' ? 'Paramètres indisponibles' : companySummaryStatus === 'idle' ? 'Ouvrez Société pour actualiser' : companySummaryStatus === 'loading' ? 'Chargement des paramètres…' : 'Aucun nom renseigné'}</span>
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Synchronisation</span>
@@ -1192,7 +1206,7 @@ if (needsCompanySettings && loading && !settings) return (
       )}
 
       {activeTab === 'profile' && (
-        <div>
+        <div className="ac-settings-profile">
           <section className="ac-panel profile-qr-section" aria-labelledby="profile-qr-title">
             <div className="profile-qr-heading"><div><h2 id="profile-qr-title">Connexion par QR</h2><p>Connectez un téléphone avec un code à usage unique.</p></div>
               <button type="button" className="secondary" aria-expanded={qrSectionOpen} aria-controls="profile-qr-content" onClick={() => setQrSectionOpen(open => !open)}>{qrSectionOpen ? 'Fermer' : 'Ouvrir'}</button>
@@ -1367,13 +1381,14 @@ if (needsCompanySettings && loading && !settings) return (
             </button>
           </div>
           )}
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 8 }} data-settings-anchor="passkeys">Mes clés d&apos;accès (passkeys)</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              Biométrie et clés enregistrées pour <strong>cet appareil</strong>.
-              Supprimer retire la clé du site Atlas ; le navigateur peut aussi la retirer de l&apos;appareil (sinon : Réglages système → Mots de passe / Clés d&apos;accès).
-            </p>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+          <section className="ac-panel ac-settings-security-card ac-settings-passkeys">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2 data-settings-anchor="passkeys">Mes clés d&apos;accès</h2>
+                <span className="ac-settings-panel-sub">Passkeys biométriques ou clés de sécurité enregistrées pour ce compte. La révocation côté Atlas n’efface pas nécessairement la passkey du trousseau de l’appareil.</span>
+              </div>
+            </div>
+            <div className="ac-settings-passkey-actions">
               {isWebAuthnAvailable() && (
                 <button type="button" className="secondary" style={{ padding: '6px 12px', fontSize: 13 }} disabled={passkeyAdding || passkeysLoading} onClick={() => addPasskey()}>
                   {passkeyAdding ? 'Enregistrement…' : '+ Ajouter une passkey'}
@@ -1393,7 +1408,8 @@ if (needsCompanySettings && loading && !settings) return (
               <p style={{ fontSize: 13, color: 'var(--muted)' }}>Aucune clé enregistrée sur cet appareil. Utilisez « + Ajouter une passkey » (biométrie ou clé de sécurité), comme sur mobile.</p>
             )}
             {passkeys.length > 0 && (
-              <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
+              <div className="ac-passkey-table-wrap">
+              <table className="ac-passkey-table">
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--muted)' }}>
                     <th style={{ padding: '6px 4px' }}>Appareil / biométrie</th>
@@ -1425,17 +1441,21 @@ if (needsCompanySettings && loading && !settings) return (
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
-          </div>
+          </section>
 
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 12 }}>Sécurité d&apos;accès (WebAuthn / FIDO2)</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              Biométrie (Face ID, Touch ID, Windows Hello) et clés physiques (YubiKey…).
-            </p>
+          <section className="ac-panel ac-settings-security-card ac-settings-webauthn">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Sécurité d&apos;accès (WebAuthn / FIDO2)</h2>
+                <span className="ac-settings-panel-sub">Biométrie (Face ID, Touch ID, Windows Hello) et clés physiques (YubiKey et autres).</span>
+              </div>
+            </div>
             {adminConfig?.webauthn && (
               <>
-                <div className="form-row" data-settings-anchor="webauthn">
+                <div className="ac-settings-webauthn__fields">
+                <div className="form-row ac-settings-webauthn__field" data-settings-anchor="webauthn">
                   <label>Type d&apos;attestation</label>
                   <Select
                     value={adminConfig.webauthn.attestation || 'none'}
@@ -1450,7 +1470,7 @@ if (needsCompanySettings && loading && !settings) return (
                     <option value="enterprise">Entreprise (flotte gérée)</option>
                   </Select>
                 </div>
-                <div className="form-row">
+                <div className="form-row ac-settings-webauthn__field">
                   <label>Exiger PIN / biométrie sur la clé</label>
                   <Select
                     value={adminConfig.webauthn.user_verification || 'preferred'}
@@ -1464,7 +1484,8 @@ if (needsCompanySettings && loading && !settings) return (
                     <option value="discouraged">Désactivé si possible</option>
                   </Select>
                 </div>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 12 }}>
+                </div>
+                <label className="ac-settings-webauthn__toggle">
                   <input
                     type="checkbox"
                     checked={!!adminConfig.webauthn.fido2_only}
@@ -1475,18 +1496,18 @@ if (needsCompanySettings && loading && !settings) return (
                   />
                   Préférer authentifiants certifiés FIDO2
                 </label>
-                <ul style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, paddingLeft: 18 }}>
+                <ul className="ac-settings-webauthn__notes">
                   {(adminConfig.webauthn.fido2_notes || []).map((n: string, i: number) => (
                     <li key={i}>{n}</li>
                   ))}
                 </ul>
 
-<button type="button" onClick={saveAdminConfig} style={{ marginTop: 12 }}>
-                  Enregistrer la config WebAuthn
+<button type="button" className="primary ac-settings-webauthn__save" onClick={saveAdminConfig}>
+                  <ShieldCheck size={15} aria-hidden="true" /> Enregistrer la config WebAuthn
                 </button>
               </>
             )}
-          </div>
+          </section>
 
           {/* v0.7.7 — sécurité du compte (2FA, appareils connectés, compte) : sortie de l'onglet Agent */}
           <AccountSecurityPanel
@@ -3769,7 +3790,7 @@ if (needsCompanySettings && loading && !settings) return (
         , document.body)}
 
       {activeTab === 'admin' && (canAccessAdminSettings() || isOwner) && (
-        <div>
+        <div className="ac-settings-admin">
       <div className="ac-panel">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ minWidth: 0, flex: '1 1 260px' }}>

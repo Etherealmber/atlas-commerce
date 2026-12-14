@@ -822,7 +822,7 @@ export const api = {
         quotes_open: number;
       };
     }>('/api/nav-badges'),
-  getSettings: () => request<{ data: any }>('/api/settings'),
+  getSettings: (fresh = false) => request<{ data: any }>('/api/settings', fresh ? { cache: 'no-store' } : undefined),
   updateSettings: (body: any) => request('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
 
   getProducts: (params?: { q?: string; category?: string; parent_id?: number; include_variants?: boolean; fields?: 'mobile' | 'light' | string; limit?: number; fresh?: boolean }) => {
