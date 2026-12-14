@@ -16,7 +16,7 @@ import { normalizeRole, canMutateBusiness } from '../lib/rbac';
 import { apiFail } from '../lib/api-response';
 import { validateReceiptWrite, validateBillWrite } from '../lib/validate';
 import { afterBusinessMutation } from '../lib/delete-coord';
-import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 import { ensureBillReceive, ensureStockLocations } from './inventoryOps';
 import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 import { reverseBillReceipts } from '../lib/billReceiptReversal';
@@ -704,8 +704,10 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     const status = c.req.query('status') || '';
     const limit = Math.max(1, Math.min(2000, Number(c.req.query('limit') || 500)));
     const cacheKey = `bills:list:s=${status}:l=${limit}`;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.CACHE, cacheKey, 300, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, cacheKey, 300, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     let sql = `SELECT * FROM bills`;
@@ -717,8 +719,8 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     sql += ` ORDER BY id DESC LIMIT ?`;
     binds.push(limit);
     const { results } = await c.env.DB.prepare(sql).bind(...binds).all();
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, cacheKey, results || [], 300, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, cacheKey, results || [], 300, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: results });
   });
@@ -1176,8 +1178,10 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
     }
     const limit = Math.max(1, Math.min(2000, Number(c.req.query('limit') || 500)));
     const cacheKey = `receipts:list:l=${limit}`;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.CACHE, cacheKey, 300, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, cacheKey, 300, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, count: hit.length, cached: true });
     }
     await ensureReceiptSituationColumn(c.env.DB);
@@ -1196,8 +1200,8 @@ export function registerBillsReceiptsRoutes(app: Hono<any>, deps: BillsReceiptsR
       const q = await c.env.DB.prepare(`SELECT * FROM receipts ORDER BY id DESC LIMIT ?`).bind(limit).all();
       results = q.results || [];
     }
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, cacheKey, results, 300, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, cacheKey, results, 300, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: results, count: results.length });
   });

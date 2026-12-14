@@ -1,6 +1,6 @@
 import { scopedKey } from '../lib/dataScope';
 import type { Hono } from 'hono';
-import { doCacheGet, doCachePut } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen } from '../lib/cache';
 import { schemaOnceForDb } from '../lib/schema';
 import { normalizeInventoryRole, roleCanSeeFinancial } from '../lib/inventory-policy';
 
@@ -386,7 +386,8 @@ export function registerMetricsRoutes(app: Hono<any>, deps: MetricsRouteDeps): v
     // Key contains « dash » so business writes (bumpCacheGen) invalidate it.
     const includeLegacyAudit = c.env.JOURNAL_ARCHIVE_MODE !== 'buffered' || c.env.ATLAS_DEMO === '1';
     const cacheKey = `dash-metrics:${includeLegacyAudit ? 'legacy' : 'r2'}:${days}:${dates[dates.length - 1]}`;
-    let full = await doCacheGet<{ dates: string[]; series: Record<string, (number | null)[]> }>(c.env.CACHE, cacheKey, 300, c.env);
+    const cacheGeneration = await getCacheGen(c.env.CACHE, c.env);
+    let full = await doCacheGet<{ dates: string[]; series: Record<string, (number | null)[]> }>(c.env.CACHE, cacheKey, 300, c.env, cacheGeneration);
     let cache = 'hit';
     if (!full) {
       // Every business write drops the shared cache; a burst of writes (a
@@ -407,7 +408,7 @@ export function registerMetricsRoutes(app: Hono<any>, deps: MetricsRouteDeps): v
       const levels = await levelSeries(db, dates, levelsNow, flows);
       full = { dates, series: { ...flows, ...levels } };
       rememberMetrics(cacheKey, full);
-      await doCachePut(c.env.CACHE, cacheKey, full, 300, c.env);
+      await doCachePut(c.env.CACHE, cacheKey, full, 300, cacheGeneration, c.env);
     }
     const series: Record<string, (number | null)[]> = {};
     const kinds: Record<string, MetricKind> = {};

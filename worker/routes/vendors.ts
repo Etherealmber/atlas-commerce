@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { bumpCacheGen, doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
+import { bumpCacheGen, doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { validateVendorWrite } from '../lib/validate';
 import { apiFail } from '../lib/api-response';
@@ -14,8 +14,10 @@ export function registerVendorRoutes(app: Hono<any>, deps: VendorRouteDeps): voi
   const { requireBizMutator, checkConfirmPassword, writeAudit } = deps;
 
   app.get('/api/vendors', async (c) => {
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.CACHE, 'vendors:list', 300, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, 'vendors:list', 300, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     let results: any[] = [];
@@ -38,8 +40,8 @@ export function registerVendorRoutes(app: Hono<any>, deps: VendorRouteDeps): voi
       const r = await c.env.DB.prepare(`SELECT * FROM vendors ORDER BY name LIMIT 1000`).all();
       results = r.results || [];
     }
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, 'vendors:list', results, 300, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'vendors:list', results, 300, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: results });
   });

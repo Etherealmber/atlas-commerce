@@ -4,7 +4,7 @@ import { schemaOnce, addColumnIfMissing } from '../lib/schema';
 import { billReceiptHash, commitBillReceipt, ensureBillReceiptOperations, findBillReceiptOperation, verifyReceiptReplay } from '../lib/billReceiptAtomic';
 import { bumpPlacementRevision, ensureOfflineOpsSchema } from '../lib/idempotency';
 import { afterBusinessMutation } from '../lib/delete-coord';
-import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 import { roundCurrency } from '../lib/financeCore';
 import { nextDocumentNumber } from '../lib/numbering';
 import { assertSafeOutboundUrl } from '../lib/security';
@@ -295,8 +295,10 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
         return c.json({ success: true, data });
       }
 
-      if (hasLiveCache(c.env)) {
-        const hit = await doCacheGet<any[]>(c.env.CACHE, 'inventory:locations', 300, c.env);
+      const cacheEnabled = hasLiveCache(c.env);
+      const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+      if (cacheEnabled) {
+        const hit = await doCacheGet<any[]>(c.env.CACHE, 'inventory:locations', 300, c.env, cacheGeneration);
         if (hit) return c.json({ success: true, data: hit, cached: true });
       }
       await ensureStockLocations(c.env.DB);
@@ -317,8 +319,8 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
         const r2 = await c.env.DB.prepare(`SELECT * FROM stock_locations ORDER BY name`).all();
         results = r2.results || [];
       }
-      if (hasLiveCache(c.env)) {
-        await doCachePut(c.env.CACHE, 'inventory:locations', results, 300, c.env);
+      if (cacheEnabled) {
+        await doCachePut(c.env.CACHE, 'inventory:locations', results, 300, cacheGeneration, c.env);
       }
       return c.json({ success: true, data: results });
     } catch (e: any) {

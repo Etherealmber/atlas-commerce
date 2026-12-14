@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { rateLimit } from '../lib/security';
 import { canFloorStock, canMutateBusiness } from '../lib/rbac';
 import { sessionUserFromHeader } from '../lib/authHelpers';
-import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 import { afterBusinessMutation } from '../lib/delete-coord';
 
 interface CategoriesUnitsRouteDeps {
@@ -117,8 +117,10 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
   });
 
   app.get('/api/categories', async (c) => {
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.CACHE, 'categories:list', 600, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, 'categories:list', 600, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureCategoriesTable(c.env.DB);
@@ -133,8 +135,8 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       .filter((u) => u.name && !names.has(String(u.name).toLowerCase()))
       .map((u) => ({ id: null, name: u.name, description: '', sort_order: 999, from_products: true }));
     const data = [...(results || []), ...extra];
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, 'categories:list', data, 600, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'categories:list', data, 600, cacheGeneration, c.env);
     }
     return c.json({ success: true, data });
   });
@@ -229,8 +231,10 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
   });
 
   app.get('/api/units', async (c) => {
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.CACHE, 'units:list', 600, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, 'units:list', 600, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureUnitsTable(c.env.DB);
@@ -245,8 +249,8 @@ export function registerCategoriesUnitsRoutes(app: Hono<any>, deps: CategoriesUn
       .filter((u) => u.name && !names.has(String(u.name).toLowerCase()))
       .map((u) => ({ id: null, name: u.name, symbol: '', sort_order: 999, from_products: true }));
     const data = [...(results || []), ...extra];
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, 'units:list', data, 600, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'units:list', data, 600, cacheGeneration, c.env);
     }
     return c.json({ success: true, data });
   });

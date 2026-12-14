@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { doCacheGet, doCachePut, hasLiveCache, invalidateDashboardCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache, invalidateDashboardCache } from '../lib/cache';
 import { afterBusinessMutation } from '../lib/delete-coord';
 import { canMutateBusiness, normalizeRole } from '../lib/rbac';
 
@@ -66,8 +66,10 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
     const limit = Math.min(Number(c.req.query('limit') || 50), 200);
     const compact = c.req.query('compact') !== '0';
     const cacheKey = `mobile-actions:list:s=${status}:l=${limit}:c=${compact ? 1 : 0}`;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.CACHE, cacheKey, 120, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, cacheKey, 120, c.env, cacheGeneration);
       if (hit) {
         return c.json({ success: true, data: hit, meta: { compact }, cached: true }, 200, {
           'Cache-Control': 'private, max-age=8',
@@ -108,8 +110,8 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
         return row;
       }
     });
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, cacheKey, rows, 120, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, cacheKey, rows, 120, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: rows, meta: { compact } }, 200, {
       'Cache-Control': 'private, max-age=8',
@@ -119,8 +121,10 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
   app.get('/api/mobile-actions/stats', async (c) => {
     const limited = refreshLimitGate(c, 'mobile-actions-stats', 60);
     if (limited) return limited;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any>(c.env.CACHE, 'mobile-actions:stats', 120, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any>(c.env.CACHE, 'mobile-actions:stats', 120, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureMobileActionsTable(c.env.DB);
@@ -136,8 +140,8 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       today: Number(today?.n || 0),
       source: 'd1',
     };
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, 'mobile-actions:stats', statsData, 120, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'mobile-actions:stats', statsData, 120, cacheGeneration, c.env);
     }
     return c.json({
       success: true,
@@ -397,8 +401,10 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
   app.get('/api/hub/snapshot', async (c) => {
     const limited = refreshLimitGate(c, 'hub-snapshot', 60);
     if (limited) return limited;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any>(c.env.CACHE, 'hub:snapshot', 120, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any>(c.env.CACHE, 'hub:snapshot', 120, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, meta: { source: 'cache' } });
     }
     await ensureMobileActionsTable(c.env.DB);
@@ -420,8 +426,8 @@ export function registerMobileActionsRoutes(app: Hono<any>, deps: MobileActionsR
       lastActionAt: lastAction?.created_at ? String(lastAction.created_at) : null,
       updatedAt: lastAction?.created_at ? String(lastAction.created_at) : null,
     };
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, 'hub:snapshot', snap, 120, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'hub:snapshot', snap, 120, cacheGeneration, c.env);
     }
     return c.json({
       success: true,

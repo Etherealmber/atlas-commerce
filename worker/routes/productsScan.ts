@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { normalizeProductImageReference } from '../lib/product-images';
 import { ensureProductActors, withInventoryActors } from '../lib/inventory-actors';
 import { schemaOnce, schemaOnceForDb, addColumnIfMissing, knownTableColumns } from '../lib/schema';
-import { doCacheGet, doCachePut, invalidateDashboardCache, DEFAULT_CACHE_TTL } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, invalidateDashboardCache, DEFAULT_CACHE_TTL } from '../lib/cache';
 import { canFloorStock, canHardDeleteStock } from '../lib/rbac';
 import { apiFail } from '../lib/api-response';
 import { proactiveFtsHealth, ensureProductSearchIndex } from '../lib/reliability';
@@ -168,8 +168,9 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     const cacheable = !q && !parentId && !category;
     const prodCacheSlug = `products:${[includeVariants ? 'v' : 'p', variantsOnly ? 'vo' : '', light ? 'm6-actors-images-price-dual-unit' : desktopDeferredImages ? 'desktop-deferred-v1' : 'f-actors', String(limit)].filter(Boolean).join(':')}`;
     const prodTtl = Math.max(120, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL));
+    const cacheGeneration = cacheable ? await getCacheGen(c.env.CACHE, c.env) : null;
     if (cacheable && !fresh) {
-      const hit = await doCacheGet<any>(c.env.CACHE, prodCacheSlug, prodTtl, c.env);
+      const hit = await doCacheGet<any>(c.env.CACHE, prodCacheSlug, prodTtl, c.env, cacheGeneration);
       if (hit) {
         return c.json(
           { success: true, data: (hit as any[]).map(r => scrubProductForRole(withInventoryActors(r), normalizeInventoryRole(sessionUserFromHeader(c.req.header('Authorization')).role))), meta: { cache: 'hit', fields: light ? 'mobile' : 'full' } },
@@ -254,7 +255,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
       }
     }
     if (cacheable && !fallbackUsed) {
-      await doCachePut(c.env.CACHE, prodCacheSlug, results, light ? Math.max(prodTtl, 180) : prodTtl, c.env);
+      await doCachePut(c.env.CACHE, prodCacheSlug, results, light ? Math.max(prodTtl, 180) : prodTtl, cacheGeneration, c.env);
     }
     // v0.7.1 — inventory privacy: omit price/cost fields server-side per role.
     const listRole = normalizeInventoryRole(sessionUserFromHeader(c.req.header('Authorization')).role);

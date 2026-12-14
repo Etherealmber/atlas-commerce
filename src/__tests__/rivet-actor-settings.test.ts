@@ -186,13 +186,13 @@ describe('read-only provider health in Settings', () => {
           latency_ms: 0,
           credential_source: 'worker_env',
           diagnostic: {
-            stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected',
+            stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected', errorName: 'TypeError',
           },
           probes: {
             read_write: {
               configured: true, attempted: true, connected: false, status: 'network_error',
               failure_category: 'network_error', latency_ms: 0,
-              diagnostic: { stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected' },
+              diagnostic: { stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected', errorName: 'TypeError' },
             },
             read_only: {
               configured: true, attempted: true, connected: true, status: 'connected',
@@ -214,8 +214,60 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('lecture seule — PING réussi · 9 ms');
       expect(host.textContent).toContain('appel fetch HTTPS');
       expect(host.textContent).toContain('fetch() rejeté avant réponse HTTP');
+      expect(host.textContent).toContain('classe fetch : TypeError');
       expect(host.textContent).toContain('source : liaison Worker');
       expect(host.textContent).not.toContain('test-only-upstash');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('distinguishes invalid HTTP JSON, stored-cache JSON, and generic Redis command failures', async () => {
+    const httpJsonDiagnostic = {
+      stage: 'response', httpStatus: 200, credentialSource: 'worker_env', reason: 'json_parse_failed',
+    };
+    apiMock.getProviderHealth.mockResolvedValue({
+      ...connectedHealth,
+      data: {
+        ...connectedHealth.data,
+        cache: {
+          ...connectedHealth.data.cache,
+          last_failure: {
+            operation: 'cache_read', category: 'invalid_response', at: '2026-12-12T04:04:00.000Z',
+            diagnostic: {
+              stage: 'response', httpStatus: null, credentialSource: 'worker_env', reason: 'cache_value_json_invalid',
+            },
+          },
+        },
+        upstash: {
+          selected: true, configured: true, connected: false, status: 'invalid_response',
+          failure_category: 'invalid_response', latency_ms: 2, credential_source: 'worker_env',
+          diagnostic: httpJsonDiagnostic,
+          probes: {
+            read_write: {
+              configured: true, attempted: true, connected: false, status: 'invalid_response',
+              failure_category: 'invalid_response', latency_ms: 2, diagnostic: httpJsonDiagnostic,
+            },
+            read_only: {
+              configured: true, attempted: true, connected: false, status: 'command_error',
+              failure_category: 'command_error', latency_ms: 3,
+              diagnostic: {
+                stage: 'response', httpStatus: 200, credentialSource: 'worker_env', reason: 'redis_command_error',
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('corps HTTP non JSON');
+      expect(host.textContent).toContain('JSON du cache stocké invalide');
+      expect(host.textContent).toContain('commande Redis refusée');
+      expect(host.textContent).not.toContain('commande PING refusée par Redis');
     } finally {
       await act(async () => root.unmount());
       host.remove();

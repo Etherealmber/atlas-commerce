@@ -458,6 +458,7 @@ export const api = {
           httpStatus: number | null;
           credentialSource: 'worker_env' | 'none';
           reason: string | null;
+          errorName?: string | null;
         };
       } | null;
     };
@@ -488,6 +489,7 @@ export const api = {
         httpStatus: number | null;
         credentialSource: 'worker_env' | 'none';
         reason: string | null;
+        errorName?: string | null;
       };
       probes: {
         read_write: {
@@ -502,6 +504,7 @@ export const api = {
             httpStatus: number | null;
             credentialSource: 'worker_env' | 'none';
             reason: string | null;
+            errorName?: string | null;
           };
         };
         read_only: {
@@ -516,6 +519,7 @@ export const api = {
             httpStatus: number | null;
             credentialSource: 'worker_env' | 'none';
             reason: string | null;
+            errorName?: string | null;
           };
         };
       };
