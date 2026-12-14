@@ -37,11 +37,21 @@ export type UpstashDiagnosticReason =
   | 'redis_command_error'
   | 'invalid_response'
   | 'json_parse_failed'
+  | 'cache_value_json_invalid'
   | 'response_read_failed'
   | 'response_too_large'
   | 'rust_core_unavailable'
   | 'command_build_failed'
   | 'unknown_failure';
+
+export type UpstashFetchErrorName =
+  | 'AbortError'
+  | 'TimeoutError'
+  | 'TypeError'
+  | 'NetworkError'
+  | 'Error'
+  | 'OtherError'
+  | 'UnknownError';
 
 /** Safe-to-return diagnostic fields only. Never add upstream text or credentials. */
 export type UpstashDiagnostic = {
@@ -49,6 +59,8 @@ export type UpstashDiagnostic = {
   httpStatus: number | null;
   credentialSource: UpstashCredentialSource;
   reason: UpstashDiagnosticReason | null;
+  /** Standard error name or a fixed fallback; never the provider's message or stack. */
+  errorName?: UpstashFetchErrorName;
 };
 
 export type UpstashResolvedCredentials = {
@@ -88,8 +100,11 @@ export type UpstashPingResult = {
 const REQUEST_TIMEOUT_MS = 1_500;
 const MAX_RESPONSE_BYTES = 2_100_000;
 const MAX_VALUE_BYTES = 2_000_000;
+const SAFE_FETCH_ERROR_NAMES = new Set<UpstashFetchErrorName>([
+  'AbortError', 'TimeoutError', 'TypeError', 'NetworkError', 'Error',
+]);
 
-type DiagnosticOverrides = Partial<Pick<UpstashDiagnostic, 'stage' | 'httpStatus' | 'reason'>>;
+type DiagnosticOverrides = Partial<Pick<UpstashDiagnostic, 'stage' | 'httpStatus' | 'reason' | 'errorName'>>;
 type RequestMetrics = { attempted: boolean; latencyMs: number | null; httpStatus: number | null };
 
 function reasonForCategory(category: UpstashFailureCategory): UpstashDiagnosticReason {
@@ -112,6 +127,19 @@ function defaultStage(category: UpstashFailureCategory): UpstashDiagnosticStage 
   if (category === 'network_error' || category === 'timeout') return 'fetch';
   if (category === 'auth_rejected' || category === 'redirect_rejected' || category === 'http_error') return 'upstash_http';
   return 'response';
+}
+
+function safeFetchErrorName(error: unknown): UpstashFetchErrorName {
+  try {
+    if (!error || typeof error !== 'object') return 'UnknownError';
+    const name = (error as { name?: unknown }).name;
+    if (typeof name !== 'string' || !name.trim()) return 'UnknownError';
+    return SAFE_FETCH_ERROR_NAMES.has(name as UpstashFetchErrorName)
+      ? name as UpstashFetchErrorName
+      : 'OtherError';
+  } catch {
+    return 'UnknownError';
+  }
 }
 
 /** Map only known, stable transport indicators; never return an exception message or cause. */
@@ -155,6 +183,7 @@ export class UpstashRedisError extends Error {
       httpStatus: diagnostic.httpStatus ?? null,
       credentialSource: 'none',
       reason: diagnostic.reason ?? reasonForCategory(category),
+      ...(diagnostic.errorName ? { errorName: diagnostic.errorName } : {}),
     };
   }
 }
@@ -169,6 +198,29 @@ export function upstashFailureCategory(error: unknown): UpstashFailureCategory {
   for (const category of categories) if (message === `upstash_cache_${category}`) return category;
   if (message === 'upstash_cache_rust_command_invalid' || message === 'upstash_cache_rust_core_allocation_failed') return 'invalid_response';
   return 'unknown';
+}
+
+function stripSurroundingQuotes(value: string): string {
+  const quote = value[0];
+  return value.length >= 2 && (quote === '"' || quote === "'") && value.at(-1) === quote
+    ? value.slice(1, -1).trim()
+    : value;
+}
+
+/** Accept common copy/paste forms from dotenv files without exposing their contents. */
+function normalizeBinding(value: string | undefined, key: string, stripBearer = false): string {
+  let normalized = String(value || '').trim();
+  const assignmentPrefix = new RegExp(`^${key}\\s*=\\s*`, 'i');
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const before = normalized;
+    normalized = stripSurroundingQuotes(normalized);
+    normalized = normalized.replace(assignmentPrefix, '').trim();
+    normalized = stripSurroundingQuotes(normalized);
+    if (stripBearer) normalized = normalized.replace(/^Bearer\s+/i, '').trim();
+    normalized = stripSurroundingQuotes(normalized);
+    if (normalized === before) break;
+  }
+  return normalized.trim();
 }
 
 function normalizedUpstashUrl(rawUrl: string): string | null {
@@ -205,9 +257,9 @@ function resolveToken(value: string | undefined): { token: string | null; reason
  * decryption path for Upstash credentials in this application.
  */
 export function resolveUpstashRedisCredentials(env: UpstashRedisConfig | undefined): UpstashResolvedCredentials {
-  const rawUrl = String(env?.UPSTASH_REDIS_REST_URL || '').trim();
-  const rawReadWrite = String(env?.UPSTASH_REDIS_REST_TOKEN || '').trim();
-  const rawReadOnly = String(env?.UPSTASH_REDIS_REST_READONLY_TOKEN || '').trim();
+  const rawUrl = normalizeBinding(env?.UPSTASH_REDIS_REST_URL, 'UPSTASH_REDIS_REST_URL');
+  const rawReadWrite = normalizeBinding(env?.UPSTASH_REDIS_REST_TOKEN, 'UPSTASH_REDIS_REST_TOKEN', true);
+  const rawReadOnly = normalizeBinding(env?.UPSTASH_REDIS_REST_READONLY_TOKEN, 'UPSTASH_REDIS_REST_READONLY_TOKEN', true);
   const readWrite = resolveToken(rawReadWrite);
   const readOnly = resolveToken(rawReadOnly);
   const url = rawUrl ? normalizedUpstashUrl(rawUrl) : null;
@@ -446,9 +498,13 @@ export class UpstashRedisRestCache {
       } catch (error) {
         finishRoundTrip();
         const timedOut = controller.signal.aborted;
+        const errorName = safeFetchErrorName(error);
+        const reason = timedOut ? 'request_timeout' : fetchFailureReason(error);
+        // Keep operational logs useful without serializing the URL, bearer token,
+        // exception message, cause chain, or stack.
+        console.error('[upstash-cache] REST fetch failed', { errorName, classification: reason });
         throw new UpstashRedisError(timedOut ? 'timeout' : 'network_error', {
-          stage: 'fetch',
-          reason: timedOut ? 'request_timeout' : fetchFailureReason(error),
+          stage: 'fetch', reason, errorName,
         });
       }
       if (metrics) metrics.httpStatus = response.status;

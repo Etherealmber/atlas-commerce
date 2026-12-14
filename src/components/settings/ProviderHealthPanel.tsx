@@ -29,6 +29,7 @@ type UpstashDiagnostic = {
   httpStatus: number | null;
   credentialSource: 'worker_env' | 'none';
   reason: string | null;
+  errorName?: string | null;
 };
 type UpstashTokenProbe = {
   configured: boolean;
@@ -150,6 +151,22 @@ const UPSTASH_STAGE_LABELS: Record<string, string> = {
   response: 'lecture de la réponse',
 };
 
+const UPSTASH_FETCH_ERROR_NAMES: Record<string, string> = {
+  AbortError: 'AbortError',
+  TimeoutError: 'TimeoutError',
+  TypeError: 'TypeError',
+  NetworkError: 'NetworkError',
+  Error: 'Error',
+  OtherError: 'autre erreur',
+  UnknownError: 'erreur inconnue',
+};
+
+function fetchErrorDetail(diagnostic?: UpstashDiagnostic): string {
+  if (diagnostic?.stage !== 'fetch' || !diagnostic.errorName) return '';
+  const safeName = UPSTASH_FETCH_ERROR_NAMES[diagnostic.errorName] || 'autre erreur';
+  return `classe fetch : ${safeName}`;
+}
+
 const UPSTASH_REASON_LABELS: Record<string, string> = {
   url_missing: 'URL absente des bindings Worker',
   url_invalid: 'URL absente ou non conforme au point REST Upstash HTTPS',
@@ -165,9 +182,10 @@ const UPSTASH_REASON_LABELS: Record<string, string> = {
   upstream_http_error: 'réponse HTTP en erreur',
   auth_rejected: 'Upstash a refusé le jeton',
   redirect_rejected: 'redirection refusée pour protéger le jeton',
-  redis_command_error: 'commande PING refusée par Redis',
+  redis_command_error: 'commande Redis refusée',
   invalid_response: 'réponse Redis non conforme',
   json_parse_failed: 'corps HTTP non JSON',
+  cache_value_json_invalid: 'JSON du cache stocké invalide',
   response_read_failed: 'lecture du corps HTTP interrompue',
   response_too_large: 'corps HTTP au-delà de la limite',
   rust_core_unavailable: 'noyau Rust/WASM indisponible',
@@ -179,9 +197,10 @@ function diagnosticDetail(diagnostic?: UpstashDiagnostic): string {
   if (!diagnostic) return '';
   const stage = diagnostic.stage ? UPSTASH_STAGE_LABELS[diagnostic.stage] || diagnostic.stage : '';
   const reason = diagnostic.reason ? UPSTASH_REASON_LABELS[diagnostic.reason] || diagnostic.reason : '';
+  const fetchError = fetchErrorDetail(diagnostic);
   const source = diagnostic.credentialSource === 'worker_env' ? 'liaison Worker' : 'aucun jeton';
   const httpStatus = diagnostic.httpStatus == null ? '' : ` · HTTP ${diagnostic.httpStatus}`;
-  const details = [stage, reason].filter(Boolean).join(' · ');
+  const details = [stage, reason, fetchError].filter(Boolean).join(' · ');
   return details ? `Diagnostic : ${details}${httpStatus} · source : ${source}.` : '';
 }
 
@@ -196,7 +215,8 @@ function probeDetail(probe?: UpstashTokenProbe): string {
   const httpStatus = probe.diagnostic.httpStatus == null ? '' : ` · HTTP ${probe.diagnostic.httpStatus}`;
   const stage = probe.diagnostic.stage ? UPSTASH_STAGE_LABELS[probe.diagnostic.stage] || probe.diagnostic.stage : '';
   const reason = probe.diagnostic.reason ? UPSTASH_REASON_LABELS[probe.diagnostic.reason] || probe.diagnostic.reason : '';
-  const cause = [stage, reason].filter(Boolean).join(' · ');
+  const fetchError = fetchErrorDetail(probe.diagnostic);
+  const cause = [stage, reason, fetchError].filter(Boolean).join(' · ');
   const networkHint = probe.diagnostic.stage === 'fetch' && probe.diagnostic.reason === 'fetch_rejected'
     ? ' · aucune réponse HTTP : vérifier l’URL Worker, DNS/TLS et l’accès sortant ; ce résultat ne prouve pas un jeton refusé'
     : '';
@@ -494,7 +514,7 @@ export default function ProviderHealthPanel() {
             {upstashReadFallbackNote && <p>{upstashReadFallbackNote}</p>}
             {upstashDiagnostic && <p>{upstashDiagnostic}</p>}
             {cacheActivity && <p>{cacheActivity}</p>}
-            <p>Aucun jeton ni détail d’exception amont n’est renvoyé au navigateur.</p>
+            <p>Aucun jeton, message ni stack d’exception amont n’est affiché.</p>
           </div>
         </details>
       </section>

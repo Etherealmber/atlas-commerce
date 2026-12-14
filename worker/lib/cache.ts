@@ -79,6 +79,7 @@ const memGens = new Map<string, { value: number; fetchedAt: number }>();
 /** Failed invalidations leave shared cache reads/writes disabled until a later bump succeeds. */
 const failedGenBumps = new Map<string, number>();
 const genBumpsInFlight = new Set<string>();
+const genReadsInFlight = new Map<string, number>();
 const genBumpRevisions = new Map<string, number>();
 const MEM_GEN_MS = 120_000; // 2 min before re-reading the shared cache generation
 
@@ -212,17 +213,38 @@ function markGenerationBumpFailed(key: string, floor: number): void {
   failedGenBumps.set(key, Math.max(failedGenerationFloor(key) || 1, floor));
 }
 
+function trimGenerationRevisions(exceptKey?: string): void {
+  for (const oldKey of genBumpRevisions.keys()) {
+    if (genBumpRevisions.size <= 80) break;
+    if (oldKey !== exceptKey && !genBumpsInFlight.has(oldKey) && !genReadsInFlight.has(oldKey)) {
+      genBumpRevisions.delete(oldKey);
+    }
+  }
+}
+
+function beginGenerationRead(key: string): number {
+  const revision = genBumpRevisions.get(key) || 0;
+  genReadsInFlight.set(key, (genReadsInFlight.get(key) || 0) + 1);
+  return revision;
+}
+
+function endGenerationRead(key: string): void {
+  const reads = genReadsInFlight.get(key) || 0;
+  if (reads <= 1) genReadsInFlight.delete(key);
+  else genReadsInFlight.set(key, reads - 1);
+  trimGenerationRevisions();
+}
+
+function generationReadIsCurrent(key: string, revision: number): boolean {
+  return (genBumpRevisions.get(key) || 0) === revision
+    && !genBumpsInFlight.has(key)
+    && failedGenerationFloor(key) === null;
+}
+
 function nextBumpRevision(key: string): number {
   const revision = (genBumpRevisions.get(key) || 0) + 1;
   genBumpRevisions.set(key, revision);
-  if (genBumpRevisions.size > 80) {
-    for (const oldKey of genBumpRevisions.keys()) {
-      if (oldKey !== key && !genBumpsInFlight.has(oldKey)) {
-        genBumpRevisions.delete(oldKey);
-        break;
-      }
-    }
-  }
+  trimGenerationRevisions(key);
   return revision;
 }
 
@@ -280,8 +302,13 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
   if (backend.kind === 'memory') return memGen?.value || 1;
 
   if (backend.kind === 'upstash') {
+    const revision = beginGenerationRead(memoKey);
     try {
-      const value = parseGeneration(await backend.client.get(scopedKey(GEN_KEY)));
+      const raw = await backend.client.get(scopedKey(GEN_KEY));
+      // A business mutation may have advanced or failed the generation while
+      // this request was in flight. Its older remote response must not win.
+      if (!generationReadIsCurrent(memoKey, revision)) return null;
+      const value = parseGeneration(raw);
       if (value === null) {
         recordCacheMetric(backend, 'errors');
         recordUpstashFailure(backend, 'generation_read', new UpstashRedisError('invalid_response', {
@@ -294,12 +321,16 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
       rememberGeneration(memoKey, value);
       return value;
     } catch (error) {
+      // Do not let a stale failure erase a generation installed by a newer bump.
+      if (!generationReadIsCurrent(memoKey, revision)) return null;
       // Never turn an unavailable generation into a potentially stale `g1`
       // lookup (or reuse an expired local memo) for this operation.
       recordCacheMetric(backend, 'errors');
       recordUpstashFailure(backend, 'generation_read', error);
       memGens.delete(memoKey);
       return null;
+    } finally {
+      endGenerationRead(memoKey);
     }
   }
 
@@ -307,9 +338,12 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
     memGens.delete(memoKey);
     return null;
   }
+  const revision = beginGenerationRead(memoKey);
   try {
     kvReadBudget++;
-    const value = parseGeneration(await backend.kv.get(GEN_KEY, 'text'));
+    const raw = await backend.kv.get(GEN_KEY, 'text');
+    if (!generationReadIsCurrent(memoKey, revision)) return null;
+    const value = parseGeneration(raw);
     if (value === null) {
       recordCacheMetric(backend, 'errors');
       memGens.delete(memoKey);
@@ -318,9 +352,12 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
     rememberGeneration(memoKey, value);
     return value;
   } catch {
+    if (!generationReadIsCurrent(memoKey, revision)) return null;
     recordCacheMetric(backend, 'errors');
     memGens.delete(memoKey);
     return null;
+  } finally {
+    endGenerationRead(memoKey);
   }
 }
 
@@ -454,7 +491,7 @@ export async function kvGetJson<T>(kv: KVNamespace | undefined, key: string, env
       parsed = JSON.parse(raw) as T;
     } catch (error) {
       if (backend.kind === 'upstash') {
-        throw new UpstashRedisError('invalid_response', { stage: 'response', reason: 'json_parse_failed' });
+        throw new UpstashRedisError('invalid_response', { stage: 'response', reason: 'cache_value_json_invalid' });
       }
       throw error;
     }
@@ -563,11 +600,14 @@ export async function doCacheGet<T>(
   key: string,
   ttlSeconds: number,
   env?: CacheProviderBindings,
+  generationSnapshot?: number | null,
 ): Promise<T | null> {
   // Generic cache traffic is served by isolate memory / the selected shared
-  // cache provider.
+  // cache provider. Routes may pass a generation captured before their D1 read.
   const backend = cacheBackend(kv, env);
-  const generation = await getCacheGen(kv, env);
+  const generation = generationSnapshot === undefined
+    ? await getCacheGen(kv, env)
+    : generationSnapshot;
   if (generation === null) {
     recordCacheMetric(backend, 'misses');
     return null;
@@ -583,11 +623,11 @@ export async function doCachePut(
   key: string,
   value: unknown,
   ttlSeconds: number,
+  generation: number | null,
   env?: CacheProviderBindings,
 ): Promise<void> {
   const ttl = Math.max(30, Math.min(3600, Math.floor(ttlSeconds || DEFAULT_CACHE_TTL)));
-  const generation = await getCacheGen(kv, env);
-  if (generation === null) {
+  if (generation === null || !Number.isSafeInteger(generation) || generation < 1) {
     recordCacheMetric(cacheBackend(kv, env), 'skipped_writes');
     return;
   }

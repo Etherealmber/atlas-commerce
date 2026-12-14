@@ -1,6 +1,6 @@
 import { extractDocumentVision, readVisionRequest } from '../lib/documentVision';
 import { afterBusinessMutation } from '../lib/delete-coord';
-import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 import { addColumnIfMissing, addColumnsIfMissing } from '../lib/schema';
 import { reserveBusinessNumber } from '../lib/numberSequences';
 import { round2, roundCurrency, roundTo } from '../lib/financeCore';
@@ -616,8 +616,10 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
       .toLowerCase();
     const category = String(c.req.query('category') || '').trim();
     const cacheKey = !q ? `employees:list:s=${status}:c=${category}` : '';
-    if (cacheKey && hasLiveCache(c.env)) {
-      const hit = await doCacheGet<{ data: any[]; categories: string[] }>(c.env.CACHE, cacheKey, 300, c.env);
+    const cacheEnabled = Boolean(cacheKey) && hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<{ data: any[]; categories: string[] }>(c.env.CACHE, cacheKey, 300, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit.data, categories: hit.categories, cached: true });
     }
     let sql = `SELECT * FROM employees WHERE 1=1`;
@@ -674,8 +676,8 @@ export function registerEmployeeRoutes(app: AtlasApp, deps: EmployeeRouteDeps): 
           .filter(Boolean),
       ),
     ].sort((a, b) => a.localeCompare(b, 'fr'));
-    if (cacheKey && hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, cacheKey, { data: rows, categories: cats }, 300, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, cacheKey, { data: rows, categories: cats }, 300, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: rows, categories: cats });
   });

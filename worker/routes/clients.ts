@@ -6,7 +6,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { apiFail } from '../lib/api-response';
 import { validateClientWrite } from '../lib/validate';
 import { ensureClientTaxExempt, ensureClientCreditLimit } from '../lib/clients-schema';
-import { doCacheGet, doCachePut, hasLiveCache } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 import { afterBusinessMutation } from '../lib/delete-coord';
 
 
@@ -48,8 +48,10 @@ export function registerClientRoutes(app: Hono<any>, deps: ClientRouteDeps): voi
   app.get('/api/clients', async (c) => {
     const gate = gateBiz(c);
     if (!gate.ok) return gate.response;
-    if (hasLiveCache(c.env)) {
-      const hit = await doCacheGet<any[]>(c.env.CACHE, 'clients:list', 300, c.env);
+    const cacheEnabled = hasLiveCache(c.env);
+    const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+    if (cacheEnabled) {
+      const hit = await doCacheGet<any[]>(c.env.CACHE, 'clients:list', 300, c.env, cacheGeneration);
       if (hit) return c.json({ success: true, data: hit, cached: true });
     }
     await ensureClientTaxExempt(c.env.DB);
@@ -75,8 +77,8 @@ export function registerClientRoutes(app: Hono<any>, deps: ClientRouteDeps): voi
       const r = await c.env.DB.prepare(`SELECT * FROM clients ORDER BY name LIMIT 1000`).all();
       results = r.results || [];
     }
-    if (hasLiveCache(c.env)) {
-      await doCachePut(c.env.CACHE, 'clients:list', results, 300, c.env);
+    if (cacheEnabled) {
+      await doCachePut(c.env.CACHE, 'clients:list', results, 300, cacheGeneration, c.env);
     }
     return c.json({ success: true, data: results });
   });

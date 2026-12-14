@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { checkRefreshLimit, doCacheGet, doCachePut, hasLiveCache, invalidateDashboardCache } from '../lib/cache';
+import { checkRefreshLimit, doCacheGet, doCachePut, getCacheGen, hasLiveCache, invalidateDashboardCache } from '../lib/cache';
 import { afterBusinessMutation } from '../lib/delete-coord';
 
 describe('shared cache without Durable Object dependencies', () => {
   it('stores, serves, and invalidates snapshots in isolate memory', async () => {
     expect(await doCacheGet(undefined, 'nav-badges', 300)).toBeNull();
-    await doCachePut(undefined, 'nav-badges', { invoices_unpaid: 4, vr_open: 2 }, 300);
+    await doCachePut(undefined, 'nav-badges', { invoices_unpaid: 4, vr_open: 2 }, 300, await getCacheGen(undefined));
 
     const hit = await doCacheGet<{ invoices_unpaid: number; vr_open: number }>(undefined, 'nav-badges', 300);
     expect(hit).toEqual({ invoices_unpaid: 4, vr_open: 2 });
@@ -13,7 +13,7 @@ describe('shared cache without Durable Object dependencies', () => {
     await invalidateDashboardCache(undefined);
     expect(await doCacheGet(undefined, 'nav-badges', 300)).toBeNull();
 
-    await doCachePut(undefined, 'clients:list', [{ id: 1 }], 300);
+    await doCachePut(undefined, 'clients:list', [{ id: 1 }], 300, await getCacheGen(undefined));
     expect(await doCacheGet(undefined, 'clients:list', 300)).toEqual([{ id: 1 }]);
     await afterBusinessMutation(undefined);
     expect(await doCacheGet(undefined, 'clients:list', 300)).toBeNull();
