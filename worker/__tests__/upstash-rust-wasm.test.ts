@@ -1,7 +1,21 @@
 import { expect, it } from 'vitest';
-import { upstashRustProtocol } from '../lib/upstashRustWasm';
+import {
+  upstashProtocol,
+  upstashRustProtocol,
+  upstashRustProtocolReady,
+  upstashWasmReady,
+} from '../lib/upstashRustWasm';
 
 const wasmIt = process.env.ATLAS_REQUIRE_WASM === '1' ? it : it.skip;
+const noWasmIt = upstashRustProtocolReady() ? it.skip : it;
+
+noWasmIt('selects the TypeScript/JSON protocol when the optional WASM artifact is absent or invalid', () => {
+  expect(upstashWasmReady()).toBe(false);
+  const protocol = upstashProtocol();
+  const decode = (body: Uint8Array) => new TextDecoder().decode(body);
+  expect(decode(protocol.buildCommand('PING'))).toBe('["PING"]');
+  expect(protocol.validateResponse('PING', 200, { result: 'PONG' })).toBe(0);
+});
 
 wasmIt('runs Upstash REST command encoding and response validation in the compiled Rust WASM core', () => {
   const rust = upstashRustProtocol();

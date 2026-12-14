@@ -150,11 +150,19 @@ async function main() {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (strict) throw new Error(`Rust Upstash toolchain unavailable: ${message}`);
-    console.warn('[upstash-wasm] WARN:', message);
     if (existsSync(outWasm)) {
-      const info = await verifyUpstashWasmBinary(outWasm);
-      console.log(`[upstash-wasm] Verified existing artifact (${info.sizeKiB} KiB, ABI v${info.abi}).`);
+      try {
+        const info = await verifyUpstashWasmBinary(outWasm);
+        console.log(`[upstash-wasm] Verified existing artifact (${info.sizeKiB} KiB, ABI v${info.abi}).`);
+        return;
+      } catch {
+        rmSync(outWasm, { force: true });
+        rmSync(cacheStampPath, { force: true });
+        console.warn('[upstash-wasm] WARN: Existing artifact failed verification; continuing with the TypeScript/JSON fallback.');
+        return;
+      }
     }
+    console.warn(`[upstash-wasm] WARN: ${message} Continuing with the TypeScript/JSON fallback.`);
     return;
   }
 
@@ -175,11 +183,19 @@ async function main() {
 
   rmSync(outWasm, { force: true });
   rmSync(cacheStampPath, { force: true });
-  console.log('[upstash-wasm] Running Rust unit tests...');
-  execSync(`cargo test --manifest-path "${manifestPath}"`, { stdio: 'inherit', cwd: rootDir });
-  console.log('[upstash-wasm] Building wasm32-unknown-unknown --release...');
-  execSync(`cargo build --manifest-path "${manifestPath}" --target wasm32-unknown-unknown --release`, { stdio: 'inherit', cwd: rootDir });
-  if (!existsSync(targetWasm)) throw new Error(`Rust Upstash WASM build did not produce ${targetWasm}`);
+  try {
+    console.log('[upstash-wasm] Running Rust unit tests...');
+    execSync(`cargo test --manifest-path "${manifestPath}"`, { stdio: 'inherit', cwd: rootDir });
+    console.log('[upstash-wasm] Building wasm32-unknown-unknown --release...');
+    execSync(`cargo build --manifest-path "${manifestPath}" --target wasm32-unknown-unknown --release`, { stdio: 'inherit', cwd: rootDir });
+    if (!existsSync(targetWasm)) throw new Error(`Rust Upstash WASM build did not produce ${targetWasm}`);
+  } catch (error) {
+    rmSync(outWasm, { force: true });
+    rmSync(cacheStampPath, { force: true });
+    if (strict) throw error;
+    console.warn('[upstash-wasm] WARN: Rust build failed; continuing with the TypeScript/JSON fallback.');
+    return;
+  }
 
   mkdirSync(dirname(outWasm), { recursive: true });
   copyFileSync(targetWasm, outWasm);
@@ -189,7 +205,9 @@ async function main() {
   } catch (error) {
     rmSync(outWasm, { force: true });
     rmSync(cacheStampPath, { force: true });
-    throw error;
+    if (strict) throw error;
+    console.warn('[upstash-wasm] WARN: Built artifact failed verification; continuing with the TypeScript/JSON fallback.');
+    return;
   }
   writeFileSync(cacheStampPath, JSON.stringify({
     fingerprint,

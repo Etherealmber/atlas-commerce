@@ -13,7 +13,7 @@ import {
   UpstashRedisRestCache,
   upstashFailureCategory,
   upstashRedisConfig,
-  upstashRustReady,
+  upstashWasmReady,
   type UpstashDiagnostic,
   type UpstashFailureCategory,
   type UpstashRedisConfig,
@@ -39,6 +39,8 @@ type CacheBackend =
 
 export type CacheMetricsSnapshot = {
   backend: 'upstash' | 'cloudflare_kv' | 'memory';
+  /** True when the optional Rust/WASM protocol is ready; false means Upstash uses JSON fallback. */
+  wasmReady: boolean;
   /** Counters belong to this Worker isolate, not the whole deployment. */
   scope: 'worker_isolate';
   hits: number;
@@ -112,19 +114,18 @@ function canKvWrite(): boolean {
 function cacheBackend(kv: KVNamespace | undefined, env?: CacheProviderBindings): CacheBackend {
   if (String(env?.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash') {
     const config = upstashRedisConfig(env);
-    if (config && upstashRustReady()) {
+    if (config) {
       // The non-secret endpoint host namespaces in-isolate cache entries if
-      // a staged environment changes Redis databases. Redis commands are
-      // available only when the verified Rust/WASM protocol core is bundled.
+      // a staged environment changes Redis databases. Protocol serialization
+      // uses WASM when available and falls back to the TypeScript JSON path.
       return {
         kind: 'upstash',
         identity: `upstash:${new URL(config.url).hostname}`,
         client: new UpstashRedisRestCache(config.url, config.token),
       };
     }
-    // Explicit Upstash selection with invalid credentials or no verified Rust
-    // protocol core is memory-only; never silently switch to another provider.
-    return { kind: 'memory', identity: config ? 'upstash-rust-unavailable' : 'upstash-unconfigured' };
+    // Invalid credentials remain memory-only; never silently switch providers.
+    return { kind: 'memory', identity: 'upstash-unconfigured' };
   }
   return kv && typeof (kv as any).get === 'function'
     ? { kind: 'kv', identity: 'cloudflare-kv', kv }
@@ -175,7 +176,7 @@ export function getCacheMetrics(kv: KVNamespace | undefined, env?: CacheProvider
   const backend = cacheBackend(kv, env);
   const backendName: CacheMetricsSnapshot['backend'] = backend.kind === 'kv' ? 'cloudflare_kv' : backend.kind;
   const counts = cacheMetricsByBackend.get(backend.identity) || EMPTY_CACHE_METRICS;
-  return { backend: backendName, scope: 'worker_isolate', ...counts };
+  return { backend: backendName, wasmReady: upstashWasmReady(), scope: 'worker_isolate', ...counts };
 }
 
 function generationScope(): string {

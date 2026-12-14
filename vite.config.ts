@@ -53,7 +53,7 @@ function atlasUpstashWasmPlugin(): Plugin {
   const rustManifest = resolve(rootDir, 'rust/atlas-upstash-core/Cargo.toml');
   const rustToolchain = resolve(rootDir, 'rust-toolchain.toml');
   const runUpstashWasmBuild = () => {
-    execFileSync(process.execPath, [buildScript, '--strict'], { cwd: rootDir, stdio: 'inherit' });
+    execFileSync(process.execPath, [buildScript], { cwd: rootDir, stdio: 'inherit' });
   };
   let builtInProcess = false;
   return {
@@ -61,6 +61,7 @@ function atlasUpstashWasmPlugin(): Plugin {
     buildStart() {
       if (builtInProcess) return;
       builtInProcess = true;
+      // WASM is an optimization; a missing toolchain/artifact is served by the TS/JSON protocol.
       runUpstashWasmBuild();
     },
     configureServer(server) {

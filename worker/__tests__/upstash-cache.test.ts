@@ -206,14 +206,57 @@ describe('optional Upstash shared read cache', () => {
     await expect(client.ping()).rejects.toMatchObject({ category: 'command_error' });
   });
 
-  it('classifies a Rust command-builder failure as invalid response, not a network outage', async () => {
+  it('falls back to JSON when the preferred command builder fails', async () => {
     const restore = installUpstashRustProtocolForTest({
       ...upstashTestRustProtocol,
       buildCommand() { throw new Error('upstash_cache_rust_command_invalid'); },
     });
     try {
-      const client = new UpstashRedisRestCache(URL, TOKEN);
-      await expect(client.ping()).rejects.toMatchObject({ category: 'invalid_response' });
+      const redis = mockRedis();
+      const probe = await new UpstashRedisRestCache(URL, TOKEN).probePing();
+      expect(probe).toMatchObject({ attempted: true, connected: true, category: null });
+      expect(redis.calls[0]?.command).toEqual(['PING']);
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps the Upstash health PING and shared cache live when the optional WASM core is absent', async () => {
+    restoreUpstashProtocol?.();
+    restoreUpstashProtocol = installUpstashRustProtocolForTest(null);
+    const redis = mockRedis();
+    const client = new UpstashRedisRestCache(URL, TOKEN);
+
+    const probe = await client.probePing();
+    expect(probe).toMatchObject({ attempted: true, connected: true, category: null });
+    expect(redis.calls[0]?.command).toEqual(['PING']);
+
+    const kv = mockKv();
+    const scope = `upstash-json-fallback-${crypto.randomUUID()}`;
+    const key = `dashboard:${crypto.randomUUID()}`;
+    await runInDataScope(scope, async () => {
+      await doCachePut(kv, key, { source: 'json-fallback' }, 90, env);
+      expect(await doCacheGet(kv, key, 90, env)).toEqual({ source: 'json-fallback' });
+    });
+
+    expect(hasLiveCache({ ...env, CACHE: kv })).toBe(true);
+    expect(redis.calls.some((call) => call.command[0] === 'SET')).toBe(true);
+    expect(getCacheMetrics(kv, env)).toMatchObject({ backend: 'upstash', wasmReady: false });
+    expect(kv.get).not.toHaveBeenCalled();
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
+  it('falls back to JSON validation when the preferred protocol throws at runtime', async () => {
+    const restore = installUpstashRustProtocolForTest({
+      ...upstashTestRustProtocol,
+      validateResponse() { throw new Error(`wasm trap with secret ${TOKEN}`); },
+    });
+    try {
+      const redis = mockRedis();
+      const probe = await new UpstashRedisRestCache(URL, TOKEN).probePing();
+      expect(probe).toMatchObject({ attempted: true, connected: true, category: null });
+      expect(redis.fetcher).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(probe)).not.toContain(TOKEN);
     } finally {
       restore();
     }

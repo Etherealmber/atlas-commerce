@@ -1,11 +1,12 @@
-import { upstashRustProtocol, upstashRustProtocolReady } from './upstashRustWasm';
+import { upstashProtocol, upstashWasmReady as rustWasmReady } from './upstashRustWasm';
 
 /**
  * Upstash Redis REST transport for the Worker shared read cache.
  *
- * Cloudflare Workers cannot use Redis raw TCP. Rust/WASM builds and validates
- * every Upstash command/response; the Worker supplies only platform HTTPS
- * `fetch`, response streaming, and abort handling. Cache failures remain misses.
+ * Cloudflare Workers cannot use Redis raw TCP. The compiled Rust/WASM core
+ * builds and validates commands when bundled; a TypeScript/JSON implementation
+ * keeps the REST path available when that optional artifact is absent or fails.
+ * The Worker supplies HTTPS `fetch`, response streaming, and abort handling.
  */
 export type UpstashRedisConfig = {
   UPSTASH_REDIS_REST_URL?: string;
@@ -243,8 +244,13 @@ export function upstashRedisConfig(env: UpstashRedisConfig | undefined): { url: 
   return { url: resolved.url, token: resolved.readWriteToken };
 }
 
+export function upstashWasmReady(): boolean {
+  return rustWasmReady();
+}
+
+/** @deprecated Prefer upstashWasmReady; the JSON protocol remains usable without Rust. */
 export function upstashRustReady(): boolean {
-  return upstashRustProtocolReady();
+  return upstashWasmReady();
 }
 
 function monotonicNow(): number {
@@ -391,13 +397,7 @@ export class UpstashRedisRestCache {
     minimum = 0,
     metrics?: RequestMetrics,
   ): Promise<unknown> {
-    let protocol;
-    try {
-      protocol = upstashRustProtocol();
-    } catch {
-      throw new UpstashRedisError('rust_core_unavailable', { stage: 'protocol', reason: 'rust_core_unavailable' });
-    }
-
+    const protocol = upstashProtocol();
     let requestBody: string;
     try {
       requestBody = new TextDecoder().decode(protocol.buildCommand(command, key, value, ttlSeconds, minimum));

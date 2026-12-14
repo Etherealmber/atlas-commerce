@@ -23,7 +23,7 @@ const connectedHealth = {
   data: {
     checked_at: '2026-12-12T04:02:00.000Z',
     cache: {
-      backend: 'upstash', scope: 'worker_isolate',
+      backend: 'upstash', wasmReady: true, scope: 'worker_isolate',
       hits: 4, misses: 2, errors: 1, writes: 3, write_errors: 1, skipped_writes: 0,
     },
     rivet: {
@@ -106,8 +106,30 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('Activité locale · Upstash · hit 4 · miss 2 · erreurs 1');
       expect(host.textContent).toContain('écritures fournisseur réussies 3');
       expect(host.textContent).toContain('Compteurs de cet isolate Worker uniquement');
+      expect(host.textContent).toContain('ProtocoleWASMRust/WASM actif');
+      expect(host.textContent).toContain('Protocole actif : Rust/WASM.');
       expect(host.textContent).not.toContain('enveloppe synthétique');
       expect(host.textContent).not.toContain('Tester JournalBuffer');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('indicates the TypeScript/JSON protocol when Upstash is selected without WASM', async () => {
+    apiMock.getProviderHealth.mockResolvedValue({
+      ...connectedHealth,
+      data: {
+        ...connectedHealth.data,
+        cache: { ...connectedHealth.data.cache, wasmReady: false },
+      },
+    });
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('ProtocoleJSONrepli TypeScript/JSON');
+      expect(host.textContent).toContain('Protocole actif : TypeScript/JSON (repli).');
+      expect(host.textContent).toContain('PING 18 ms');
     } finally {
       await act(async () => root.unmount());
       host.remove();

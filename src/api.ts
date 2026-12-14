@@ -441,6 +441,7 @@ export const api = {
     checked_at: string;
     cache: {
       backend: 'upstash' | 'cloudflare_kv' | 'memory';
+      wasmReady: boolean;
       scope: 'worker_isolate';
       hits: number;
       misses: number;

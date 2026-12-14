@@ -41,6 +41,7 @@ type UpstashTokenProbe = {
 };
 type CacheActivity = {
   backend: 'upstash' | 'cloudflare_kv' | 'memory';
+  wasmReady: boolean;
   scope: 'worker_isolate';
   hits: number;
   misses: number;
@@ -143,7 +144,7 @@ function upstashStatusLabel(status?: string, failureCategory?: string | null): s
 
 const UPSTASH_STAGE_LABELS: Record<string, string> = {
   configuration: 'configuration Worker',
-  protocol: 'protocole Rust/WASM',
+  protocol: 'protocole Redis',
   fetch: 'appel fetch HTTPS',
   upstash_http: 'réponse HTTP Upstash',
   response: 'lecture de la réponse',
@@ -218,10 +219,13 @@ function cacheActivityDetail(cache?: CacheActivity): string {
   const backend = cache.backend === 'upstash' ? 'Upstash'
     : cache.backend === 'cloudflare_kv' ? 'Cloudflare KV'
       : 'mémoire locale';
+  const protocol = cache.backend === 'upstash'
+    ? ` Protocole actif : ${cache.wasmReady ? 'Rust/WASM' : 'TypeScript/JSON'}${cache.wasmReady ? '' : ' (repli)'}.`
+    : '';
   const failure = cache.last_failure
     ? ` Dernier échec Upstash : ${CACHE_OPERATION_LABELS[cache.last_failure.operation]} · ${upstashStatusLabel(cache.last_failure.category, cache.last_failure.category)} · ${diagnosticDetail(cache.last_failure.diagnostic)} (${cache.last_failure.at}).`
     : '';
-  return `Activité locale · ${backend} · hit ${safeCount(cache.hits)} · miss ${safeCount(cache.misses)} · erreurs ${safeCount(cache.errors)} · écritures fournisseur réussies ${safeCount(cache.writes)} · erreurs d’écriture ${safeCount(cache.write_errors)} · écritures ignorées ${safeCount(cache.skipped_writes)}. Compteurs de cet isolate Worker uniquement.${failure}`;
+  return `Activité locale · ${backend} · hit ${safeCount(cache.hits)} · miss ${safeCount(cache.misses)} · erreurs ${safeCount(cache.errors)} · écritures fournisseur réussies ${safeCount(cache.writes)} · erreurs d’écriture ${safeCount(cache.write_errors)} · écritures ignorées ${safeCount(cache.skipped_writes)}. Compteurs de cet isolate Worker uniquement.${protocol}${failure}`;
 }
 
 type ActorCardProps = {
@@ -342,8 +346,20 @@ export default function ProviderHealthPanel() {
     ? `Échec du cache · ${upstashStatusLabel(cache.last_failure.category, cache.last_failure.category)}`
     : !upstash && error ? 'Statut indisponible' : upstash ? upstashStatusLabel(upstash.status, upstash.failure_category) : 'Vérification…';
   const upstashTone = statusTone(upstashBadgeStatus);
+  const protocolMetric = !upstash
+    ? { value: !health ? error ? '—' : '…' : '—', hint: !health && !error ? 'vérification' : 'statut indisponible' }
+    : !upstash.selected
+      ? { value: '—', hint: 'Upstash non sélectionné' }
+      : !upstash.configured
+        ? { value: '—', hint: 'configuration incomplète' }
+        : !cache
+          ? { value: '—', hint: 'diagnostic indisponible' }
+          : cache.wasmReady
+            ? { value: 'WASM', hint: 'Rust/WASM actif' }
+            : { value: 'JSON', hint: 'repli TypeScript/JSON' };
   const upstashMetrics = [
     { label: 'PING', value: !health ? error ? '—' : '…' : upstash?.connected ? latency(upstash.latency_ms) : upstash?.probes?.read_write?.attempted ? 'Échec' : '—', hint: !health ? error ? 'statut indisponible' : 'vérification' : upstash?.connected ? 'REST confirmé' : 'connexion non confirmée' },
+    { label: 'Protocole', ...protocolMetric },
     { label: 'Hits', value: cache ? safeCount(cache.hits) : health ? '—' : error ? '—' : '…', hint: cache ? 'cache local' : health ? 'aucune mesure' : 'vérification' },
     { label: 'Misses', value: cache ? safeCount(cache.misses) : health ? '—' : error ? '—' : '…', hint: cache ? 'cache local' : health ? 'aucune mesure' : 'vérification' },
     { label: 'Écritures OK', value: cache ? safeCount(cache.writes) : health ? '—' : error ? '—' : '…', hint: cache ? 'fournisseur' : health ? 'aucune mesure' : 'vérification' },

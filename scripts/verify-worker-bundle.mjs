@@ -4,11 +4,12 @@
  * after `vite build`:
  *   1. `dist/company_stock/wrangler.json` and `dist/company_stock/index.js` exist
  *   2. `dist/client/index.html` exists
- *   3. Finance and Upstash Rust WASM binaries were bundled into Worker assets.
+ *   3. Finance WASM is required; Upstash Rust WASM is bundled and verified when present.
+ *      If the optional Upstash artifact is absent, the TypeScript/JSON protocol is used.
  *   4. Each bundled `.wasm` asset matches its source byte-for-byte and passes
  *      its C ABI, zero-import, command/result, and finance memory-safety checks.
  *
- * Never substitutes a fake binary or passes silently on missing WASM.
+ * Never substitutes a fake binary; finance WASM remains required, and CI can require Upstash WASM with ATLAS_REQUIRE_WASM=1.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -32,7 +33,6 @@ async function main() {
     ['Worker bundle entry', workerEntry],
     ['Client index.html', clientIndex],
     ['Source finance WASM binary', sourceWasm],
-    ['Source Upstash Rust WASM binary', sourceUpstashWasm],
   ]) {
     if (!existsSync(path)) {
       throw new Error(`${label} missing at ${path}`);
@@ -78,6 +78,13 @@ async function main() {
   }
 
   const bundledUpstashFiles = assets.filter((name) => name.includes('atlas_upstash_core') && name.endsWith('.wasm'));
+  const requireWasm = process.env.ATLAS_REQUIRE_WASM === '1' || process.argv.includes('--require-upstash-wasm');
+  if (!existsSync(sourceUpstashWasm)) {
+    if (requireWasm) throw new Error(`Required Upstash Rust WASM binary missing at ${sourceUpstashWasm}.`);
+    if (bundledUpstashFiles.length) throw new Error(`Upstash WASM assets were emitted without a source artifact at ${sourceUpstashWasm}.`);
+    console.log('[verify-bundle] Upstash WASM is absent; the TypeScript/JSON protocol fallback is active.');
+    return;
+  }
   if (bundledUpstashFiles.length === 0) {
     throw new Error(`Compiled Upstash Rust WASM binary was NOT bundled into ${workerAssetsDir}. Check worker/lib/upstashRustWasm.ts and vite.config.ts.`);
   }
