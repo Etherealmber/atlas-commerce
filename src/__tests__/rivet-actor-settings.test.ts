@@ -36,6 +36,7 @@ const connectedHealth = {
         journalBuffer: { status: 'healthy', latency_ms: 35, pending_count: 2, oldest_pending: '2026-12-12T04:00:00.000Z', last_failure: null },
         demoHub: { status: 'healthy', latency_ms: 29, read_rpc: 'pass' },
         restoreCoordinator: { status: 'healthy', latency_ms: 41, read_rpc: 'pass', schema: 1 },
+        authQr: { status: 'healthy', latency_ms: 32, read_rpc: 'pass', schema: 1 },
       },
     },
     upstash: { selected: true, configured: true, connected: true, status: 'connected', latency_ms: 18 },
@@ -58,7 +59,11 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('Actor journalBuffer');
       expect(host.textContent).toContain('Actor demoHub');
       expect(host.textContent).toContain('Actor restoreCoordinator');
-      expect(host.textContent).toContain('schéma 1');
+      expect(host.textContent).toContain('Actor authQr');
+      expect(host.textContent).toContain('5/5 sondes OK');
+      expect(host.textContent).toContain('Schéma 1');
+      expect(host.querySelector('.database-health__cluster')?.classList.contains('database-health__cluster--success')).toBe(true);
+      expect(host.querySelector('.database-health__upstash')?.classList.contains('database-health__upstash--success')).toBe(true);
       expect(host.textContent).toContain('2 événement(s) en attente');
       expect(host.textContent).toContain('Upstash Redis');
       expect(host.textContent).toContain('PING 18 ms');
@@ -108,7 +113,9 @@ describe('read-only provider health in Settings', () => {
     const { host, root } = await mountPanel();
     try {
       await act(async () => { await Promise.resolve(); });
+      expect(host.querySelector('.database-health__upstash')?.classList.contains('database-health__upstash--error')).toBe(true);
       expect(host.textContent).toContain('configuration lecture/écriture complète');
+      expect(host.textContent).toContain('PING non confirmé');
       expect(host.textContent).toContain('lecture/écriture — Erreur réseau');
       expect(host.textContent).toContain('lecture seule — PING réussi · 9 ms');
       expect(host.textContent).toContain('appel fetch HTTPS');
