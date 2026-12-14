@@ -238,3 +238,92 @@ html[data-theme="dark"] body .database-health__alert span { color: var(--provide
   .database-health__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .database-health__controls { align-items: flex-start; flex-direction: column; }
 }
+
+/* Standalone read-only database overview, isolated from ProviderHealthPanel selectors. */
+.database-status {
+  --db-health-ink: #132a32;
+  --db-health-muted: #62767c;
+  --db-health-line: rgba(23, 58, 65, .12);
+  --db-health-teal: #0b746e;
+  --db-health-panel: #fff;
+  display: grid;
+  gap: 18px;
+  padding: clamp(16px, 2vw, 22px);
+  border: 1px solid var(--db-health-line);
+  border-radius: 16px;
+  background: var(--db-health-panel);
+  color: var(--db-health-ink);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.database-status__header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.database-status__intro { min-width: 0; }
+.database-status__eyebrow { margin: 0 0 6px; color: var(--db-health-teal); font-size: 10px; font-weight: 800; letter-spacing: .13em; }
+.database-status__header h2 { margin: 0; color: #153640; font-size: 24px; font-weight: 760; letter-spacing: -.035em; }
+.database-status__header p:not(.database-status__eyebrow) { margin: 6px 0 0; color: var(--db-health-muted); font-size: 13px; line-height: 1.55; }
+.database-status__refresh { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 13px; border: 1px solid var(--db-health-line); border-radius: 11px; background: white; color: #28545a; font-size: 12px; font-weight: 700; }
+.database-status__refresh:disabled { opacity: .65; cursor: wait; }
+.database-status__spin { animation: database-status-rotate .9s linear infinite; }
+@keyframes database-status-rotate { to { transform: rotate(360deg); } }
+.database-status__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.database-status__card { min-width: 0; padding: 17px; border: 1px solid var(--db-health-line); border-radius: 15px; background: var(--db-health-panel); box-shadow: 0 4px 18px rgba(21, 54, 64, .035); }
+.database-status__card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.database-status__card-title { display: inline-flex; align-items: center; gap: 9px; min-width: 0; color: #24444b; font-size: 13px; font-weight: 750; }
+.database-status__card-title svg { flex: 0 0 auto; color: var(--db-health-teal); }
+.database-status__badge { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 999px; font-size: 10px; font-weight: 750; line-height: 1.15; }
+.database-status__badge::before { width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ""; }
+.database-status__badge--success { color: #18745e; background: #e7f5ef; }
+.database-status__badge--warning { color: #916719; background: #fff4dc; }
+.database-status__badge--error { color: #a33f39; background: #fff0ed; }
+.database-status__badge--neutral { color: #5d7278; background: #eef3f4; }
+.database-status__card-detail { margin: 12px 0 0; color: var(--db-health-muted); font-size: 12px; line-height: 1.6; }
+.database-status__card-skeleton { height: 35px; margin-top: 12px; border-radius: 7px; background: linear-gradient(90deg, #f0f4f4, #e8eeee, #f0f4f4); background-size: 200% 100%; animation: database-status-shimmer 1.5s ease-in-out infinite; }
+@keyframes database-status-shimmer { to { background-position-x: -200%; } }
+.database-status__controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 11px 13px; border: 1px solid var(--db-health-line); border-radius: 12px; background: #f8fbfa; }
+.database-status__controls label { display: inline-flex; align-items: center; gap: 8px; color: #315158; font-size: 11px; font-weight: 650; }
+.database-status__controls input { accent-color: var(--db-health-teal); }
+.database-status__controls span { color: #74868b; font-size: 10px; }
+.database-status__actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 16px; border: 1px solid rgba(11, 116, 110, .15); border-radius: 15px; background: linear-gradient(125deg, #f1f9f7, #f9fbfa); }
+.database-status__actions-copy { max-width: 370px; }
+.database-status__actions h3 { margin: 0; color: #21434a; font-size: 13px; font-weight: 750; }
+.database-status__actions p { margin: 5px 0 0; color: #63777c; font-size: 11px; line-height: 1.5; }
+.database-status__action-buttons { display: flex; flex-wrap: wrap; gap: 7px; }
+.database-status__action-buttons button { padding: 8px 10px; border: 1px solid var(--db-health-line); border-radius: 9px; background: #fff; color: #315158; font-size: 10px; font-weight: 700; }
+.database-status__note { margin: 0; color: #78898e; font-size: 10px; line-height: 1.5; }
+html[data-theme="dark"] body .database-status {
+  --db-health-ink: #e8eef0;
+  --db-health-muted: #a5b5b9;
+  --db-health-line: rgba(185, 207, 211, .18);
+  --db-health-teal: #73d0c4;
+  --db-health-panel: #20272a;
+  border-color: var(--db-health-line);
+}
+html[data-theme="dark"] body .database-status__header h2,
+html[data-theme="dark"] body .database-status__card-title,
+html[data-theme="dark"] body .database-status__actions h3 { color: #e7f3f1; }
+html[data-theme="dark"] body .database-status__card { background: #252d30; box-shadow: none; }
+html[data-theme="dark"] body .database-status__badge--success { color: #8de2c2; background: #163d34; }
+html[data-theme="dark"] body .database-status__badge--warning { color: #f4d18a; background: #40341c; }
+html[data-theme="dark"] body .database-status__badge--error { color: #ffaaa3; background: #402526; }
+html[data-theme="dark"] body .database-status__badge--neutral { color: #c5d3d5; background: #303a3e; }
+html[data-theme="dark"] body .database-status__controls { border-color: var(--db-health-line); background: #252d30; }
+html[data-theme="dark"] body .database-status__controls label,
+html[data-theme="dark"] body .database-status__actions p { color: #b6c8c9; }
+html[data-theme="dark"] body .database-status__controls span,
+html[data-theme="dark"] body .database-status__note { color: #9aabad; }
+html[data-theme="dark"] body .database-status__actions { border-color: #31544f; background: linear-gradient(125deg, #1d302e, #202a2b); }
+html[data-theme="dark"] body .database-status__action-buttons button,
+html[data-theme="dark"] body .database-status__refresh { border-color: var(--db-health-line); background: #303a3e; color: #d7e6e4; }
+html[data-theme="dark"] body .database-status__card-skeleton { background: linear-gradient(90deg, #303a3e, #3b484c, #303a3e); background-size: 200% 100%; }
+
+@media (max-width: 600px) {
+  .database-status__header { align-items: flex-start; }
+  .database-status__header h2 { font-size: 21px; }
+  .database-status__grid { grid-template-columns: 1fr; }
+  .database-status__card-head { gap: 8px; }
+  .database-status__badge { max-width: 145px; white-space: normal; text-align: center; }
+  .database-status__actions { align-items: flex-start; }
+  .database-status__action-buttons { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .database-status__spin, .database-status__card-skeleton { animation: none; }
+}

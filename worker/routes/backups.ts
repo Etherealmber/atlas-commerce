@@ -10,7 +10,7 @@ import { purgeOldLogs } from '../lib/apiLog';
 import { withBufferedJournal } from '../lib/journalBuffered';
 import { recordBackupRunHistory } from '../lib/backupRunHistory';
 import { BACKUP_SNAPSHOT_PREFIX, LEGACY_BACKUP_SNAPSHOT_PREFIX, isBackupSnapshotKey } from '../../shared/backupKeys';
-import { safeBackupFailureCode, safeBackupFailureStage, type BackupFailureCode, type BackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
+import { safeBackupFailureCode, safeBackupFailureReason, safeBackupFailureStage, type BackupFailureCode, type BackupFailureReason, type BackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
 import { ensureBankStatementMatchSchema } from './bankStatementMatches';
 import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 import { restoreReceiptGroupIfNeeded } from '../lib/restoreReceiptGroup';
@@ -51,6 +51,27 @@ function backupFailureCodeForStage(stage: BackupFailureStage): BackupFailureCode
     case 'status': return 'BACKUP_STATUS_UNAVAILABLE';
     case 'worker_execution': return 'BACKUP_WORKER_EXECUTION_FAILED';
     default: return 'BACKUP_SCHEDULED_JOB_FAILED';
+  }
+}
+
+function backupFailureReasonForStage(stage: BackupFailureStage, error: unknown): BackupFailureReason | null {
+  if (stage !== 'database_snapshot') return null;
+  const message = error instanceof Error ? error.message : '';
+  switch (message) {
+    case 'Backup snapshot incomplete': return 'snapshot_incomplete';
+    case 'Backup schema changed during snapshot': return 'snapshot_schema_changed';
+    case 'Backup snapshot exceeds row limit': return 'snapshot_row_limit';
+    case 'Backup snapshot exceeds size limit': return 'snapshot_size_limit';
+    case 'Backup schema unavailable': return 'snapshot_schema_unavailable';
+    case 'Backup tombstones invalid': return 'tombstones_invalid';
+    case 'Backup tombstones unavailable': return 'tombstones_unavailable';
+    case 'Backup tombstones changed': return 'tombstones_changed';
+    case 'Receipt snapshot incomplete':
+    case 'Receipt snapshot incomplete or exceeds row limit': return 'receipt_snapshot_incomplete';
+    case 'Receipt snapshot tables missing': return 'receipt_snapshot_tables_missing';
+    case 'Bank match snapshot tables missing':
+    case 'Bank match snapshot incomplete': return 'bank_match_snapshot_incomplete';
+    default: return 'database_read_failed';
   }
 }
 
@@ -566,6 +587,7 @@ async function runDailyBackupUncoordinated(
   snapshot_sha256?: string;
   failure_code?: BackupFailureCode;
   failure_stage?: BackupFailureStage;
+  failure_reason?: BackupFailureReason | null;
 }> {
   let failureStage: BackupFailureStage = 'configuration';
   try {
@@ -949,7 +971,13 @@ async function runDailyBackupUncoordinated(
     };
   } catch (e: any) {
     const stage = safeBackupFailureStage(failureStage) || 'unknown';
-    return { ok: false, error: e?.message || 'backup failed', failure_code: backupFailureCodeForStage(stage), failure_stage: stage };
+    return {
+      ok: false,
+      error: e?.message || 'backup failed',
+      failure_code: backupFailureCodeForStage(stage),
+      failure_stage: stage,
+      failure_reason: backupFailureReasonForStage(stage, e),
+    };
   }
 }
 
@@ -958,7 +986,7 @@ async function runDailyBackupUncoordinated(
 export async function runDailyBackup(
   env: any,
   opts?: { forceFull?: boolean; consistent?: boolean; recoveryKey?: string; recoveryBy?: string },
-): Promise<{ ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; snapshot_sha256?: string; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage }> {
+): Promise<{ ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; snapshot_sha256?: string; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage; failure_reason?: BackupFailureReason | null }> {
   if (!env.DB) return { ok: false, error: 'D1 DB binding missing', failure_code: 'BACKUP_DATABASE_UNAVAILABLE', failure_stage: 'configuration' };
   if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing', failure_code: 'BACKUP_R2_UNAVAILABLE', failure_stage: 'configuration' };
   const token = crypto.randomUUID();
@@ -1188,7 +1216,7 @@ export async function executeCronBackup(
   opts: { force?: boolean; skipBackup?: boolean } = {},
 ): Promise<{ success: boolean; error?: string; [k: string]: unknown }> {
   const force = Boolean(opts.force);
-  let backup: { ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage } = {
+  let backup: { ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage; failure_reason?: BackupFailureReason | null } = {
     ok: true,
     skipped: true,
   };
@@ -1197,8 +1225,9 @@ export async function executeCronBackup(
     if (!backup.ok) {
       const failureCode = safeBackupFailureCode(backup.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED';
       const failureStage = safeBackupFailureStage(backup.failure_stage) || 'unknown';
-      console.error('cron_backup_fail', failureCode, failureStage);
-      return { success: false, error: backupFailureMessage(failureCode), failure_code: failureCode, failure_stage: failureStage };
+      const failureReason = safeBackupFailureReason(backup.failure_reason);
+      console.error('cron_backup_fail', failureCode, failureStage, failureReason || 'no_safe_reason');
+      return { success: false, error: backupFailureMessage(failureCode), failure_code: failureCode, failure_stage: failureStage, failure_reason: failureReason };
     }
   }
   const backupSkipped = Boolean(opts.skipBackup) || Boolean(backup.skipped);
@@ -1711,12 +1740,14 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         skipped: result.skipped,
         failure_code: safeBackupFailureCode(result.failure_code),
         failure_stage: safeBackupFailureStage(result.failure_stage),
+        failure_reason: safeBackupFailureReason(result.failure_reason),
       },
     });
     if (!result.ok) return c.json({
       success: false,
       code: safeBackupFailureCode(result.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED',
       failure_stage: safeBackupFailureStage(result.failure_stage),
+      failure_reason: safeBackupFailureReason(result.failure_reason),
       error: backupFailureMessage(result.failure_code),
     }, 500);
     // Background: purge old backups without blocking the response
@@ -1752,6 +1783,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         changed_tables: number | null;
         failure_code: BackupFailureCode | null;
         failure_stage: BackupFailureStage | null;
+        failure_reason: BackupFailureReason | null;
         skip_reason: BackupSkipReason;
       } | null = null;
       try {
@@ -1772,6 +1804,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           const failureCode = job.status === 'failed'
             ? safeBackupFailureCode(job.failure_code) || safeBackupFailureCode(job.error) || 'BACKUP_SCHEDULED_JOB_FAILED'
             : null;
+          const failureReason = job.status === 'failed' ? safeBackupFailureReason(jobResult.failure_reason) : null;
           cronJob = {
             id: job.id,
             status: job.status,
@@ -1785,6 +1818,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
             changed_tables: typeof jobResult.changed_tables === 'number' && Number.isSafeInteger(jobResult.changed_tables) && jobResult.changed_tables >= 0 ? jobResult.changed_tables : null,
             failure_code: failureCode,
             failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
+            failure_reason: failureReason,
             skip_reason: skipReason,
           };
         }
@@ -2387,6 +2421,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         changed_tables: typeof result.changed_tables === 'number' ? result.changed_tables : null,
         failure_code: safeBackupFailureCode(result.failure_code),
         failure_stage: safeBackupFailureStage(result.failure_stage),
+        failure_reason: safeBackupFailureReason(result.failure_reason),
       };
       await recordBackupRunHistory(c.env.DB, {
         source: 'scheduled', startedAt: started, finishedAt: new Date().toISOString(),
@@ -2397,7 +2432,14 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         await notifyFailure();
         const failureCode = safeBackupFailureCode(result.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED';
         const failureStage = safeBackupFailureStage(result.failure_stage) || 'worker_execution';
-        return c.json({ success: false, error: backupFailureMessage(failureCode), code: failureCode, failure_stage: failureStage, timestamp: started }, 500);
+        return c.json({
+          success: false,
+          error: backupFailureMessage(failureCode),
+          code: failureCode,
+          failure_stage: failureStage,
+          failure_reason: safeBackupFailureReason(result.failure_reason),
+          timestamp: started,
+        }, 500);
       }
       return c.json({ ...result, started, agent_chats_purged: agentPurge.deleted });
     } catch {
@@ -2440,6 +2482,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       const failureCode = job.status === 'failed'
         ? safeBackupFailureCode(job.failure_code) || safeBackupFailureCode(job.error) || 'BACKUP_SCHEDULED_JOB_FAILED'
         : null;
+      const failureReason = job.status === 'failed' ? safeBackupFailureReason(jobResult.failure_reason) : null;
       const skipReason: BackupSkipReason = job.skip_reason === 'cooldown' || job.skip_reason === 'unchanged'
         ? job.skip_reason
         : jobResult.skip_reason === 'cooldown' || jobResult.skip_reason === 'unchanged'
@@ -2457,6 +2500,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         attempts: Number.isSafeInteger(job.attempts) && Number(job.attempts) >= 0 ? Number(job.attempts) : 0,
         failure_code: failureCode,
         failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
+        failure_reason: failureReason,
         skip_reason: skipReason,
         error: failureCode || undefined,
         result: {
@@ -2468,6 +2512,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           changed_tables: safeCount(jobResult.changed_tables),
           failure_code: failureCode,
           failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
+          failure_reason: failureReason,
         },
       } });
     } catch {

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Clipboard, RefreshCw } from 'lucide-react';
 import type { BackupRunHistoryRow } from '../../api';
 import { isBackupSnapshotKey } from '../../../shared/backupKeys';
+import { safeBackupFailureReason } from '../../../shared/backupDiagnostics';
+import { backupFailureReasonLabel } from '../../lib/backupFailureReason';
 import './backup-panel.css';
 
 type BackupItem = { key: string; size?: number; uploaded?: string | null };
@@ -18,6 +20,7 @@ type CronJob = {
   changed_tables: number | null;
   failure_code: string | null;
   failure_stage: string | null;
+  failure_reason: string | null;
   skip_reason: 'cooldown' | 'unchanged' | null;
 };
 
@@ -80,11 +83,12 @@ export default function BackupDiagnosticsPanel({ cronJob, cronStatus, history, h
       changed_tables: cronJob.changed_tables,
       failure_code: cronJob.failure_code,
       failure_stage: cronJob.failure_stage,
+      failure_reason: safeBackupFailureReason(cronJob.failure_reason),
       skip_reason: cronJob.skip_reason,
     } : null,
     history: {
       status: historyStatus,
-      truncated: historyTruncated,
+      truncated: historyStatus === 'ready' ? historyTruncated : null,
       limit: 50,
       // Do not serialize an unavailable/loading history as an empty one. `[]`
       // means the request succeeded and found no rows; `null` means unknown.
@@ -92,10 +96,10 @@ export default function BackupDiagnosticsPanel({ cronJob, cronStatus, history, h
     },
     r2: {
       listing_status: r2Status,
-      truncated: r2Truncated,
-      total: r2Total,
-      latest_pointer: latestPointer,
-      recent_snapshots: recentR2,
+      truncated: r2Status === 'ready' ? r2Truncated : null,
+      total: r2Status === 'ready' ? r2Total : null,
+      latest_pointer: r2Status === 'ready' ? latestPointer : null,
+      recent_snapshots: r2Status === 'ready' ? recentR2 : null,
     },
   };
 
@@ -144,6 +148,7 @@ export default function BackupDiagnosticsPanel({ cronJob, cronStatus, history, h
             <div><dt>Tables modifiées</dt><dd>{cronJob.changed_tables ?? '—'}</dd></div>
             <div><dt>Code d’échec assaini</dt><dd><code>{cronJob.failure_code || '—'}</code></dd></div>
             <div><dt>Étape</dt><dd><code>{cronJob.failure_stage || '—'}</code></dd></div>
+            <div><dt>Cause assainie</dt><dd>{backupFailureReasonLabel(safeBackupFailureReason(cronJob.failure_reason)) || '—'}</dd></div>
             <div><dt>Mis en file</dt><dd>{formatTime(cronJob.queued_at)}</dd></div>
             <div><dt>Démarré</dt><dd>{formatTime(cronJob.started_at)}</dd></div>
             <div><dt>Terminé</dt><dd>{formatTime(cronJob.finished_at)}</dd></div>

@@ -86,6 +86,7 @@ function statusLabel(value?: string): string {
   if (value === 'partial') return 'Partiel';
   if (value === 'unreachable' || value === 'unavailable') return 'Indisponible';
   if (value === 'not_configured') return 'Non configuré';
+  if (value === undefined) return 'Vérification…';
   return 'Inconnu';
 }
 
@@ -184,7 +185,10 @@ function probeDetail(probe?: UpstashTokenProbe): string {
   const stage = probe.diagnostic.stage ? UPSTASH_STAGE_LABELS[probe.diagnostic.stage] || probe.diagnostic.stage : '';
   const reason = probe.diagnostic.reason ? UPSTASH_REASON_LABELS[probe.diagnostic.reason] || probe.diagnostic.reason : '';
   const cause = [stage, reason].filter(Boolean).join(' · ');
-  return `${status}${httpStatus}${cause ? ` · ${cause}` : ''}`;
+  const networkHint = probe.diagnostic.stage === 'fetch' && probe.diagnostic.reason === 'fetch_rejected'
+    ? ' · aucune réponse HTTP : vérifier l’URL Worker, DNS/TLS et l’accès sortant ; ce résultat ne prouve pas un jeton refusé'
+    : '';
+  return `${status}${httpStatus}${cause ? ` · ${cause}` : ''}${networkHint}`;
 }
 
 function safeCount(value?: number): string {
@@ -205,16 +209,18 @@ type ActorCardProps = {
   description: string;
   actor?: ActorHealth;
   detail?: string;
+  unavailable?: boolean;
 };
 
-function ActorCard({ icon: Icon, title, description, actor, detail }: ActorCardProps) {
+function ActorCard({ icon: Icon, title, description, actor, detail, unavailable = false }: ActorCardProps) {
   const healthy = actor?.status === 'healthy';
+  const status = actor?.status || (unavailable ? 'unavailable' : undefined);
   return (
     <article className={`database-health__actor-card${healthy ? ' is-healthy' : ''}`}>
       <div className="database-health__actor-heading">
         <span className="database-health__actor-icon"><Icon size={17} aria-hidden="true" /></span>
         <h4>{title}</h4>
-        <StatusBadge status={actor?.status} />
+        <StatusBadge status={status} label={unavailable && !actor ? 'Statut indisponible' : undefined} />
       </div>
       <p className="database-health__actor-description">{description}</p>
       <div className="database-health__actor-meta">
@@ -286,16 +292,21 @@ export default function ProviderHealthPanel() {
   const journal = actors?.journalBuffer;
   const upstash = health?.upstash;
   const cache = health?.cache;
+  const healthUnavailable = !health && Boolean(error);
   const journalDetail = !journal
     ? 'Vérification de l’Actor de journal…'
-    : `${journal.pending_count ?? 0} événement(s) en attente${journal.oldest_pending ? ` · le plus ancien ${new Date(journal.oldest_pending).toLocaleString('fr-FR')}` : ''}${journal.last_failure ? ` · dernier échec : ${journal.last_failure.reason}` : ''}.`;
+    : Number.isSafeInteger(journal.pending_count) && Number(journal.pending_count) >= 0
+      ? `${journal.pending_count} événement(s) en attente${journal.oldest_pending ? ` · le plus ancien ${new Date(journal.oldest_pending).toLocaleString('fr-FR')}` : ''}${journal.last_failure ? ` · dernier échec : ${journal.last_failure.reason}` : ''}.`
+      : journal.status === 'unavailable'
+        ? 'État de la file indisponible ; le nombre d’événements n’est pas confirmé.'
+        : 'Le nombre d’événements en attente n’a pas été confirmé.';
   const rivetDetail = !rivet
-    ? 'Vérification du cluster et des Actors Atlas…'
+    ? error ? 'Statut du cluster indisponible.' : 'Vérification du cluster et des Actors Atlas…'
     : rivet.selected
       ? 'Rivet est sélectionné pour les nouveaux événements du journal.'
       : 'Rivet est joignable, mais le journal de production ne l’utilise pas.';
   const upstashDetail = !upstash
-    ? 'Vérification du cache partagé…'
+    ? error ? 'Statut du cache indisponible.' : 'Vérification du cache partagé…'
     : `${upstash.selected ? 'Sélectionné pour le cache partagé' : 'Non sélectionné'} · configuration lecture/écriture ${upstash.configured ? 'complète' : 'incomplète'} · PING ${upstash.connected ? latency(upstash.latency_ms) : 'non confirmé'}${upstash.failure_category ? ` · Échec : ${upstashStatusLabel(upstash.status, upstash.failure_category)}.` : '.'}`;
   const upstashProbeDetail = upstash?.probes
     ? `Sondes : lecture/écriture — ${probeDetail(upstash.probes.read_write)} · lecture seule — ${probeDetail(upstash.probes.read_only)}.`
@@ -305,15 +316,15 @@ export default function ProviderHealthPanel() {
   const upstashReadFallbackNote = upstash?.readTokenMode === 'fallback_rw'
     ? 'Mode de lecture : repli sur le jeton lecture/écriture (jeton lecture seule absent ou vide).'
     : '';
-  const upstashBadgeStatus = upstash?.connected ? 'connected' : upstash?.failure_category || upstash?.status;
+  const upstashBadgeStatus = upstash?.connected ? 'connected' : upstash?.failure_category || upstash?.status || (error ? 'unavailable' : undefined);
   const upstashTone = statusTone(upstashBadgeStatus);
   const upstashMetrics = [
-    { label: 'PING', value: upstash?.connected ? latency(upstash.latency_ms) : upstash?.probes?.read_write?.attempted ? 'Échec' : '—', hint: upstash?.connected ? 'REST confirmé' : 'connexion non confirmée' },
-    { label: 'Hits', value: safeCount(cache?.hits), hint: 'cache local' },
-    { label: 'Misses', value: safeCount(cache?.misses), hint: 'cache local' },
-    { label: 'Écritures OK', value: safeCount(cache?.writes), hint: 'fournisseur' },
-    { label: 'Erreurs', value: safeCount(cache?.errors), hint: 'cache local' },
-    { label: 'Échecs d’écriture', value: safeCount(cache?.write_errors), hint: 'fournisseur' },
+    { label: 'PING', value: !health ? error ? '—' : '…' : upstash?.connected ? latency(upstash.latency_ms) : upstash?.probes?.read_write?.attempted ? 'Échec' : '—', hint: !health ? error ? 'statut indisponible' : 'vérification' : upstash?.connected ? 'REST confirmé' : 'connexion non confirmée' },
+    { label: 'Hits', value: cache ? safeCount(cache.hits) : health ? '—' : error ? '—' : '…', hint: cache ? 'cache local' : health ? 'aucune mesure' : 'vérification' },
+    { label: 'Misses', value: cache ? safeCount(cache.misses) : health ? '—' : error ? '—' : '…', hint: cache ? 'cache local' : health ? 'aucune mesure' : 'vérification' },
+    { label: 'Écritures OK', value: cache ? safeCount(cache.writes) : health ? '—' : error ? '—' : '…', hint: cache ? 'fournisseur' : health ? 'aucune mesure' : 'vérification' },
+    { label: 'Erreurs', value: cache ? safeCount(cache.errors) : health ? '—' : error ? '—' : '…', hint: cache ? 'cache local' : health ? 'aucune mesure' : 'vérification' },
+    { label: 'Échecs d’écriture', value: cache ? safeCount(cache.write_errors) : health ? '—' : error ? '—' : '…', hint: cache ? 'fournisseur' : health ? 'aucune mesure' : 'vérification' },
   ];
   const healthyActorCount = [
     actors?.counter,
@@ -324,7 +335,7 @@ export default function ProviderHealthPanel() {
   ].filter(actor => actor?.status === 'healthy').length;
 
   return (
-    <section className="database-health" data-settings-anchor="provider-health" aria-labelledby="provider-health-title">
+    <section className="database-health" data-settings-anchor="provider-health" aria-labelledby="provider-health-title" aria-busy={busy}>
       <header className="database-health__header">
         <div className="database-health__intro">
           <p className="database-health__eyebrow">SURVEILLANCE · SONDAGES EN LECTURE SEULE</p>
@@ -348,13 +359,13 @@ export default function ProviderHealthPanel() {
             </div>
           </div>
           <div className="database-health__cluster-status">
-            <StatusBadge status={rivet?.status} />
+            <StatusBadge status={rivet?.status || (!rivet && error ? 'unavailable' : undefined)} label={!rivet && error ? 'Statut indisponible' : undefined} />
             {rivet && <span>{healthyActorCount}/5 sondes OK</span>}
           </div>
         </div>
         <div className="database-health__cluster-meta">
-          <span>Configuration {rivet?.configured ? 'présente' : 'absente'}</span>
-          <span>Journal {rivet?.selected ? 'sélectionné' : 'non sélectionné'}</span>
+          <span>{rivet ? `Configuration ${rivet.configured ? 'présente' : 'absente'}` : error ? 'Configuration indisponible' : 'Vérification de la configuration…'}</span>
+          <span>{rivet ? `Journal ${rivet.selected ? 'sélectionné' : 'non sélectionné'}` : error ? 'Journal non vérifié' : 'Vérification du journal…'}</span>
         </div>
 
         <div className="database-health__actor-grid">
@@ -363,12 +374,14 @@ export default function ProviderHealthPanel() {
             title="Actor counter"
             description="Lecture du compteur de démonstration, sans incrémentation."
             actor={actors?.counter}
+            unavailable={healthUnavailable}
           />
           <ActorCard
             icon={ScrollText}
             title="Actor journalBuffer"
             description="File chiffrée des événements destinée au puits configuré."
             actor={actors?.journalBuffer}
+            unavailable={healthUnavailable}
             detail={journalDetail}
           />
           <ActorCard
@@ -376,18 +389,21 @@ export default function ProviderHealthPanel() {
             title="Actor demoHub"
             description="SQLite isolé pour les données métier fictives des sessions de démonstration."
             actor={actors?.demoHub}
+            unavailable={healthUnavailable}
           />
           <ActorCard
             icon={Activity}
             title="Actor restoreCoordinator"
             description="État durable et verrous des restaurations D1 et sauvegardes planifiées."
             actor={actors?.restoreCoordinator}
+            unavailable={healthUnavailable}
           />
           <ActorCard
             icon={QrCode}
             title="Actor authQr"
             description="Sessions de connexion QR et échanges sécurisés entre appareils."
             actor={actors?.authQr}
+            unavailable={healthUnavailable}
           />
         </div>
       </section>
@@ -401,18 +417,20 @@ export default function ProviderHealthPanel() {
               <h3 id="upstash-title">Upstash Redis</h3>
             </div>
           </div>
-          <StatusBadge status={upstashBadgeStatus} label={upstashStatusLabel(upstash?.status, upstash?.failure_category)} />
+          <StatusBadge status={upstashBadgeStatus} label={!upstash && error ? 'Statut indisponible' : upstash ? upstashStatusLabel(upstash.status, upstash.failure_category) : 'Vérification…'} />
         </div>
 
         <div className="database-health__upstash-summary">
-          <p>{upstash?.connected
-            ? 'PING réussi : le point REST Redis répond. Les compteurs ci-dessous montrent séparément l’activité réelle de cet isolate.'
-            : upstash?.selected
-              ? 'Le cache partagé est sélectionné, mais la connexion lecture/écriture n’est pas confirmée.'
-              : 'Le cache Upstash n’est pas sélectionné pour les lectures et écritures partagées.'}</p>
+          <p>{!upstash
+            ? error ? 'Le statut du cache partagé n’a pas pu être chargé.' : 'Vérification de la connexion au cache partagé…'
+            : upstash.connected
+              ? 'PING réussi : le point REST Redis répond. Les compteurs ci-dessous montrent séparément l’activité réelle de cet isolate.'
+              : upstash.selected
+                ? 'Le cache partagé est sélectionné, mais la connexion lecture/écriture n’est pas confirmée.'
+                : 'Le cache Upstash n’est pas sélectionné pour les lectures et écritures partagées.'}</p>
           <div className="database-health__chips">
-            <span className={upstash?.selected ? 'is-selected' : ''}>{upstash?.selected ? 'Cache sélectionné' : 'Cache non sélectionné'}</span>
-            <span>{upstash?.configured ? 'Configuration complète' : 'Configuration incomplète'}</span>
+            <span className={upstash?.selected ? 'is-selected' : ''}>{upstash ? upstash.selected ? 'Cache sélectionné' : 'Cache non sélectionné' : error ? 'Sélection indisponible' : 'Vérification…'}</span>
+            <span>{upstash ? upstash.configured ? 'Configuration complète' : 'Configuration incomplète' : error ? 'Configuration indisponible' : 'Vérification…'}</span>
             <span>{upstashDetail}</span>
           </div>
         </div>
@@ -445,7 +463,7 @@ export default function ProviderHealthPanel() {
         <label><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.target.checked)} /> Actualiser toutes les minutes pendant l’ouverture</label>
         <span>{health?.checked_at ? `Dernier contrôle : ${new Date(health.checked_at).toLocaleTimeString('fr-FR')}. ` : ''}Sondes de lecture : counter, journalBuffer, demoHub, restoreCoordinator et authQr.</span>
       </div>
-      {error && <p className="database-health__note" role="alert">{error}</p>}
+      {error && <p className="database-health__note" role="alert">{error}{health ? ' Les états et compteurs affichés proviennent du dernier contrôle réussi et ne confirment pas la situation actuelle.' : ''}</p>}
     </section>
   );
 }

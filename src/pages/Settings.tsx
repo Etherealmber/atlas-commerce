@@ -36,6 +36,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { APP_VERSION } from '../version';
 import { createPortal } from 'react-dom';
 import { api, BASE, peekCachedSettings, type BackupRunHistoryRow } from '../api';
+import type { BackupFailureReason } from '../../shared/backupDiagnostics';
 import { isBackupSnapshotKey } from '../../shared/backupKeys';
 import { START_PAGES, getStartPage, setStartPage } from '../lib/startPage';
 import { removePasskeyLocally, registerWebAuthn, getCachedFingerprint, getDeviceLabel, getDeviceMeta, setStoredBiometricCredentialId, isWebAuthnAvailable } from '../fingerprint';
@@ -76,6 +77,21 @@ const DatabaseHealth = lazy(() => import('../components/settings/DatabaseHealth'
 const AgentDataExport = lazy(() => import('../components/settings/AgentDataExport'));
 const ApiLogPanel = lazy(() => import('../components/audit/ApiLogPanel'));
 const AgentKnowledgePanel = lazy(() => import('../components/settings/AgentKnowledgePanel'));
+function SettingsPanelFallback({ title, description }: { title: string; description: string }) {
+  return (
+    <section className="card" aria-busy="true" aria-label={title} role="status" style={{ marginBottom: 16, padding: 18 }}>
+      <h2 style={{ margin: '0 0 6px', fontSize: 19 }}>{title}</h2>
+      <p className="muted" style={{ margin: '0 0 14px', fontSize: 12 }}>{description}</p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: 10 }}>
+        {[0, 1, 2].map(index => <div key={index} className="card" style={{ minHeight: 66, padding: 12 }}>
+          <div className="skeleton" style={{ width: '48%', height: 12, marginBottom: 12 }} />
+          <div className="skeleton" style={{ width: '88%', height: 10, marginBottom: 8 }} />
+          <div className="skeleton" style={{ width: '62%', height: 10 }} />
+        </div>)}
+      </div>
+    </section>
+  );
+}
 const panelLoading = <p role="status">Chargement de la section…</p>;
 
 export default function Settings() {
@@ -240,7 +256,7 @@ export default function Settings() {
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('');
   const [backupCheckedAt, setBackupCheckedAt] = useState<string | null>(null);
-  const [backupCronJob, setBackupCronJob] = useState<{ id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null; failure_stage: string | null; skip_reason: 'cooldown' | 'unchanged' | null } | null>(null);
+  const [backupCronJob, setBackupCronJob] = useState<{ id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null; failure_stage: string | null; failure_reason: BackupFailureReason | null; skip_reason: 'cooldown' | 'unchanged' | null } | null>(null);
   const [backupStatusStatus, setBackupStatusStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [backupHistory, setBackupHistory] = useState<BackupRunHistoryRow[]>([]);
   const [backupHistoryStatus, setBackupHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -1170,7 +1186,7 @@ if (needsCompanySettings && loading && !settings) return (
 
       {activeTab === 'database' && adminSettings && (
         <>
-          <Suspense fallback={panelLoading}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
+          <Suspense fallback={<SettingsPanelFallback title="Base de données" description="Chargement des contrôles de santé et des outils de diagnostic…" />}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
           {getRole() === 'owner' && <ProviderHealthPanel />}
         </>
       )}
@@ -3318,7 +3334,7 @@ if (needsCompanySettings && loading && !settings) return (
       {activeTab === 'agent' && (
         <div>
           <div className="ac-panel"><Suspense fallback={panelLoading}><AgentDataExport /></Suspense></div>
-          <Suspense fallback={panelLoading}><AgentKnowledgePanel /></Suspense>
+          <Suspense fallback={<SettingsPanelFallback title="Mémoire & savoir de l’Atlas Agent" description="Chargement des souvenirs, garde-fous et documents de référence…" />}><AgentKnowledgePanel /></Suspense>
           <AgentSecurityPanel
             isOwner={(typeof getRole === 'function' ? getRole() : '') === 'owner'}
             role={typeof getRole === 'function' ? String(getRole() || '') : ''}

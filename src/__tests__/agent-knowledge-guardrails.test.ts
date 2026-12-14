@@ -5,6 +5,36 @@ import { expect, it, vi } from 'vitest';
 import { api } from '../api';
 import AgentKnowledgePanel from '../components/settings/AgentKnowledgePanel';
 
+it('renders the knowledge panel with skeletons and no empty-state claim while data is pending', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  let resolve!: (value: any) => void;
+  const get = vi.spyOn(api, 'getAgentKnowledge').mockReturnValueOnce(new Promise(result => { resolve = result; }) as any);
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(AgentKnowledgePanel)));
+    expect(get).toHaveBeenCalledOnce();
+    expect(host.textContent).toContain('Mémoire & savoir de l’Atlas Agent');
+    expect(host.textContent).toContain('Chargement des données de l’Agent');
+    expect(host.textContent).not.toContain('Aucun souvenir');
+    expect(host.querySelectorAll('.agent-knowledge__loading-card')).toHaveLength(5);
+    await act(async () => resolve({data:{isAdmin:false,memory:[],context:'',guardrails:[],guardrailsTruncated:false,docs:[],tools:[]}}));
+    expect(host.textContent).toContain('Aucun souvenir enregistré');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
+
+it('treats a partial knowledge response as unavailable rather than empty collections', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.spyOn(api, 'getAgentKnowledge').mockResolvedValue({data:{isAdmin:false,memory:[],context:''}} as any);
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(AgentKnowledgePanel)));
+    expect(host.textContent).toContain('Les éléments de mémoire, règles et documents n’ont pas été chargés');
+    expect(host.textContent).not.toContain('Aucun souvenir enregistré');
+    expect(host.textContent).not.toContain('Aucune règle configurée');
+    expect(host.textContent).not.toContain('Aucun document indexé');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
+
 it('shows inactive rules and explains overflow so administrators can recover chat', async () => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;
   const rules=Array.from({length:41},(_,i)=>({id:i+1,rule:`rule ${i+1}`,active:1,created_at:'now'}));

@@ -6,6 +6,34 @@ import { api } from '../api';
 import DatabaseHealth from '../components/settings/DatabaseHealth';
 
 afterEach(() => vi.restoreAllMocks());
+it('shows panel and pending skeletons before any provider response without inventing zero/empty data', async () => {
+ (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+ let resolveHealth!: (value: any) => void;
+ let resolveMode!: (value: any) => void;
+ let resolveAgent!: (value: any) => void;
+ let resolveAssist!: (value: any) => void;
+ vi.spyOn(api,'getSystemHealth').mockReturnValue(new Promise(resolve => { resolveHealth = resolve; }) as any);
+ vi.spyOn(api,'getJournalMode').mockReturnValue(new Promise(resolve => { resolveMode = resolve; }) as any);
+ vi.spyOn(api,'probeAgentStorage').mockReturnValue(new Promise(resolve => { resolveAgent = resolve; }) as any);
+ vi.spyOn(api,'assistStatus').mockReturnValue(new Promise(resolve => { resolveAssist = resolve; }) as any);
+ const host=document.createElement('div'); document.body.appendChild(host); const root=createRoot(host);
+ try {
+  await act(async()=>root.render(createElement(DatabaseHealth)));
+  expect(host.textContent).toContain('Base de données');
+  expect(host.textContent).toContain('Vérification…');
+  expect(host.querySelectorAll('.database-status__card-skeleton')).toHaveLength(4);
+  expect(host.textContent).not.toContain('0 événement(s)');
+  expect(host.textContent).not.toContain('Aucun');
+  await act(async()=>{
+   resolveHealth({data:{d1:true}});
+   resolveMode({data:{mode:'r2'}});
+   resolveAgent({data:{key_self_test:'pass',read_rpc:'pass',list_rpc:'pass',selected_storage:'r2',storage_mode_changed:false,write_test_performed:false}});
+   resolveAssist({data:{configured:true}});
+  });
+  expect(host.textContent).toContain('R2 sélectionné');
+ } finally { await act(async()=>root.unmount()); host.remove(); }
+});
+
 it('shows bounded read-only D1, journal queue and Agent status without claiming writes are verified', async () => {
  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
  vi.spyOn(api,'assistStatus').mockResolvedValue({data:{configured:true}});
@@ -41,7 +69,7 @@ it('offers safe navigation and an opt-in refresh without launching management ac
  try {
   await act(async()=>root.render(createElement(DatabaseHealth, { onNavigate:navigate })));
   expect(health).toHaveBeenCalledTimes(1);
-  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.database-health__action-buttons button'));
+  const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.database-status__action-buttons button'));
   await act(async()=>buttons[0].click());
   expect(navigate).toHaveBeenCalledWith('database', 'backup');
   expect(health).toHaveBeenCalledTimes(1);

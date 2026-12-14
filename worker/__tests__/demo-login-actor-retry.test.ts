@@ -1,0 +1,96 @@
+import { expect, it, vi } from 'vitest';
+import { handleDemoRequest } from '../lib/demo/gateway';
+import type { DemoHubActor, DemoRivetClient } from '../lib/demo/rivet';
+
+const ACTOR_STOPPED = 'Actor stopped before accepting the request.';
+
+function fakeClient(status: () => Promise<unknown>): DemoRivetClient {
+  const actor: DemoHubActor = {
+    status,
+    session: async () => ({
+      ok: true,
+      state: 'new',
+      gen: 1,
+      started_at: Date.now(),
+      expires_at: Date.now() + 15 * 60_000,
+      seeded: true,
+    }),
+    seeded: async () => ({ ok: true }),
+    touch: async () => ({ ok: true }),
+    query: async () => ({ ok: true }),
+    batch: async () => ({ ok: true }),
+    exec: async () => ({ ok: true }),
+    ipQuota: async () => ({ ok: true, count: 1 }),
+    health: async () => ({ ok: true }),
+    getLegacyCleanupCursor: async () => ({ cursor: null }),
+    setLegacyCleanupCursor: async () => ({ ok: true }),
+  };
+  return {
+    demoHub: {
+      getOrCreate: () => actor,
+      get: () => actor,
+    },
+  };
+}
+
+function loginRequest(turnstileToken = 'valid-test-token'): Request {
+  return new Request('https://stock.afmarbre.com/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.10', 'X-Atlas-Client': 'web' },
+    body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'demo-actor-retry-test', client: 'web', turnstile_token: turnstileToken }),
+  });
+}
+
+function fakeApp() {
+  return async () => Response.json({ success: true, token: 'inner-session-token' });
+}
+
+const env = { RIVET_TOKEN: 'test-only', JWT_SECRET: 'test-only' } as any;
+
+it('retries a Rivet actor stop before acceptance and completes demo login', async () => {
+  let statusCalls = 0;
+  const client = fakeClient(async () => {
+    statusCalls++;
+    if (statusCalls === 1) throw new Error(ACTOR_STOPPED);
+    return { ok: true, meta: null };
+  });
+  const response = await handleDemoRequest(
+    loginRequest(), env, {} as ExecutionContext, fakeApp(), async () => ({ ok: true }), undefined,
+    () => client,
+  );
+
+  expect(response?.status).toBe(200);
+  expect(statusCalls).toBe(2);
+  expect(await response!.json()).toMatchObject({ success: true, demo: { active: true }, token: expect.stringMatching(/^atlasdemo\./) });
+});
+
+it('returns a safe retryable response when the demo actor remains stopped', async () => {
+  let statusCalls = 0;
+  const client = fakeClient(async () => {
+    statusCalls++;
+    throw new Error(ACTOR_STOPPED);
+  });
+  const response = await handleDemoRequest(
+    loginRequest(), env, {} as ExecutionContext, fakeApp(), async () => ({ ok: true }), undefined,
+    () => client,
+  );
+  const body = await response!.json() as Record<string, unknown>;
+
+  expect(response?.status).toBe(503);
+  expect(statusCalls).toBe(3);
+  expect(body).toMatchObject({ success: false, code: 'DEMO_UNAVAILABLE' });
+  expect(String(body.error)).not.toContain(ACTOR_STOPPED);
+});
+
+it('keeps browser Turnstile mandatory before any demo actor is contacted', async () => {
+  const createClient = vi.fn(() => fakeClient(async () => ({ ok: true, meta: null })));
+  const verifyTurnstile = vi.fn(async (_env: unknown, token: string) => token ? { ok: true } : { ok: false, error: 'Challenge requis.' });
+  const response = await handleDemoRequest(
+    loginRequest(''), env, {} as ExecutionContext, fakeApp(), verifyTurnstile, undefined, createClient,
+  );
+  const body = await response!.json() as Record<string, unknown>;
+
+  expect(response?.status).toBe(403);
+  expect(body).toMatchObject({ success: false, code: 'TURNSTILE_FAILED' });
+  expect(createClient).not.toHaveBeenCalled();
+});

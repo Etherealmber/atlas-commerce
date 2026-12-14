@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BookOpen, Brain, Building2, FileText, Plus, Save, ShieldAlert, Trash2, Wrench } from 'lucide-react';
 import { getToken } from '../../auth';
 import { getApiBase } from '../../config';
 import { api } from '../../api';
+import './agent-settings.css';
 
 type Knowledge = {
   isAdmin: boolean;
@@ -13,27 +15,15 @@ type Knowledge = {
   tools: { name: string; description: string; enabled: boolean; allowedForRole: boolean }[];
 };
 
-const cardTitle: React.CSSProperties = { fontSize: 15, marginTop: 0, marginBottom: 8 };
-const hint: React.CSSProperties = { fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, margin: '0 0 10px' };
-const row: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  padding: '7px 10px',
-  border: '1px solid var(--line)',
-  borderRadius: 10,
-  marginBottom: 6,
-  fontSize: 13,
-};
-const input: React.CSSProperties = { flex: '1 1 auto', minWidth: 0 };
+const INITIAL_SECTIONS = ['Mémoire', 'Outils disponibles', 'Contexte métier', 'Garde-fous', 'Base de connaissances'];
 
 /**
- * v0.7.7 — Paramètres → Intégrations : pilote MÉMOIRE, CONTEXTE, GARDE-FOUS,
- * OUTILS et BASE DE CONNAISSANCES (RAG) de l'Atlas Agent. Tout est persisté
- * côté serveur (D1) et injecté dans chaque conversation de l'Agent.
+ * v0.7.7 — Paramètres → Atlas Agent : mémoire, contexte, garde-fous,
+ * outils et base de connaissances (RAG). Les données restent côté serveur.
  */
 export default function AgentKnowledgePanel() {
   const [k, setK] = useState<Knowledge | null>(null);
+  const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [mem, setMem] = useState('');
   const [ctx, setCtx] = useState<string | null>(null);
@@ -48,38 +38,53 @@ export default function AgentKnowledgePanel() {
     const generation = ++loadGeneration.current;
     const token = getToken(), base = getApiBase();
     const current = () => generation === loadGeneration.current && token === getToken() && base === getApiBase();
+    setLoading(true);
     try {
       const r = await api.getAgentKnowledge();
       if (!current()) return;
       const d = (r as any)?.data;
-      setK(d ? {
-        isAdmin: !!d.isAdmin,
-        context: String(d.context ?? ''),
-        memory: Array.isArray(d.memory) ? d.memory : [],
-        guardrails: Array.isArray(d.guardrails) ? d.guardrails : [],
-        guardrailsTruncated: d.guardrailsTruncated === true,
-        docs: Array.isArray(d.docs) ? d.docs : [],
-        tools: Array.isArray(d.tools) ? d.tools : [],
-      } : null);
-      setCtx((prev) => prev ?? (r as any)?.data?.context ?? '');
+      if (!d || typeof d !== 'object' || Array.isArray(d) ||
+          typeof d.isAdmin !== 'boolean' || typeof d.context !== 'string' ||
+          !Array.isArray(d.memory) || !Array.isArray(d.guardrails) ||
+          typeof d.guardrailsTruncated !== 'boolean' || !Array.isArray(d.docs) || !Array.isArray(d.tools)) {
+        throw new Error('knowledge_unavailable');
+      }
+      setK({
+        isAdmin: d.isAdmin,
+        context: d.context,
+        memory: d.memory,
+        guardrails: d.guardrails,
+        guardrailsTruncated: d.guardrailsTruncated,
+        docs: d.docs,
+        tools: d.tools,
+      });
+      setCtx((prev) => prev ?? d.context);
+      setErr('');
     } catch {
-      if (current()) { setK(null); setCtx(null); setErr('Impossible de charger le savoir de l’Agent.'); }
+      if (current()) setErr('Impossible de charger le savoir de l’Agent. Les collections restent inconnues.');
+    } finally {
+      if (current()) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     const reset = () => {
       sessionGeneration.current++; loadGeneration.current++;
-      setK(null); setCtx(null); setErr(''); setMem(''); setRule(''); setDocName(''); setDocBody(''); setBusy(false);
+      setK(null); setCtx(null); setErr(''); setLoading(true);
+      setMem(''); setRule(''); setDocName(''); setDocBody(''); setBusy(false);
       void reload();
     };
     reset();
     window.addEventListener('storage', reset);
     window.addEventListener('atlas-profile-changed', reset);
-    return () => { sessionGeneration.current++; loadGeneration.current++; window.removeEventListener('storage', reset); window.removeEventListener('atlas-profile-changed', reset); };
+    return () => {
+      sessionGeneration.current++; loadGeneration.current++;
+      window.removeEventListener('storage', reset);
+      window.removeEventListener('atlas-profile-changed', reset);
+    };
   }, [reload]);
 
-  const run = async (fn: () => Promise<unknown>, okMsg?: string) => {
+  const run = async (fn: () => Promise<unknown>) => {
     const generation = sessionGeneration.current, token = getToken(), base = getApiBase();
     const current = () => generation === sessionGeneration.current && token === getToken() && base === getApiBase();
     setBusy(true);
@@ -88,7 +93,6 @@ export default function AgentKnowledgePanel() {
       await fn();
       if (!current()) return;
       await reload();
-      if (current() && okMsg) setErr('');
     } catch (e: any) {
       if (current()) setErr(String(e?.message || 'Action refusée.'));
     } finally {
@@ -96,221 +100,168 @@ export default function AgentKnowledgePanel() {
     }
   };
 
-  if (!k) {
-    return (
-      <div className="card" style={{ marginBottom: 16, padding: 16 }} data-settings-anchor="agent-knowledge">
-        <h2 style={cardTitle}>Mémoire & savoir de l’Agent</h2>
-        <p style={hint}>{err || 'Chargement…'}</p>
-      </div>
-    );
-  }
+  const countLabel = (count: number, singular: string, plural = `${singular}s`) => `${count} ${count === 1 ? singular : plural}`;
 
   return (
-    <div className="card" style={{ marginBottom: 16, padding: 16 }} data-settings-anchor="agent-knowledge">
-      <h2 style={cardTitle}>Mémoire & savoir de l’Atlas Agent</h2>
-      <p style={hint}>
-        Mémoire, contexte métier, garde-fous, outils et base de connaissances (RAG) : tout ce que l’Agent
-        utilise à chaque conversation, éditable ici. La mémoire personnelle est privée à votre compte.
-      </p>
-      {err && (
-        <p style={{ fontSize: 12, color: '#b91c1c', marginBottom: 10 }} role="alert">
-          {err}
-        </p>
-      )}
-
-      {/* ── Mémoire ── */}
-      <h3 style={{ fontSize: 13, margin: '14px 0 8px' }}>Mémoire</h3>
-      {k.memory.length === 0 && <p style={hint}>Aucun souvenir enregistré pour l’instant.</p>}
-      {k.memory.map((m) => (
-        <div key={m.id} style={row}>
-          <span
-            style={{
-              fontSize: 10,
-              fontWeight: 800,
-              textTransform: 'uppercase',
-              padding: '2px 7px',
-              borderRadius: 999,
-              border: '1px solid var(--line)',
-              flex: '0 0 auto',
-            }}
-          >
-            {m.scope === 'org' ? 'Org' : 'Moi'}
-          </span>
-          <span style={{ flex: '1 1 auto', minWidth: 0 }}>{m.content}</span>
-          {(k.isAdmin || m.scope === 'user') && (
-            <button
-              type="button"
-              className="secondary"
-              style={{ flex: '0 0 auto', padding: '3px 9px', fontSize: 12 }}
-              disabled={busy}
-              aria-label={`Supprimer le souvenir ${m.content}`}
-              onClick={() => void run(() => api.deleteAgentMemory(m.id))}
-            >
-              Retirer
-            </button>
-          )}
-        </div>
-      ))}
-      <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-        <input
-          style={input}
-          value={mem}
-          maxLength={500}
-          placeholder="Ex. : le client préfère les factures par WhatsApp…"
-          onChange={(e) => setMem(e.target.value)}
-          aria-label="Nouveau souvenir"
-        />
-        <button
-          type="button"
-          className="primary"
-          disabled={busy || !mem.trim()}
-          onClick={() => {
-            const v = mem.trim();
-            setMem('');
-            void run(() => api.addAgentMemory(v, 'user'));
-          }}
-        >
-          Mémoriser
-        </button>
-      </div>
-
-      {/* ── Contexte (org) ── */}
-      {k.isAdmin && (
-        <>
-          <h3 style={{ fontSize: 13, margin: '18px 0 8px' }}>Contexte métier</h3>
-          <p style={hint}>Injecté à chaque conversation (ton, horaires, règles commerciales…).</p>
-          <textarea
-            style={{ width: '100%', minHeight: 84, fontSize: 13 }}
-            value={ctx ?? k.context}
-            maxLength={4000}
-            onChange={(e) => setCtx(e.target.value)}
-            aria-label="Contexte métier"
-          />
-          <button
-            type="button"
-            className="secondary"
-            style={{ marginTop: 8 }}
-            disabled={busy}
-            onClick={() => void run(() => api.setAgentContext(ctx ?? ''), 'ok')}
-          >
-            Enregistrer le contexte
-          </button>
-        </>
-      )}
-
-      {/* ── Garde-fous (org) ── */}
-      {k.isAdmin && (
-        <>
-          <h3 style={{ fontSize: 13, margin: '18px 0 8px' }}>Garde-fous</h3>
-          <p style={hint}>Règles absolues imposées à l’Agent (prioritaires sur tout le reste).</p>
-          {k.guardrailsTruncated && <p role="status">Seules les 200 premières règles sont affichées, actives en premier. Supprimez ou désactivez des règles pour afficher les suivantes.</p>}
-          {k.guardrails.filter(g => g.active === 1).length > 40 && <p role="alert">L’Agent ne peut pas discuter avec plus de 40 règles actives. Désactivez ou supprimez les règles en trop.</p>}
-          {k.guardrails.map((g) => (
-            <div key={g.id} style={row}>
-              <input
-                type="checkbox"
-                checked={g.active === 1}
-                aria-label={`Activer la règle ${g.rule}`}
-                onChange={(e) => void run(() => api.setAgentGuardrailActive(g.id, e.target.checked))}
-              />
-              <span style={{ flex: '1 1 auto', minWidth: 0, opacity: g.active === 1 ? 1 : 0.55 }}>{g.rule}</span>
-              <button
-                type="button"
-                className="secondary"
-                style={{ flex: '0 0 auto', padding: '3px 9px', fontSize: 12 }}
-                disabled={busy}
-                aria-label={`Supprimer la règle ${g.rule}`}
-                onClick={() => void run(() => api.deleteAgentGuardrail(g.id))}
-              >
-                Supprimer
-              </button>
-            </div>
-          ))}
-          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <input
-              style={input}
-              value={rule}
-              maxLength={300}
-              placeholder="Ex. : ne jamais modifier un prix sans confirmation écrite"
-              onChange={(e) => setRule(e.target.value)}
-              aria-label="Nouvelle règle"
-            />
-            <button
-              type="button"
-              className="primary"
-              disabled={busy || !rule.trim()}
-              onClick={() => {
-                const v = rule.trim();
-                setRule('');
-                void run(() => api.addAgentGuardrail(v));
-              }}
-            >
-              Ajouter
-            </button>
+    <section className="agent-knowledge card" data-settings-anchor="agent-knowledge" aria-labelledby="agent-knowledge-title" aria-busy={loading && !k}>
+      <header className="agent-settings__header">
+        <div className="agent-settings__title-group">
+          <span className="agent-settings__icon agent-settings__icon--knowledge"><BookOpen size={19} aria-hidden="true" /></span>
+          <div>
+            <p className="agent-settings__eyebrow">ATLAS AGENT · PERSONNALISATION</p>
+            <h2 id="agent-knowledge-title">Mémoire &amp; savoir de l’Atlas Agent</h2>
+            <p>Gérez ce que l’Agent peut retenir, le contexte métier, ses règles et les documents de référence.</p>
           </div>
-        </>
+        </div>
+        {k && <span className="agent-settings__live-badge">{loading ? 'Actualisation…' : 'Données chargées'}</span>}
+      </header>
+
+      {err && <p className="agent-settings__error" role="alert">{err}</p>}
+
+      {!k && loading && (
+        <div className="agent-knowledge__loading" role="status" aria-live="polite">
+          <span className="agent-settings__loading-label">Chargement des données de l’Agent…</span>
+          <div className="agent-knowledge__loading-grid">
+            {INITIAL_SECTIONS.map(section => (
+              <div className="agent-knowledge__loading-card" key={section}>
+                <strong>{section}</strong>
+                <span className="agent-settings__skeleton agent-settings__skeleton--line" />
+                <span className="agent-settings__skeleton agent-settings__skeleton--short" />
+              </div>
+            ))}
+          </div>
+        </div>
       )}
 
-      {/* ── Base de connaissances RAG (org) ── */}
-      {k.isAdmin && (
+      {!k && !loading && (
+        <div className="agent-settings__load-error" role="status">
+          <p>Les éléments de mémoire, règles et documents n’ont pas été chargés. Aucun état vide n’est supposé.</p>
+          <button type="button" className="secondary" disabled={loading} onClick={() => void reload()}>Réessayer</button>
+        </div>
+      )}
+
+      {k && (
         <>
-          <h3 style={{ fontSize: 13, margin: '18px 0 8px' }}>Base de connaissances (RAG)</h3>
-          <p style={hint}>
-            Documents texte interrogés par recherche à chaque question (procédures, tarifs, catalogue…).
-          </p>
-          {k.docs.map((d) => (
-            <div key={d.id} style={row}>
-              <span style={{ flex: '1 1 auto', minWidth: 0 }}>
-                <strong style={{ fontSize: 12.5 }}>{d.name}</strong>
-                <span style={{ display: 'block', fontSize: 11.5, color: 'var(--muted)' }}>
-                  {d.chars.toLocaleString('fr-FR')} caractères
-                </span>
-              </span>
-              <button
-                type="button"
-                className="secondary"
-                style={{ flex: '0 0 auto', padding: '3px 9px', fontSize: 12 }}
-                disabled={busy}
-                aria-label={`Supprimer le document ${d.name}`}
-                onClick={() => void run(() => api.deleteAgentDoc(d.id))}
-              >
-                Supprimer
-              </button>
-            </div>
-          ))}
-          <input
-            style={{ ...input, marginBottom: 6 }}
-            value={docName}
-            maxLength={120}
-            placeholder="Nom du document (ex. : Procédure retour marchandises)"
-            onChange={(e) => setDocName(e.target.value)}
-            aria-label="Nom du document"
-          />
-          <textarea
-            style={{ width: '100%', minHeight: 90, fontSize: 13 }}
-            value={docBody}
-            maxLength={20000}
-            placeholder="Collez ici le contenu texte du document…"
-            onChange={(e) => setDocBody(e.target.value)}
-            aria-label="Contenu du document"
-          />
-          <button
-            type="button"
-            className="secondary"
-            style={{ marginTop: 8 }}
-            disabled={busy || !docBody.trim()}
-            onClick={() => {
-              const n = docName.trim() || 'Document';
-              const b = docBody.trim();
-              setDocName('');
-              setDocBody('');
-              void run(() => api.addAgentDoc(n, b));
-            }}
-          >
-            Indexer le document
-          </button>
+          <p className="agent-settings__privacy-note"><ShieldAlert size={15} aria-hidden="true" /> La mémoire personnelle est privée à votre compte. Les modifications sont enregistrées côté serveur.</p>
+
+          <div className="agent-knowledge__grid">
+            <section className="agent-settings__section agent-knowledge__memory" aria-labelledby="agent-memory-title">
+              <div className="agent-settings__section-head">
+                <div><span className="agent-settings__section-icon"><Brain size={17} aria-hidden="true" /></span><h3 id="agent-memory-title">Mémoire</h3></div>
+                <span className="agent-settings__count">{countLabel(k.memory.length, 'souvenir')}</span>
+              </div>
+              <p className="agent-settings__hint">Souvenirs utilisés pour personnaliser les conversations de l’Agent.</p>
+              {k.memory.length === 0 ? (
+                <p className="agent-settings__empty">Aucun souvenir enregistré pour l’instant.</p>
+              ) : (
+                <div className="agent-knowledge__list">
+                  {k.memory.map(m => (
+                    <article key={m.id} className="agent-knowledge__item">
+                      <span className="agent-knowledge__scope">{m.scope === 'org' ? 'Organisation' : 'Personnel'}</span>
+                      <p>{m.content}</p>
+                      {(k.isAdmin || m.scope === 'user') && <button type="button" className="secondary agent-settings__icon-button" disabled={busy} aria-label={`Supprimer le souvenir ${m.content}`} onClick={() => void run(() => api.deleteAgentMemory(m.id))}><Trash2 size={14} />Retirer</button>}
+                    </article>
+                  ))}
+                </div>
+              )}
+              <form className="agent-settings__form" onSubmit={event => { event.preventDefault(); const value = mem.trim(); if (!value) return; setMem(''); void run(() => api.addAgentMemory(value, 'user')); }}>
+                <input value={mem} maxLength={500} placeholder="Ex. : le client préfère les factures par WhatsApp…" onChange={event => setMem(event.target.value)} aria-label="Nouveau souvenir" />
+                <button type="submit" className="primary" disabled={busy || !mem.trim()}><Plus size={15} />Mémoriser</button>
+              </form>
+            </section>
+
+            <section className="agent-settings__section agent-knowledge__tools" aria-labelledby="agent-tools-title">
+              <div className="agent-settings__section-head">
+                <div><span className="agent-settings__section-icon"><Wrench size={17} aria-hidden="true" /></span><h3 id="agent-tools-title">Outils disponibles</h3></div>
+                <span className="agent-settings__count">{countLabel(k.tools.length, 'outil')}</span>
+              </div>
+              <p className="agent-settings__hint">Aperçu des capacités attribuées à votre rôle. Les permissions se règlent dans le panneau dédié.</p>
+              {k.tools.length === 0 ? <p className="agent-settings__empty">Aucun outil déclaré pour ce compte.</p> : (
+                <div className="agent-knowledge__list">
+                  {k.tools.map(tool => (
+                    <article className="agent-knowledge__tool" key={tool.name}>
+                      <span className={`agent-knowledge__tool-state${tool.enabled && tool.allowedForRole ? ' is-enabled' : ''}`} aria-label={tool.enabled && tool.allowedForRole ? 'Outil disponible' : 'Outil non disponible'} />
+                      <div><strong>{tool.name}</strong><p>{tool.description}</p></div>
+                      <span className={`agent-knowledge__tool-label${tool.enabled && tool.allowedForRole ? ' is-enabled' : ''}`}>{tool.enabled && tool.allowedForRole ? 'Disponible' : 'Désactivé'}</span>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {k.isAdmin && (
+              <section className="agent-settings__section agent-knowledge__context" aria-labelledby="agent-context-title">
+                <div className="agent-settings__section-head">
+                  <div><span className="agent-settings__section-icon"><Building2 size={17} aria-hidden="true" /></span><h3 id="agent-context-title">Contexte métier</h3></div>
+                  <span className="agent-settings__section-meta">Administrateurs</span>
+                </div>
+                <p className="agent-settings__hint">Injecté à chaque conversation : ton, horaires, règles commerciales et informations utiles.</p>
+                <textarea value={ctx ?? k.context} maxLength={4000} onChange={event => setCtx(event.target.value)} aria-label="Contexte métier" placeholder="Décrivez le contexte de l’entreprise…" />
+                <div className="agent-settings__section-actions"><small>{(ctx ?? k.context).length.toLocaleString('fr-FR')} / 4 000 caractères</small><button type="button" className="secondary" disabled={busy} onClick={() => void run(() => api.setAgentContext(ctx ?? ''))}><Save size={15} />Enregistrer le contexte</button></div>
+              </section>
+            )}
+
+            {k.isAdmin && (
+              <section className="agent-settings__section agent-knowledge__guardrails" aria-labelledby="agent-guardrails-title">
+                <div className="agent-settings__section-head">
+                  <div><span className="agent-settings__section-icon"><ShieldAlert size={17} aria-hidden="true" /></span><h3 id="agent-guardrails-title">Garde-fous</h3></div>
+                  <span className="agent-settings__count">{countLabel(k.guardrails.length, 'règle')}</span>
+                </div>
+                <p className="agent-settings__hint">Règles de sécurité prioritaires. Les règles actives sont plafonnées à 40.</p>
+                {k.guardrailsTruncated && <p className="agent-settings__notice" role="status">Seules les 200 premières règles sont affichées, actives en premier. Supprimez ou désactivez des règles pour afficher les suivantes.</p>}
+                {k.guardrails.filter(g => g.active === 1).length > 40 && <p className="agent-settings__error" role="alert">L’Agent ne peut pas discuter avec plus de 40 règles actives. Désactivez ou supprimez les règles en trop.</p>}
+                {k.guardrails.length === 0 ? <p className="agent-settings__empty">Aucune règle configurée.</p> : (
+                  <div className="agent-knowledge__list">
+                    {k.guardrails.map(g => (
+                      <article key={g.id} className={`agent-knowledge__item agent-knowledge__item--rule${g.active !== 1 ? ' is-inactive' : ''}`}>
+                        <label className="agent-knowledge__rule-toggle"><input type="checkbox" checked={g.active === 1} aria-label={`Activer la règle ${g.rule}`} disabled={busy} onChange={event => void run(() => api.setAgentGuardrailActive(g.id, event.target.checked))} /><span>{g.active === 1 ? 'Active' : 'Inactive'}</span></label>
+                        <p>{g.rule}</p>
+                        <button type="button" className="secondary agent-settings__icon-button" disabled={busy} aria-label={`Supprimer la règle ${g.rule}`} onClick={() => void run(() => api.deleteAgentGuardrail(g.id))}><Trash2 size={14} />Supprimer</button>
+                      </article>
+                    ))}
+                  </div>
+                )}
+                <form className="agent-settings__form" onSubmit={event => { event.preventDefault(); const value = rule.trim(); if (!value) return; setRule(''); void run(() => api.addAgentGuardrail(value)); }}>
+                  <input value={rule} maxLength={300} placeholder="Ex. : ne jamais modifier un prix sans confirmation écrite" onChange={event => setRule(event.target.value)} aria-label="Nouvelle règle" />
+                  <button type="submit" className="primary" disabled={busy || !rule.trim()}><Plus size={15} />Ajouter une règle</button>
+                </form>
+              </section>
+            )}
+
+            {k.isAdmin && (
+              <section className="agent-settings__section agent-knowledge__docs" aria-labelledby="agent-docs-title">
+                <div className="agent-settings__section-head">
+                  <div><span className="agent-settings__section-icon"><FileText size={17} aria-hidden="true" /></span><h3 id="agent-docs-title">Base de connaissances (RAG)</h3></div>
+                  <span className="agent-settings__count">{countLabel(k.docs.length, 'document')}</span>
+                </div>
+                <p className="agent-settings__hint">Documents texte consultés par recherche à chaque question : procédures, tarifs, catalogue et références internes.</p>
+                {k.docs.length === 0 ? <p className="agent-settings__empty">Aucun document indexé.</p> : (
+                  <div className="agent-knowledge__list">
+                    {k.docs.map(d => (
+                      <article className="agent-knowledge__doc" key={d.id}>
+                        <span className="agent-knowledge__doc-icon"><FileText size={16} aria-hidden="true" /></span>
+                        <div><strong>{d.name}</strong><small>{d.chars.toLocaleString('fr-FR')} caractères</small></div>
+                        <button type="button" className="secondary agent-settings__icon-button" disabled={busy} aria-label={`Supprimer le document ${d.name}`} onClick={() => void run(() => api.deleteAgentDoc(d.id))}><Trash2 size={14} />Supprimer</button>
+                      </article>
+                    ))}
+                  </div>
+                )}
+                <div className="agent-knowledge__document-form">
+                  <label>Ajouter un document
+                    <input value={docName} maxLength={120} placeholder="Nom du document (ex. : Procédure retour marchandises)" onChange={event => setDocName(event.target.value)} aria-label="Nom du document" />
+                  </label>
+                  <label>Contenu texte
+                    <textarea value={docBody} maxLength={20000} placeholder="Collez ici le contenu texte du document…" onChange={event => setDocBody(event.target.value)} aria-label="Contenu du document" />
+                  </label>
+                  <div className="agent-settings__section-actions"><small>{docBody.length.toLocaleString('fr-FR')} / 20 000 caractères</small><button type="button" className="secondary" disabled={busy || !docBody.trim()} onClick={() => { const name = docName.trim() || 'Document'; const body = docBody.trim(); setDocName(''); setDocBody(''); void run(() => api.addAgentDoc(name, body)); }}><Plus size={15} />Indexer le document</button></div>
+                </div>
+              </section>
+            )}
+          </div>
+          {err && <p className="agent-settings__error" role="alert">{err}</p>}
+          {loading && <p className="agent-settings__refresh-note" role="status">Actualisation des informations… Les valeurs affichées sont le dernier état chargé.</p>}
         </>
       )}
-    </div>
+    </section>
   );
 }

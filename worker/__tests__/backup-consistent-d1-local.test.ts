@@ -54,7 +54,15 @@ it.each(['schema', 'oversized', 'bytes', 'tombstones', 'batch-error'] as const)(
     put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
     list: async () => ({ objects: [], truncated: false }),
   } };
-  expect((await runDailyBackup(env, { forceFull: true, consistent: true })).ok).toBe(false);
+  const failure = await runDailyBackup(env, { forceFull: true, consistent: true });
+  expect(failure.ok).toBe(false);
+  expect(failure.failure_reason).toBe({
+    schema: 'snapshot_schema_changed',
+    oversized: 'snapshot_row_limit',
+    bytes: 'snapshot_size_limit',
+    tombstones: 'tombstones_invalid',
+    'batch-error': 'database_read_failed',
+  }[fault]);
   expect(store.size).toBe(1);
   expect(store.get('backups/latest.abk')).toBe(old);
 });
