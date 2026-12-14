@@ -164,6 +164,48 @@ describe('read-only provider health in Settings', () => {
     }
   });
 
+  it('renders allowlisted network causes without exposing provider error details', async () => {
+    apiMock.getProviderHealth.mockResolvedValue({
+      ...connectedHealth,
+      data: {
+        ...connectedHealth.data,
+        upstash: {
+          selected: true,
+          configured: true,
+          connected: false,
+          status: 'network_error',
+          failure_category: 'network_error',
+          latency_ms: 3,
+          credential_source: 'worker_env',
+          diagnostic: { stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'connection_refused' },
+          probes: {
+            read_write: {
+              configured: true, attempted: true, connected: false, status: 'network_error',
+              failure_category: 'network_error', latency_ms: 3,
+              diagnostic: { stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'connection_refused' },
+            },
+            read_only: {
+              configured: true, attempted: true, connected: false, status: 'network_error',
+              failure_category: 'network_error', latency_ms: 3,
+              diagnostic: { stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'connection_refused' },
+            },
+          },
+        },
+      },
+    });
+
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('connexion refusée par le point Upstash');
+      expect(host.textContent).not.toContain('TypeError');
+      expect(host.textContent).not.toContain('test-only-upstash');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
   it('shows a healthy read probe and a non-error note when it reuses the read/write token', async () => {
     apiMock.getProviderHealth.mockResolvedValue({
       ...connectedHealth,
