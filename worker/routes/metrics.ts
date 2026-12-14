@@ -138,12 +138,18 @@ export const METRIC_INDEXES: readonly string[] = [
 export async function ensureMetricSnapshots(db: D1Database, includeLegacyAudit = true): Promise<void> {
   await schemaOnceForDb(db, includeLegacyAudit ? 'metric_snapshots_v2' : 'metric_snapshots_v2_r2', async () => {
     // Defensive fallback only — migration 0022 owns the table.
-    await db.prepare(
-      `CREATE TABLE IF NOT EXISTS metric_snapshots (
-         day TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL DEFAULT 0,
-         updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (day, key))`,
-    ).run();
-    for (const sql of [...METRIC_INDEXES, ...(includeLegacyAudit ? ['CREATE INDEX IF NOT EXISTS idx_metrics_audit_created ON audit_log(created_at)'] : [])]) {
+    const createTable = `CREATE TABLE IF NOT EXISTS metric_snapshots (
+      day TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (day, key))`;
+    const indexes = [...METRIC_INDEXES, ...(includeLegacyAudit ? ['CREATE INDEX IF NOT EXISTS idx_metrics_audit_created ON audit_log(created_at)'] : [])];
+    if (typeof (db as any).batch === 'function') {
+      try {
+        await db.batch([db.prepare(createTable), ...indexes.map(sql => db.prepare(sql))]);
+        return;
+      } catch { /* optional module table or column missing — retain per-index fallback */ }
+    }
+    await db.prepare(createTable).run();
+    for (const sql of indexes) {
       try { await db.prepare(sql).run(); } catch { /* optional module table or column missing */ }
     }
   });

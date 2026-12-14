@@ -10,9 +10,12 @@ export interface Env {
   CACHE?: KVNamespace;
   /** Optional shared read-cache provider: 'cloudflare' (default) or 'upstash'. */
   CACHE_BACKEND?: string;
-  /** Upstash REST URL/token; server-side credentials only, never expose to clients. */
+  /** Upstash REST URL/tokens; server-side bindings only, never expose to clients. */
   UPSTASH_REDIS_REST_URL?: string;
+  /** Required read/write token for the selected Upstash cache backend. */
   UPSTASH_REDIS_REST_TOKEN?: string;
+  /** Optional read-only token for health checks; blank/missing falls back to the read/write token. */
+  UPSTASH_REDIS_REST_READONLY_TOKEN?: string;
   AGENT_EXPORT_PUBLIC_ORIGIN?: string;
   /** Stable 32-hex deployment namespace for Agent quota preview and Supabase memory. */
   AGENT_QUOTA_NAMESPACE?: string;

@@ -1,8 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bumpCacheGen, doCacheGet, doCachePut, hasLiveCache, kvGetJson, settingsCacheKey } from '../lib/cache';
+import { bumpCacheGen, doCacheGet, doCachePut, getCacheMetrics, hasLiveCache, kvGetJson, settingsCacheKey } from '../lib/cache';
 import { runInDataScope } from '../lib/dataScope';
 import { installUpstashRustProtocolForTest } from '../lib/upstashRustWasm';
-import { UpstashRedisRestCache, upstashFailureCategory, upstashRedisConfig } from '../lib/upstashRedisCache';
+import {
+  UpstashRedisRestCache,
+  resolveUpstashRedisCredentials,
+  upstashFailureCategory,
+  upstashRedisConfig,
+} from '../lib/upstashRedisCache';
 import { upstashTestRustProtocol } from './fixtures/upstashRustProtocol';
 
 const URL = 'https://atlas-cache-test.upstash.io';
@@ -62,6 +67,50 @@ function mockKv() {
 }
 
 describe('optional Upstash shared read cache', () => {
+  it('resolves read/write and optional read-only Worker bindings without accepting masked tokens', () => {
+    const resolved = resolveUpstashRedisCredentials({
+      UPSTASH_REDIS_REST_URL: ` ${URL} \n`,
+      UPSTASH_REDIS_REST_TOKEN: ' read-write-test-token\r\n',
+      UPSTASH_REDIS_REST_READONLY_TOKEN: '\tread-only-test-token \n',
+    });
+    expect(resolved).toEqual({
+      source: 'worker_env',
+      url: URL,
+      urlReason: null,
+      readWriteToken: 'read-write-test-token',
+      readWriteReason: null,
+      readOnlyToken: 'read-only-test-token',
+      readOnlyReason: null,
+      readToken: 'read-only-test-token',
+      readTokenMode: 'readonly',
+      readTokenReason: null,
+    });
+
+    const fallback = resolveUpstashRedisCredentials({
+      UPSTASH_REDIS_REST_URL: URL,
+      UPSTASH_REDIS_REST_TOKEN: ' read-write-test-token\n',
+      UPSTASH_REDIS_REST_READONLY_TOKEN: ' \t\n ',
+    });
+    expect(fallback).toMatchObject({
+      readWriteToken: 'read-write-test-token',
+      readOnlyToken: null,
+      readOnlyReason: 'token_missing',
+      readToken: 'read-write-test-token',
+      readTokenMode: 'fallback_rw',
+      readTokenReason: null,
+    });
+
+    const masked = resolveUpstashRedisCredentials({
+      UPSTASH_REDIS_REST_URL: URL,
+      UPSTASH_REDIS_REST_TOKEN: '••••••••',
+      UPSTASH_REDIS_REST_READONLY_TOKEN: 'read-only-test-token',
+    });
+    expect(masked.readWriteToken).toBeNull();
+    expect(masked.readWriteReason).toBe('token_masked');
+    expect(masked.readOnlyToken).toBe('read-only-test-token');
+    expect(upstashRedisConfig({ UPSTASH_REDIS_REST_URL: URL, UPSTASH_REDIS_REST_TOKEN: '********' })).toBeNull();
+  });
+
   it('validates the REST endpoint and uses the documented bearer-authenticated PING command', async () => {
     expect(upstashRedisConfig({ UPSTASH_REDIS_REST_URL: `${URL}/`, UPSTASH_REDIS_REST_TOKEN: TOKEN })).toEqual({ url: URL, token: TOKEN });
     for (const invalid of [
@@ -75,7 +124,7 @@ describe('optional Upstash shared read cache', () => {
     }
 
     const redis = mockRedis();
-    const client = new UpstashRedisRestCache(URL, TOKEN);
+    const client = new UpstashRedisRestCache(` ${URL} \n`, ` ${TOKEN}\r\n`);
     expect(await client.ping()).toBe(true);
     expect(redis.calls).toHaveLength(1);
     expect(redis.calls[0]).toMatchObject({
@@ -92,6 +141,42 @@ describe('optional Upstash shared read cache', () => {
     try { await client.ping(); } catch (error) { failure = error; }
     expect(upstashFailureCategory(failure)).toBe('auth_rejected');
     expect(String(failure)).not.toContain(TOKEN);
+  });
+
+  it('returns secret-free fetch and HTTP diagnostics with measured REST round-trip time', async () => {
+    const networkFailure = new UpstashRedisRestCache(URL, TOKEN, async () => {
+      throw new TypeError(`network blocked for ${TOKEN}`);
+    });
+    const networkProbe = await networkFailure.probePing();
+    expect(networkProbe).toMatchObject({
+      attempted: true,
+      connected: false,
+      category: 'network_error',
+      diagnostic: {
+        stage: 'fetch',
+        httpStatus: null,
+        credentialSource: 'worker_env',
+        reason: 'fetch_rejected',
+      },
+    });
+    expect(networkProbe.latencyMs).not.toBeNull();
+    expect(JSON.stringify(networkProbe)).not.toContain(TOKEN);
+    expect(JSON.stringify(networkProbe)).not.toContain('network blocked');
+
+    const rejected = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ error: `invalid token ${TOKEN}` }, { status: 401 }));
+    const httpProbe = await rejected.probePing();
+    expect(httpProbe).toMatchObject({
+      attempted: true,
+      connected: false,
+      category: 'auth_rejected',
+      diagnostic: {
+        stage: 'upstash_http',
+        httpStatus: 401,
+        credentialSource: 'worker_env',
+        reason: 'auth_rejected',
+      },
+    });
+    expect(JSON.stringify(httpProbe)).not.toContain(TOKEN);
   });
 
   it('rejects any upstream error field, even when its value is null', async () => {
@@ -121,16 +206,18 @@ describe('optional Upstash shared read cache', () => {
     const kv = mockKv();
     expect(hasLiveCache({ CACHE: kv, CACHE_BACKEND: 'upstash' })).toBe(false);
     expect(hasLiveCache({ CACHE: kv, CACHE_BACKEND: 'upstash', UPSTASH_REDIS_REST_URL: 'http://invalid', UPSTASH_REDIS_REST_TOKEN: TOKEN })).toBe(false);
+    expect(hasLiveCache({ CACHE_BACKEND: 'upstash', UPSTASH_REDIS_REST_URL: URL, UPSTASH_REDIS_REST_READONLY_TOKEN: TOKEN })).toBe(false);
     expect(hasLiveCache({ CACHE: kv, CACHE_BACKEND: 'cloudflare' })).toBe(true);
     expect(hasLiveCache({ CACHE: kv })).toBe(true);
     expect(hasLiveCache({ CACHE_BACKEND: 'upstash', UPSTASH_REDIS_REST_URL: URL, UPSTASH_REDIS_REST_TOKEN: TOKEN })).toBe(true);
   });
 
-  it('uses the HTTPS REST endpoint for cache reads/writes and leaves KV consumers untouched', async () => {
+  it('uses HTTPS GET and SET EX for shared cache reads/writes and leaves KV consumers untouched', async () => {
     const redis = mockRedis();
     const kv = mockKv();
     const scope = `upstash-write-${crypto.randomUUID()}`;
     const key = `dashboard:${crypto.randomUUID()}`;
+    const before = getCacheMetrics(kv, env);
 
     await runInDataScope(scope, async () => {
       expect(hasLiveCache({ ...env, CACHE: kv })).toBe(true);
@@ -139,11 +226,24 @@ describe('optional Upstash shared read cache', () => {
     });
 
     expect(redis.fetcher).toHaveBeenCalled();
-    expect(redis.calls.some((call) => call.command[0] === 'SET')).toBe(true);
+    expect(redis.calls.map((call) => call.command)).toEqual([
+      ['GET', `${scope}|cache:gen`],
+      ['SET', `${scope}|${key}:g1`, JSON.stringify({ total: 7 }), 'EX', 90],
+    ]);
     expect(redis.calls.every((call) => call.url === URL && call.headers.get('authorization') === `Bearer ${TOKEN}`)).toBe(true);
     expect(redis.calls.every((call) => call.redirect === 'manual')).toBe(true);
     expect(kv.get).not.toHaveBeenCalled();
     expect(kv.put).not.toHaveBeenCalled();
+
+    const after = getCacheMetrics(kv, env);
+    expect(after).toMatchObject({
+      backend: 'upstash', scope: 'worker_isolate',
+      hits: before.hits + 1, writes: before.writes + 1,
+      errors: before.errors, write_errors: before.write_errors,
+    });
+    expect(JSON.stringify(after)).not.toContain(key);
+    expect(JSON.stringify(after)).not.toContain('total');
+    expect(JSON.stringify(after)).not.toContain(TOKEN);
   });
 
   it('reads a shared value from Redis under the current data scope', async () => {
@@ -183,6 +283,32 @@ describe('optional Upstash shared read cache', () => {
     expect(kv.get).not.toHaveBeenCalled();
     expect(kv.put).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalled();
+  });
+
+  it('keeps cache writes fail-soft and counts only sanitized provider error totals', async () => {
+    const scope = `upstash-set-error-${crypto.randomUUID()}`;
+    const key = `private-cache-key-${crypto.randomUUID()}`;
+    const privateValue = 'private-cache-value';
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const command = JSON.parse(String(init?.body)) as unknown[];
+      if (command[0] === 'GET') return Response.json({ result: null });
+      throw new Error(`provider failure includes ${TOKEN} ${privateValue}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const before = getCacheMetrics(undefined, env);
+
+    await expect(runInDataScope(scope, () => doCachePut(undefined, key, { privateValue }, 60, env))).resolves.toBeUndefined();
+
+    const after = getCacheMetrics(undefined, env);
+    expect(after).toMatchObject({
+      backend: 'upstash', scope: 'worker_isolate',
+      errors: before.errors + 1, write_errors: before.write_errors + 1,
+    });
+    expect(after.writes).toBe(before.writes);
+    expect(JSON.stringify(after)).not.toContain(key);
+    expect(JSON.stringify(after)).not.toContain(privateValue);
+    expect(JSON.stringify(after)).not.toContain(TOKEN);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it('rejects incomplete or non-Upstash endpoint configuration without calling the provider or KV', async () => {

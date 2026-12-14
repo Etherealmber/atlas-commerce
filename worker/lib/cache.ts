@@ -19,6 +19,27 @@ type CacheBackend =
   | { kind: 'kv'; identity: string; kv: KVNamespace }
   | { kind: 'memory'; identity: string };
 
+export type CacheMetricsSnapshot = {
+  backend: 'upstash' | 'cloudflare_kv' | 'memory';
+  /** Counters belong to this Worker isolate, not the whole deployment. */
+  scope: 'worker_isolate';
+  hits: number;
+  misses: number;
+  errors: number;
+  /** Successful provider mutations: Redis SET/EVAL or Cloudflare KV put. */
+  writes: number;
+  write_errors: number;
+  skipped_writes: number;
+};
+
+type CacheMetricName = 'hits' | 'misses' | 'errors' | 'writes' | 'write_errors' | 'skipped_writes';
+type CacheMetricCounts = Pick<CacheMetricsSnapshot, CacheMetricName>;
+const cacheMetricsByBackend = new Map<string, CacheMetricCounts>();
+const CACHE_METRICS_MAX_BACKENDS = 8;
+const EMPTY_CACHE_METRICS: CacheMetricCounts = {
+  hits: 0, misses: 0, errors: 0, writes: 0, write_errors: 0, skipped_writes: 0,
+};
+
 const GEN_KEY = 'cache:gen';
 const SETTINGS_BASE = 'settings';
 const PRODUCTS_PREFIX = 'products:';
@@ -87,6 +108,27 @@ function cacheBackend(kv: KVNamespace | undefined, env?: CacheProviderBindings):
   return kv && typeof (kv as any).get === 'function'
     ? { kind: 'kv', identity: 'cloudflare-kv', kv }
     : { kind: 'memory', identity: 'memory' };
+}
+
+function recordCacheMetric(backend: CacheBackend, metric: CacheMetricName): void {
+  let counts = cacheMetricsByBackend.get(backend.identity);
+  if (!counts) {
+    if (cacheMetricsByBackend.size >= CACHE_METRICS_MAX_BACKENDS) {
+      const oldest = cacheMetricsByBackend.keys().next().value;
+      if (oldest) cacheMetricsByBackend.delete(oldest);
+    }
+    counts = { ...EMPTY_CACHE_METRICS };
+    cacheMetricsByBackend.set(backend.identity, counts);
+  }
+  counts[metric] = Math.min(Number.MAX_SAFE_INTEGER, counts[metric] + 1);
+}
+
+/** Aggregate counters only; never include cache keys, values, or provider details. */
+export function getCacheMetrics(kv: KVNamespace | undefined, env?: CacheProviderBindings): CacheMetricsSnapshot {
+  const backend = cacheBackend(kv, env);
+  const backendName: CacheMetricsSnapshot['backend'] = backend.kind === 'kv' ? 'cloudflare_kv' : backend.kind;
+  const counts = cacheMetricsByBackend.get(backend.identity) || EMPTY_CACHE_METRICS;
+  return { backend: backendName, scope: 'worker_isolate', ...counts };
 }
 
 function generationScope(): string {
@@ -193,6 +235,7 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
     try {
       const value = parseGeneration(await backend.client.get(scopedKey(GEN_KEY)));
       if (value === null) {
+        recordCacheMetric(backend, 'errors');
         memGens.delete(memoKey);
         return null;
       }
@@ -201,6 +244,7 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
     } catch {
       // Never turn an unavailable generation into a potentially stale `g1`
       // lookup (or reuse an expired local memo) for this operation.
+      recordCacheMetric(backend, 'errors');
       memGens.delete(memoKey);
       return null;
     }
@@ -214,12 +258,14 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
     kvReadBudget++;
     const value = parseGeneration(await backend.kv.get(GEN_KEY, 'text'));
     if (value === null) {
+      recordCacheMetric(backend, 'errors');
       memGens.delete(memoKey);
       return null;
     }
     rememberGeneration(memoKey, value);
     return value;
   } catch {
+    recordCacheMetric(backend, 'errors');
     memGens.delete(memoKey);
     return null;
   }
@@ -244,6 +290,7 @@ export async function bumpCacheGen(
   memDelPrefix(`${localPrefix}g`);
 
   if (backend.kind === 'memory') {
+    recordCacheMetric(backend, 'skipped_writes');
     failedGenBumps.delete(memoKey);
     bumpKnownLocalGenerations(generationScope(), memoKey);
     rememberGeneration(memoKey, minimum + 1);
@@ -254,14 +301,18 @@ export async function bumpCacheGen(
   // A concurrent bump cannot be safely collapsed without risking a reused
   // generation. Keep reads bypassed until a later bump publishes a new one.
   if (genBumpsInFlight.has(memoKey)) {
+    recordCacheMetric(backend, 'skipped_writes');
     markGenerationBumpFailed(memoKey, minimum + 1);
     return;
   }
   genBumpsInFlight.add(memoKey);
   memGens.delete(memoKey);
+  let writeAttempted = false;
   try {
     if (backend.kind === 'upstash') {
+      writeAttempted = true;
       const remote = await backend.client.bumpGeneration(scopedKey(GEN_KEY), minimum);
+      recordCacheMetric(backend, 'writes');
       if (genBumpRevisions.get(memoKey) === revision) {
         failedGenBumps.delete(memoKey);
         rememberGeneration(memoKey, remote);
@@ -274,10 +325,12 @@ export async function bumpCacheGen(
     if (backend.kind !== 'kv') return;
     const now = Date.now();
     if (!canKvWrite() || now - lastGenKvWrite < GEN_KV_WRITE_MIN_MS) {
+      recordCacheMetric(backend, 'skipped_writes');
       markGenerationBumpFailed(memoKey, minimum + 1);
       return;
     }
     if (!canKvRead()) {
+      recordCacheMetric(backend, 'skipped_writes');
       markGenerationBumpFailed(memoKey, minimum + 1);
       return;
     }
@@ -287,17 +340,21 @@ export async function bumpCacheGen(
     kvReadBudget++;
     const currentShared = parseGeneration(await backend.kv.get(GEN_KEY, 'text'));
     if (currentShared === null) {
+      recordCacheMetric(backend, 'errors');
       markGenerationBumpFailed(memoKey, minimum + 1);
       return;
     }
     const next = Math.max(currentShared, minimum) + 1;
     if (!Number.isSafeInteger(next)) {
+      recordCacheMetric(backend, 'errors');
       markGenerationBumpFailed(memoKey, minimum + 1);
       return;
     }
     kvWriteBudget++;
     lastGenKvWrite = now;
+    writeAttempted = true;
     await backend.kv.put(GEN_KEY, String(next), { expirationTtl: 86400 * 30 });
+    recordCacheMetric(backend, 'writes');
     if (genBumpRevisions.get(memoKey) === revision) {
       failedGenBumps.delete(memoKey);
       rememberGeneration(memoKey, next);
@@ -305,6 +362,8 @@ export async function bumpCacheGen(
       markGenerationBumpFailed(memoKey, next + 1);
     }
   } catch {
+    recordCacheMetric(backend, 'errors');
+    if (writeAttempted) recordCacheMetric(backend, 'write_errors');
     // Cache invalidation is best-effort, but the old generation must not be
     // reused locally after a possibly partial shared write.
     markGenerationBumpFailed(memoKey, minimum + 1);
@@ -317,7 +376,10 @@ export async function kvGetJson<T>(kv: KVNamespace | undefined, key: string, env
   const backend = cacheBackend(kv, env);
   const localKey = `${backend.identity}:${key}`;
   const hit = memGet<T>(localKey);
-  if (hit != null) return hit;
+  if (hit != null) {
+    recordCacheMetric(backend, 'hits');
+    return hit;
+  }
 
   try {
     let raw: string | null = null;
@@ -326,11 +388,21 @@ export async function kvGetJson<T>(kv: KVNamespace | undefined, key: string, env
       kvReadBudget++;
       raw = await backend.kv.get(key, 'text');
     }
-    if (!raw) return null;
+    if (!raw) {
+      recordCacheMetric(backend, 'misses');
+      return null;
+    }
     const parsed = JSON.parse(raw) as T;
+    if (parsed == null) {
+      recordCacheMetric(backend, 'misses');
+      return null;
+    }
+    recordCacheMetric(backend, 'hits');
     memPut(localKey, parsed, DEFAULT_CACHE_TTL);
     return parsed;
   } catch {
+    recordCacheMetric(backend, 'errors');
+    recordCacheMetric(backend, 'misses');
     return null;
   }
 }
@@ -347,31 +419,64 @@ export async function kvPutJson(
   const localKey = `${backend.identity}:${key}`;
   memPut(localKey, value, ttl);
 
+  if (backend.kind === 'memory') {
+    recordCacheMetric(backend, 'skipped_writes');
+    return;
+  }
+
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    recordCacheMetric(backend, 'errors');
+    recordCacheMetric(backend, 'skipped_writes');
+    return;
+  }
+  if (serialized === undefined) {
+    recordCacheMetric(backend, 'skipped_writes');
+    return;
+  }
+
   if (backend.kind === 'upstash') {
     try {
-      await backend.client.set(scopedKey(key), JSON.stringify(value), ttl);
+      const written = await backend.client.set(scopedKey(key), serialized, ttl);
+      recordCacheMetric(backend, written ? 'writes' : 'skipped_writes');
     } catch {
+      recordCacheMetric(backend, 'errors');
+      recordCacheMetric(backend, 'write_errors');
       /* Cache writes are best-effort; the application response remains authoritative. */
     }
     return;
   }
 
   // Skip most KV writes under free tier — memory covers same-isolate traffic.
-  if (backend.kind !== 'kv' || !canKvWrite()) return;
+  if (!canKvWrite()) {
+    recordCacheMetric(backend, 'skipped_writes');
+    return;
+  }
   // Only persist "heavy" shared keys to KV (dashboard / settings), not every product list variant.
   const shared = key.includes('dash') || key.includes('settings') || key === GEN_KEY;
-  if (!shared && kvWriteBudget > KV_WRITE_SOFT_CAP / 2) return;
+  if (!shared && kvWriteBudget > KV_WRITE_SOFT_CAP / 2) {
+    recordCacheMetric(backend, 'skipped_writes');
+    return;
+  }
   try {
     kvWriteBudget++;
-    await backend.kv.put(key, JSON.stringify(value), { expirationTtl: ttl });
+    await backend.kv.put(key, serialized, { expirationTtl: ttl });
+    recordCacheMetric(backend, 'writes');
   } catch {
-    /* ignore */
+    recordCacheMetric(backend, 'errors');
+    recordCacheMetric(backend, 'write_errors');
   }
 }
 
 export async function settingsCacheKey(kv?: KVNamespace, env?: CacheProviderBindings): Promise<string | null> {
   const g = await getCacheGen(kv, env);
-  return g === null ? null : `${SETTINGS_BASE}:g${g}`;
+  if (g === null) {
+    recordCacheMetric(cacheBackend(kv, env), 'misses');
+    return null;
+  }
+  return `${SETTINGS_BASE}:g${g}`;
 }
 
 export function hasLiveCache(env: {
@@ -379,6 +484,7 @@ export function hasLiveCache(env: {
   CACHE_BACKEND?: string;
   UPSTASH_REDIS_REST_URL?: string;
   UPSTASH_REDIS_REST_TOKEN?: string;
+  UPSTASH_REDIS_REST_READONLY_TOKEN?: string;
 } | undefined): boolean {
   if (!env) return false;
   return cacheBackend(env.CACHE, env).kind !== 'memory';
@@ -394,7 +500,10 @@ export async function doCacheGet<T>(
   // cache provider.
   const backend = cacheBackend(kv, env);
   const generation = await getCacheGen(kv, env);
-  if (generation === null) return null;
+  if (generation === null) {
+    recordCacheMetric(backend, 'misses');
+    return null;
+  }
   const memKey = `${key}:g${generation}`;
   const hit = await kvGetJson<T>(kv, memKey, env);
   if (hit != null) memPut(`${backend.identity}:${memKey}`, hit, ttlSeconds);
@@ -410,7 +519,10 @@ export async function doCachePut(
 ): Promise<void> {
   const ttl = Math.max(30, Math.min(3600, Math.floor(ttlSeconds || DEFAULT_CACHE_TTL)));
   const generation = await getCacheGen(kv, env);
-  if (generation === null) return;
+  if (generation === null) {
+    recordCacheMetric(cacheBackend(kv, env), 'skipped_writes');
+    return;
+  }
   const memKey = `${key}:g${generation}`;
   await kvPutJson(kv, memKey, value, ttl, env);
 }

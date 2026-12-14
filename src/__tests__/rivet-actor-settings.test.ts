@@ -22,6 +22,10 @@ const connectedHealth = {
   success: true,
   data: {
     checked_at: '2026-12-12T04:02:00.000Z',
+    cache: {
+      backend: 'upstash', scope: 'worker_isolate',
+      hits: 4, misses: 2, errors: 1, writes: 3, write_errors: 1, skipped_writes: 0,
+    },
     rivet: {
       selected: true,
       configured: true,
@@ -58,8 +62,136 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('2 événement(s) en attente');
       expect(host.textContent).toContain('Upstash Redis');
       expect(host.textContent).toContain('PING 18 ms');
+      expect(host.textContent).toContain('Activité locale · Upstash · hit 4 · miss 2 · erreurs 1');
+      expect(host.textContent).toContain('écritures fournisseur réussies 3');
+      expect(host.textContent).toContain('Compteurs de cet isolate Worker uniquement');
       expect(host.textContent).not.toContain('enveloppe synthétique');
       expect(host.textContent).not.toContain('Tester JournalBuffer');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('renders safe per-token Upstash diagnostics and HTTP details', async () => {
+    apiMock.getProviderHealth.mockResolvedValue({
+      ...connectedHealth,
+      data: {
+        ...connectedHealth.data,
+        upstash: {
+          selected: true,
+          configured: true,
+          connected: false,
+          status: 'network_error',
+          failure_category: 'network_error',
+          latency_ms: 0,
+          credential_source: 'worker_env',
+          diagnostic: {
+            stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected',
+          },
+          probes: {
+            read_write: {
+              configured: true, attempted: true, connected: false, status: 'network_error',
+              failure_category: 'network_error', latency_ms: 0,
+              diagnostic: { stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected' },
+            },
+            read_only: {
+              configured: true, attempted: true, connected: true, status: 'connected',
+              failure_category: null, latency_ms: 9,
+              diagnostic: { stage: null, httpStatus: 200, credentialSource: 'worker_env', reason: null },
+            },
+          },
+        },
+      },
+    });
+
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('configuration lecture/écriture complète');
+      expect(host.textContent).toContain('lecture/écriture — Erreur réseau');
+      expect(host.textContent).toContain('lecture seule — PING réussi · 9 ms');
+      expect(host.textContent).toContain('appel fetch HTTPS');
+      expect(host.textContent).toContain('fetch() rejeté avant réponse HTTP');
+      expect(host.textContent).toContain('source : liaison Worker');
+      expect(host.textContent).not.toContain('test-only-upstash');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('shows a healthy read probe and a non-error note when it reuses the read/write token', async () => {
+    apiMock.getProviderHealth.mockResolvedValue({
+      ...connectedHealth,
+      data: {
+        ...connectedHealth.data,
+        upstash: {
+          ...connectedHealth.data.upstash,
+          readTokenMode: 'fallback_rw',
+          probes: {
+            read_write: {
+              configured: true, attempted: true, connected: true, status: 'connected',
+              failure_category: null, latency_ms: 12,
+              diagnostic: { stage: null, httpStatus: 200, credentialSource: 'worker_env', reason: null },
+            },
+            read_only: {
+              configured: true, attempted: true, connected: true, status: 'connected',
+              failure_category: null, latency_ms: 12,
+              diagnostic: { stage: null, httpStatus: 200, credentialSource: 'worker_env', reason: null },
+            },
+          },
+        },
+      },
+    });
+
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('Connecté');
+      expect(host.textContent).toContain('lecture seule — PING réussi · 12 ms');
+      expect(host.textContent).toContain('Mode de lecture : repli sur le jeton lecture/écriture');
+      expect(host.textContent).toContain('jeton lecture seule absent ou vide');
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('shows upstream HTTP status codes without exposing provider response bodies', async () => {
+    apiMock.getProviderHealth.mockResolvedValue({
+      ...connectedHealth,
+      data: {
+        ...connectedHealth.data,
+        upstash: {
+          selected: true, configured: true, connected: false, status: 'http_error',
+          failure_category: 'http_error', latency_ms: 14, credential_source: 'worker_env',
+          diagnostic: {
+            stage: 'upstash_http', httpStatus: 503, credentialSource: 'worker_env', reason: 'upstream_http_error',
+          },
+          probes: {
+            read_write: {
+              configured: true, attempted: true, connected: false, status: 'http_error',
+              failure_category: 'http_error', latency_ms: 14,
+              diagnostic: { stage: 'upstash_http', httpStatus: 503, credentialSource: 'worker_env', reason: 'upstream_http_error' },
+            },
+            read_only: {
+              configured: false, attempted: false, connected: null, status: 'not_configured',
+              failure_category: null, latency_ms: null,
+              diagnostic: { stage: 'configuration', httpStatus: null, credentialSource: 'none', reason: 'token_missing' },
+            },
+          },
+        },
+      },
+    });
+
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('HTTP 503');
+      expect(host.textContent).toContain('réponse HTTP en erreur');
+      expect(host.textContent).not.toContain('error body');
     } finally {
       await act(async () => root.unmount());
       host.remove();
