@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, Database, RefreshCw, ScrollText, Server } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  CircleHelp,
+  Database,
+  QrCode,
+  RefreshCw,
+  ScrollText,
+  Server,
+  XCircle,
+} from 'lucide-react';
 import { api } from '../../api';
 import './database-health.css';
 
@@ -45,7 +57,13 @@ type Health = {
     configured: boolean;
     connected: boolean;
     status: string;
-    actors: { counter: ActorHealth; journalBuffer: ActorHealth; demoHub: ActorHealth; restoreCoordinator: ActorHealth };
+    actors: {
+      counter: ActorHealth;
+      journalBuffer: ActorHealth;
+      demoHub: ActorHealth;
+      restoreCoordinator: ActorHealth;
+      authQr: ActorHealth;
+    };
   };
   upstash: {
     selected: boolean;
@@ -61,12 +79,41 @@ type Health = {
   };
 };
 
+type StatusTone = 'success' | 'warning' | 'error' | 'neutral';
+
 function statusLabel(value?: string): string {
   if (value === 'connected' || value === 'healthy') return 'Connecté';
   if (value === 'partial') return 'Partiel';
   if (value === 'unreachable' || value === 'unavailable') return 'Indisponible';
   if (value === 'not_configured') return 'Non configuré';
   return 'Inconnu';
+}
+
+function statusTone(value?: string): StatusTone {
+  if (value === 'connected' || value === 'healthy') return 'success';
+  if (value === 'partial') return 'warning';
+  if (!value || value === 'not_configured') return 'neutral';
+  return 'error';
+}
+
+function StatusBadge({ status, label }: { status?: string; label?: string }) {
+  const tone = statusTone(status);
+  const Icon = tone === 'success' ? CheckCircle2
+    : tone === 'warning' ? AlertCircle
+      : tone === 'error' ? XCircle
+        : CircleHelp;
+  return (
+    <span className={`database-health__badge database-health__badge--${tone}`}>
+      <Icon size={14} aria-hidden="true" />
+      {label || statusLabel(status)}
+    </span>
+  );
+}
+
+function latency(value?: number | null): string {
+  if (!Number.isFinite(value)) return '—';
+  const milliseconds = Math.max(0, Number(value));
+  return milliseconds < 1 ? '<1 ms' : `${Math.round(milliseconds)} ms`;
 }
 
 const UPSTASH_FAILURE_LABELS: Record<string, string> = {
@@ -115,12 +162,6 @@ const UPSTASH_REASON_LABELS: Record<string, string> = {
   unknown_failure: 'échec non classifié',
 };
 
-function latency(value?: number | null): string {
-  if (!Number.isFinite(value)) return '—';
-  const milliseconds = Math.max(0, Number(value));
-  return milliseconds < 1 ? '<1 ms' : `${Math.round(milliseconds)} ms`;
-}
-
 function diagnosticDetail(diagnostic?: UpstashDiagnostic): string {
   if (!diagnostic) return '';
   const stage = diagnostic.stage ? UPSTASH_STAGE_LABELS[diagnostic.stage] || diagnostic.stage : '';
@@ -146,13 +187,53 @@ function probeDetail(probe?: UpstashTokenProbe): string {
   return `${status}${httpStatus}${cause ? ` · ${cause}` : ''}`;
 }
 
+function safeCount(value?: number): string {
+  return Number.isSafeInteger(value) && Number(value) >= 0 ? String(value) : '—';
+}
+
 function cacheActivityDetail(cache?: CacheActivity): string {
   if (!cache) return '';
   const backend = cache.backend === 'upstash' ? 'Upstash'
     : cache.backend === 'cloudflare_kv' ? 'Cloudflare KV'
       : 'mémoire locale';
-  const count = (value: number) => Number.isSafeInteger(value) && value >= 0 ? String(value) : '—';
-  return `Activité locale · ${backend} · hit ${count(cache.hits)} · miss ${count(cache.misses)} · erreurs ${count(cache.errors)} · écritures fournisseur réussies ${count(cache.writes)} · erreurs d’écriture ${count(cache.write_errors)} · écritures ignorées ${count(cache.skipped_writes)}. Compteurs de cet isolate Worker uniquement.`;
+  return `Activité locale · ${backend} · hit ${safeCount(cache.hits)} · miss ${safeCount(cache.misses)} · erreurs ${safeCount(cache.errors)} · écritures fournisseur réussies ${safeCount(cache.writes)} · erreurs d’écriture ${safeCount(cache.write_errors)} · écritures ignorées ${safeCount(cache.skipped_writes)}. Compteurs de cet isolate Worker uniquement.`;
+}
+
+type ActorCardProps = {
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  actor?: ActorHealth;
+  detail?: string;
+};
+
+function ActorCard({ icon: Icon, title, description, actor, detail }: ActorCardProps) {
+  const healthy = actor?.status === 'healthy';
+  return (
+    <article className={`database-health__actor-card${healthy ? ' is-healthy' : ''}`}>
+      <div className="database-health__actor-heading">
+        <span className="database-health__actor-icon"><Icon size={17} aria-hidden="true" /></span>
+        <h4>{title}</h4>
+        <StatusBadge status={actor?.status} />
+      </div>
+      <p className="database-health__actor-description">{description}</p>
+      <div className="database-health__actor-meta">
+        <span>{healthy ? `Lecture RPC · ${latency(actor?.latency_ms)}` : 'Lecture RPC non confirmée'}</span>
+        {actor?.schema != null && <span>Schéma {actor.schema}</span>}
+      </div>
+      {detail && <p className="database-health__actor-detail">{detail}</p>}
+    </article>
+  );
+}
+
+function CacheMetric({ label, value, hint }: { label: string; value: string; hint: string }) {
+  return (
+    <div className="database-health__metric">
+      <span>{label}</span>
+      <strong>{value}</strong>
+      <small>{hint}</small>
+    </div>
+  );
 }
 
 export default function ProviderHealthPanel() {
@@ -201,11 +282,10 @@ export default function ProviderHealthPanel() {
   }, [autoRefresh, refresh]);
 
   const rivet = health?.rivet;
-  const counter = rivet?.actors.counter;
-  const journal = rivet?.actors.journalBuffer;
-  const demoHub = rivet?.actors.demoHub;
-  const restoreCoordinator = rivet?.actors.restoreCoordinator;
+  const actors = rivet?.actors;
+  const journal = actors?.journalBuffer;
   const upstash = health?.upstash;
+  const cache = health?.cache;
   const journalDetail = !journal
     ? 'Vérification de l’Actor de journal…'
     : `${journal.pending_count ?? 0} événement(s) en attente${journal.oldest_pending ? ` · le plus ancien ${new Date(journal.oldest_pending).toLocaleString('fr-FR')}` : ''}${journal.last_failure ? ` · dernier échec : ${journal.last_failure.reason}` : ''}.`;
@@ -216,91 +296,154 @@ export default function ProviderHealthPanel() {
       : 'Rivet est joignable, mais le journal de production ne l’utilise pas.';
   const upstashDetail = !upstash
     ? 'Vérification du cache partagé…'
-    : `${upstash.selected ? 'Sélectionné pour le cache partagé' : 'Non sélectionné'} · configuration lecture/écriture ${upstash.configured ? 'complète' : 'incomplète'} · PING ${latency(upstash.latency_ms)}${upstash.failure_category ? ` · Échec : ${upstashStatusLabel(upstash.status, upstash.failure_category)}.` : '.'}`;
+    : `${upstash.selected ? 'Sélectionné pour le cache partagé' : 'Non sélectionné'} · configuration lecture/écriture ${upstash.configured ? 'complète' : 'incomplète'} · PING ${upstash.connected ? latency(upstash.latency_ms) : 'non confirmé'}${upstash.failure_category ? ` · Échec : ${upstashStatusLabel(upstash.status, upstash.failure_category)}.` : '.'}`;
   const upstashProbeDetail = upstash?.probes
     ? `Sondes : lecture/écriture — ${probeDetail(upstash.probes.read_write)} · lecture seule — ${probeDetail(upstash.probes.read_only)}.`
     : '';
   const upstashDiagnostic = diagnosticDetail(upstash?.diagnostic);
-  const cacheActivity = cacheActivityDetail(health?.cache);
+  const cacheActivity = cacheActivityDetail(cache);
   const upstashReadFallbackNote = upstash?.readTokenMode === 'fallback_rw'
     ? 'Mode de lecture : repli sur le jeton lecture/écriture (jeton lecture seule absent ou vide).'
     : '';
+  const upstashBadgeStatus = upstash?.connected ? 'connected' : upstash?.failure_category || upstash?.status;
+  const upstashTone = statusTone(upstashBadgeStatus);
+  const upstashMetrics = [
+    { label: 'PING', value: upstash?.connected ? latency(upstash.latency_ms) : upstash?.probes?.read_write?.attempted ? 'Échec' : '—', hint: upstash?.connected ? 'REST confirmé' : 'connexion non confirmée' },
+    { label: 'Hits', value: safeCount(cache?.hits), hint: 'cache local' },
+    { label: 'Misses', value: safeCount(cache?.misses), hint: 'cache local' },
+    { label: 'Écritures OK', value: safeCount(cache?.writes), hint: 'fournisseur' },
+    { label: 'Erreurs', value: safeCount(cache?.errors), hint: 'cache local' },
+    { label: 'Échecs d’écriture', value: safeCount(cache?.write_errors), hint: 'fournisseur' },
+  ];
+  const healthyActorCount = [
+    actors?.counter,
+    actors?.journalBuffer,
+    actors?.demoHub,
+    actors?.restoreCoordinator,
+    actors?.authQr,
+  ].filter(actor => actor?.status === 'healthy').length;
 
   return (
     <section className="database-health" data-settings-anchor="provider-health" aria-labelledby="provider-health-title">
-      <header>
-        <div>
-          <p className="database-health__eyebrow">SURVEILLANCE · APPELS RÉELS EN LECTURE SEULE</p>
+      <header className="database-health__header">
+        <div className="database-health__intro">
+          <p className="database-health__eyebrow">SURVEILLANCE · SONDAGES EN LECTURE SEULE</p>
           <h2 id="provider-health-title">Rivet &amp; Upstash</h2>
-          <p>Contrôle serveur des Actors Atlas (compteur, journal, démo SQLite et coordination des restaurations/sauvegardes) et du cache Redis. Aucun événement de test n’est écrit.</p>
+          <p>État du cluster Atlas et du cache Redis partagé. Les sondes ne modifient ni compteur, ni journal, ni session QR.</p>
         </div>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void refresh(() => mounted.current)}>
-          <RefreshCw size={15} /> {busy ? 'Vérification…' : 'Actualiser'}
+        <button type="button" className="secondary database-health__refresh" disabled={busy} onClick={() => void refresh(() => mounted.current)}>
+          <RefreshCw size={15} className={busy ? 'database-health__spin' : undefined} />
+          {busy ? 'Vérification…' : 'Actualiser'}
         </button>
       </header>
 
-      <div className="database-health__grid">
-        <article className="database-health__card">
-          <div className="database-health__card-head">
-            <span><Server size={17} /> Cluster Rivet</span>
-            <strong>{statusLabel(rivet?.status)}</strong>
+      <section className={`database-health__cluster database-health__cluster--${statusTone(rivet?.status)}`} aria-labelledby="rivet-cluster-title">
+        <div className="database-health__cluster-heading">
+          <div className="database-health__cluster-title">
+            <span className="database-health__cluster-icon"><Server size={19} aria-hidden="true" /></span>
+            <div>
+              <p className="database-health__section-kicker">CLUSTER RIVET</p>
+              <h3 id="rivet-cluster-title">Actors Atlas</h3>
+              <p>{rivetDetail}</p>
+            </div>
           </div>
-          <p>{rivetDetail}</p>
-          <p>Configuration : {rivet?.configured ? 'présente' : 'absente'} · liaison : {rivet?.selected ? 'active' : 'inactive'}.</p>
-        </article>
+          <div className="database-health__cluster-status">
+            <StatusBadge status={rivet?.status} />
+            {rivet && <span>{healthyActorCount}/5 sondes OK</span>}
+          </div>
+        </div>
+        <div className="database-health__cluster-meta">
+          <span>Configuration {rivet?.configured ? 'présente' : 'absente'}</span>
+          <span>Journal {rivet?.selected ? 'sélectionné' : 'non sélectionné'}</span>
+        </div>
 
-        <article className="database-health__card">
-          <div className="database-health__card-head">
-            <span><Activity size={17} /> Actor counter</span>
-            <strong>{statusLabel(counter?.status)}</strong>
-          </div>
-          <p>{counter?.status === 'healthy' ? `Lecture RPC réussie · ${latency(counter.latency_ms)}. Le compteur n’a pas été incrémenté.` : 'Lecture RPC de santé non confirmée.'}</p>
-        </article>
+        <div className="database-health__actor-grid">
+          <ActorCard
+            icon={Activity}
+            title="Actor counter"
+            description="Lecture du compteur de démonstration, sans incrémentation."
+            actor={actors?.counter}
+          />
+          <ActorCard
+            icon={ScrollText}
+            title="Actor journalBuffer"
+            description="File chiffrée des événements destinée au puits configuré."
+            actor={actors?.journalBuffer}
+            detail={journalDetail}
+          />
+          <ActorCard
+            icon={Database}
+            title="Actor demoHub"
+            description="SQLite isolé pour les données métier fictives des sessions de démonstration."
+            actor={actors?.demoHub}
+          />
+          <ActorCard
+            icon={Activity}
+            title="Actor restoreCoordinator"
+            description="État durable et verrous des restaurations D1 et sauvegardes planifiées."
+            actor={actors?.restoreCoordinator}
+          />
+          <ActorCard
+            icon={QrCode}
+            title="Actor authQr"
+            description="Sessions de connexion QR et échanges sécurisés entre appareils."
+            actor={actors?.authQr}
+          />
+        </div>
+      </section>
 
-        <article className="database-health__card">
-          <div className="database-health__card-head">
-            <span><ScrollText size={17} /> Actor journalBuffer</span>
-            <strong>{statusLabel(journal?.status)}</strong>
+      <section className={`database-health__upstash database-health__upstash--${upstashTone}`} aria-labelledby="upstash-title">
+        <div className="database-health__upstash-heading">
+          <div className="database-health__upstash-title">
+            <span className="database-health__upstash-icon"><Database size={19} aria-hidden="true" /></span>
+            <div>
+              <p className="database-health__section-kicker">CACHE PARTAGÉ</p>
+              <h3 id="upstash-title">Upstash Redis</h3>
+            </div>
           </div>
-          <p>{journalDetail}</p>
-          <p>{journal?.status === 'healthy' ? `Lecture RPC réussie · ${latency(journal.latency_ms)}.` : 'La lecture du statut de la file n’a pas répondu.'} {rivet?.selected ? 'Le Worker effectue le transfert planifié vers le puits configuré.' : 'Rivet n’est pas le backend de capture actif.'}</p>
-        </article>
+          <StatusBadge status={upstashBadgeStatus} label={upstashStatusLabel(upstash?.status, upstash?.failure_category)} />
+        </div>
 
-        <article className="database-health__card">
-          <div className="database-health__card-head">
-            <span><Database size={17} /> Actor demoHub</span>
-            <strong>{statusLabel(demoHub?.status)}</strong>
+        <div className="database-health__upstash-summary">
+          <p>{upstash?.connected
+            ? 'PING réussi : le point REST Redis répond. Les compteurs ci-dessous montrent séparément l’activité réelle de cet isolate.'
+            : upstash?.selected
+              ? 'Le cache partagé est sélectionné, mais la connexion lecture/écriture n’est pas confirmée.'
+              : 'Le cache Upstash n’est pas sélectionné pour les lectures et écritures partagées.'}</p>
+          <div className="database-health__chips">
+            <span className={upstash?.selected ? 'is-selected' : ''}>{upstash?.selected ? 'Cache sélectionné' : 'Cache non sélectionné'}</span>
+            <span>{upstash?.configured ? 'Configuration complète' : 'Configuration incomplète'}</span>
+            <span>{upstashDetail}</span>
           </div>
-          <p>Base SQLite isolée pour les données métier fictives des sessions de démonstration.</p>
-          <p>{demoHub?.status === 'healthy' ? `Lecture RPC réussie · ${latency(demoHub.latency_ms)}.` : 'L’Actor de la démo n’a pas répondu ou n’est pas enregistré dans Rivet.'}</p>
-        </article>
+        </div>
 
-        <article className="database-health__card">
-          <div className="database-health__card-head">
-            <span><Activity size={17} /> Actor restoreCoordinator</span>
-            <strong>{statusLabel(restoreCoordinator?.status)}</strong>
+        {upstash?.selected && !upstash.connected && (
+          <div className="database-health__alert" role="status">
+            <AlertCircle size={17} aria-hidden="true" />
+            <div><strong>Connexion non confirmée.</strong><span>Ouvrez le diagnostic pour voir l’étape en échec. Aucun secret n’est affiché.</span></div>
           </div>
-          <p>État durable et verrou de reprise pour les restaurations D1 et les sauvegardes planifiées. Le Worker consomme les tâches chaque minute.</p>
-          <p>{restoreCoordinator?.status === 'healthy' ? `Lecture RPC réussie · ${latency(restoreCoordinator.latency_ms)} · schéma ${restoreCoordinator.schema ?? '—'}.` : 'Le coordinateur Rivet n’a pas répondu ou n’est pas enregistré.'}</p>
-        </article>
+        )}
 
-        <article className="database-health__card">
-          <div className="database-health__card-head">
-            <span><Database size={17} /> Upstash Redis</span>
-            <strong>{upstashStatusLabel(upstash?.status, upstash?.failure_category)}</strong>
+        <div className="database-health__metrics" aria-label="Activité du cache">
+          {upstashMetrics.map(metric => <CacheMetric key={metric.label} {...metric} />)}
+        </div>
+        <p className="database-health__footnote">Compteurs de cet isolate Worker uniquement. Un PING réussi ne garantit pas qu’une écriture a été effectuée.</p>
+
+        <details className="database-health__details" open={Boolean(upstash && !upstash.connected)}>
+          <summary><span>Diagnostic, sondes et détails</span><span className="database-health__details-hint">Données sans secret</span></summary>
+          <div className="database-health__diagnostics">
+            {upstashProbeDetail && <p>{upstashProbeDetail}</p>}
+            {upstashReadFallbackNote && <p>{upstashReadFallbackNote}</p>}
+            {upstashDiagnostic && <p>{upstashDiagnostic}</p>}
+            {cacheActivity && <p>{cacheActivity}</p>}
+            <p>Aucun jeton ni détail d’exception amont n’est renvoyé au navigateur.</p>
           </div>
-          <p>{upstashDetail}</p>
-          <p>{upstash?.connected ? 'PING lecture/écriture vérifié ; la durée indique le trajet de la requête REST et de sa réponse.' : 'La connexion du cache lecture/écriture n’est pas confirmée.'} Aucun secret n’est renvoyé au navigateur.</p>
-          {upstashProbeDetail && <p>{upstashProbeDetail}</p>}
-          {cacheActivity && <p>{cacheActivity}</p>}
-          {upstashReadFallbackNote && <p>{upstashReadFallbackNote}</p>}
-          {upstashDiagnostic && <p>{upstashDiagnostic}</p>}
-        </article>
-      </div>
+        </details>
+      </section>
 
       <div className="database-health__controls">
         <label><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.target.checked)} /> Actualiser toutes les minutes pendant l’ouverture</label>
-        <span>{health?.checked_at ? `Dernier contrôle : ${new Date(health.checked_at).toLocaleTimeString('fr-FR')}. ` : ''}Seuls les Actors Atlas enregistrés (counter, journalBuffer, demoHub, restoreCoordinator) sont sondés.</span>
+        <span>{health?.checked_at ? `Dernier contrôle : ${new Date(health.checked_at).toLocaleTimeString('fr-FR')}. ` : ''}Sondes de lecture : counter, journalBuffer, demoHub, restoreCoordinator et authQr.</span>
       </div>
       {error && <p className="database-health__note" role="alert">{error}</p>}
     </section>

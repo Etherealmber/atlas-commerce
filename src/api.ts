@@ -459,6 +459,7 @@ export const api = {
         journalBuffer: { status: string; latency_ms: number | null; pending_count?: number; oldest_pending?: string | null; last_failure?: { reason: string; at: string | null } | null };
         demoHub: { status: string; latency_ms: number | null; read_rpc?: string };
         restoreCoordinator: { status: string; latency_ms: number | null; read_rpc?: string; schema?: number | null };
+        authQr: { status: string; latency_ms: number | null; read_rpc?: string; schema?: number | null };
       };
     };
     upstash: {
