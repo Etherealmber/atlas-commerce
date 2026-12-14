@@ -565,7 +565,12 @@ export default function Settings() {
     const refreshSummary = activeTab === 'profile' || activeTab === 'admin';
     const shouldLoad = refreshSummary || needsCompanySettings || settingsRetry > 0;
     if (!shouldLoad) { setLoading(false); return; }
-    if (settingsDirty) return;
+    if (settingsDirty) {
+      setCompanySummaryStatus((status) => status === 'loading'
+        ? savedSettingsRef.current ? 'ready' : 'idle'
+        : status);
+      return;
+    }
     let alive = true;
     if (needsCompanySettings && !savedSettingsRef.current) setLoading(true);
     setCompanySummaryStatus('loading');
@@ -943,16 +948,16 @@ export default function Settings() {
 
 
 
-if (needsCompanySettings && loading && !settings) return (
-    <div className="atlas-page atlas-settings">
-      <h1 className="sr-only">Paramètres</h1>
-      <PageSkeleton variant="settings" />
-    </div>
-  );
-  if (needsCompanySettings && settingsLoadError && !settings) return (
+  if (needsCompanySettings && settingsLoadError && !settings && !loading) return (
     <div className="atlas-page atlas-settings" role="alert">
       <p>Impossible de charger les paramètres. Réessayez.</p>
       <button type="button" onClick={() => { setLoading(true); setSettingsRetry(n => n + 1); }}>Réessayer</button>
+    </div>
+  );
+  if (needsCompanySettings && !settings) return (
+    <div className="atlas-page atlas-settings">
+      <h1 className="sr-only">Paramètres</h1>
+      <PageSkeleton variant="settings" />
     </div>
   );
   const s = settings || {

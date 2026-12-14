@@ -206,14 +206,57 @@ describe('optional Upstash shared read cache', () => {
     await expect(client.ping()).rejects.toMatchObject({ category: 'command_error' });
   });
 
-  it('classifies a Rust command-builder failure as invalid response, not a network outage', async () => {
+  it('falls back to JSON when the preferred command builder fails', async () => {
     const restore = installUpstashRustProtocolForTest({
       ...upstashTestRustProtocol,
       buildCommand() { throw new Error('upstash_cache_rust_command_invalid'); },
     });
     try {
-      const client = new UpstashRedisRestCache(URL, TOKEN);
-      await expect(client.ping()).rejects.toMatchObject({ category: 'invalid_response' });
+      const redis = mockRedis();
+      const probe = await new UpstashRedisRestCache(URL, TOKEN).probePing();
+      expect(probe).toMatchObject({ attempted: true, connected: true, category: null });
+      expect(redis.calls[0]?.command).toEqual(['PING']);
+    } finally {
+      restore();
+    }
+  });
+
+  it('keeps the Upstash health PING and shared cache live when the optional WASM core is absent', async () => {
+    restoreUpstashProtocol?.();
+    restoreUpstashProtocol = installUpstashRustProtocolForTest(null);
+    const redis = mockRedis();
+    const client = new UpstashRedisRestCache(URL, TOKEN);
+
+    const probe = await client.probePing();
+    expect(probe).toMatchObject({ attempted: true, connected: true, category: null });
+    expect(redis.calls[0]?.command).toEqual(['PING']);
+
+    const kv = mockKv();
+    const scope = `upstash-json-fallback-${crypto.randomUUID()}`;
+    const key = `dashboard:${crypto.randomUUID()}`;
+    await runInDataScope(scope, async () => {
+      await doCachePut(kv, key, { source: 'json-fallback' }, 90, env);
+      expect(await doCacheGet(kv, key, 90, env)).toEqual({ source: 'json-fallback' });
+    });
+
+    expect(hasLiveCache({ ...env, CACHE: kv })).toBe(true);
+    expect(redis.calls.some((call) => call.command[0] === 'SET')).toBe(true);
+    expect(getCacheMetrics(kv, env)).toMatchObject({ backend: 'upstash', wasmReady: false });
+    expect(kv.get).not.toHaveBeenCalled();
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
+  it('falls back to JSON validation when the preferred protocol throws at runtime', async () => {
+    const restore = installUpstashRustProtocolForTest({
+      ...upstashTestRustProtocol,
+      validateResponse() { throw new Error(`wasm trap with secret ${TOKEN}`); },
+    });
+    try {
+      const redis = mockRedis();
+      const probe = await new UpstashRedisRestCache(URL, TOKEN).probePing();
+      expect(probe).toMatchObject({ attempted: true, connected: true, category: null });
+      expect(redis.fetcher).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(probe)).not.toContain(TOKEN);
     } finally {
       restore();
     }
@@ -302,7 +345,7 @@ describe('optional Upstash shared read cache', () => {
     expect(fetcher).toHaveBeenCalled();
   });
 
-  it('keeps cache writes fail-soft and counts only sanitized provider error totals', async () => {
+  it('keeps cache writes fail-soft and exposes only sanitized operation failure metadata', async () => {
     const scope = `upstash-set-error-${crypto.randomUUID()}`;
     const key = `private-cache-key-${crypto.randomUUID()}`;
     const privateValue = 'private-cache-value';
@@ -320,6 +363,13 @@ describe('optional Upstash shared read cache', () => {
     expect(after).toMatchObject({
       backend: 'upstash', scope: 'worker_isolate',
       errors: before.errors + 1, write_errors: before.write_errors + 1,
+      last_failure: {
+        operation: 'cache_write',
+        category: 'network_error',
+        diagnostic: {
+          stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected',
+        },
+      },
     });
     expect(after.writes).toBe(before.writes);
     expect(JSON.stringify(after)).not.toContain(key);
@@ -359,6 +409,41 @@ describe('optional Upstash shared read cache', () => {
 
     const settingsKey = await runInDataScope(scope, () => settingsCacheKey(undefined, env));
     expect(settingsKey).toBe('settings:g7');
+  });
+
+  it('reports sanitized generation-read failures and clears the detail after a successful retry', async () => {
+    const host = `cache-${crypto.randomUUID().replace(/-/g, '')}.upstash.io`;
+    const diagnosticEnv = { ...env, UPSTASH_REDIS_REST_URL: `https://${host}` };
+    let rejectGenerationRead = true;
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const command = JSON.parse(String(init?.body)) as unknown[];
+      if (rejectGenerationRead && command[0] === 'GET' && String(command[1]).endsWith('|cache:gen')) {
+        rejectGenerationRead = false;
+        return Response.json({ error: `private upstream detail ${TOKEN}` }, { status: 503 });
+      }
+      return Response.json({ result: null });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const key = `private-cache-key-${crypto.randomUUID()}`;
+    const scope = `upstash-diagnostic-${crypto.randomUUID()}`;
+
+    expect(await runInDataScope(scope, () => doCacheGet(undefined, key, 60, diagnosticEnv))).toBeNull();
+    const failed = getCacheMetrics(undefined, diagnosticEnv);
+    expect(failed.last_failure).toMatchObject({
+      operation: 'generation_read',
+      category: 'http_error',
+      diagnostic: {
+        stage: 'upstash_http', httpStatus: 503,
+        credentialSource: 'worker_env', reason: 'upstream_http_error',
+      },
+    });
+    expect(JSON.stringify(failed)).not.toContain(TOKEN);
+    expect(JSON.stringify(failed)).not.toContain('private upstream detail');
+    expect(JSON.stringify(failed)).not.toContain(key);
+
+    await runInDataScope(scope, () => doCacheGet(undefined, key, 60, diagnosticEnv));
+    expect(getCacheMetrics(undefined, diagnosticEnv).last_failure).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it('skips generic and settings cache reads and writes when generation lookup is unavailable', async () => {

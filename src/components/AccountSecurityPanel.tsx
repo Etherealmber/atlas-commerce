@@ -4,7 +4,7 @@
  * suppression de compte protégée par OTP. Ces lignes vivaient avant dans
  * l'onglet Atlas Agent : ce n'était pas leur place.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api';
 import { useLang } from '../i18n/core';
@@ -25,15 +25,27 @@ export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boole
   const [otp, setOtp] = useState<OtpFlow>(null);
   const [otpInput, setOtpInput] = useState('');
   const [busy, setBusy] = useState('');
+  const twoFaReadGeneration = useRef(0);
 
   const load = useCallback(async () => {
     setDevicesStatus('loading');
     try { const d = await api.getDevices(); setDevices(d?.data || []); setDevicesStatus('ready'); }
     catch { setDevices(null); setDevicesStatus('error'); }
     if (isOwner) {
+      const generation = ++twoFaReadGeneration.current;
       setTwoFaStatus('loading');
-      try { const t = await api.get2fa(); setTwoFa(!!t?.data?.enabled); setTwoFaStatus('ready'); }
-      catch { setTwoFa(null); setTwoFaStatus('error'); }
+      try {
+        const t = await api.get2fa();
+        if (generation === twoFaReadGeneration.current) {
+          setTwoFa(!!t?.data?.enabled);
+          setTwoFaStatus('ready');
+        }
+      } catch {
+        if (generation === twoFaReadGeneration.current) {
+          setTwoFa(null);
+          setTwoFaStatus('error');
+        }
+      }
     }
   }, [isOwner]);
 
@@ -93,6 +105,7 @@ export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boole
                   setBusy('2fa'); setSecurityMessage('');
                   try {
                     const res = await api.put2fa(!twoFa);
+                    twoFaReadGeneration.current += 1;
                     setTwoFa(!!res?.data?.enabled); setTwoFaStatus('ready');
                   } catch { setSecurityMessage('Impossible de modifier la 2FA. Réessayez.'); }
                   finally { setBusy(''); }

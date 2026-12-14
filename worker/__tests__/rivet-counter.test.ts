@@ -216,13 +216,44 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
       },
     });
     expect(body.data.cache).toEqual({
-      backend: 'upstash', scope: 'worker_isolate',
+      backend: 'upstash', wasmReady: false, scope: 'worker_isolate',
       hits: 0, misses: 0, errors: 0, writes: 0, write_errors: 0, skipped_writes: 0,
+      last_failure: null,
     });
     expect(probedTokens).toEqual(expect.arrayContaining([upstashToken, upstashReadOnlyToken]));
     expect(JSON.stringify(body)).not.toContain(upstashToken);
     expect(JSON.stringify(body)).not.toContain(upstashReadOnlyToken);
     expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets the provider-health PING reach fetch through the TypeScript/JSON fallback', async () => {
+    const h = setup();
+    const token = 'test-only-upstash-json-fallback';
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: token,
+    });
+    const restore = installUpstashRustProtocolForTest(null);
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      expect(JSON.parse(String(init?.body))).toEqual(['PING']);
+      return Response.json({ result: 'PONG' });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+      const body = await response.json() as any;
+      expect(response.status).toBe(200);
+      expect(body.data.upstash).toMatchObject({
+        connected: true,
+        probes: { read_write: { attempted: true, connected: true } },
+      });
+      expect(body.data.cache).toMatchObject({ backend: 'upstash', wasmReady: false });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(body)).not.toContain(token);
+    } finally {
+      restore();
+    }
   });
 
   it('returns a sanitized failure category when Upstash rejects its credential', async () => {

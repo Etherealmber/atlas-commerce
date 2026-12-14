@@ -8,10 +8,28 @@
  */
 
 import { currentDataScope, scopedKey } from './dataScope';
-import { UpstashRedisRestCache, upstashRedisConfig, upstashRustReady, type UpstashRedisConfig } from './upstashRedisCache';
+import {
+  UpstashRedisError,
+  UpstashRedisRestCache,
+  upstashFailureCategory,
+  upstashRedisConfig,
+  upstashWasmReady,
+  type UpstashDiagnostic,
+  type UpstashFailureCategory,
+  type UpstashRedisConfig,
+} from './upstashRedisCache';
 
 export type CacheProviderBindings = UpstashRedisConfig & {
   CACHE_BACKEND?: string;
+};
+
+export type CacheOperation = 'generation_read' | 'generation_bump' | 'cache_read' | 'cache_write';
+
+export type CacheOperationFailure = {
+  operation: CacheOperation;
+  category: UpstashFailureCategory;
+  at: string;
+  diagnostic: UpstashDiagnostic;
 };
 
 type CacheBackend =
@@ -21,6 +39,8 @@ type CacheBackend =
 
 export type CacheMetricsSnapshot = {
   backend: 'upstash' | 'cloudflare_kv' | 'memory';
+  /** True when the optional Rust/WASM protocol is ready; false means Upstash uses JSON fallback. */
+  wasmReady: boolean;
   /** Counters belong to this Worker isolate, not the whole deployment. */
   scope: 'worker_isolate';
   hits: number;
@@ -30,14 +50,17 @@ export type CacheMetricsSnapshot = {
   writes: number;
   write_errors: number;
   skipped_writes: number;
+  /** Latest sanitized shared-cache failure observed by this isolate, if any. */
+  last_failure: CacheOperationFailure | null;
 };
 
 type CacheMetricName = 'hits' | 'misses' | 'errors' | 'writes' | 'write_errors' | 'skipped_writes';
 type CacheMetricCounts = Pick<CacheMetricsSnapshot, CacheMetricName>;
-const cacheMetricsByBackend = new Map<string, CacheMetricCounts>();
+type CacheMetricState = CacheMetricCounts & Pick<CacheMetricsSnapshot, 'last_failure'>;
+const cacheMetricsByBackend = new Map<string, CacheMetricState>();
 const CACHE_METRICS_MAX_BACKENDS = 8;
-const EMPTY_CACHE_METRICS: CacheMetricCounts = {
-  hits: 0, misses: 0, errors: 0, writes: 0, write_errors: 0, skipped_writes: 0,
+const EMPTY_CACHE_METRICS: CacheMetricState = {
+  hits: 0, misses: 0, errors: 0, writes: 0, write_errors: 0, skipped_writes: 0, last_failure: null,
 };
 
 const GEN_KEY = 'cache:gen';
@@ -91,26 +114,25 @@ function canKvWrite(): boolean {
 function cacheBackend(kv: KVNamespace | undefined, env?: CacheProviderBindings): CacheBackend {
   if (String(env?.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash') {
     const config = upstashRedisConfig(env);
-    if (config && upstashRustReady()) {
+    if (config) {
       // The non-secret endpoint host namespaces in-isolate cache entries if
-      // a staged environment changes Redis databases. Redis commands are
-      // available only when the verified Rust/WASM protocol core is bundled.
+      // a staged environment changes Redis databases. Protocol serialization
+      // uses WASM when available and falls back to the TypeScript JSON path.
       return {
         kind: 'upstash',
         identity: `upstash:${new URL(config.url).hostname}`,
         client: new UpstashRedisRestCache(config.url, config.token),
       };
     }
-    // Explicit Upstash selection with invalid credentials or no verified Rust
-    // protocol core is memory-only; never silently switch to another provider.
-    return { kind: 'memory', identity: config ? 'upstash-rust-unavailable' : 'upstash-unconfigured' };
+    // Invalid credentials remain memory-only; never silently switch providers.
+    return { kind: 'memory', identity: 'upstash-unconfigured' };
   }
   return kv && typeof (kv as any).get === 'function'
     ? { kind: 'kv', identity: 'cloudflare-kv', kv }
     : { kind: 'memory', identity: 'memory' };
 }
 
-function recordCacheMetric(backend: CacheBackend, metric: CacheMetricName): void {
+function cacheMetricState(backend: CacheBackend): CacheMetricState {
   let counts = cacheMetricsByBackend.get(backend.identity);
   if (!counts) {
     if (cacheMetricsByBackend.size >= CACHE_METRICS_MAX_BACKENDS) {
@@ -120,15 +142,41 @@ function recordCacheMetric(backend: CacheBackend, metric: CacheMetricName): void
     counts = { ...EMPTY_CACHE_METRICS };
     cacheMetricsByBackend.set(backend.identity, counts);
   }
+  return counts;
+}
+
+function recordCacheMetric(backend: CacheBackend, metric: CacheMetricName): void {
+  const counts = cacheMetricState(backend);
   counts[metric] = Math.min(Number.MAX_SAFE_INTEGER, counts[metric] + 1);
 }
 
-/** Aggregate counters only; never include cache keys, values, or provider details. */
+/** Retain only safe, allowlisted Upstash error metadata; never provider text or cache data. */
+function recordUpstashFailure(backend: CacheBackend, operation: CacheOperation, error: unknown): void {
+  if (backend.kind !== 'upstash') return;
+  const category = upstashFailureCategory(error);
+  const diagnostic: UpstashDiagnostic = error instanceof UpstashRedisError
+    ? { ...error.diagnostic, credentialSource: 'worker_env' }
+    : { stage: null, httpStatus: null, credentialSource: 'worker_env', reason: 'unknown_failure' };
+  cacheMetricState(backend).last_failure = {
+    operation,
+    category,
+    at: new Date().toISOString(),
+    diagnostic,
+  };
+}
+
+function clearUpstashFailure(backend: CacheBackend): void {
+  if (backend.kind !== 'upstash') return;
+  const counts = cacheMetricsByBackend.get(backend.identity);
+  if (counts) counts.last_failure = null;
+}
+
+/** Aggregate counters and safe failure labels only; never include keys, values, tokens, or upstream text. */
 export function getCacheMetrics(kv: KVNamespace | undefined, env?: CacheProviderBindings): CacheMetricsSnapshot {
   const backend = cacheBackend(kv, env);
   const backendName: CacheMetricsSnapshot['backend'] = backend.kind === 'kv' ? 'cloudflare_kv' : backend.kind;
   const counts = cacheMetricsByBackend.get(backend.identity) || EMPTY_CACHE_METRICS;
-  return { backend: backendName, scope: 'worker_isolate', ...counts };
+  return { backend: backendName, wasmReady: upstashWasmReady(), scope: 'worker_isolate', ...counts };
 }
 
 function generationScope(): string {
@@ -236,15 +284,20 @@ export async function getCacheGen(kv: KVNamespace | undefined, env?: CacheProvid
       const value = parseGeneration(await backend.client.get(scopedKey(GEN_KEY)));
       if (value === null) {
         recordCacheMetric(backend, 'errors');
+        recordUpstashFailure(backend, 'generation_read', new UpstashRedisError('invalid_response', {
+          stage: 'response', reason: 'invalid_response',
+        }));
         memGens.delete(memoKey);
         return null;
       }
+      clearUpstashFailure(backend);
       rememberGeneration(memoKey, value);
       return value;
-    } catch {
+    } catch (error) {
       // Never turn an unavailable generation into a potentially stale `g1`
       // lookup (or reuse an expired local memo) for this operation.
       recordCacheMetric(backend, 'errors');
+      recordUpstashFailure(backend, 'generation_read', error);
       memGens.delete(memoKey);
       return null;
     }
@@ -312,6 +365,7 @@ export async function bumpCacheGen(
     if (backend.kind === 'upstash') {
       writeAttempted = true;
       const remote = await backend.client.bumpGeneration(scopedKey(GEN_KEY), minimum);
+      clearUpstashFailure(backend);
       recordCacheMetric(backend, 'writes');
       if (genBumpRevisions.get(memoKey) === revision) {
         failedGenBumps.delete(memoKey);
@@ -361,8 +415,9 @@ export async function bumpCacheGen(
     } else {
       markGenerationBumpFailed(memoKey, next + 1);
     }
-  } catch {
+  } catch (error) {
     recordCacheMetric(backend, 'errors');
+    if (backend.kind === 'upstash') recordUpstashFailure(backend, 'generation_bump', error);
     if (writeAttempted) recordCacheMetric(backend, 'write_errors');
     // Cache invalidation is best-effort, but the old generation must not be
     // reused locally after a possibly partial shared write.
@@ -383,8 +438,10 @@ export async function kvGetJson<T>(kv: KVNamespace | undefined, key: string, env
 
   try {
     let raw: string | null = null;
-    if (backend.kind === 'upstash') raw = await backend.client.get(scopedKey(key));
-    else if (backend.kind === 'kv' && canKvRead()) {
+    if (backend.kind === 'upstash') {
+      raw = await backend.client.get(scopedKey(key));
+      clearUpstashFailure(backend);
+    } else if (backend.kind === 'kv' && canKvRead()) {
       kvReadBudget++;
       raw = await backend.kv.get(key, 'text');
     }
@@ -392,7 +449,15 @@ export async function kvGetJson<T>(kv: KVNamespace | undefined, key: string, env
       recordCacheMetric(backend, 'misses');
       return null;
     }
-    const parsed = JSON.parse(raw) as T;
+    let parsed: T;
+    try {
+      parsed = JSON.parse(raw) as T;
+    } catch (error) {
+      if (backend.kind === 'upstash') {
+        throw new UpstashRedisError('invalid_response', { stage: 'response', reason: 'json_parse_failed' });
+      }
+      throw error;
+    }
     if (parsed == null) {
       recordCacheMetric(backend, 'misses');
       return null;
@@ -400,8 +465,9 @@ export async function kvGetJson<T>(kv: KVNamespace | undefined, key: string, env
     recordCacheMetric(backend, 'hits');
     memPut(localKey, parsed, DEFAULT_CACHE_TTL);
     return parsed;
-  } catch {
+  } catch (error) {
     recordCacheMetric(backend, 'errors');
+    if (backend.kind === 'upstash') recordUpstashFailure(backend, 'cache_read', error);
     recordCacheMetric(backend, 'misses');
     return null;
   }
@@ -440,10 +506,12 @@ export async function kvPutJson(
   if (backend.kind === 'upstash') {
     try {
       const written = await backend.client.set(scopedKey(key), serialized, ttl);
+      if (written) clearUpstashFailure(backend);
       recordCacheMetric(backend, written ? 'writes' : 'skipped_writes');
-    } catch {
+    } catch (error) {
       recordCacheMetric(backend, 'errors');
       recordCacheMetric(backend, 'write_errors');
+      recordUpstashFailure(backend, 'cache_write', error);
       /* Cache writes are best-effort; the application response remains authoritative. */
     }
     return;

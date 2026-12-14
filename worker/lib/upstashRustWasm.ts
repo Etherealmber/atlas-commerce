@@ -1,3 +1,5 @@
+import { upstashJsonProtocol } from './upstashJsonProtocol';
+
 export type UpstashCommand = 'PING' | 'GET' | 'SET' | 'EVAL';
 export type UpstashRustResultCode = 0 | 1 | 2 | 3 | 4 | 5;
 
@@ -42,7 +44,9 @@ const encoder = new TextEncoder();
 type WasmModuleMap = Record<string, WebAssembly.Module | { default?: WebAssembly.Module }>;
 let moduleLoadAttempted = false;
 let rustProtocol: UpstashRustProtocol | null = null;
-let testProtocol: UpstashRustProtocol | null = null;
+let wasmProtocolFailed = false;
+let testProtocolOverride: UpstashRustProtocol | null = null;
+let hasTestProtocolOverride = false;
 
 function loadBundledWasmModules(): WasmModuleMap {
   try {
@@ -53,10 +57,15 @@ function loadBundledWasmModules(): WasmModuleMap {
 }
 
 function bundledModule(): WebAssembly.Module | null {
-  const entries = Object.values(loadBundledWasmModules());
-  for (const entry of entries) {
-    if (entry instanceof WebAssembly.Module) return entry;
-    if (entry && typeof entry === 'object' && entry.default instanceof WebAssembly.Module) return entry.default;
+  if (typeof WebAssembly === 'undefined') return null;
+  try {
+    const entries = Object.values(loadBundledWasmModules());
+    for (const entry of entries) {
+      if (entry instanceof WebAssembly.Module) return entry;
+      if (entry && typeof entry === 'object' && entry.default instanceof WebAssembly.Module) return entry.default;
+    }
+  } catch {
+    // The static artifact is optional; an absent or unreadable module uses JSON below.
   }
   return null;
 }
@@ -170,19 +179,85 @@ function loadRustProtocol(): UpstashRustProtocol | null {
 }
 
 export function upstashRustProtocol(): UpstashRustProtocol {
-  if (testProtocol) return testProtocol;
+  if (hasTestProtocolOverride) {
+    if (testProtocolOverride) return testProtocolOverride;
+    throw new Error('upstash_cache_rust_core_unavailable');
+  }
   const protocol = loadRustProtocol();
   if (!protocol) throw new Error('upstash_cache_rust_core_unavailable');
   return protocol;
 }
 
-export function upstashRustProtocolReady(): boolean {
-  return !!testProtocol || !!loadRustProtocol();
+/** Whether the actual compiled Rust/WASM protocol is ready for the active path. */
+export function upstashWasmReady(): boolean {
+  if (hasTestProtocolOverride || wasmProtocolFailed) return false;
+  return !!loadRustProtocol();
 }
 
-/** Test-only injection seam; production has no TypeScript fallback implementation. */
-export function installUpstashRustProtocolForTest(protocol: UpstashRustProtocol): () => void {
-  const previous = testProtocol;
-  testProtocol = protocol;
-  return () => { testProtocol = previous; };
+/** Compatibility/readiness helper for tests that inject a protocol implementation. */
+export function upstashRustProtocolReady(): boolean {
+  if (hasTestProtocolOverride) return !!testProtocolOverride;
+  return !wasmProtocolFailed && !!loadRustProtocol();
+}
+
+function isExpectedCommandInputError(error: unknown): boolean {
+  return error instanceof Error && error.message === 'upstash_cache_rust_command_invalid';
+}
+
+/** Select WASM when bundled; fall back to the TypeScript JSON protocol if it is absent or throws. */
+export function upstashProtocol(): UpstashRustProtocol {
+  const isTestOverride = hasTestProtocolOverride;
+  const preferred = isTestOverride
+    ? testProtocolOverride
+    : wasmProtocolFailed ? null : loadRustProtocol();
+  if (!preferred) return upstashJsonProtocol;
+
+  const disablePreferredProtocol = (): void => {
+    if (!isTestOverride) wasmProtocolFailed = true;
+  };
+
+  return {
+    buildCommand(command, key, value, ttlSeconds, minimum) {
+      try {
+        const bytes = preferred.buildCommand(command, key, value, ttlSeconds, minimum);
+        if (!(bytes instanceof Uint8Array)) throw new Error('upstash_cache_rust_command_invalid');
+        return bytes;
+      } catch (error) {
+        try {
+          const fallback = upstashJsonProtocol.buildCommand(command, key, value, ttlSeconds, minimum);
+          disablePreferredProtocol();
+          return fallback;
+        } catch (fallbackError) {
+          // Matching input rejection is expected; a valid JSON fallback after a Rust rejection is not.
+          if (!isExpectedCommandInputError(error)) disablePreferredProtocol();
+          throw fallbackError;
+        }
+      }
+    },
+    validateResponse(command, status, payload) {
+      try {
+        const result = preferred.validateResponse(command, status, payload);
+        if (!Number.isInteger(result) || result < 0 || result > 5) throw new Error('upstash_cache_rust_response_invalid');
+        return result as UpstashRustResultCode;
+      } catch {
+        disablePreferredProtocol();
+        return upstashJsonProtocol.validateResponse(command, status, payload);
+      }
+    },
+  };
+}
+
+/** Test-only injection seam; pass null to force the no-WASM JSON path. */
+export function installUpstashRustProtocolForTest(protocol: UpstashRustProtocol | null): () => void {
+  const previousProtocol = testProtocolOverride;
+  const previousOverride = hasTestProtocolOverride;
+  const previousFailure = wasmProtocolFailed;
+  testProtocolOverride = protocol;
+  hasTestProtocolOverride = true;
+  wasmProtocolFailed = false;
+  return () => {
+    testProtocolOverride = previousProtocol;
+    hasTestProtocolOverride = previousOverride;
+    wasmProtocolFailed = previousFailure;
+  };
 }

@@ -3,7 +3,8 @@
 //! The Cloudflare Worker owns HTTPS `fetch` because it is the platform network
 //! API. This crate owns the Redis command wire format, bounds, result contract,
 //! and sanitized upstream error classification. The Worker calls this core via
-//! a zero-import WebAssembly C ABI; there is no TypeScript protocol fallback.
+//! a zero-import WebAssembly C ABI when the optional artifact is bundled; a
+//! TypeScript/JSON protocol fallback is available when it is absent.
 
 use core::slice;
 

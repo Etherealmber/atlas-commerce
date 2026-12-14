@@ -5,8 +5,8 @@
   "compatibility_date": "2026-11-19",
   "compatibility_flags": ["nodejs_compat"],
   "preview_urls": false,
-  // Rebuilds and verifies `worker/wasm/atlas_finance_core.wasm` (cached when unchanged)
-  // whenever `wrangler dev` watches Rust source changes or `wrangler deploy --config wrangler.jsonc` runs.
+  // This Wrangler hook rebuilds only the required finance WASM. The optional Upstash
+  // artifact is built by the Vite/package pipeline; Worker runtime falls back to JSON if absent.
   "build": {
     "command": "node scripts/build-finance-wasm.mjs --strict",
     "watch_dir": [

@@ -41,6 +41,7 @@ type UpstashTokenProbe = {
 };
 type CacheActivity = {
   backend: 'upstash' | 'cloudflare_kv' | 'memory';
+  wasmReady: boolean;
   scope: 'worker_isolate';
   hits: number;
   misses: number;
@@ -48,6 +49,12 @@ type CacheActivity = {
   writes: number;
   write_errors: number;
   skipped_writes: number;
+  last_failure?: {
+    operation: 'generation_read' | 'generation_bump' | 'cache_read' | 'cache_write';
+    category: string;
+    at: string;
+    diagnostic: UpstashDiagnostic;
+  } | null;
 };
 type Health = {
   checked_at: string;
@@ -137,7 +144,7 @@ function upstashStatusLabel(status?: string, failureCategory?: string | null): s
 
 const UPSTASH_STAGE_LABELS: Record<string, string> = {
   configuration: 'configuration Worker',
-  protocol: 'protocole Rust/WASM',
+  protocol: 'protocole Redis',
   fetch: 'appel fetch HTTPS',
   upstash_http: 'réponse HTTP Upstash',
   response: 'lecture de la réponse',
@@ -200,12 +207,25 @@ function safeCount(value?: number): string {
   return Number.isSafeInteger(value) && Number(value) >= 0 ? String(value) : '—';
 }
 
+const CACHE_OPERATION_LABELS: Record<NonNullable<CacheActivity['last_failure']>['operation'], string> = {
+  generation_read: 'lecture de la génération',
+  generation_bump: 'invalidation de génération',
+  cache_read: 'lecture du cache',
+  cache_write: 'écriture du cache',
+};
+
 function cacheActivityDetail(cache?: CacheActivity): string {
   if (!cache) return '';
   const backend = cache.backend === 'upstash' ? 'Upstash'
     : cache.backend === 'cloudflare_kv' ? 'Cloudflare KV'
       : 'mémoire locale';
-  return `Activité locale · ${backend} · hit ${safeCount(cache.hits)} · miss ${safeCount(cache.misses)} · erreurs ${safeCount(cache.errors)} · écritures fournisseur réussies ${safeCount(cache.writes)} · erreurs d’écriture ${safeCount(cache.write_errors)} · écritures ignorées ${safeCount(cache.skipped_writes)}. Compteurs de cet isolate Worker uniquement.`;
+  const protocol = cache.backend === 'upstash'
+    ? ` Protocole actif : ${cache.wasmReady ? 'Rust/WASM' : 'TypeScript/JSON'}${cache.wasmReady ? '' : ' (repli)'}.`
+    : '';
+  const failure = cache.last_failure
+    ? ` Dernier échec Upstash : ${CACHE_OPERATION_LABELS[cache.last_failure.operation]} · ${upstashStatusLabel(cache.last_failure.category, cache.last_failure.category)} · ${diagnosticDetail(cache.last_failure.diagnostic)} (${cache.last_failure.at}).`
+    : '';
+  return `Activité locale · ${backend} · hit ${safeCount(cache.hits)} · miss ${safeCount(cache.misses)} · erreurs ${safeCount(cache.errors)} · écritures fournisseur réussies ${safeCount(cache.writes)} · erreurs d’écriture ${safeCount(cache.write_errors)} · écritures ignorées ${safeCount(cache.skipped_writes)}. Compteurs de cet isolate Worker uniquement.${protocol}${failure}`;
 }
 
 type ActorCardProps = {
@@ -321,10 +341,25 @@ export default function ProviderHealthPanel() {
   const upstashReadFallbackNote = upstash?.readTokenMode === 'fallback_rw'
     ? 'Mode de lecture : repli sur le jeton lecture/écriture (jeton lecture seule absent ou vide).'
     : '';
-  const upstashBadgeStatus = upstash?.connected ? 'connected' : upstash?.failure_category || upstash?.status || (error ? 'unavailable' : undefined);
+  const upstashBadgeStatus = cache?.last_failure?.category || (upstash?.connected ? 'connected' : upstash?.failure_category || upstash?.status || (error ? 'unavailable' : undefined));
+  const upstashBadgeLabel = cache?.last_failure
+    ? `Échec du cache · ${upstashStatusLabel(cache.last_failure.category, cache.last_failure.category)}`
+    : !upstash && error ? 'Statut indisponible' : upstash ? upstashStatusLabel(upstash.status, upstash.failure_category) : 'Vérification…';
   const upstashTone = statusTone(upstashBadgeStatus);
+  const protocolMetric = !upstash
+    ? { value: !health ? error ? '—' : '…' : '—', hint: !health && !error ? 'vérification' : 'statut indisponible' }
+    : !upstash.selected
+      ? { value: '—', hint: 'Upstash non sélectionné' }
+      : !upstash.configured
+        ? { value: '—', hint: 'configuration incomplète' }
+        : !cache
+          ? { value: '—', hint: 'diagnostic indisponible' }
+          : cache.wasmReady
+            ? { value: 'WASM', hint: 'Rust/WASM actif' }
+            : { value: 'JSON', hint: 'repli TypeScript/JSON' };
   const upstashMetrics = [
     { label: 'PING', value: !health ? error ? '—' : '…' : upstash?.connected ? latency(upstash.latency_ms) : upstash?.probes?.read_write?.attempted ? 'Échec' : '—', hint: !health ? error ? 'statut indisponible' : 'vérification' : upstash?.connected ? 'REST confirmé' : 'connexion non confirmée' },
+    { label: 'Protocole', ...protocolMetric },
     { label: 'Hits', value: cache ? safeCount(cache.hits) : health ? '—' : error ? '—' : '…', hint: cache ? 'cache local' : health ? 'aucune mesure' : 'vérification' },
     { label: 'Misses', value: cache ? safeCount(cache.misses) : health ? '—' : error ? '—' : '…', hint: cache ? 'cache local' : health ? 'aucune mesure' : 'vérification' },
     { label: 'Écritures OK', value: cache ? safeCount(cache.writes) : health ? '—' : error ? '—' : '…', hint: cache ? 'fournisseur' : health ? 'aucune mesure' : 'vérification' },
@@ -422,7 +457,7 @@ export default function ProviderHealthPanel() {
               <h3 id="upstash-title">Upstash Redis</h3>
             </div>
           </div>
-          <StatusBadge status={upstashBadgeStatus} label={!upstash && error ? 'Statut indisponible' : upstash ? upstashStatusLabel(upstash.status, upstash.failure_category) : 'Vérification…'} />
+          <StatusBadge status={upstashBadgeStatus} label={upstashBadgeLabel} />
         </div>
 
         <div className="database-health__upstash-summary">
@@ -452,7 +487,7 @@ export default function ProviderHealthPanel() {
         </div>
         <p className="database-health__footnote">Compteurs de cet isolate Worker uniquement. Un PING réussi ne garantit pas qu’une écriture a été effectuée.</p>
 
-        <details className="database-health__details" open={Boolean(upstash && !upstash.connected)}>
+        <details className="database-health__details" open={Boolean(upstash && !upstash.connected) || Boolean(cache?.last_failure)}>
           <summary><span>Diagnostic, sondes et détails</span><span className="database-health__details-hint">Données sans secret</span></summary>
           <div className="database-health__diagnostics">
             {upstashProbeDetail && <p>{upstashProbeDetail}</p>}
