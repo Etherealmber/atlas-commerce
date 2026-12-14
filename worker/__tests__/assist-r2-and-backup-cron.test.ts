@@ -431,13 +431,13 @@ describe('R2 agent conversation handling & backup cron D1 read reduction', () =>
 
     coordinator.setBackup({
       id: 'old', status: 'failed', queued_at: new Date().toISOString(), error: 'private diagnostic data',
-      failure_stage: 'private-stage', result: { backup_id: 'private-key', failure_code: 'private-code', failure_stage: 'private-stage', data: { key: 'private-key' } },
+      failure_stage: 'private-stage', result: { backup_id: 'private-key', failure_code: 'private-code', failure_stage: 'private-stage', failure_reason: 'snapshot_row_limit', data: { key: 'private-key' } },
     });
     const failedStatus = await (await app.request('/api/admin/backup-status', {}, env)).json() as any;
-    expect(failedStatus.data.cron_job).toMatchObject({ status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: null });
+    expect(failedStatus.data.cron_job).toMatchObject({ status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: null, failure_reason: 'snapshot_row_limit' });
     expect(JSON.stringify(failedStatus)).not.toMatch(/private diagnostic data|private-stage|private-code|private-key/);
     const failedCronStatus = await (await app.request('/api/cron/backup-status', { headers }, env)).json() as any;
-    expect(failedCronStatus.data).toMatchObject({ status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', result: { failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: null } });
+    expect(failedCronStatus.data).toMatchObject({ status: 'failed', failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_reason: 'snapshot_row_limit', result: { failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: null, failure_reason: 'snapshot_row_limit' } });
     expect(JSON.stringify(failedCronStatus)).not.toMatch(/private diagnostic data|private-stage|private-code|private-key/);
 
     coordinator.setBackup({ id: 'legacy-ok', status: 'ok', queued_at: new Date().toISOString(), result: { success: true, skipped: false, backup_id: 'legacy-private-key' } });

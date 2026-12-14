@@ -48,6 +48,8 @@ describe('backup status strip (v0.9.3 backup page redesign)', () => {
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronStatus: 'ready', cronJob: makeCronJob('failed', null, null) })));
       expect(host.textContent).toContain('Échec');
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('La dernière sauvegarde planifiée a échoué. Code : BACKUP_SCHEDULED_JOB_FAILED. Vérifiez le diagnostic avant de réessayer.');
+      await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronStatus: 'ready', cronJob: { ...makeCronJob('failed', null, null), failure_reason: 'snapshot_row_limit' } })));
+      expect(host.textContent).toContain('Limite de lignes du snapshot dépassée');
       await act(async () => root.render(React.createElement(BackupStatusStrip, { list, cronStatus: 'ready', cronJob: makeCronJob('ok', '2026-10-20T11:59:00Z', false) })));
       expect(host.textContent).toContain('Terminée');
       expect(host.querySelector('[role="alert"]')).toBeNull();

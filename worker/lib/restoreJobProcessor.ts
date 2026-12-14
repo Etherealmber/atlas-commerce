@@ -7,7 +7,7 @@ import { hashCanonicalPayload } from './idempotency';
 import { afterBusinessMutation } from './delete-coord';
 import { recordBackupRunHistory } from './backupRunHistory';
 import { notifyScheduledBackupFailure } from './backupFailureNotification';
-import { safeBackupFailureCode, safeBackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
+import { safeBackupFailureCode, safeBackupFailureReason, safeBackupFailureStage, type BackupFailureReason, type BackupSkipReason } from '../../shared/backupDiagnostics';
 import {
   boundedCoordinatorCall,
   createRestoreCoordinatorActor,
@@ -307,6 +307,7 @@ function safeBackupResult(result: Record<string, unknown>, success: boolean): {
   changed_tables: number | null;
   failure_code: string | null;
   failure_stage: string | null;
+  failure_reason: BackupFailureReason | null;
 } {
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
   const skipReason: BackupSkipReason = result.skip_reason === 'cooldown' || result.skip_reason === 'unchanged' ? result.skip_reason : null;
@@ -319,6 +320,7 @@ function safeBackupResult(result: Record<string, unknown>, success: boolean): {
     changed_tables: count(result.changed_tables),
     failure_code: success ? null : safeBackupFailureCode(result.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED',
     failure_stage: success ? null : safeBackupFailureStage(result.failure_stage) || 'worker_execution',
+    failure_reason: success ? null : safeBackupFailureReason(result.failure_reason),
   };
 }
 

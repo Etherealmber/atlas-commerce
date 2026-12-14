@@ -1,4 +1,4 @@
-import type { BackupFailureCode, BackupFailureStage, BackupSkipReason } from '../shared/backupDiagnostics';
+import type { BackupFailureCode, BackupFailureReason, BackupFailureStage, BackupSkipReason } from '../shared/backupDiagnostics';
 
 export type WorkStatusSource = {
   availability: string;
@@ -790,6 +790,7 @@ export const api = {
       changed_tables: number | null;
       failure_code: BackupFailureCode | null;
       failure_stage: BackupFailureStage | null;
+      failure_reason: BackupFailureReason | null;
       skip_reason: BackupSkipReason;
     } | null;
   } }>('/api/admin/backup-status', signal ? { signal } : undefined),

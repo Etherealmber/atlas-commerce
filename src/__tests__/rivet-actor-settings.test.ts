@@ -49,6 +49,42 @@ describe('read-only provider health in Settings', () => {
     apiMock.getProviderHealth.mockResolvedValue(connectedHealth);
   });
 
+  it('keeps cache, queue and configuration unknown while the health request is pending', async () => {
+    let resolve!: (value: any) => void;
+    apiMock.getProviderHealth.mockReturnValueOnce(new Promise(result => { resolve = result; }));
+    const { host, root } = await mountPanel();
+    try {
+      expect(host.textContent).toContain('Vérification du cache partagé…');
+      expect(host.textContent).toContain('Vérification de la configuration…');
+      expect(host.textContent).not.toContain('0 événement(s) en attente');
+      expect(host.textContent).not.toContain('Cache non sélectionné');
+      expect(host.textContent).not.toContain('Configuration incomplète');
+      expect(host.textContent).not.toMatch(/Hits0|Misses0/);
+      await act(async () => resolve(connectedHealth));
+      expect(host.textContent).toContain('2 événement(s) en attente');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('shows unavailable provider states after a failed first request instead of pending or zero metrics', async () => {
+    apiMock.getProviderHealth.mockRejectedValueOnce(new Error('private provider detail'));
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('Statut indisponible');
+      expect(host.textContent).toContain('cache partagé n’a pas pu être chargé');
+      expect(host.textContent).toContain('statut des fournisseurs est momentanément indisponible');
+      expect(host.textContent).not.toContain('0 événement(s) en attente');
+      expect(host.textContent).not.toMatch(/Hits0|Misses0|Écritures OK0/);
+      expect(host.textContent).not.toContain('private provider detail');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
   it('shows real Rivet Actor status and Upstash PING without a synthetic write probe', async () => {
     const { host, root } = await mountPanel();
     try {
