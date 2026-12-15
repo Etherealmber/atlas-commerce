@@ -5,6 +5,21 @@ const css = readFileSync('src/styles/floating-sidebar.css', 'utf8');
 const darkCss = readFileSync('src/styles/dark-force.css', 'utf8');
 const main = readFileSync('src/main.tsx', 'utf8');
 
+function extractRuleBlock(stylesheet: string, selector: string): string {
+  const start = stylesheet.indexOf(`${selector} {`);
+  if (start < 0) throw new Error(`Missing CSS selector: ${selector}`);
+  const openBrace = stylesheet.indexOf('{', start);
+  let depth = 0;
+  for (let index = openBrace; index < stylesheet.length; index += 1) {
+    if (stylesheet[index] === '{') depth += 1;
+    if (stylesheet[index] === '}') {
+      depth -= 1;
+      if (depth === 0) return stylesheet.slice(start, index + 1);
+    }
+  }
+  throw new Error(`Unclosed CSS rule for selector: ${selector}`);
+}
+
 describe('shared floating navigation styling', () => {
   it('loads before the dark theme guard and styles both navigation rails', () => {
     expect(main.indexOf("import './styles/floating-sidebar.css'")).toBeGreaterThan(-1);
@@ -14,13 +29,22 @@ describe('shared floating navigation styling', () => {
     expect(css).toContain('html[data-theme="dark"]');
   });
   it('keeps the collapsed primary rail at reference spacing with a clear active marker', () => {
-    expect(darkCss).toContain('width: 64px !important;');
-    expect(darkCss).toContain('flex: 0 0 44px !important;');
-    expect(darkCss).toContain('gap: 4px !important;');
-    expect(darkCss).toContain('inset 3px 0 0 #fafafa !important');
-    expect(darkCss).toContain('color: #aeb6c9 !important;');
-    expect(darkCss).toContain('color: #e4e4e7 !important;');
-    expect(darkCss).toContain('height: 100dvh !important;');
+    const railSelector = 'html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b)';
+    const railRule = extractRuleBlock(darkCss, railSelector);
+    const primaryNavRule = extractRuleBlock(darkCss, `${railSelector} > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b)`);
+    const navLinkRule = extractRuleBlock(darkCss, `${railSelector} > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b)`);
+    const lightActiveRule = extractRuleBlock(darkCss, `${railSelector} > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active`);
+    const darkRailSelector = 'html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b)';
+    const darkIdleIconRule = extractRuleBlock(darkCss, `${darkRailSelector} > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):not(.active) .nav-ico`);
+    const darkActiveIconRule = extractRuleBlock(darkCss, `${darkRailSelector} > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active .nav-ico`);
+
+    expect(railRule).toContain('width: 64px !important;');
+    expect(railRule).toContain('height: 100dvh !important;');
+    expect(primaryNavRule).toContain('gap: 4px !important;');
+    expect(navLinkRule).toContain('flex: 0 0 44px !important;');
+    expect(lightActiveRule).toContain('box-shadow: inset 3px 0 0 #fafafa !important;');
+    expect(darkIdleIconRule).toContain('color: #aeb6c9 !important;');
+    expect(darkActiveIconRule).toContain('color: #e4e4e7 !important;');
     expect(css).toContain('prefers-reduced-motion: reduce');
     expect(css).toContain(':focus-visible');
     expect(css).toContain('html[dir="rtl"]');

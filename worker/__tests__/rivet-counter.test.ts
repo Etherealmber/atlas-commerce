@@ -424,11 +424,12 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
         },
       });
       const serialized = JSON.stringify(body);
-      const logs = JSON.stringify(log.mock.calls);
       for (const privateValue of [upstashToken, upstashUrl, 'ECONNREFUSED', 'connect failed']) {
         expect(serialized).not.toContain(privateValue);
-        expect(logs).not.toContain(privateValue);
       }
+      expect(log.mock.calls).toEqual([
+        ['[upstash-cache] REST fetch failed', { errorName: 'TypeError', classification: 'connection_refused' }],
+      ]);
     } finally {
       log.mockRestore();
     }

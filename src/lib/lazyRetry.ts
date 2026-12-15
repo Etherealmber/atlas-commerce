@@ -4,6 +4,7 @@ type ReloadStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 const CHUNK_RELOAD_KEY = 'atlas-chunk-reload';
 export const CHUNK_RELOAD_COOLDOWN_MS = 60_000;
+export const CHUNK_RELOAD_FALLBACK_MS = 5_000;
 
 /** Permit one automatic refresh per minute, so a persistently missing chunk
  * cannot trap a tab in an endless reload loop. */
@@ -22,8 +23,8 @@ export function shouldReloadAfterChunkFailure(
   }
 }
 
-/** Retry a stale-hash dynamic import once by refreshing the app, then surface
- * a normal chunk error if it still fails during the cooldown. */
+/** Refresh after a stale-hash import failure; if navigation never starts,
+ * reject the original chunk error after a bounded delay. */
 export function withChunkReload<T>(
   load: () => Promise<T>,
   storage?: ReloadStorage,
@@ -35,7 +36,9 @@ export function withChunkReload<T>(
       if (currentStorage && shouldReloadAfterChunkFailure(currentStorage)) {
         if (reload) reload();
         else if (typeof window !== 'undefined') window.location.reload();
-        return new Promise<T>(() => {}); // navigation is in progress
+        return new Promise<T>((_resolve, reject) => {
+          setTimeout(() => reject(error), CHUNK_RELOAD_FALLBACK_MS);
+        });
       }
     } catch { /* show the original import error if recovery is unavailable */ }
     throw error;
