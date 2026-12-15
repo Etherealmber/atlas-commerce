@@ -47,7 +47,7 @@ function fakeApp() {
 
 const env = { RIVET_TOKEN: 'test-only', JWT_SECRET: 'test-only' } as any;
 
-it('distinguishes missing Rivet configuration from a transient demo-service failure', async () => {
+it('keeps missing Rivet configuration responses generic and avoids creating an actor', async () => {
   const unconfiguredEnv = { JWT_SECRET: 'test-only' } as any;
   const createClient = vi.fn(() => fakeClient(async () => ({ ok: true, meta: null })));
   const config = await handleDemoRequest(
@@ -63,11 +63,10 @@ it('distinguishes missing Rivet configuration from a transient demo-service fail
     loginRequest(), unconfiguredEnv, {} as ExecutionContext, fakeApp(), async () => ({ ok: true }), undefined, createClient,
   );
   expect(response?.status).toBe(503);
-  expect(await response!.json()).toMatchObject({
+  expect(await response!.json()).toEqual({
     success: false,
     code: 'DEMO_UNAVAILABLE',
-    reason: 'not_configured',
-    error: 'Le mode démo n’est pas configuré sur ce déploiement. Contactez l’administrateur.',
+    error: 'Le mode démo est indisponible sur ce déploiement.',
   });
   expect(createClient).not.toHaveBeenCalled();
 });

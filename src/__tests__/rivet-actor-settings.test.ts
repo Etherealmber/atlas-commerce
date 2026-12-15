@@ -187,7 +187,6 @@ describe('read-only provider health in Settings', () => {
           credential_source: 'worker_env',
           diagnostic: {
             stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected', errorName: 'TypeError',
-            fetchMessage: 'connection failed at https://private.example/path with Bearer upstream-secret',
           },
           probes: {
             read_write: {
@@ -216,7 +215,6 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('appel fetch HTTPS');
       expect(host.textContent).toContain('fetch() rejeté avant réponse HTTP');
       expect(host.textContent).toContain('classe fetch : TypeError');
-      expect(host.textContent).toContain('message assaini : connection failed at [URL masquée] with Bearer [masqué]');
       expect(host.textContent).toContain('source : liaison Worker');
       expect(host.textContent).not.toContain('private.example');
       expect(host.textContent).not.toContain('upstream-secret');

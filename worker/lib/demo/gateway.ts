@@ -80,15 +80,6 @@ async function retryDemoActorCall<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
-function demoNotConfiguredResponse(): Response {
-  return json({
-    success: false,
-    code: 'DEMO_UNAVAILABLE',
-    reason: 'not_configured',
-    error: 'Le mode démo n’est pas configuré sur ce déploiement. Contactez l’administrateur.',
-  }, 503);
-}
-
 function demoUnavailableResponse(): Response {
   return json({
     success: false,
@@ -242,9 +233,8 @@ function withDemoExpiryHeader(response: Response, expiresAt?: number): Response 
 }
 
 async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, claims: DemoClaims, req: Request, client: DemoRivetClient | null): Promise<Response> {
-  if (!client) return demoNotConfiguredResponse();
-  const db = demoDbFor(client, claims);
-  if (!db) return demoUnavailableResponse();
+  const db = client ? demoDbFor(client, claims) : null;
+  if (!db || !client) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible sur ce déploiement.' }, 503);
   const sandboxKey = `${claims.fp}:${claims.gen}`;
   const path = new URL(req.url).pathname;
   const actor = demoHubActor(client, `demo:${claims.fp}`);
@@ -383,7 +373,7 @@ async function handleDemoLogin(
   if (!ts.ok) return json({ success: false, code: 'TURNSTILE_FAILED', error: ts.error || 'Vérification anti-robot requise.' }, 403);
 
   const rivetClient = createDemoRivetClient(env, createClientFactory);
-  if (!rivetClient) return demoNotConfiguredResponse();
+  if (!rivetClient) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible sur ce déploiement.' }, 503);
 
   // Separate public-demo abuse budget; never consume a real-account budget.
   // Limit even resumed sessions so the gateway cannot be used without bound.
@@ -536,7 +526,7 @@ export async function handleDemoRequest(
   if (url.pathname === '/api/demo/session' && request.method === 'GET') {
     try {
       const client = createDemoRivetClient(env, createClientFactory);
-      if (!client) return demoNotConfiguredResponse();
+      if (!client) return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
       // This visible-client sync clamps stale deadlines without allocating a new generation.
       const touch = await retryDemoActorCall(() => demoHubActor(client, `demo:${parsed.claims.fp}`).touch({ generation: parsed.claims.gen }));
       if (touch?.ok !== true) return touch?.expired ? expiredResponse() : json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);

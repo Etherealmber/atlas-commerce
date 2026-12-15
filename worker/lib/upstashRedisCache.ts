@@ -61,10 +61,8 @@ export type UpstashDiagnostic = {
   httpStatus: number | null;
   credentialSource: UpstashCredentialSource;
   reason: UpstashDiagnosticReason | null;
-  /** Standard error name or a fixed fallback; never the provider's stack. */
+  /** Standard error name or a fixed fallback; never the provider's message or stack. */
   errorName?: UpstashFetchErrorName;
-  /** Scrubbed fetch exception message; URLs and bearer credentials are removed. */
-  fetchMessage?: string;
   /** Safe token-format metadata; never the token or invalid character itself. */
   tokenByteLength?: number;
   invalidCharacterPosition?: number;
@@ -119,7 +117,7 @@ const SAFE_FETCH_ERROR_NAMES = new Set<UpstashFetchErrorName>([
 ]);
 
 type DiagnosticOverrides = Partial<Pick<UpstashDiagnostic,
-  'stage' | 'httpStatus' | 'reason' | 'errorName' | 'fetchMessage' | 'tokenByteLength' | 'invalidCharacterPosition'
+  'stage' | 'httpStatus' | 'reason' | 'errorName' | 'tokenByteLength' | 'invalidCharacterPosition'
 >>;
 type RequestMetrics = { attempted: boolean; latencyMs: number | null; httpStatus: number | null };
 
@@ -158,63 +156,6 @@ function safeFetchErrorName(error: unknown): UpstashFetchErrorName {
   } catch {
     return 'UnknownError';
   }
-}
-
-function stripFetchControlCharacters(value: string): string {
-  let output = '';
-  for (const character of value) {
-    const codePoint = character.codePointAt(0) || 0;
-    output += codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f) ? ' ' : character;
-  }
-  return output;
-}
-
-function requestBodySecrets(body: string): string[] {
-  const secrets = new Set<string>();
-  let visited = 0;
-  const visit = (value: unknown, depth = 0): void => {
-    if (visited++ >= 256 || depth > 5) return;
-    if (typeof value === 'string') {
-      if (value.length >= 4 && value.length <= 4096) secrets.add(value);
-      const trimmed = value.trim();
-      if (depth < 5 && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
-        try { visit(JSON.parse(trimmed), depth + 1); } catch { /* not nested JSON */ }
-      }
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item, depth + 1);
-      return;
-    }
-    if (value && typeof value === 'object') {
-      for (const item of Object.values(value)) visit(item, depth + 1);
-    }
-  };
-  try { visit(JSON.parse(body)); } catch { /* request body is already JSON-built */ }
-  return [...secrets];
-}
-
-/** Keep useful fetch details while removing credentials and cache request data. */
-function scrubFetchMessage(error: unknown, url: string, token: string, requestBody = ''): string | undefined {
-  let message = '';
-  try {
-    const candidate = error && typeof error === 'object' ? (error as { message?: unknown }).message : null;
-    if (typeof candidate === 'string') message = candidate;
-  } catch { /* error accessors can be hostile */ }
-  if (!message) return undefined;
-
-  if (token) message = message.split(`Bearer ${token}`).join('Bearer [redacted]');
-  const secrets = [url, token, requestBody, ...requestBodySecrets(requestBody)]
-    .filter(secret => typeof secret === 'string' && secret.length >= 4)
-    .sort((a, b) => b.length - a.length);
-  for (const secret of secrets) message = message.split(secret).join('[redacted]');
-  message = message
-    .replace(/\bBearer[\t ]+(?!\[redacted\])[^\s,;"'<>)}\]]+/gi, 'Bearer [redacted]')
-    .replace(/\bhttps?:\/\/[^\s"'<>`]+/gi, '[redacted URL]');
-  message = stripFetchControlCharacters(message)
-    .replace(/\s+/g, ' ')
-    .trim();
-  return message ? message.slice(0, 240) : undefined;
 }
 
 /** Map only known, stable transport indicators; never return an exception message or cause. */
@@ -259,7 +200,6 @@ export class UpstashRedisError extends Error {
       credentialSource: 'none',
       reason: diagnostic.reason ?? reasonForCategory(category),
       ...(diagnostic.errorName ? { errorName: diagnostic.errorName } : {}),
-      ...(diagnostic.fetchMessage ? { fetchMessage: diagnostic.fetchMessage } : {}),
       ...(Number.isSafeInteger(diagnostic.tokenByteLength) && Number(diagnostic.tokenByteLength) >= 0
         ? { tokenByteLength: Number(diagnostic.tokenByteLength) } : {}),
       ...(Number.isSafeInteger(diagnostic.invalidCharacterPosition) && Number(diagnostic.invalidCharacterPosition) >= 0
@@ -622,7 +562,7 @@ export class UpstashRedisRestCache {
       throw new UpstashRedisError('invalid_configuration', {
         stage: 'configuration',
         reason: 'request_arguments_invalid',
-        fetchMessage: scrubFetchMessage(error, this.url, this.token, requestBody),
+        errorName: safeFetchErrorName(error),
       });
     }
 
@@ -654,12 +594,11 @@ export class UpstashRedisRestCache {
         const timedOut = controller.signal.aborted;
         const errorName = safeFetchErrorName(error);
         const reason = timedOut ? 'request_timeout' : fetchFailureReason(error);
-        const fetchMessage = scrubFetchMessage(error, this.url, this.token, requestBody);
         // Keep operational logs useful without serializing the URL, bearer token,
         // exception message, cause chain, or stack.
         console.error('[upstash-cache] REST fetch failed', { errorName, classification: reason });
         throw new UpstashRedisError(timedOut ? 'timeout' : 'network_error', {
-          stage: 'fetch', reason, errorName, ...(fetchMessage ? { fetchMessage } : {}),
+          stage: 'fetch', reason, errorName,
         });
       }
       if (metrics) metrics.httpStatus = response.status;

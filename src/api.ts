@@ -429,7 +429,6 @@ export type UpstashDiagnostic = {
   credentialSource: 'worker_env' | 'none';
   reason: string | null;
   errorName?: string | null;
-  fetchMessage?: string | null;
   tokenByteLength?: number | null;
   invalidCharacterPosition?: number | null;
 };

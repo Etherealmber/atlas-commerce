@@ -154,30 +154,10 @@ const UPSTASH_FETCH_ERROR_NAMES: Record<string, string> = {
   UnknownError: 'erreur inconnue',
 };
 
-function stripDisplayControlCharacters(value: string): string {
-  let output = '';
-  for (const character of value) {
-    const codePoint = character.codePointAt(0) || 0;
-    output += codePoint <= 0x1f || (codePoint >= 0x7f && codePoint <= 0x9f) ? ' ' : character;
-  }
-  return output;
-}
-
-function displayFetchMessage(value?: string | null): string {
-  if (typeof value !== 'string') return '';
-  return stripDisplayControlCharacters(value
-    .replace(/\bBearer[\t ]+(?!\[redacted\]|\[masqué\])[^\s,;"'<>)}\]]+/gi, 'Bearer [masqué]')
-    .replace(/\bhttps?:\/\/[^\s"'<>`]+/gi, '[URL masquée]'))
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 240);
-}
-
 function fetchErrorDetail(diagnostic?: UpstashDiagnostic): string {
-  if (diagnostic?.stage !== 'fetch') return '';
-  const safeName = diagnostic.errorName ? UPSTASH_FETCH_ERROR_NAMES[diagnostic.errorName] || 'autre erreur' : '';
-  const message = displayFetchMessage(diagnostic.fetchMessage);
-  return [safeName ? `classe fetch : ${safeName}` : '', message ? `message assaini : ${message}` : ''].filter(Boolean).join(' · ');
+  if (diagnostic?.stage !== 'fetch' || !diagnostic.errorName) return '';
+  const safeName = UPSTASH_FETCH_ERROR_NAMES[diagnostic.errorName] || 'autre erreur';
+  return `classe fetch : ${safeName}`;
 }
 
 function invalidTokenDetail(diagnostic?: UpstashDiagnostic): string {
@@ -539,7 +519,7 @@ export default function ProviderHealthPanel() {
             {upstashReadFallbackNote && <p>{upstashReadFallbackNote}</p>}
             {upstashDiagnostic && <p>{upstashDiagnostic}</p>}
             {cacheActivity && <p>{cacheActivity}</p>}
-            <p>Aucun jeton, URL ni stack n’est affiché ; seul le message fetch assaini (sans URL ni valeur Bearer) peut apparaître.</p>
+            <p>Aucun jeton, URL, message d’erreur brut ni stack n’est affiché ; seule la classe d’erreur fetch standard peut apparaître.</p>
           </div>
         </details>
       </section>

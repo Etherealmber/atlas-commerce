@@ -363,7 +363,7 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a scrubbed fetch rejection message without returning the URL or bearer token', async () => {
+  it('reports a fetch rejection stage without returning the exception text', async () => {
     const h = setup();
     const upstashToken = 'test-only-upstash-secret';
     Object.assign(h.env, {
@@ -371,7 +371,7 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
       UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
       UPSTASH_REDIS_REST_TOKEN: upstashToken,
     });
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError(`failed to reach https://private.upstash.io/${upstashToken} with Bearer ${upstashToken}`); }));
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError(`failed to reach ${upstashToken}`); }));
 
     const response = await h.app.request('/api/admin/providers-health', {}, h.env);
     const body = await response.json() as any;
@@ -385,11 +385,9 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
       },
     });
     expect(body.data.upstash.latency_ms).toEqual(expect.any(Number));
-    expect(body.data.upstash.diagnostic.fetchMessage).toContain('failed to reach');
-    expect(body.data.upstash.diagnostic.fetchMessage).toContain('[redacted URL]');
-    expect(body.data.upstash.diagnostic.fetchMessage).toContain('Bearer [redacted]');
+    expect(body.data.upstash.diagnostic).not.toHaveProperty('fetchMessage');
     expect(JSON.stringify(body)).not.toContain(upstashToken);
-    expect(JSON.stringify(body)).not.toContain('https://private.upstash.io');
+    expect(JSON.stringify(body)).not.toContain('failed to reach');
   });
 
   it('reports invalid token header characters without sending either credential', async () => {

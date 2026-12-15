@@ -247,13 +247,11 @@ describe('optional Upstash shared read cache', () => {
       const safeLog = JSON.stringify(log.mock.calls);
       expect(safeLog).toContain('TypeError');
       expect(safeLog).toContain('connection_refused');
-      expect(probe.diagnostic.fetchMessage).toContain('connect failed');
-      expect(probe.diagnostic.fetchMessage).toContain('[redacted]');
-      for (const privateValue of [TOKEN, URL, 'private endpoint']) {
+      expect(probe.diagnostic).not.toHaveProperty('fetchMessage');
+      for (const privateValue of [TOKEN, URL, 'connect failed', 'private endpoint']) {
         expect(JSON.stringify(probe)).not.toContain(privateValue);
         expect(safeLog).not.toContain(privateValue);
       }
-      expect(safeLog).not.toContain('connect failed');
     } finally {
       log.mockRestore();
     }
@@ -276,7 +274,8 @@ describe('optional Upstash shared read cache', () => {
       },
     });
     expect(networkProbe.latencyMs).not.toBeNull();
-    expect(networkProbe.diagnostic.fetchMessage).toContain('network blocked for [redacted]');
+    expect(networkProbe.diagnostic).not.toHaveProperty('fetchMessage');
+    expect(JSON.stringify(networkProbe)).not.toContain('network blocked');
     expect(JSON.stringify(networkProbe)).not.toContain(TOKEN);
 
     const rejected = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ error: `invalid token ${TOKEN}` }, { status: 401 }));
