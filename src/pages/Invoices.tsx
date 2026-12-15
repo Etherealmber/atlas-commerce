@@ -6,10 +6,10 @@ import { TimedUndoDelete } from '../components/ui';
 import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import ListPager from '../components/ui/ListPager';
 import { onAgentDraft } from '../lib/agentDraft';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import DatePicker from '../components/DatePicker';
 import { useDebouncedValue } from '../lib/perf';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
 import PasswordConfirm from '../components/PasswordConfirm';
@@ -47,6 +47,8 @@ const INVOICE_STEPS: readonly WizardStepDef[] = [
 
 export default function Invoices() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const quickActionHandled = useRef<string | null>(null);
   const { confirm, toast, prompt } = useUi();
   const [modalError, setModalError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -277,10 +279,33 @@ export default function Invoices() {
 
   const resetForm = () => {
     setClientId(''); setClientName(''); setClientIce(''); setClientAddress(''); setClientCity('');
-    setClientEmail(''); setClientPhone(''); setDueDate(''); setNotes('');
+    setClientEmail(''); setClientPhone(''); setIssueDate(new Date().toISOString().slice(0, 10)); setDueDate(''); setNotes('');
     setItems([{ product_name: '', quantity: 1, list_price: 0, unit_price: 0, product_query: '' }]);
     setTaxExempt(false);
   };
+
+  useEffect(() => {
+    const state = location.state as { atlasQuickAction?: unknown; atlasQuickActionId?: unknown; [key: string]: unknown } | null;
+    if (state?.atlasQuickAction !== 'new-invoice') return;
+    const requestId = typeof state.atlasQuickActionId === 'string' ? state.atlasQuickActionId : location.key;
+    if (quickActionHandled.current === requestId) return;
+    quickActionHandled.current = requestId;
+
+    resetForm();
+    setDocMode('invoice');
+    setModalError('');
+    setFieldErrors({});
+    wz.reset();
+    setShowModal(true);
+
+    const remainingState = { ...state };
+    delete remainingState.atlasQuickAction;
+    delete remainingState.atlasQuickActionId;
+    navigate(
+      { pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: Object.keys(remainingState).length ? remainingState : null },
+    );
+  }, [location.hash, location.key, location.pathname, location.search, location.state, navigate]);
 
   const create = async () => {
     const fe = validateInvoiceForm({ client_name: clientName, items });

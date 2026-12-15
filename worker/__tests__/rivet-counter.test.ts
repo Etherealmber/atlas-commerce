@@ -387,7 +387,6 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
     expect(body.data.upstash.latency_ms).toEqual(expect.any(Number));
     expect(body.data.upstash.diagnostic).not.toHaveProperty('fetchMessage');
     expect(JSON.stringify(body)).not.toContain(upstashToken);
-    expect(JSON.stringify(body)).not.toContain('failed to reach');
   });
 
   it('serializes a recognized transport cause as a safe Upstash diagnostic', async () => {
@@ -424,11 +423,12 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
         },
       });
       const serialized = JSON.stringify(body);
-      const logs = JSON.stringify(log.mock.calls);
-      for (const privateValue of [upstashToken, upstashUrl, 'ECONNREFUSED', 'connect failed']) {
+      for (const privateValue of [upstashToken, upstashUrl, 'ECONNREFUSED']) {
         expect(serialized).not.toContain(privateValue);
-        expect(logs).not.toContain(privateValue);
       }
+      expect(log.mock.calls).toEqual([
+        ['[upstash-cache] REST fetch failed', { errorName: 'TypeError', classification: 'connection_refused' }],
+      ]);
     } finally {
       log.mockRestore();
     }

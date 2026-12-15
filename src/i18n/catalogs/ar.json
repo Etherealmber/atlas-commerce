@@ -3015,5 +3015,11 @@
   "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "تم رفض الاستعادة. تحقق من النسخة الاحتياطية ونسخة الأمان.",
   "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "فشل آخر نسخ احتياطي مجدول. تحقّق من التخزين قبل إعادة المحاولة.",
   "La dernière sauvegarde planifiée a échoué. Code : {code}. Vérifiez le diagnostic avant de réessayer.": "فشل آخر نسخ احتياطي مجدول. الرمز: {code}. تحقّق من التشخيص قبل إعادة المحاولة.",
-  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "الترجمة غير متاحة: تم الاحتفاظ بالاسم الأصلي. راجع الحقول قبل الحفظ."
+  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "الترجمة غير متاحة: تم الاحتفاظ بالاسم الأصلي. راجع الحقول قبل الحفظ.",
+  "Actions rapides : le logo Atlas ouvre la recherche, la création d’une facture ou d’un produit selon les droits, et Atlas Agent.": "الإجراءات السريعة: تفتح علامة أطلس البحث أو إنشاء فاتورة أو منتج بحسب الصلاحيات، وتشغّل وكيل أطلس.",
+  "Formulaires : les actions rapides ouvrent directement les assistants de création de facture et de produit, en conservant les paramètres de la page.": "النماذج: تفتح الإجراءات السريعة معالجي إنشاء الفاتورة والمنتج مباشرةً مع الحفاظ على معلمات الصفحة.",
+  "Navigation bureau : la barre latérale réduite flotte sans déplacer la page, sa liste défile indépendamment et Paramètres reste ancré en bas.": "التنقل على الكمبيوتر: يطفو الشريط الجانبي المصغّر دون تحريك الصفحة، وتُمرّر قائمته مستقلة وتبقى الإعدادات مثبتة في الأسفل.",
+  "Thème sombre : surfaces charbon et gris neutres, bordures harmonisées et voiles de fenêtres floutés dans l’application.": "المظهر الداكن: أسطح فحمية ورمادية محايدة وحدود موحّدة وطبقات نوافذ ضبابية عبر التطبيق.",
+  "Diagnostic Upstash : les erreurs réseau affichent un extrait filtré sans exposer l’URL, les jetons ni la pile.": "تشخيص Upstash: تعرض أخطاء الشبكة مقتطفاً منقحاً دون كشف الرابط أو الرموز السرية أو المكدس.",
+  "Mobile : panneaux et navigation respectent les zones de sécurité de l’écran.": "الهاتف: تراعي اللوحات والتنقل مناطق الأمان في الشاشة."
 }

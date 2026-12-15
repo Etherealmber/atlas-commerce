@@ -3015,5 +3015,11 @@
   "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restore rejected. Check the backup and safety copy.",
   "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "The last scheduled backup failed. Check storage before trying again.",
   "La dernière sauvegarde planifiée a échoué. Code : {code}. Vérifiez le diagnostic avant de réessayer.": "The last scheduled backup failed. Code: {code}. Check the diagnostic before trying again.",
-  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Translation unavailable: the source name was kept. Review the fields before saving."
+  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Translation unavailable: the source name was kept. Review the fields before saving.",
+  "Actions rapides : le logo Atlas ouvre la recherche, la création d’une facture ou d’un produit selon les droits, et Atlas Agent.": "Quick actions: the Atlas mark opens search, invoice or product creation according to permissions, and Atlas Agent.",
+  "Formulaires : les actions rapides ouvrent directement les assistants de création de facture et de produit, en conservant les paramètres de la page.": "Forms: quick actions open the invoice and product creation wizards directly while preserving page parameters.",
+  "Navigation bureau : la barre latérale réduite flotte sans déplacer la page, sa liste défile indépendamment et Paramètres reste ancré en bas.": "Desktop navigation: the collapsed sidebar floats without shifting the page, its list scrolls independently, and Settings stays pinned at the bottom.",
+  "Thème sombre : surfaces charbon et gris neutres, bordures harmonisées et voiles de fenêtres floutés dans l’application.": "Dark theme: neutral charcoal and gray surfaces, consistent borders, and softly blurred overlays throughout the app.",
+  "Diagnostic Upstash : les erreurs réseau affichent un extrait filtré sans exposer l’URL, les jetons ni la pile.": "Upstash diagnostics: network failures show a sanitized excerpt without exposing URLs, tokens, or stack traces.",
+  "Mobile : panneaux et navigation respectent les zones de sécurité de l’écran.": "Mobile: panels and navigation respect the screen’s safe areas."
 }
