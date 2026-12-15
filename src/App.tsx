@@ -1,5 +1,5 @@
 import MobileBottomNav from './components/erp/MobileBottomNav';
-import { useEffect, useLayoutEffect, useState, useRef, lazy, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef, Suspense } from 'react';
 import { detailBackTarget } from './lib/detailBack';
 import { ArrowLeft, ArrowRight, Bell, ChevronRight, ClipboardCheck, FileText, Package, Users } from 'lucide-react';
 import { canOpenPhoneBalance, canOpenPhoneEmployees } from './mobile/PhoneDock';
@@ -21,23 +21,7 @@ import GlobalSearchPanel from './components/GlobalSearchPanel';
 import { startDestination } from './lib/startPage';
 import { desktopLoginReturn } from './lib/desktopApproval';
 import { AppDialogsProvider } from './components/AppDialogs';
-/** v0.7 — stale hashed chunks after a deploy: one silent reload, then fail
- * clean into the ErrorBoundary page instead of a blank/wrong screen. */
-function lazyRetry(fn: () => Promise<any>) {
-  return lazy(() =>
-    fn().catch((e: any) => {
-      try {
-        const key = 'atlas-chunk-reload';
-        if (!sessionStorage.getItem(key)) {
-          sessionStorage.setItem(key, '1');
-          window.location.reload();
-          return new Promise(() => {}); // navigating away
-        }
-      } catch { /* private mode etc. */ }
-      throw e;
-    }),
-  );
-}
+import { lazyRetry } from './lib/lazyRetry';
 const Login = lazyRetry(() => import('./pages/Login'));
 const AtlasAgent = lazyRetry(() => import('./components/AtlasAgent'));
 const PublicProductLabel = lazyRetry(() => import('./pages/PublicProductLabel'));
@@ -1761,10 +1745,6 @@ export default function App() {
   // the login brand pair and dark surfaces key off it (before, only the
   // DesktopShell mounted useTheme → login fell back to the black lockup).
   useTheme();
-  useEffect(() => {
-    //Chunks loaded fine on this boot → arm the one-shot reload again.
-    try { sessionStorage.removeItem('atlas-chunk-reload'); } catch { /* */ }
-  }, []);
   return (
     <BrowserRouter>
       <AppDialogsProvider>

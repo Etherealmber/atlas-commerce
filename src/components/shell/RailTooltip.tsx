@@ -36,6 +36,7 @@ export function RailTooltip({ rail }: { rail: RefObject<HTMLElement | null> }) {
     el.addEventListener('focusout', onBlur);
     el.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
+    window.addEventListener('atlas-focus-overlay-closed', hide);
     document.addEventListener('keydown', onKey);
     return () => {
       el.removeEventListener('click', hide);
@@ -45,6 +46,7 @@ export function RailTooltip({ rail }: { rail: RefObject<HTMLElement | null> }) {
       el.removeEventListener('focusout', onBlur);
       el.removeEventListener('scroll', hide, true);
       window.removeEventListener('resize', hide);
+      window.removeEventListener('atlas-focus-overlay-closed', hide);
       document.removeEventListener('keydown', onKey);
     };
   }, [rail]);

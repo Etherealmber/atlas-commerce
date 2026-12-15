@@ -237,4 +237,16 @@ html[dir="rtl"] .atlas-brand-row { gap: 6px; }
 /* Keep the default demo indicator clear of the compact desktop rail in RTL. */
 @media (min-width: 961px) {
   html[dir="rtl"] body:has(.layout.sidebar-collapsed > aside.sidebar) .demo-chip:not(.is-moved):not(#rtl-g):not(#rtl-h) { right: 88px !important; }
+  html[dir="rtl"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) {
+    left: auto !important;
+    right: 0 !important;
+    border-right: 0 !important;
+    border-left: 1px solid #e8eaef !important;
+  }
+  html[dir="rtl"][data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) {
+    border-left-color: #2a2a2e !important;
+  }
+  html[dir="rtl"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a.active:not(#rail-a):not(#rail-b) {
+    box-shadow: inset -3px 0 0 #fafafa !important;
+  }
 }

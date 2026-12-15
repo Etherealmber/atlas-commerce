@@ -390,6 +390,50 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
     expect(JSON.stringify(body)).not.toContain('failed to reach');
   });
 
+  it('serializes a recognized transport cause as a safe Upstash diagnostic', async () => {
+    const h = setup();
+    const upstashUrl = 'https://atlas-cache-test.upstash.io';
+    const upstashToken = 'test-only-upstash-secret';
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: upstashUrl,
+      UPSTASH_REDIS_REST_TOKEN: upstashToken,
+    });
+    const transportError = new TypeError(`connect failed for ${upstashToken} at ${upstashUrl}`);
+    Object.defineProperty(transportError, 'cause', {
+      value: Object.assign(new Error(`ECONNREFUSED ${upstashToken} ${upstashUrl}`), { code: 'ECONNREFUSED' }),
+    });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => { throw transportError; }));
+
+      const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+      const body = await response.json() as any;
+      const safeDiagnostic = {
+        stage: 'fetch', httpStatus: null, credentialSource: 'worker_env',
+        reason: 'connection_refused', errorName: 'TypeError',
+      };
+      expect(body.data.upstash).toMatchObject({
+        connected: false,
+        status: 'network_error',
+        failure_category: 'network_error',
+        diagnostic: safeDiagnostic,
+        probes: {
+          read_write: { diagnostic: safeDiagnostic },
+          read_only: { diagnostic: safeDiagnostic },
+        },
+      });
+      const serialized = JSON.stringify(body);
+      const logs = JSON.stringify(log.mock.calls);
+      for (const privateValue of [upstashToken, upstashUrl, 'ECONNREFUSED', 'connect failed']) {
+        expect(serialized).not.toContain(privateValue);
+        expect(logs).not.toContain(privateValue);
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('reports invalid token header characters without sending either credential', async () => {
     const h = setup();
     const readWriteToken = 'rw\nsecret';

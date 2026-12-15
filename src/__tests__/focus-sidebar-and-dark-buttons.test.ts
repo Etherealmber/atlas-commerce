@@ -88,9 +88,9 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(database).toBeTruthy();
     expect(apiKeys).toBeTruthy();
     expect(providerHealth).toBeTruthy();
-    expect(database?.querySelector('svg.lucide-activity')).not.toBeNull();
-    expect(apiKeys?.querySelector('svg.lucide-heart-pulse')).not.toBeNull();
-    expect(providerHealth?.querySelector('svg.lucide-activity')).not.toBeNull();
+    expect(database?.querySelector('svg.lucide-database')).not.toBeNull();
+    expect(apiKeys?.querySelector('svg.lucide-key-round')).not.toBeNull();
+    expect(providerHealth?.querySelector('svg.lucide-heart-pulse')).not.toBeNull();
 
     await act(async () => database?.click());
     expect(currentRoute()).toBe('/settings?tab=database');

@@ -17,7 +17,7 @@ import { ListPager } from '../components/ui/ListPager';
 import { TimedUndoDelete, SaveToggle } from '../components/ui';
 import TopPageActions from '../components/TopPageActions';
 import { bounce, setPageGuard } from '../lib/unsavedGuard';
-import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
+import { Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import { MonthPicker } from '../components/DatePicker';
 import {
   Activity,
@@ -51,6 +51,7 @@ import { useUi } from '../components/AppDialogs';
 import { friendlyError, validateWrPrefix } from '../lib/errors';
 import { validateSettingsCompany, firstError } from '../lib/formValidate';
 import { getDensity, getUiScale, setDensity, subscribeUiPrefs, type Density, type UiScale } from '../lib/density';
+import { lazyRetry } from '../lib/lazyRetry';
 import { restartOnboarding } from '../lib/onboarding';
 import { startAtlasLoading, setAtlasLoading, doneAtlasLoading } from '../components/AtlasLoadingBar';
 import { VALUATION_METHOD_OPTIONS } from '../lib/labels';
@@ -73,11 +74,11 @@ import { DeltaChip } from '../components/DeltaChip';
 import Select from '../components/ui/Select';
 // Load specialized panels only when the user visits their section. Each
 // boundary resolves independently so a slow panel cannot hide other settings.
-const AgentModelSettings = lazy(() => import('../components/settings/AgentModelSettings'));
-const DatabaseHealth = lazy(() => import('../components/settings/DatabaseHealth'));
-const AgentDataExport = lazy(() => import('../components/settings/AgentDataExport'));
-const ApiLogPanel = lazy(() => import('../components/audit/ApiLogPanel'));
-const AgentKnowledgePanel = lazy(() => import('../components/settings/AgentKnowledgePanel'));
+const AgentModelSettings = lazyRetry(() => import('../components/settings/AgentModelSettings'));
+const DatabaseHealth = lazyRetry(() => import('../components/settings/DatabaseHealth'));
+const AgentDataExport = lazyRetry(() => import('../components/settings/AgentDataExport'));
+const ApiLogPanel = lazyRetry(() => import('../components/audit/ApiLogPanel'));
+const AgentKnowledgePanel = lazyRetry(() => import('../components/settings/AgentKnowledgePanel'));
 function SettingsPanelFallback({ title, description }: { title: string; description: string }) {
   return (
     <section className="card" aria-busy="true" aria-label={title} role="status" style={{ marginBottom: 16, padding: 18 }}>
@@ -944,8 +945,8 @@ export default function Settings() {
       { id: 'categories', label: 'Catégories', group: 'Stock', icon: 'M4 6h16M4 12h16M4 18h10' },
     ] : []),
     ...(adminSettings ? [
-      { id: 'database', label: 'Base de données', group: 'Admin', icon: 'M22 12h-4l-3 9L9 3l-3 9H2' },
-      { id: 'integrations', label: 'API & Clés', group: 'Admin', icon: 'M22 12h-4l-3 9L9 3l-3 9H2' },
+      { id: 'database', label: 'Base de données', group: 'Admin', icon: 'M12 3c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3zM3 6v12c0 1.66 4.03 3 9 3s9-1.34 9-3V6M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3' },
+      { id: 'integrations', label: 'API & Clés', group: 'Admin', icon: 'M2 18v3h3l2.27-2.27a6.96 6.96 0 0 0 9.4-9.4L21 4l-4-4-4.33 4.33a6.96 6.96 0 0 0-9.4 9.4L2 18zm11.45-6.55a2 2 0 1 0 2.83-2.83 2 2 0 0 0-2.83 2.83z' },
       ...(canViewProviderHealth ? [{ id: 'provider-health', label: 'Intégrations / santé système', group: 'Admin', icon: 'M22 12h-4l-3 9L9 3l-3 9H2' }] : []),
       { id: 'admin', label: 'Admin', group: 'Admin', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8' },
       { id: 'audit', label: 'Journal d’audit', group: 'Admin', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4' },
