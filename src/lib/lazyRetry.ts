@@ -1,0 +1,49 @@
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+
+type ReloadStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+const CHUNK_RELOAD_KEY = 'atlas-chunk-reload';
+export const CHUNK_RELOAD_COOLDOWN_MS = 60_000;
+
+/** Permit one automatic refresh per minute, so a persistently missing chunk
+ * cannot trap a tab in an endless reload loop. */
+export function shouldReloadAfterChunkFailure(
+  storage: ReloadStorage,
+  now = Date.now(),
+): boolean {
+  try {
+    const previous = Number(storage.getItem(CHUNK_RELOAD_KEY));
+    if (Number.isFinite(previous) && previous > 0 && now - previous < CHUNK_RELOAD_COOLDOWN_MS) return false;
+    storage.setItem(CHUNK_RELOAD_KEY, String(now));
+    return true;
+  } catch {
+    // Storage can be unavailable in private mode or a restricted WebView.
+    return false;
+  }
+}
+
+/** Retry a stale-hash dynamic import once by refreshing the app, then surface
+ * a normal chunk error if it still fails during the cooldown. */
+export function withChunkReload<T>(
+  load: () => Promise<T>,
+  storage?: ReloadStorage,
+  reload?: () => void,
+): Promise<T> {
+  return Promise.resolve().then(load).catch(error => {
+    try {
+      const currentStorage = storage || (typeof window !== 'undefined' ? window.sessionStorage : undefined);
+      if (currentStorage && shouldReloadAfterChunkFailure(currentStorage)) {
+        if (reload) reload();
+        else if (typeof window !== 'undefined') window.location.reload();
+        return new Promise<T>(() => {}); // navigation is in progress
+      }
+    } catch { /* show the original import error if recovery is unavailable */ }
+    throw error;
+  });
+}
+
+export function lazyRetry<T extends ComponentType<any>>(
+  load: () => Promise<{ default: T }>,
+): LazyExoticComponent<T> {
+  return lazy(() => withChunkReload(load));
+}

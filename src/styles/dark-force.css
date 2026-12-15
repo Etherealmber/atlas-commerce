@@ -8239,3 +8239,288 @@ html[data-theme="dark"] body .ac-desktop-dock button.ac-topbar-theme:not(:hover)
     box-shadow: none !important;
   }
 }
+
+/* Collapsed primary rail: align hit targets, spacing and active marker with the
+   desktop shell reference while retaining the 72px content grid gutter. */
+@media (min-width: 961px) {
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) {
+    box-sizing: border-box !important;
+    top: 0 !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-height: 100vh !important;
+    max-height: 100dvh !important;
+    width: 64px !important;
+    margin-inline: 0 !important;
+    padding: 12px 0 !important;
+    gap: 0 !important;
+    overflow: hidden !important;
+    border: 0 !important;
+    border-right: 1px solid #e8eaef !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > .logo.atlas-brand-host {
+    box-sizing: border-box !important;
+    flex: 0 0 43px !important;
+    width: 64px !important;
+    height: 43px !important;
+    min-height: 43px !important;
+    margin: 0 !important;
+    padding: 4px 0 10px !important;
+    border: 0 !important;
+    border-bottom: 1px solid #e8eaef !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) .atlas-brand-row {
+    height: 28px !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) .atlas-brand-mark {
+    flex: 0 0 28px !important;
+    width: 28px !important;
+    height: 28px !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) {
+    display: flex !important;
+    flex: 1 1 0 !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 4px !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 10px 0 4px !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    scrollbar-width: none !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b)::-webkit-scrollbar {
+    display: none !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav.sidebar-settings-nav:not(#rail-a):not(#rail-b) {
+    display: flex !important;
+    flex: 0 0 53px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    width: 64px !important;
+    height: 53px !important;
+    margin: 0 !important;
+    padding: 4px 0 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-top: 1px solid #e8eaef !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b) {
+    position: relative !important;
+    box-sizing: border-box !important;
+    isolation: isolate;
+    display: flex !important;
+    flex: 0 0 44px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 44px !important;
+    min-width: 44px !important;
+    height: 44px !important;
+    min-height: 44px !important;
+    margin: 0 auto !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 12px !important;
+    background: transparent !important;
+    color: #475569 !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b)::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    background: rgba(15, 23, 42, .035);
+    content: '';
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):hover,
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):focus-visible {
+    background: rgba(255, 255, 255, .06) !important;
+    color: #0f172a !important;
+    transform: none !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):hover::before,
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):focus-visible::before {
+    opacity: 1;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active {
+    background: rgba(255, 255, 255, .1) !important;
+    color: #0f172a !important;
+    border: 0 !important;
+    border-radius: 12px !important;
+    box-shadow: inset 3px 0 0 #fafafa !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active::before {
+    opacity: 1;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active::after {
+    display: none !important;
+    content: none !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b) .nav-main {
+    position: relative !important;
+    z-index: 1;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    gap: 0 !important;
+    margin: 0 !important;
+  }
+
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b) .nav-ico {
+    width: 22px !important;
+    height: 22px !important;
+    color: inherit !important;
+    opacity: 1 !important;
+  }
+
+  html[dir="rtl"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active {
+    box-shadow: inset -3px 0 0 #fafafa !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) {
+    background: #111113 !important;
+    border-right-color: #2a2a2e !important;
+    color: #e8eaf0 !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > .logo.atlas-brand-host {
+    border-bottom-color: rgba(255, 255, 255, .08) !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav.sidebar-settings-nav:not(#rail-a):not(#rail-b) {
+    border-top-color: rgba(255, 255, 255, .08) !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b) {
+    border-radius: 10px !important;
+    color: #9ba0ae !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b)::before {
+    background: transparent;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):hover,
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):focus-visible {
+    background: rgba(255, 255, 255, .055) !important;
+    color: #e4e7ef !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):not(.active) .nav-ico {
+    color: #aeb6c9 !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):hover .nav-ico,
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):focus-visible .nav-ico {
+    color: #e4e7ef !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active .nav-ico {
+    color: #e4e4e7 !important;
+  }
+
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active {
+    background: #202024 !important;
+    color: #e4e7ef !important;
+    border: 1px solid rgba(255, 255, 255, .09) !important;
+    border-radius: 10px !important;
+    box-shadow: inset 3px 0 0 #fafafa !important;
+  }
+
+  html[dir="rtl"][data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active {
+    box-shadow: inset -3px 0 0 #fafafa !important;
+  }
+}
+
+/* About and What's New use one neutral zinc hierarchy in dark mode: page canvas,
+   elevated cards, then inset rows. Keep platform/status colours semantic. */
+html[data-theme="dark"] body .about-page :is(.ac-metric, .ac-panel, .card, .about-section, .about-version-card, .about-meta-card) {
+  background: #18181b !important;
+  background-color: #18181b !important;
+  border-color: #2a2a2e !important;
+  box-shadow: none !important;
+  color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .about-page :is(.ac-about-feature-tile, .ac-about-project-card, .ac-about-kv-list > li, .ac-about-bullets > li, .ac-about-support-item, .about-trust-chip) {
+  background: #202024 !important;
+  background-color: #202024 !important;
+  border-color: #3f3f46 !important;
+  color: #dfe2ea !important;
+}
+html[data-theme="dark"] body .about-page :is(.ac-about-feature-tile:hover, .ac-about-project-card:hover) {
+  background: #27272a !important;
+  border-color: #52525b !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .22) !important;
+}
+html[data-theme="dark"] body .wn-changelog .wn-thanks-card,
+html[data-theme="dark"] body .wn-changelog .wn-release {
+  background: #18181b !important;
+  background-color: #18181b !important;
+  border: 1px solid #2a2a2e !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+}
+html[data-theme="dark"] body .wn-changelog .wn-release {
+  padding: 18px 20px !important;
+}
+html[data-theme="dark"] body .wn-changelog .wn-title,
+html[data-theme="dark"] body .wn-changelog .wn-sec-head h3,
+html[data-theme="dark"] body .wn-changelog .wn-list li {
+  color: #e4e4e7 !important;
+}
+html[data-theme="dark"] body .wn-changelog .wn-lead,
+html[data-theme="dark"] body .wn-changelog .wn-ver-date {
+  color: #a1a1aa !important;
+}
+html[data-theme="dark"] body .wn-changelog .wn-list {
+  border-left-color: #3f3f46 !important;
+}
+html[data-theme="dark"] body .wn-changelog .wn-hash {
+  background: #27272a !important;
+  color: #d4d4d8 !important;
+}
+html[data-theme="dark"] body .wn-changelog .wn-thanks-card {
+  border-color: #2a2a2e !important;
+}
+html[data-theme="dark"] body .wn-changelog .wn-thanks-ico {
+  background: #27272a !important;
+  border-color: #3f3f46 !important;
+  color: #d4d4d8 !important;
+}

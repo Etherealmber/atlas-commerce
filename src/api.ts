@@ -105,7 +105,13 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
 
   const method = String(options?.method || 'GET').toUpperCase();
   const isIdempotentGet = method === 'GET' || method === 'HEAD';
-  const maxAttempts = isIdempotentGet ? 3 : 1;
+  // A migration owner can outlive several bounded waiter windows; allow a few
+  // schema-only cooldown retries without increasing generic GET retry volume.
+  const maxAttempts = isIdempotentGet ? 6 : 1;
+  const maxSchemaBusyRetries = 3;
+  const maxTransientGetRetries = 2;
+  let schemaBusyRetries = 0;
+  let transientGetRetries = 0;
   let res: Response | null = null;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
@@ -132,16 +138,18 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
           throw Object.assign(new Error('Impossible d’actualiser les permissions. Réessayez.'), { roleRefreshFailure: true });
         }
       }
-      // Retry transient upstream / edge errors on GET only
+      // Retry transient upstream / edge errors on GET only.
       if (isIdempotentGet && (res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts - 1) {
         const retryAfter = res.headers.get('Retry-After');
         const body = res.status === 503 ? await res.clone().json().catch(() => ({})) as { code?: string; details?: { reason?: string }; diagnostic?: { reason?: string } } : {};
         const code = body.code;
-        // Only a confirmed schema-busy response gets one bounded retry. Never
-        // retry a write; this branch is exclusively GET/HEAD. Respect cooldown.
+        // A schema-busy response is safe to retry only for GET/HEAD and only
+        // within the server's short Retry-After window. A few bounded cycles
+        // let longer legacy migrations finish without competing or overlapping.
         if (code === 'SERVICE_UNAVAILABLE' && body.details?.reason === 'SCHEMA_INITIALIZING' && retryAfter) {
           const seconds = Number(retryAfter);
-          if (attempt === 0 && Number.isFinite(seconds) && seconds > 0 && seconds <= 3) {
+          if (schemaBusyRetries < maxSchemaBusyRetries && Number.isFinite(seconds) && seconds > 0 && seconds <= 3) {
+            schemaBusyRetries += 1;
             if (!options?.silent && Date.now() - lastSchemaWaitNotice > 10_000) {
               lastSchemaWaitNotice = Date.now();
               try { uiToast('Initialisation en cours. Nouvelle tentative dans quelques instants…', 'info'); } catch { /* */ }
@@ -155,14 +163,20 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
         if (code === 'AGENT_STORAGE_UNAVAILABLE' && ['key_missing', 'key_invalid', 'configuration', 'access_denied', 'endpoint_unavailable', 'decrypt_failed', 'invalid_response'].includes(body.diagnostic?.reason || '')) break;
         // Quota exhaustion and other requested cool-downs are not transient.
         if (code === 'DB_QUOTA_EXCEEDED' || code === 'JOURNAL_R2_ONLY' || code === 'JOURNAL_SUPABASE_UNAVAILABLE' || retryAfter) break;
-        await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
-        continue;
+        if (transientGetRetries < maxTransientGetRetries) {
+          const delayMs = 250 * 2 ** transientGetRetries;
+          transientGetRetries += 1;
+          await new Promise((r) => setTimeout(r, delayMs));
+          continue;
+        }
       }
       break;
     } catch (e) {
       if ((e as any)?.roleRefreshFailure || (e as any)?.name === 'AbortError') throw e;
-      if (isIdempotentGet && attempt < maxAttempts - 1) {
-        await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
+      if (isIdempotentGet && attempt < maxAttempts - 1 && transientGetRetries < maxTransientGetRetries) {
+        const delayMs = 250 * 2 ** transientGetRetries;
+        transientGetRetries += 1;
+        await new Promise((r) => setTimeout(r, delayMs));
         continue;
       }
       const msg = 'Pas de connexion réseau — vérifiez internet ou réessayez';

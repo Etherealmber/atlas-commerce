@@ -457,5 +457,10 @@ describe('read-only provider health in Settings', () => {
     expect(providerHealthSection).toContain('<ProviderHealthPanel />');
     expect(integrationsSection).toContain('<IntegrationsPanel />');
     expect(integrationsSection).not.toContain('ProviderHealthPanel');
+
+    const iconFor = (tabId: string) => settingsSource.match(new RegExp(`id: '${tabId}'[^\\n]*icon: '([^']+)'`))?.[1];
+    const adminTabIcons = ['database', 'integrations', 'provider-health'].map(iconFor);
+    expect(adminTabIcons.every(Boolean)).toBe(true);
+    expect(new Set(adminTabIcons).size).toBe(3);
   });
 });

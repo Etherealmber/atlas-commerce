@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  Activity,
   BellRing,
   Bot,
   Boxes,
@@ -11,6 +10,7 @@ import {
   Check,
   Clock,
   Coins,
+  Database,
   Cookie,
   HeartPulse,
   Compass,
@@ -22,6 +22,7 @@ import {
   Layers,
   Link2,
   ListFilter,
+  KeyRound,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -339,21 +340,21 @@ export default function FocusSidebar({
         {
           id: 'database',
           label: 'Base de données',
-          icon: Activity,
+          icon: Database,
           active: settingsTab === 'database',
           onClick: () => goSettingsTab('database'),
         },
         {
           id: 'integrations',
           label: 'API & Clés',
-          icon: HeartPulse,
+          icon: KeyRound,
           active: settingsTab === 'integrations',
           onClick: () => goSettingsTab('integrations'),
         },
         ...(canViewProviderHealth ? [{
           id: 'provider-health',
           label: 'Intégrations / santé système',
-          icon: Activity,
+          icon: HeartPulse,
           active: settingsTab === 'provider-health',
           onClick: () => goSettingsTab('provider-health'),
         }] : []),
