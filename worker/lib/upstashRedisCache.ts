@@ -574,7 +574,10 @@ export class UpstashRedisRestCache {
       if (metrics) metrics.attempted = true;
       try {
         // Never forward bearer credentials to a redirect target.
-        response = await this.fetcher(this.url, {
+        // Native workerd fetch rejects a non-global receiver. Extract it before
+        // calling so the client instance is never passed as `this`.
+        const fetcher = this.fetcher;
+        response = await fetcher(this.url, {
           method: 'POST',
           redirect: 'manual',
           headers,

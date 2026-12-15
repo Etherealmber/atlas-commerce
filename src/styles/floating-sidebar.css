@@ -316,3 +316,9 @@ html[dir="rtl"] body .ac-edit-profile-modal { font-family: 'Noto Sans Arabic', '
 .desktop-scan-requests .scan-requests-list { margin-top: 16px; }
 html[data-theme="dark"] .desktop-scan-hero, html[data-theme="dark"] .desktop-scan-requests { background: #19191b; border-color: #38383b; }
 html[data-theme="dark"] .desktop-scan-icon { background: #2b2b30; color: #f4f4f5; }
+
+@media (min-width: 961px) {
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar nav a.active:not(#rail-a):not(#rail-b) {
+    border-radius: 9999px !important;
+  }
+}
