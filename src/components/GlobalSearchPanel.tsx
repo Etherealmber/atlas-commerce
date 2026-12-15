@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Clock, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { api } from '../api';
 import { canManageStock, canOfficeWork, canSell, isLoggedIn } from '../auth';
 import { SETTINGS_SEARCH_INDEX } from '../lib/settingsSearch';
@@ -104,18 +104,6 @@ const CAT_LABELS: { id: SearchCat; label: string }[] = [
 
 let dynCache: { at: number; rows: SearchRow[] } | null = null;
 
-const HIST_KEY = 'atlas-search-history-v1';
-const loadHist = (): string[] => {
-  try {
-    const raw = localStorage.getItem(HIST_KEY);
-    const arr = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string').slice(0, 12) : [];
-  } catch { return []; }
-};
-const saveHist = (h: string[]) => {
-  try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(0, 12))); } catch { /* privé */ }
-};
-
 function scoreRow(row: SearchRow, tokens: string[], fullQuery: string): number {
   const label = norm(row.label);
   const sub = norm(row.sub || '');
@@ -143,7 +131,6 @@ export default function GlobalSearchPanel() {
   const [hi, setHi] = useState(0);
   const [loadingDyn, setLoadingDyn] = useState(false);
   const [dyn, setDyn] = useState<SearchRow[]>(() => dynCache?.rows || []);
-  const [hist, setHist] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const navigate = useNavigate();
@@ -155,7 +142,6 @@ export default function GlobalSearchPanel() {
       setQ('');
       setCat('all');
       setHi(0);
-      setHist(loadHist());
       setOpen(true);
     };
     const onClose = () => setOpen(false);
@@ -165,7 +151,9 @@ export default function GlobalSearchPanel() {
         setOpen((prev) => {
           if (prev) return false;
           bumpAtlasLayer('--z-search');
-          setHist(loadHist());
+          setQ('');
+          setCat('all');
+          setHi(0);
           return true;
         });
       }
@@ -321,7 +309,7 @@ export default function GlobalSearchPanel() {
 
   const scoredAll = useMemo(() => {
     const nq = norm(q);
-    if (!nq) return allPool;
+    if (!nq) return [];
     const tokens = nq.split(/\s+/).filter(Boolean);
     const ranked: { row: SearchRow; score: number }[] = [];
     for (const row of allPool) {
@@ -347,7 +335,7 @@ export default function GlobalSearchPanel() {
 
   const results = useMemo<SearchRow[]>(() => {
     const filtered = cat === 'all' ? scoredAll : scoredAll.filter((r) => r.cat === cat);
-    if (!norm(q)) return filtered.slice(0, 12);
+    if (!norm(q)) return [];
     return filtered.slice(0, 45);
   }, [scoredAll, cat, q]);
 
@@ -363,20 +351,7 @@ export default function GlobalSearchPanel() {
 
   if (!open) return null;
 
-  const pushHist = (term: string) => {
-    const t = term.trim();
-    if (!t) return;
-    const next = [t, ...loadHist().filter((x) => x !== t)].slice(0, 12);
-    saveHist(next);
-    setHist(next);
-  };
-  const dropHist = (term: string) => {
-    const next = loadHist().filter((x) => x !== term);
-    saveHist(next);
-    setHist(next);
-  };
   const go = (r: SearchRow) => {
-    if (q.trim()) pushHist(q);
     setOpen(false);
     navigate(r.href);
   };
@@ -433,7 +408,7 @@ export default function GlobalSearchPanel() {
           </button>
         </div>
 
-        <div className="gsp-tabs" role="tablist" aria-label="Filtrer les résultats">
+        {hasQuery && <><div className="gsp-tabs" role="tablist" aria-label="Filtrer les résultats">
           {CAT_LABELS.filter((c) => c.id === 'all' || catCounts[c.id] > 0 || (loggedIn && c.id !== 'settings')).map((c) => {
             const active = cat === c.id;
             const n = catCounts[c.id];
@@ -454,35 +429,6 @@ export default function GlobalSearchPanel() {
         </div>
 
         <div ref={listRef} className="atlas-typeahead-menu gsp-list" role="listbox" aria-label="Résultats">
-          {!hasQuery && hist.length > 0 && (
-            <div className="gsp-hist">
-              <div className="gsp-hist-head">
-                <span>Recherches récentes</span>
-                <button type="button" className="gsp-hist-clear secondary" onClick={() => { saveHist([]); setHist([]); }}>
-                  Tout effacer
-                </button>
-              </div>
-              {hist.map((h) => (
-                <div key={h} className="gsp-hist-row">
-                  <button type="button" className="gsp-hist-item secondary" onClick={() => setQ(h)}>
-                    <Clock size={14} aria-hidden="true" />
-                    <span>{h}</span>
-                  </button>
-                  <button type="button" className="gsp-hist-x secondary" aria-label={`Retirer ${h} de l'historique`} onClick={() => dropHist(h)}>
-                    <X size={12} aria-hidden="true" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {!hasQuery && (
-            <div className="gsp-section-label">
-              {cat === 'all' ? 'Accès rapides' : CAT_LABELS.find((c) => c.id === cat)?.label}
-              {loadingDyn ? ' · synchronisation…' : ''}
-            </div>
-          )}
-
           {results.map((r, i) => (
             <button
               key={r.id}
@@ -509,7 +455,7 @@ export default function GlobalSearchPanel() {
           )}
         </div>
 
-        <p className="gsp-hint">↑↓ naviguer · Entrée ouvrir · Échap fermer · Ctrl+K</p>
+        <p className="gsp-hint">↑↓ naviguer · Entrée ouvrir · Échap fermer · Ctrl+K</p></>}
       </aside>
     </>
   );

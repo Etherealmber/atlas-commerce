@@ -71,7 +71,8 @@ it('toggles via Ctrl+K and searches across products, documents, parties, pages a
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
   expect(host.querySelector('.gsp')).toBeTruthy();
-  expect(host.querySelector('.gsp-section-label')?.textContent).toContain('Accès rapides');
+  expect(host.querySelector('.gsp-tabs')).toBeNull();
+  expect(host.querySelector('.gsp-list')).toBeNull();
 
   const input = host.querySelector<HTMLInputElement>('.gsp-input')!;
   await act(async () => {
