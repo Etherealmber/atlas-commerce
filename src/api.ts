@@ -443,6 +443,8 @@ export type UpstashDiagnostic = {
   credentialSource: 'worker_env' | 'none';
   reason: string | null;
   errorName?: string | null;
+  /** Sanitized Worker fetch error detail with URLs and credentials removed. */
+  fetchMessage?: string | null;
   tokenByteLength?: number | null;
   invalidCharacterPosition?: number | null;
 };

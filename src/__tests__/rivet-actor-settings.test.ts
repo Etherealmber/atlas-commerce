@@ -187,12 +187,16 @@ describe('read-only provider health in Settings', () => {
           credential_source: 'worker_env',
           diagnostic: {
             stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected', errorName: 'TypeError',
+            fetchMessage: 'Fetch failed for https://private.example/cache?token=private-secret using Bearer upstream-secret',
           },
           probes: {
             read_write: {
               configured: true, attempted: true, connected: false, status: 'network_error',
               failure_category: 'network_error', latency_ms: 0,
-              diagnostic: { stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected', errorName: 'TypeError' },
+              diagnostic: {
+                stage: 'fetch', httpStatus: null, credentialSource: 'worker_env', reason: 'fetch_rejected', errorName: 'TypeError',
+                fetchMessage: 'Fetch failed for https://private.example/cache?token=private-secret using Bearer upstream-secret',
+              },
             },
             read_only: {
               configured: true, attempted: true, connected: true, status: 'connected',
@@ -215,8 +219,10 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('appel fetch HTTPS');
       expect(host.textContent).toContain('fetch() rejeté avant réponse HTTP');
       expect(host.textContent).toContain('classe fetch : TypeError');
+      expect(host.textContent).not.toContain('Fetch failed for');
       expect(host.textContent).toContain('source : liaison Worker');
       expect(host.textContent).not.toContain('private.example');
+      expect(host.textContent).not.toContain('private-secret');
       expect(host.textContent).not.toContain('upstream-secret');
       expect(host.textContent).not.toContain('test-only-upstash');
     } finally {

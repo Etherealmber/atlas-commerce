@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Wrench, AlertCircle, ArrowUpCircle, Heart, Users } from 'lucide-react';
-import { RELEASE_VISIBLE_CAP, RELEASE_096_PUBLISHED_AT, semverAtMost } from '../version';
+import { RELEASE_VISIBLE_CAP, RELEASE_096_PUBLISHED_AT, RELEASE_097_PUBLISHED_AT, RELEASE_097_NOTES_DATE, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
 import { fetchGithubReleaseTimes } from '../lib/releaseClock';
 import { useReleaseNow } from '../lib/useReleaseNow';
@@ -39,6 +39,22 @@ type Release = {
   sections: Section[];
 };
 
+
+// The owner-specified publication instant is authoritative even if GitHub reports another time.
+export const UPCOMING_RELEASE_097: Release = {
+  version: '0.9.7', date: RELEASE_097_NOTES_DATE, ownerPublishedAt: RELEASE_097_PUBLISHED_AT, sections: [
+    { kind: 'features', items: [
+      { id: '097n1', platforms: ['web'], text: 'Actions rapides : le logo Atlas ouvre la recherche, la création d’une facture ou d’un produit selon les droits, et Atlas Agent.' },
+      { id: '097n2', platforms: ['web'], text: 'Formulaires : les actions rapides ouvrent directement les assistants de création de facture et de produit, en conservant les paramètres de la page.' },
+    ] },
+    { kind: 'improvements', items: [
+      { id: '097i1', platforms: ['web'], text: 'Navigation bureau : la barre latérale réduite flotte sans déplacer la page, sa liste défile indépendamment et Paramètres reste ancré en bas.' },
+      { id: '097i2', platforms: ['web'], text: 'Thème sombre : surfaces charbon et gris neutres, bordures harmonisées et voiles de fenêtres floutés dans l’application.' },
+      { id: '097i3', platforms: ['web', 'server'], text: 'Diagnostic Upstash : les erreurs réseau affichent un extrait filtré sans exposer l’URL, les jetons ni la pile.' },
+      { id: '097i4', platforms: ['web'], text: 'Mobile : panneaux et navigation respectent les zones de sécurité de l’écran.' },
+    ] },
+  ],
+};
 
 // Publication time specified by the project owner: midnight in China (UTC+8).
 export const UPCOMING_RELEASE_096: Release = {
@@ -106,6 +122,7 @@ export const UPCOMING_RELEASE_094: Release = {
 };
 
 export const RELEASES: Release[] = [
+  UPCOMING_RELEASE_097,
   UPCOMING_RELEASE_096,
   UPCOMING_RELEASE_095,
   UPCOMING_RELEASE_094,

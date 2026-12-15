@@ -37,8 +37,13 @@ import { useProfileWarm } from '../lib/useProfileWarm';
 import {
   cacheProducts,
   cacheLocations,
+  cacheProductPlacements,
   listCachedLocations,
+  listCachedProductPlacements,
+  listOfflineInventoryOps,
+  discardOfflineInventoryOp,
   lookupOffline,
+  type QueuedOfflineInventoryOp,
   enqueueOutboxAndSync,
   countOutbox,
   countOfflineInventoryOps,
@@ -217,10 +222,43 @@ export default function PhoneApp() {
   useEffect(() => { setQuickOpen(false); }, [location.pathname]);
   const navigate = useNavigate();
 
-  const show = (m: string) => {
+  const show = useCallback((m: string) => {
     setToast(m);
-    setTimeout(() => setToast(null), 2500);
-  };
+    window.setTimeout(() => setToast(null), 2500);
+  }, []);
+
+  useEffect(() => {
+    let stopped = false;
+    let flushPromise: Promise<void> | null = null;
+    const flush = () => {
+      if (stopped || !isOnline()) return Promise.resolve();
+      if (flushPromise) return flushPromise;
+      flushPromise = (async () => {
+        try {
+          const result = await replayOfflineInventoryQueue();
+          if (stopped) return;
+          window.dispatchEvent(new Event('atlas-offline-inventory-updated'));
+          if (result.applied > 0) show(`${result.applied} mouvement(s) synchronisé(s)`);
+          if (result.conflicts > 0) show(`${result.conflicts} conflit(s) — ouvrez la file hors ligne pour réconcilier`);
+          if (result.failed > 0) show(`${result.failed} opération(s) à corriger ou retirer de la file`);
+          if (result.blocked > 0) show(`${result.blocked} opération(s) bloquée(s) — reconnectez-vous au compte et serveur d’origine`);
+        } catch { /* the queue remains durable for the next online/visibility event */ }
+      })().finally(() => { flushPromise = null; });
+      return flushPromise;
+    };
+    const onVisibility = () => { if (document.visibilityState === 'visible') void flush(); };
+    const onMessage = (event: MessageEvent) => { if (event.data?.type === 'FLUSH_OUTBOX') void flush(); };
+    void flush();
+    window.addEventListener('online', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => {
+      stopped = true;
+      window.removeEventListener('online', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (navigator.serviceWorker) navigator.serviceWorker.removeEventListener('message', onMessage);
+    };
+  }, [show]);
 
   const refresh = useCallback(async (target: 'all' | 'products' | 'actions' = 'all') => {
     const bounded = <T,>(promise: Promise<T>) => new Promise<T>((resolve, reject) => {
@@ -302,6 +340,8 @@ export default function PhoneApp() {
     (window as any).__atlasFlushOutbox = flush;
     flush();
     window.addEventListener('online', flush);
+    const onInventoryUpdated = () => { if (isOnline()) void refresh('products'); };
+    window.addEventListener('atlas-offline-inventory-updated', onInventoryUpdated);
     // Background Sync (Chrome/Android) → SW posts FLUSH_OUTBOX
     const onMsg = (ev: MessageEvent) => {
       if (ev.data?.type === 'FLUSH_OUTBOX') void flush();
@@ -315,6 +355,7 @@ export default function PhoneApp() {
       clearInterval(t);
       if ((window as any).__atlasFlushOutbox === flush) delete (window as any).__atlasFlushOutbox;
       window.removeEventListener('online', flush);
+      window.removeEventListener('atlas-offline-inventory-updated', onInventoryUpdated);
       if (navigator.serviceWorker) {
         navigator.serviceWorker.removeEventListener('message', onMsg);
       }
@@ -497,6 +538,10 @@ function PhoneScan({
   const [scanLocs, setScanLocs] = useState<Array<{ id: number; name: string; code: string; quantity?: number; revision?: number }>>([]);
   const [scanLocId, setScanLocId] = useState<number>(0);
   const [scanPendingOps, setScanPendingOps] = useState(0);
+  const [scanConflictOps, setScanConflictOps] = useState(0);
+  const [scanFailedOps, setScanFailedOps] = useState(0);
+  const [scanBlockedOps, setScanBlockedOps] = useState(0);
+  const [scanQueueItems, setScanQueueItems] = useState<QueuedOfflineInventoryOp[]>([]);
   const [scanConflict, setScanConflict] = useState<{ current_quantity: number; current_revision: number; message: string } | null>(null);
   const [np, setNp] = useState({ name: '', sku: '', barcode: '', price: '', stock: '0', image_data_url: '' });
   const navigate = useNavigate();
@@ -529,10 +574,14 @@ function PhoneScan({
     let stopped = false;
     const tick = async () => {
       try {
-        const [n, inv] = await Promise.all([countOutbox(), countOfflineInventoryOps()]);
+        const [n, inv, items] = await Promise.all([countOutbox(), countOfflineInventoryOps(), listOfflineInventoryOps()]);
         if (!stopped) {
           setOutboxN(n);
           setScanPendingOps(inv.pending);
+          setScanConflictOps(inv.conflicts);
+          setScanFailedOps(inv.failed);
+          setScanBlockedOps(inv.blocked);
+          setScanQueueItems(items);
         }
       } catch { /* */ }
       try {
@@ -543,15 +592,10 @@ function PhoneScan({
       } catch { /* */ }
     };
     void tick();
-    const onOnline = async () => {
-      try {
-        const res = await replayOfflineInventoryQueue();
-        if (res.applied > 0) onToast(`${res.applied} mouvement(s) synchronisé(s)`);
-        if (res.conflicts > 0) onToast(`${res.conflicts} conflit(s) de comptage détecté(s)`);
-      } catch { /* */ }
-      void tick();
-    };
+    const onOnline = () => { void tick(); };
+    const onQueueUpdated = () => { void tick(); };
     window.addEventListener('online', onOnline);
+    window.addEventListener('atlas-offline-inventory-updated', onQueueUpdated);
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') void tick();
     }, 90000);
@@ -562,6 +606,7 @@ function PhoneScan({
     return () => {
       stopped = true;
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('atlas-offline-inventory-updated', onQueueUpdated);
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -570,33 +615,51 @@ function PhoneScan({
   useEffect(() => {
     const pid = decision?.found?.id;
     if (!pid) return;
+    let cancelled = false;
     setScanConflict(null);
-    if (isOnline()) {
-      api
-        .getStockLocationsForProduct(pid)
-        .then((res) => {
-          const list = (res.data || []).map((l) => ({
-            id: Number(l.id),
-            name: l.name,
-            code: l.code,
-            quantity: Number(l.quantity ?? 0),
-            revision: Number(l.revision ?? 0),
+    const apply = (list: Array<{ id: number; name: string; code: string; quantity?: number; revision?: number }>) => {
+      if (cancelled) return;
+      setScanLocs(list);
+      setScanLocId((current) => list.length && !list.some((location) => location.id === current) ? list[0].id : current);
+    };
+    const load = async () => {
+      if (isOnline()) {
+        try {
+          const res = await api.getStockLocationsForProduct(pid);
+          const list = (res.data || []).map((location) => ({
+            id: Number(location.id),
+            name: String(location.name || ''),
+            code: String(location.code || ''),
+            quantity: location.quantity == null ? undefined : Number(location.quantity),
+            revision: location.revision == null ? undefined : Number(location.revision),
           }));
-          setScanLocs(list);
-          if (list.length && !list.some((x) => x.id === scanLocId)) {
-            setScanLocId(list[0].id);
-          }
-        })
-        .catch(() => { /* */ });
-    } else {
-      listCachedLocations()
-        .then((cached) => {
-          const list = (cached || []).map((l: any) => ({ id: Number(l.id), name: l.name, code: l.code, quantity: 0, revision: 0 }));
-          setScanLocs(list);
-          if (list.length && !scanLocId) setScanLocId(list[0].id);
-        })
-        .catch(() => { /* */ });
-    }
+          apply(list);
+          void cacheProductPlacements(pid, list).catch(() => {});
+          return;
+        } catch { /* fall through to the last product-specific cache */ }
+      }
+      try {
+        const cachedPlacements = await listCachedProductPlacements(pid);
+        if (cachedPlacements.length) {
+          apply(cachedPlacements.map((location: any) => ({
+            id: Number(location.location_id),
+            name: String(location.name || ''),
+            code: String(location.code || ''),
+            quantity: location.quantity != null && Number.isFinite(Number(location.quantity)) ? Number(location.quantity) : undefined,
+            revision: location.revision != null && Number.isInteger(Number(location.revision)) ? Number(location.revision) : undefined,
+          })));
+          return;
+        }
+        const cachedLocations = await listCachedLocations();
+        apply(cachedLocations.map((location: any) => ({
+          id: Number(location.id),
+          name: String(location.name || ''),
+          code: String(location.code || ''),
+        })));
+      } catch { apply([]); }
+    };
+    void load();
+    return () => { cancelled = true; };
   }, [decision?.found?.id]);
 
   const startCamera = async () => {
@@ -768,6 +831,10 @@ function PhoneScan({
       return;
     }
     const loc = scanLocs.find((l) => l.id === scanLocId);
+    if (!loc || !Number.isFinite(loc.quantity) || !Number.isInteger(loc.revision) || Number(loc.revision) < 0) {
+      onToast('Stock/révision non mis en cache pour ce produit — reconnectez-vous avant le mouvement.');
+      return;
+    }
     setBusy(true);
     setScanConflict(null);
     try {
@@ -777,19 +844,24 @@ function PhoneScan({
         location_id: scanLocId,
         quantity_delta: scanOpKind === 'count' ? undefined : val,
         counted_quantity: scanOpKind === 'count' ? val : undefined,
-        observed_quantity: scanOpKind === 'count' ? Number(loc?.quantity ?? 0) : undefined,
-        observed_revision: scanOpKind === 'count' ? Number(loc?.revision ?? 0) : undefined,
+        observed_quantity: Number(loc.quantity),
+        observed_revision: Number(loc.revision),
         note: `Scan mobile · ${decision.code}`,
         product_name: decision.found.name,
         location_name: loc?.name,
       });
-      const counts = await countOfflineInventoryOps();
+      const [counts, queueItems] = await Promise.all([countOfflineInventoryOps(), listOfflineInventoryOps()]);
       setScanPendingOps(counts.pending);
+      setScanConflictOps(counts.conflicts);
+      setScanFailedOps(counts.failed);
+      setScanBlockedOps(counts.blocked);
+      setScanQueueItems(queueItems);
       if (outcome.state === 'applied') {
         setDecision(null);
         setCountedStock('');
         setCode('');
         onSent();
+        window.dispatchEvent(new Event('atlas-offline-inventory-updated'));
         onToast(`Stock mis à jour (rév. ${outcome.data?.revision})`);
       } else if (outcome.state === 'queued') {
         setDecision(null);
@@ -805,7 +877,8 @@ function PhoneScan({
         setScanLocs((prev) =>
           prev.map((l) => (l.id === scanLocId ? { ...l, quantity: outcome.current_quantity, revision: outcome.current_revision } : l)),
         );
-        onToast('Conflit de comptage détecté (409)');
+        window.dispatchEvent(new Event('atlas-offline-inventory-updated'));
+        onToast('Conflit de révision détecté (409) — vérifiez le stock avant de recommencer.');
       }
     } catch (e: any) {
       onToast(e?.message || 'Erreur mouvement stock');
@@ -906,6 +979,33 @@ function PhoneScan({
     setDecision({ code: '', found: null, offline: !isOnline() });
   };
   const showManualCode = scanFailed || camPermission === 'denied' || camPermission === 'unavailable' || code.trim() !== '';
+  const refreshInventoryQueue = async () => {
+    const [counts, items] = await Promise.all([countOfflineInventoryOps(), listOfflineInventoryOps()]);
+    setScanPendingOps(counts.pending);
+    setScanConflictOps(counts.conflicts);
+    setScanFailedOps(counts.failed);
+    setScanBlockedOps(counts.blocked);
+    setScanQueueItems(items);
+  };
+  const syncInventoryQueueNow = async () => {
+    try {
+      const result = await replayOfflineInventoryQueue();
+      window.dispatchEvent(new Event('atlas-offline-inventory-updated'));
+      await refreshInventoryQueue();
+      if (result.applied > 0) onToast(`${result.applied} mouvement(s) synchronisé(s)`);
+      else if (result.conflicts > 0) onToast('Conflit détecté — vérifiez la quantité serveur avant une nouvelle saisie.');
+      else if (result.failed > 0) onToast('Opération en échec — retirez-la ou corrigez ses données.');
+      else if (result.blocked > 0) onToast('File bloquée — reconnectez-vous au compte et serveur d’origine.');
+    } catch { onToast('Synchronisation indisponible — vos mouvements restent enregistrés.'); }
+  };
+  const discardQueuedInventoryOp = async (item: QueuedOfflineInventoryOp) => {
+    if (item.seq == null) return;
+    try {
+      await discardOfflineInventoryOp(item.seq);
+      await refreshInventoryQueue();
+      onToast(item.status === 'conflict' ? 'Conflit retiré — actualisez le stock avant une nouvelle saisie.' : 'Opération retirée de la file.');
+    } catch { onToast('Impossible de retirer cette opération.'); }
+  };
 
   return (
     <div>
@@ -917,16 +1017,15 @@ function PhoneScan({
             Ajouter un produit
           </button>
         </div>
-        {(outboxN > 0 || scanPendingOps > 0 || (hubSnap && hubSnap.pending > 0)) && (
+        {(outboxN > 0 || scanPendingOps > 0 || scanConflictOps > 0 || scanFailedOps > 0 || scanBlockedOps > 0 || (hubSnap && hubSnap.pending > 0)) && (
           <p className="ph-hub-badge" role="status" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <span>
-              {scanPendingOps > 0 && <span>{scanPendingOps} en attente</span>}
-              {scanPendingOps > 0 && outboxN > 0 && ' · '}
-              {outboxN > 0 && <span>{outboxN} action(s) hors ligne en attente de sync</span>}
-              {(outboxN > 0 || scanPendingOps > 0) && hubSnap?.pending > 0 && ' · '}
-              {hubSnap?.pending > 0 && <span>{hubSnap.pending} en attente sur le PC</span>}
-              {hubSnap?.lowStock > 0 && <span> · {hubSnap.lowStock} stock bas</span>}
-            </span>
+            {scanPendingOps > 0 && <span>{scanPendingOps} mouvement(s) en attente</span>}
+            {scanConflictOps > 0 && <span className="ph-queue-count is-conflict">{scanConflictOps} conflit(s) à réconcilier</span>}
+            {scanFailedOps > 0 && <span className="ph-queue-count is-failed">{scanFailedOps} échec(s) à retirer</span>}
+            {scanBlockedOps > 0 && <span className="ph-queue-count is-blocked">{scanBlockedOps} bloquée(s) par le compte/serveur</span>}
+            {outboxN > 0 && <span>{outboxN} action(s) hors ligne à synchroniser</span>}
+            {hubSnap?.pending > 0 && <span>{hubSnap.pending} en attente sur le PC</span>}
+            {hubSnap?.lowStock > 0 && <span>{hubSnap.lowStock} stock bas</span>}
             {outboxN > 0 && isOnline() && (
               <button
                 type="button"
@@ -934,10 +1033,33 @@ function PhoneScan({
                 style={{ margin: 0, padding: '4px 10px', fontSize: 12 }}
                 onClick={() => void (window as any).__atlasFlushOutbox?.()}
               >
-                Synchroniser maintenant
+                Synchroniser les actions
               </button>
             )}
           </p>
+        )}
+        {scanQueueItems.length > 0 && (
+          <details className="ph-offline-queue">
+            <summary>File stock hors ligne · {scanPendingOps} en attente · {scanConflictOps} conflit(s) · {scanFailedOps} échec(s) · {scanBlockedOps} bloquée(s)</summary>
+            <p className="ph-offline-queue-help">La reprise respecte l’ordre de la file et s’arrête au premier conflit, échec ou changement d’identité. Réconciliez le stock ou revenez au compte/serveur d’origine avant de poursuivre.</p>
+            {(scanPendingOps > 0 || scanBlockedOps > 0) && isOnline() && (
+              <button type="button" className="ph-chip on" onClick={() => void syncInventoryQueueNow()}>Synchroniser les mouvements</button>
+            )}
+            <ul>
+              {scanQueueItems.slice(0, 12).map((item) => (
+                <li key={item.seq ?? item.operation_id} className={`is-${item.status}`}>
+                  <div>
+                    <strong>{item.product_name || `Produit #${item.product_id}`} · {item.location_name || `Emplacement #${item.location_id}`}</strong>
+                    <span>{item.kind === 'count' ? `Comptage ${item.counted_quantity ?? '—'}` : `${item.kind === 'receive' ? '+' : '−'}${item.quantity_delta ?? '—'}`}</span>
+                    {item.status === 'conflict' && item.conflict && <small>Serveur : {item.conflict.current_quantity} (révision {item.conflict.current_revision}) — recomptez ou vérifiez avant une nouvelle saisie.</small>}
+                    {item.error_message && <small>{item.error_message}</small>}
+                  </div>
+                  {item.status !== 'pending' && <button type="button" className="ph-chip" onClick={() => void discardQueuedInventoryOp(item)}>{item.status === 'conflict' ? 'Retirer / recompter' : 'Retirer'}</button>}
+                </li>
+              ))}
+            </ul>
+            {scanQueueItems.length > 12 && <small>Affichage des 12 premières opérations.</small>}
+          </details>
         )}
         {!scanning && <PhoneKpiStrip items={SCAN_KPIS} label="Indicateurs de stock" />}
         {!scanning && <div className="ph-scan-idle">
@@ -1065,10 +1187,16 @@ function PhoneScan({
                 >
                   {scanLocs.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.code} — {l.name} (qté {l.quantity ?? 0}, rév. {l.revision ?? 0})
+                      {l.code} — {l.name}{Number.isFinite(l.quantity) && Number.isInteger(l.revision) ? ` (qté ${l.quantity}, rév. ${l.revision})` : ' (stock/rév. non mis en cache)'}
                     </option>
                   ))}
                 </Select>
+                {(() => {
+                  const selected = scanLocs.find((location) => location.id === scanLocId);
+                  return !Number.isFinite(selected?.quantity) || !Number.isInteger(selected?.revision) ? (
+                    <p className="ph-offline-queue-help" role="status">Le stock et la révision de cet emplacement ne sont pas en cache. Reconnectez-vous avant d&apos;enregistrer un mouvement.</p>
+                  ) : null;
+                })()}
               </>
             )}
             <label htmlFor="phone-counted-stock">
@@ -1083,7 +1211,7 @@ function PhoneScan({
             />
             {scanConflict && (
               <div role="alert" className="ph-sale-error" style={{ marginTop: 8, padding: 8, borderRadius: 8 }}>
-                <strong>Conflit de révision (409)</strong> : serveur qté {scanConflict.current_quantity} (rév. {scanConflict.current_revision}).
+                <strong>Conflit de révision (409)</strong> : serveur qté {scanConflict.current_quantity} (rév. {scanConflict.current_revision}). {scanConflict.message}
               </div>
             )}
             <p className="ph-sub" style={{ marginTop: 8, marginBottom: 12 }}>
@@ -1091,7 +1219,13 @@ function PhoneScan({
             </p>
             <div className="ph-modal-actions" style={{ flexDirection: 'column' }}>
               {scanLocs.length > 0 && (
-                <button type="button" className="ph-cta" style={{ margin: 0 }} disabled={busy} onClick={submitScanOfflineOp}>
+                <button
+                  type="button"
+                  className="ph-cta"
+                  style={{ margin: 0 }}
+                  disabled={busy || !Number.isFinite(scanLocs.find((location) => location.id === scanLocId)?.quantity) || !Number.isInteger(scanLocs.find((location) => location.id === scanLocId)?.revision)}
+                  onClick={submitScanOfflineOp}
+                >
                   {scanOpKind === 'count' ? 'Valider comptage' : scanOpKind === 'receive' ? 'Enregistrer réception' : 'Enregistrer sortie'}
                 </button>
               )}

@@ -32,11 +32,11 @@ afterEach(() => {
 
 function mockRedis() {
   const values = new Map<string, string>();
-  const calls: { url: string; command: unknown[]; headers: Headers; redirect: RequestRedirect | undefined }[] = [];
-  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const command = JSON.parse(String(init?.body)) as unknown[];
-    const headers = new Headers(init?.headers);
-    calls.push({ url: String(input), command, headers, redirect: init?.redirect });
+  const calls: { url: string; command: unknown[]; headers: Headers; redirect: RequestRedirect | undefined; init: RequestInit }[] = [];
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const command = JSON.parse(String(init.body)) as unknown[];
+    const headers = new Headers(init.headers);
+    calls.push({ url: String(input), command, headers, redirect: init.redirect, init });
     const name = String(command[0]);
     if (name === 'PING') return Response.json({ result: 'PONG' });
     if (name === 'GET') {
@@ -172,6 +172,15 @@ describe('optional Upstash shared read cache', () => {
     });
   });
 
+  it('normalizes quoted URL and bearer bindings passed directly to the REST client', async () => {
+    const redis = mockRedis();
+    const client = new UpstashRedisRestCache(`  "${URL}"  `, `  'Bearer ${TOKEN}'  `);
+
+    expect(await client.ping()).toBe(true);
+    expect(redis.calls[0]?.url).toBe(URL);
+    expect(redis.calls[0]?.headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
   it('validates the REST endpoint and uses the documented bearer-authenticated PING command', async () => {
     expect(upstashRedisConfig({ UPSTASH_REDIS_REST_URL: `${URL}/`, UPSTASH_REDIS_REST_TOKEN: TOKEN })).toEqual({ url: URL, token: TOKEN });
     for (const invalid of [
@@ -193,7 +202,16 @@ describe('optional Upstash shared read cache', () => {
       command: ['PING'],
       redirect: 'manual',
     });
+    expect(Object.keys(redis.calls[0].init).sort()).toEqual(['body', 'headers', 'method', 'redirect', 'signal']);
+    expect(redis.calls[0].init.method).toBe('POST');
+    expect(redis.calls[0].init.headers).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
+      'Content-Type': 'application/json',
+    });
+    expect(redis.calls[0].init.signal).toBeInstanceOf(AbortSignal);
     expect(redis.calls[0].headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(redis.calls[0].headers.get('content-type')).toBe('application/json');
+    expect(redis.calls[0].headers.has('cache-control')).toBe(false);
   });
 
   it('rejects invalid bearer header characters before calling fetch and reports only byte offsets', async () => {
@@ -227,7 +245,7 @@ describe('optional Upstash shared read cache', () => {
   });
 
   it('classifies a safe transport cause and logs only the safe error name and classification', async () => {
-    const transportError = new TypeError(`connect failed with secret ${TOKEN} at ${URL}`);
+    const transportError = new TypeError(`connect failed with secret ${TOKEN} at ${URL}; Authorization: Bearer unrelated-secret`);
     Object.defineProperty(transportError, 'cause', {
       value: Object.assign(new Error(`connect ECONNREFUSED to private endpoint ${TOKEN} at ${URL}`), { code: 'ECONNREFUSED' }),
     });
@@ -247,8 +265,7 @@ describe('optional Upstash shared read cache', () => {
       const safeLog = JSON.stringify(log.mock.calls);
       expect(safeLog).toContain('TypeError');
       expect(safeLog).toContain('connection_refused');
-      expect(probe.diagnostic).not.toHaveProperty('fetchMessage');
-      for (const privateValue of [TOKEN, URL, 'connect failed', 'private endpoint']) {
+      for (const privateValue of [TOKEN, URL, 'private endpoint']) {
         expect(JSON.stringify(probe)).not.toContain(privateValue);
         expect(safeLog).not.toContain(privateValue);
       }
@@ -275,7 +292,6 @@ describe('optional Upstash shared read cache', () => {
     });
     expect(networkProbe.latencyMs).not.toBeNull();
     expect(networkProbe.diagnostic).not.toHaveProperty('fetchMessage');
-    expect(JSON.stringify(networkProbe)).not.toContain('network blocked');
     expect(JSON.stringify(networkProbe)).not.toContain(TOKEN);
 
     const rejected = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ error: `invalid token ${TOKEN}` }, { status: 401 }));

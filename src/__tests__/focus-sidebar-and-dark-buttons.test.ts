@@ -460,11 +460,10 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(reportsSrc).toContain('DateRangePicker');
     expect(reportsSrc).toContain("'ytd'");
 
-    // README retains its documented older release history; the current badge is generated separately.
-    expect(readmeSrc).toContain('0.0.1-beta → 0.9.3-beta');
-    expect(readmeSrc).toContain('### 0.9.3-beta');
-    expect(readmeSrc).toContain('### 0.9.2-beta');
-    expect(readmeSrc).toContain('### 0.9.1-beta');
+    // README points to the in-app release history rather than duplicating it.
+    expect(readmeSrc).toContain('Nouveautés');
+    expect(readmeSrc).toContain('SUPPORT-SYNC:badge:start');
+    expect(readmeSrc).toContain('SUPPORT-SYNC:support:start');
   });
 
   it('prevents App.css density button selectors from blacking out FocusSidebar items and renders Journal d’audit in Dashboard Bento layout', async () => {

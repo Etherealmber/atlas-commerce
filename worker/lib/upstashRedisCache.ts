@@ -61,8 +61,10 @@ export type UpstashDiagnostic = {
   httpStatus: number | null;
   credentialSource: UpstashCredentialSource;
   reason: UpstashDiagnosticReason | null;
-  /** Standard error name or a fixed fallback; never the provider's message or stack. */
+  /** Standard error name or a fixed fallback; never the provider's stack. */
   errorName?: UpstashFetchErrorName;
+  /** Sanitized fetch rejection detail; URLs, bearer strings and the configured token are removed. */
+  fetchMessage?: string;
   /** Safe token-format metadata; never the token or invalid character itself. */
   tokenByteLength?: number;
   invalidCharacterPosition?: number;
@@ -117,7 +119,7 @@ const SAFE_FETCH_ERROR_NAMES = new Set<UpstashFetchErrorName>([
 ]);
 
 type DiagnosticOverrides = Partial<Pick<UpstashDiagnostic,
-  'stage' | 'httpStatus' | 'reason' | 'errorName' | 'tokenByteLength' | 'invalidCharacterPosition'
+  'stage' | 'httpStatus' | 'reason' | 'errorName' | 'fetchMessage' | 'tokenByteLength' | 'invalidCharacterPosition'
 >>;
 type RequestMetrics = { attempted: boolean; latencyMs: number | null; httpStatus: number | null };
 
@@ -435,12 +437,13 @@ export class UpstashRedisRestCache {
     private readonly fetcher: typeof fetch = fetch,
     private readonly credentialSource: UpstashCredentialSource = 'worker_env',
   ) {
-    const rawUrl = String(url || '').trim();
+    const rawUrl = normalizeBinding(url, 'UPSTASH_REDIS_REST_URL');
+    const rawToken = normalizeBinding(token, 'UPSTASH_REDIS_REST_TOKEN', true);
     const normalizedUrl = rawUrl ? normalizedUpstashUrl(rawUrl) : null;
     this.url = normalizedUrl || rawUrl;
     this.urlFailureReason = rawUrl ? (normalizedUrl ? null : 'url_invalid') : 'url_missing';
-    this.tokenResolution = resolveToken(String(token || '').trim());
-    this.token = this.tokenResolution.token || String(token || '').trim();
+    this.tokenResolution = resolveToken(rawToken);
+    this.token = this.tokenResolution.token || rawToken;
   }
 
   /** Read-only connectivity check; it does not create or alter cache keys. */
@@ -552,19 +555,10 @@ export class UpstashRedisRestCache {
         });
       }
     };
-    let headers: Headers;
-    try {
-      headers = new Headers();
-      headers.set('Authorization', `Bearer ${this.token}`);
-      headers.set('Content-Type', 'application/json');
-      headers.set('Cache-Control', 'no-store');
-    } catch (error) {
-      throw new UpstashRedisError('invalid_configuration', {
-        stage: 'configuration',
-        reason: 'request_arguments_invalid',
-        errorName: safeFetchErrorName(error),
-      });
-    }
+    const headers = {
+      Authorization: `Bearer ${this.token}`,
+      'Content-Type': 'application/json',
+    };
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -579,15 +573,13 @@ export class UpstashRedisRestCache {
       requestStartedAt = monotonicNow();
       if (metrics) metrics.attempted = true;
       try {
-        // URL, bearer header, Headers instance, body type, redirect mode, and
-        // AbortSignal are all validated/fixed before passing init to workerd.
+        // Never forward bearer credentials to a redirect target.
         response = await this.fetcher(this.url, {
           method: 'POST',
-          // Manual mode refuses redirects, so the bearer token stays on the configured host.
           redirect: 'manual',
-          signal: controller.signal,
           headers,
           body: requestBody,
+          signal: controller.signal,
         });
       } catch (error) {
         finishRoundTrip();

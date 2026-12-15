@@ -8524,3 +8524,326 @@ html[data-theme="dark"] body .wn-changelog .wn-thanks-ico {
   border-color: #3f3f46 !important;
   color: #d4d4d8 !important;
 }
+
+/* v0.9.7 — neutral obsidian/charcoal surface ramp, frosted modal scrims and floating quick-command rail. */
+html[data-theme="dark"],
+html[data-theme="dark"] body,
+html[data-theme="dark"] #root {
+  --ac-bg: #111113 !important;
+  --ac-paper: #18181b !important;
+  --ac-ink: #e4e4e7 !important;
+  --ac-muted: #a1a1aa !important;
+  --ac-line: #303036 !important;
+  --ac-sidebar: #171719 !important;
+  --ac-sidebar-border: #303036 !important;
+  --ac-nav: #a1a1aa !important;
+  --ac-nav-hover: #27272a !important;
+  --ac-nav-active-bg: #27272a !important;
+  --ac-nav-active: #f4f4f5 !important;
+  --ac-primary: #e4e4e7 !important;
+  --ac-primary-fg: #18181b !important;
+  --ac-accent: #a1a1aa !important;
+  --ac-ok: #a1a1aa !important;
+  --ac-surface-elevated: #202024 !important;
+  --ac-surface-subtle: #161619 !important;
+  --ac-border-subtle: #303036 !important;
+  --ac-border-strong: #52525b !important;
+  --bg: #111113 !important;
+  --paper: #18181b !important;
+  --ink: #e4e4e7 !important;
+  --muted: #a1a1aa !important;
+  --line: #303036 !important;
+  --shell-bg: #111113 !important;
+  --shell-paper: #18181b !important;
+  --shell-line: #303036 !important;
+  --surface: #18181b !important;
+  --bg-card: #18181b !important;
+  --bg-elevated: #202024 !important;
+  --ed-page: #111113 !important;
+  --ed-surface: #18181b !important;
+  --ed-line: #303036 !important;
+  --ed-text: #e4e4e7 !important;
+  --dl-page: #111113 !important;
+  --dl-card: #18181b !important;
+  --dl-band: #18181b !important;
+  --dl-ink: #e4e4e7 !important;
+  --ac-modal-scrim: rgba(9, 9, 11, .62) !important;
+  color-scheme: dark;
+}
+html:not([data-theme="dark"]) {
+  --ac-modal-scrim: rgba(39, 39, 42, .28);
+}
+html[data-theme="dark"] body,
+html[data-theme="dark"] body #root,
+html[data-theme="dark"] body .layout,
+html[data-theme="dark"] body .content,
+html[data-theme="dark"] body .atlas-page,
+html[data-theme="dark"] body .ac-main-column,
+html[data-theme="dark"] body .atlas-focus-main {
+  color: #e4e4e7;
+}
+
+/* A single neutral frosted scrim for dialogs in both themes. */
+html body :is(
+  .modal-overlay,
+  .modal-backdrop,
+  .ph-modal-bg,
+  .audit-detail-modal-backdrop,
+  .whats-new-modal-backdrop,
+  .settings-surface-overlay,
+  .gsp-backdrop,
+  .ac-edit-profile-backdrop,
+  .atlas-focus-backdrop,
+  .ac-lang-backdrop,
+  .atlas-restore-overlay,
+  .mobile-nav-backdrop
+) {
+  background: var(--ac-modal-scrim, rgba(39, 39, 42, .28)) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: blur(8px) saturate(108%) !important;
+  backdrop-filter: blur(8px) saturate(108%) !important;
+}
+html body button.atlas-focus-backdrop:not(#scrim-g):not(#scrim-h):not(#scrim-i),
+html body button.atlas-focus-backdrop:not(#scrim-g):not(#scrim-h):not(#scrim-i):is(:hover, :focus, :active) {
+  background: var(--ac-modal-scrim, rgba(39, 39, 42, .28)) !important;
+  background-image: none !important;
+  -webkit-backdrop-filter: blur(8px) saturate(108%) !important;
+  backdrop-filter: blur(8px) saturate(108%) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  transform: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+/* The logo is a command trigger above the independent middle rail and bottom Settings capsule. */
+html body #root aside.sidebar.ac-sidebar .logo.atlas-brand-host { overflow: visible !important; }
+.sidebar-quick-actions-trigger {
+  display: grid !important;
+  place-items: center !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: inherit !important;
+  background: transparent !important;
+  color: inherit !important;
+  box-shadow: none !important;
+  cursor: pointer;
+}
+.sidebar-quick-actions-trigger:focus-visible { outline: 2px solid #a1a1aa !important; outline-offset: 3px !important; }
+.sidebar-quick-actions-trigger > .atlas-brand { pointer-events: none; }
+
+.atlas-quick-actions-menu {
+  position: fixed;
+  z-index: 150;
+  box-sizing: border-box;
+  display: grid;
+  gap: 4px;
+  max-height: min(360px, calc(100dvh - 32px));
+  overflow-y: auto;
+  padding: 9px;
+  border: 1px solid #e4e4e7;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .96);
+  color: #27272a;
+  box-shadow: 0 18px 48px rgba(24, 24, 27, .18), 0 3px 10px rgba(24, 24, 27, .08);
+  backdrop-filter: blur(18px) saturate(115%);
+  -webkit-backdrop-filter: blur(18px) saturate(115%);
+  font-family: var(--font, 'Mona Sans', sans-serif);
+}
+.atlas-quick-actions-eyebrow { margin: 2px 8px 5px; color: #71717a; font-size: 10px; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
+.atlas-quick-actions-menu button[role="menuitem"] {
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  width: 100% !important;
+  min-height: 42px !important;
+  padding: 0 10px !important;
+  border: 1px solid transparent !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  color: #3f3f46 !important;
+  box-shadow: none !important;
+  font: inherit !important;
+  font-size: 13px !important;
+  text-align: start !important;
+  cursor: pointer;
+}
+.atlas-quick-actions-menu button[role="menuitem"] span { flex: 1; }
+.atlas-quick-actions-menu button[role="menuitem"] svg { flex: 0 0 auto; color: #71717a; }
+.atlas-quick-actions-menu button[role="menuitem"] kbd { color: #71717a; font: 11px/1 var(--font, 'Mona Sans', sans-serif); }
+.atlas-quick-actions-menu button[role="menuitem"]:hover,
+.atlas-quick-actions-menu button[role="menuitem"]:focus-visible { background: #f4f4f5 !important; color: #18181b !important; outline: none; }
+html[data-theme="dark"] .atlas-quick-actions-menu {
+  border-color: #3f3f46;
+  background: rgba(24, 24, 27, .96);
+  color: #e4e4e7;
+  box-shadow: 0 20px 55px rgba(0, 0, 0, .42), 0 2px 10px rgba(0, 0, 0, .22);
+}
+html[data-theme="dark"] .atlas-quick-actions-eyebrow,
+html[data-theme="dark"] .atlas-quick-actions-menu button[role="menuitem"] kbd { color: #a1a1aa; }
+html[data-theme="dark"] .atlas-quick-actions-menu button[role="menuitem"] { color: #d4d4d8 !important; }
+html[data-theme="dark"] .atlas-quick-actions-menu button[role="menuitem"] svg { color: #a1a1aa; }
+html[data-theme="dark"] .atlas-quick-actions-menu button[role="menuitem"]:hover,
+html[data-theme="dark"] .atlas-quick-actions-menu button[role="menuitem"]:focus-visible { background: #303036 !important; color: #fafafa !important; }
+html[dir="rtl"] .atlas-quick-actions-menu { font-family: 'Noto Sans Arabic', var(--font, 'Mona Sans', sans-serif); }
+@media (prefers-reduced-motion: reduce) { .atlas-quick-actions-menu, .sidebar-quick-actions-trigger { transition: none !important; animation: none !important; } }
+
+@media (min-width: 961px) {
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) {
+    position: fixed !important;
+    top: max(12px, env(safe-area-inset-top, 0px)) !important;
+    bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important;
+    left: 12px !important;
+    right: auto !important;
+    box-sizing: border-box !important;
+    width: 56px !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 8px !important;
+    overflow: visible !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+  html[dir="rtl"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) {
+    left: auto !important;
+    right: 12px !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > .logo.atlas-brand-host {
+    box-sizing: border-box !important;
+    flex: 0 0 56px !important;
+    width: 56px !important;
+    height: 56px !important;
+    min-height: 56px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 1px solid var(--ac-sidebar-border, #e4e4e7) !important;
+    border-radius: 50% !important;
+    background: var(--ac-sidebar, #fff) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .1) !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > .logo.atlas-brand-host .sidebar-quick-actions-trigger {
+    width: 54px !important;
+    height: 54px !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) {
+    box-sizing: border-box !important;
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    width: 56px !important;
+    margin: 0 !important;
+    padding: 7px 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 3px !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    border: 1px solid var(--ac-sidebar-border, #e4e4e7) !important;
+    border-radius: 28px !important;
+    background: var(--ac-sidebar, #fff) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .08) !important;
+    scrollbar-width: none !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b)::-webkit-scrollbar { display: none !important; }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) > .nav-section { display: none !important; }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b) {
+    box-sizing: border-box !important;
+    flex: 0 0 42px !important;
+    width: 42px !important;
+    min-width: 42px !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 14px !important;
+    background: transparent !important;
+    color: var(--ac-nav, #52525b) !important;
+    box-shadow: none !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):hover,
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b):focus-visible {
+    background: var(--ac-nav-hover, #f4f4f5) !important;
+    color: var(--ac-ink, #18181b) !important;
+    outline: none !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b).active {
+    background: var(--ac-nav-active-bg, #f4f4f5) !important;
+    color: var(--ac-nav-active, #18181b) !important;
+    box-shadow: none !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) a .nav-main {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+    margin: 0 !important;
+    gap: 0 !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) a .nav-ico {
+    width: 20px !important;
+    height: 20px !important;
+    margin: 0 !important;
+    color: inherit !important;
+    opacity: 1 !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav.sidebar-settings-nav:not(#rail-a):not(#rail-b) {
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex: 0 0 56px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 56px !important;
+    height: 56px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 1px solid var(--ac-sidebar-border, #e4e4e7) !important;
+    border-radius: 50% !important;
+    background: var(--ac-sidebar, #fff) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .1) !important;
+  }
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) > nav.sidebar-settings-nav a:not(#rail-a):not(#rail-b) {
+    flex: 0 0 42px !important;
+    width: 42px !important;
+    min-width: 42px !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border-radius: 14px !important;
+  }
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) nav a.active {
+    background: #303036 !important;
+    color: #f4f4f5 !important;
+  }
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) nav a:not(.active):hover,
+  html[data-theme="dark"] body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar.is-collapsed:not(#rail-a):not(#rail-b) nav a:not(.active):focus-visible {
+    background: #27272a !important;
+    color: #f4f4f5 !important;
+  }
+}
+
+@media (max-width: 960px) {
+  html body #root .layout > aside.sidebar.ac-sidebar.mobile-open {
+    padding-bottom: max(12px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+  html body #root .layout > aside.sidebar.ac-sidebar.mobile-open > nav.sidebar-settings-nav {
+    flex: 0 0 auto !important;
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+}

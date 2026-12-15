@@ -3066,5 +3066,11 @@
   "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.": "Restauration refusée. Vérifiez la sauvegarde et le point de sécurité.",
   "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.": "La dernière sauvegarde planifiée a échoué. Vérifiez le stockage avant de réessayer.",
   "La dernière sauvegarde planifiée a échoué. Code : {code}. Vérifiez le diagnostic avant de réessayer.": "La dernière sauvegarde planifiée a échoué. Code : {code}. Vérifiez le diagnostic avant de réessayer.",
-  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer."
+  "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.": "Traduction indisponible : le nom source a été conservé. Vérifiez les champs avant d’enregistrer.",
+  "Actions rapides : le logo Atlas ouvre la recherche, la création d’une facture ou d’un produit selon les droits, et Atlas Agent.": "Actions rapides : le logo Atlas ouvre la recherche, la création d’une facture ou d’un produit selon les droits, et Atlas Agent.",
+  "Formulaires : les actions rapides ouvrent directement les assistants de création de facture et de produit, en conservant les paramètres de la page.": "Formulaires : les actions rapides ouvrent directement les assistants de création de facture et de produit, en conservant les paramètres de la page.",
+  "Navigation bureau : la barre latérale réduite flotte sans déplacer la page, sa liste défile indépendamment et Paramètres reste ancré en bas.": "Navigation bureau : la barre latérale réduite flotte sans déplacer la page, sa liste défile indépendamment et Paramètres reste ancré en bas.",
+  "Thème sombre : surfaces charbon et gris neutres, bordures harmonisées et voiles de fenêtres floutés dans l’application.": "Thème sombre : surfaces charbon et gris neutres, bordures harmonisées et voiles de fenêtres floutés dans l’application.",
+  "Diagnostic Upstash : les erreurs réseau affichent un extrait filtré sans exposer l’URL, les jetons ni la pile.": "Diagnostic Upstash : les erreurs réseau affichent un extrait filtré sans exposer l’URL, les jetons ni la pile.",
+  "Mobile : panneaux et navigation respectent les zones de sécurité de l’écran.": "Mobile : panneaux et navigation respectent les zones de sécurité de l’écran."
 }

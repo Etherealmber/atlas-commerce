@@ -4,7 +4,7 @@ import { detailBackTarget } from './lib/detailBack';
 import { ArrowLeft, ArrowRight, Bell, ChevronRight, ClipboardCheck, FileText, Package, Users } from 'lucide-react';
 import { canOpenPhoneBalance, canOpenPhoneEmployees } from './mobile/PhoneDock';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
-import { SidebarBrandLogo } from './components/brand/SidebarBrandLogo';
+import SidebarQuickActions from './components/shell/SidebarQuickActions';
 import { applyPageTitle, titleForPath } from './lib/pageTitle';
 import { getLang, LANG_EVENT } from './i18n/core';
 import Privacy from './pages/Privacy';
@@ -1084,9 +1084,12 @@ function DesktopShell() {
       >
         <div className="logo atlas-brand-host">
           {/* L — inline SVG sunburst lockup; "Atlas" retracts into the mark when the rail collapses. */}
-          <SidebarBrandLogo
+          <SidebarQuickActions
             isCollapsed={sidebarCollapsed && !mobileNavOpen}
             subtitle={isStockRole() ? 'Stock · magasinier' : 'Stock & facturation'}
+            canCreateInvoice={canOfficeWork() || canSell()}
+            canCreateProduct={canManageStock()}
+            onCloseMobile={() => setMobileNavOpen(false)}
           />
         </div>
                 <nav>

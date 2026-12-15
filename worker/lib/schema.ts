@@ -24,7 +24,7 @@ const _dbSchemaDone = new WeakMap<object, Set<string>>();
 // These legacy migrations can rebuild tables and must never run concurrently
 // within an isolate. Only a marker is shared, never an I/O promise.
 const _exclusiveDbSchema = new WeakMap<object, Map<string, { started: number; phase: string }>>();
-const EXCLUSIVE_SCHEMA_KEYS = new Set(['auto_sql_migrations_0013_0020', 'offline_ops_schema_v20']);
+const EXCLUSIVE_SCHEMA_KEYS = new Set(['auto_sql_migrations_0013_0020', 'offline_ops_schema_v20', 'offline_ops_schema_v27']);
 
 /** Associate a D1 session object (from `db.withSession(...)`) with its root D1 binding. */
 export function registerDbRoot(sessionDb: unknown, rootDb: unknown): void {

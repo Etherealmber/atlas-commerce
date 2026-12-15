@@ -301,6 +301,23 @@ export default function Products() {
   // for the PC user to complete.
   const location = useLocation();
   const reqPrefillDone = useRef(false);
+  const quickActionHandled = useRef<string | null>(null);
+  useEffect(() => {
+    const state = location.state as { atlasQuickAction?: unknown; atlasQuickActionId?: unknown; [key: string]: unknown } | null;
+    if (state?.atlasQuickAction !== 'new-product') return;
+    const requestId = typeof state.atlasQuickActionId === 'string' ? state.atlasQuickActionId : location.key;
+    if (quickActionHandled.current === requestId) return;
+    quickActionHandled.current = requestId;
+
+    openNew();
+    const remainingState = { ...state };
+    delete remainingState.atlasQuickAction;
+    delete remainingState.atlasQuickActionId;
+    navigate(
+      { pathname: location.pathname, search: location.search, hash: location.hash },
+      { replace: true, state: Object.keys(remainingState).length ? remainingState : null },
+    );
+  }, [location.hash, location.key, location.pathname, location.search, location.state, navigate]);
   useEffect(() => {
     const st = location.state as {
       newWithBarcode?: string; newWithName?: string; newWithSku?: string;

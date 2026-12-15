@@ -49,6 +49,10 @@ const renderPage = async (el: React.ReactElement) => {
   await act(async () => root.render(createElement(MemoryRouter, null, el)));
   await act(async () => { await Promise.resolve(); });
 };
+const renderPageWithState = async (pathname: string, state: Record<string, unknown>, el: React.ReactElement) => {
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [{ pathname, state }] }, el)));
+  await act(async () => { await Promise.resolve(); });
+};
 const clickText = async (scope: HTMLElement | Document, text: string) => {
   const btn = [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
     (b) => b.textContent?.includes(text) || b.getAttribute('title')?.includes(text),
@@ -112,6 +116,12 @@ it('Product wizard matches employee look and blocks advancing when name is empty
   expect(dlg().querySelector('[role="alert"]')?.textContent).toContain('nom du produit');
 });
 
+it('opens the product wizard from a sidebar quick-action route request and consumes the request state', async () => {
+  await renderPageWithState('/products', { atlasQuickAction: 'new-product', atlasQuickActionId: 'product-request-1' }, createElement(Products));
+  assertUnifiedStepShell(5);
+  expect(dlg().querySelector('input')?.value).toBe('');
+});
+
 it('shows variant validation and API failures inside the product wizard', async () => {
   vi.mocked(api.getProducts).mockResolvedValue({ data: [{ id: 42, name: 'Marbre', price: 10, category: 'Général', unit: 'unité' }] } as any);
   vi.spyOn(api, 'getVariants').mockResolvedValue({ data: [] } as any);
@@ -136,6 +146,12 @@ it('Invoice wizard matches employee look and blocks advancing when client name i
   await clickText(dlg(), 'Continuer');
   expect(dlg().querySelector('.step-wizard__count')?.textContent?.trim()).toBe('1 / 5');
   expect(dlg().querySelector('[role="alert"]')?.textContent).toContain('client');
+});
+
+it('opens the invoice wizard from a sidebar quick-action route request', async () => {
+  await renderPageWithState('/invoices', { atlasQuickAction: 'new-invoice', atlasQuickActionId: 'invoice-request-1' }, createElement(Invoices));
+  assertUnifiedStepShell(5);
+  expect(dlg().querySelector('[role="alert"]')).toBeNull();
 });
 
 it('Bill wizard blocks skipping steps via top step pills when required fields are empty and renders OCR failure inside the dialog', async () => {
