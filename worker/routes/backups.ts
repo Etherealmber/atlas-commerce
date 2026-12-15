@@ -10,7 +10,7 @@ import { purgeOldLogs } from '../lib/apiLog';
 import { withBufferedJournal } from '../lib/journalBuffered';
 import { recordBackupRunHistory } from '../lib/backupRunHistory';
 import { BACKUP_SNAPSHOT_PREFIX, LEGACY_BACKUP_SNAPSHOT_PREFIX, isBackupSnapshotKey } from '../../shared/backupKeys';
-import { safeBackupFailureCode, safeBackupFailureReason, safeBackupFailureStage, type BackupFailureCode, type BackupFailureReason, type BackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
+import { safeBackupFailureCode, safeBackupFailureDetail, safeBackupFailureReason, safeBackupFailureStage, type BackupFailureCode, type BackupFailureDetail, type BackupFailureReason, type BackupFailureStage, type BackupSkipReason } from '../../shared/backupDiagnostics';
 import { ensureBankStatementMatchSchema } from './bankStatementMatches';
 import { ensureBillReceiptOperations } from '../lib/billReceiptAtomic';
 import { restoreReceiptGroupIfNeeded } from '../lib/restoreReceiptGroup';
@@ -56,6 +56,7 @@ function backupFailureCodeForStage(stage: BackupFailureStage): BackupFailureCode
 
 function backupFailureReasonForStage(stage: BackupFailureStage, error: unknown): BackupFailureReason | null {
   if (stage !== 'database_snapshot') return null;
+  if (error instanceof BackupSnapshotReadError) return 'database_read_failed';
   const message = error instanceof Error ? error.message : '';
   switch (message) {
     case 'Backup snapshot incomplete': return 'snapshot_incomplete';
@@ -73,6 +74,111 @@ function backupFailureReasonForStage(stage: BackupFailureStage, error: unknown):
     case 'Bank match snapshot incomplete': return 'bank_match_snapshot_incomplete';
     default: return 'database_read_failed';
   }
+}
+
+type BackupSnapshotStatementContext = {
+  operation: BackupFailureDetail['operation'];
+  table: string | null;
+  requiredColumns?: readonly string[];
+};
+
+class BackupSnapshotReadError extends Error {
+  constructor(readonly failureDetail: BackupFailureDetail) {
+    super('Backup snapshot database read failed');
+    this.name = 'BackupSnapshotReadError';
+  }
+}
+
+function backupErrorMessages(error: unknown): string[] {
+  const messages: string[] = [];
+  const seen = new Set<object>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current; depth += 1) {
+    if (typeof current === 'string') { messages.push(current); break; }
+    if (typeof current !== 'object' || seen.has(current)) break;
+    seen.add(current);
+    try {
+      const record = current as { message?: unknown; code?: unknown; cause?: unknown };
+      if (typeof record.message === 'string') messages.push(record.message);
+      if (typeof record.code === 'string') messages.push(record.code);
+      current = record.cause;
+    } catch { break; }
+  }
+  return messages;
+}
+
+function backupDatabaseErrorCode(error: unknown): BackupFailureDetail['database_error_code'] {
+  const text = backupErrorMessages(error).join(' ').toUpperCase();
+  const sqliteCodes: BackupFailureDetail['database_error_code'][] = [
+    'SQLITE_AUTH', 'SQLITE_BUSY', 'SQLITE_CONSTRAINT', 'SQLITE_SCHEMA', 'SQLITE_MISMATCH',
+    'SQLITE_TOOBIG', 'SQLITE_FULL', 'SQLITE_CORRUPT', 'SQLITE_READONLY', 'SQLITE_ABORT', 'SQLITE_ERROR',
+  ];
+  return sqliteCodes.find(code => text.includes(code)) || 'D1_ERROR';
+}
+
+function backupSnapshotFailureDetail(
+  context: BackupSnapshotStatementContext,
+  error: unknown,
+): BackupFailureDetail {
+  return {
+    operation: context.operation,
+    table: context.table,
+    database_error_code: backupDatabaseErrorCode(error),
+  };
+}
+
+function statementIndexFromError(error: unknown, count: number): number | null {
+  const seen = new Set<object>();
+  let current = error;
+  for (let depth = 0; depth < 5 && current && typeof current === 'object' && !seen.has(current); depth += 1) {
+    seen.add(current);
+    try {
+      const record = current as Record<string, unknown>;
+      for (const key of ['statementIndex', 'statement_index', 'failedStatementIndex', 'failed_statement_index']) {
+        const index = record[key];
+        if (Number.isSafeInteger(index) && Number(index) >= 0 && Number(index) < count) return Number(index);
+      }
+      current = record.cause;
+    } catch { break; }
+  }
+  return null;
+}
+
+async function diagnoseSnapshotBatchFailure(
+  db: D1Database,
+  contexts: BackupSnapshotStatementContext[],
+  error: unknown,
+): Promise<BackupFailureDetail> {
+  const messages = backupErrorMessages(error);
+  const text = messages.join(' ');
+  const statementIndex = statementIndexFromError(error, contexts.length);
+  let context = statementIndex === null ? undefined : contexts[statementIndex];
+
+  if (!context) {
+    const missingTable = /no such table:\s*["'`]?([a-z_][a-z0-9_]*)/i.exec(text)?.[1]?.toLowerCase();
+    if (missingTable) context = contexts.find(item => item.table?.toLowerCase() === missingTable);
+  }
+
+  if (!context) {
+    const missingColumn = /no such column:\s*["'`]?([a-z_][a-z0-9_]*)/i.exec(text)?.[1]?.toLowerCase();
+    const candidates = missingColumn
+      ? contexts.filter(item => item.table && item.requiredColumns?.some(column => column.toLowerCase() === missingColumn))
+      : [];
+    if (candidates.length) {
+      try {
+        const schemaResults = await db.batch(candidates.map(item => db.prepare('SELECT name FROM pragma_table_info(?)').bind(item.table)));
+        if (Array.isArray(schemaResults) && schemaResults.length === candidates.length) {
+          context = candidates.find((item, index) => {
+            const result = schemaResults[index] as { success?: boolean; results?: Array<{ name?: unknown }> } | undefined;
+            return result?.success !== false && Array.isArray(result?.results)
+              && !result.results.some(row => String(row?.name || '').toLowerCase() === missingColumn);
+          });
+        }
+      } catch { /* detail stays at the batch level if schema inspection is unavailable */ }
+    }
+  }
+
+  return backupSnapshotFailureDetail(context || { operation: 'snapshot_batch', table: null }, error);
 }
 
 function backupFailureMessage(value: unknown): string {
@@ -289,13 +395,26 @@ export async function lastBackupRunAt(env: any): Promise<number> {
 const V5_TABLE_PREFIX = 'backups/v5/tables/';
 // These tables are archived but never selected for the current restore.
 const ARCHIVE_ONLY_TABLES = new Set(['employees', 'employee_payments', 'employee_attendance', 'payroll_settings', 'payroll_runs', 'payroll_lines', 'cash_shifts', 'cash_shift_movements']);
-const LOG_CAPPED_BACKUP_TABLES = new Set([
-  'login_attempts',
-  'ip_reputation',
-  'idempotency_keys',
-  'audit_log',
-  'assist_audit',
-]);
+const LOG_CAPPED_BACKUP_ORDER: Record<string, readonly string[]> = {
+  login_attempts: ['id'],
+  // These are keyed by IP and idempotency key, not by an auto-increment id.
+  ip_reputation: ['updated_at', 'ip'],
+  idempotency_keys: ['created_at', 'key'],
+  audit_log: ['id'],
+  assist_audit: ['id'],
+};
+const LOG_CAPPED_BACKUP_TABLES = new Set(Object.keys(LOG_CAPPED_BACKUP_ORDER));
+
+function backupTableReadSql(table: string, rowLimit: number, useLogCap: boolean): string {
+  const orderColumns = useLogCap ? LOG_CAPPED_BACKUP_ORDER[table] : undefined;
+  if (!orderColumns) return `SELECT * FROM ${table} LIMIT ${rowLimit}`;
+  // Use identifier quoting that fails closed when a schema column is absent;
+  // SQLite's legacy double-quoted-string compatibility can treat missing
+  // double-quoted names as literals and silently skip the intended ordering.
+  const descending = orderColumns.map(column => `\`${column}\` DESC`).join(', ');
+  const ascending = orderColumns.map(column => `\`${column}\` ASC`).join(', ');
+  return `SELECT * FROM (SELECT * FROM ${table} ORDER BY ${descending} LIMIT 5000) ORDER BY ${ascending}`;
+}
 export const ACCOUNT_SCRUB_TABLES: ReadonlySet<string> = new Set([
   // An employee record is retained, but links to deleted accounts are scrubbed.
   'employees',
@@ -588,6 +707,7 @@ async function runDailyBackupUncoordinated(
   failure_code?: BackupFailureCode;
   failure_stage?: BackupFailureStage;
   failure_reason?: BackupFailureReason | null;
+  failure_detail?: BackupFailureDetail | null;
 }> {
   let failureStage: BackupFailureStage = 'configuration';
   try {
@@ -666,15 +786,33 @@ async function runDailyBackupUncoordinated(
       // typed evidence. Those tables cannot use this future restore guard.
       const typedNames = opts.recoveryKey ? names.filter(t => !ACCOUNT_SCRUB_TABLES.has(t) && !SECURITY_SENSITIVE_TABLES.has(t)) : [];
       const typedPlans = await planTypedRestoreSnapshot(env.DB, typedNames);
-      const stmts = names.map(t => env.DB.prepare(!opts.forceFull && LOG_CAPPED_BACKUP_TABLES.has(t)
-        ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
-        : `SELECT * FROM ${t} LIMIT ${maxRows + 1}`));
-      stmts.push(...typedRestoreStatements(env.DB, typedPlans, maxRows + 1));
+      const stmts = names.map(t => env.DB.prepare(backupTableReadSql(t, maxRows + 1, !opts.forceFull)));
+      const statementContexts: BackupSnapshotStatementContext[] = names.map(table => ({
+        operation: 'table_read',
+        table,
+        ...(!opts.forceFull && LOG_CAPPED_BACKUP_ORDER[table] ? { requiredColumns: LOG_CAPPED_BACKUP_ORDER[table] } : {}),
+      }));
+      const typedStatements = typedRestoreStatements(env.DB, typedPlans, maxRows + 1);
+      stmts.push(...typedStatements);
+      for (const plan of typedPlans) {
+        statementContexts.push({ operation: 'table_read', table: plan.table }, { operation: 'table_read', table: plan.table });
+      }
       stmts.push(env.DB.prepare(opts.recoveryKey
         ? `SELECT name, sql FROM sqlite_master WHERE type = 'table'`
         : `SELECT name FROM sqlite_master WHERE type = 'table'`));
-      const results = await env.DB.batch(stmts);
-      if (!Array.isArray(results) || results.length !== stmts.length || results.some((r: any) => r?.success === false || !Array.isArray(r?.results))) throw new Error('Backup snapshot incomplete');
+      statementContexts.push({ operation: 'snapshot_batch', table: null });
+      let results: any[];
+      try {
+        results = await env.DB.batch(stmts);
+      } catch (error) {
+        throw new BackupSnapshotReadError(await diagnoseSnapshotBatchFailure(env.DB, statementContexts, error));
+      }
+      if (!Array.isArray(results) || results.length !== stmts.length) throw new Error('Backup snapshot incomplete');
+      const failedStatement = results.findIndex((result: any) => result?.success === false || !Array.isArray(result?.results));
+      if (failedStatement >= 0) {
+        const failedContext = statementContexts[failedStatement] || { operation: 'snapshot_batch', table: null };
+        throw new BackupSnapshotReadError(backupSnapshotFailureDetail(failedContext, results[failedStatement]?.error));
+      }
       const schemaRows = results[results.length - 1].results;
       const schema = new Set(schemaRows.map((r: any) => String(r?.name || '')));
       if (tables.some(t => existingTables.has(t) !== schema.has(t))) throw new Error('Backup schema changed during snapshot');
@@ -787,11 +925,17 @@ async function runDailyBackupUncoordinated(
       // MAX(id) cannot detect edits or deletion of older rows. Read the
       // current table even when the previous encrypted chunk is available.
       if (rows === null) {
-        const sql = logCapped
-          ? `SELECT * FROM (SELECT * FROM ${t} ORDER BY id DESC LIMIT 5000) ORDER BY id ASC`
-          : `SELECT * FROM ${t} LIMIT 200001`;
-        const { results, success } = await env.DB.prepare(sql).all();
-        if (success === false || !Array.isArray(results) || (!logCapped && results.length > 200000)) throw new Error('Backup table incomplete or exceeds row limit');
+        const sql = backupTableReadSql(t, 200001, logCapped);
+        let readResult: any;
+        try { readResult = await env.DB.prepare(sql).all(); }
+        catch (error) {
+          throw new BackupSnapshotReadError(backupSnapshotFailureDetail({ operation: 'table_read', table: t, requiredColumns: LOG_CAPPED_BACKUP_ORDER[t] }, error));
+        }
+        const { results, success } = readResult || {};
+        if (success === false) {
+          throw new BackupSnapshotReadError(backupSnapshotFailureDetail({ operation: 'table_read', table: t, requiredColumns: LOG_CAPPED_BACKUP_ORDER[t] }, readResult?.error));
+        }
+        if (!Array.isArray(results) || (!logCapped && results.length > 200000)) throw new Error('Backup table incomplete or exceeds row limit');
         const fetched: any[] = results;
         // Capped logs: newest 5000, returned oldest-first by the outer ORDER BY.
         rows = fetched;
@@ -977,6 +1121,7 @@ async function runDailyBackupUncoordinated(
       failure_code: backupFailureCodeForStage(stage),
       failure_stage: stage,
       failure_reason: backupFailureReasonForStage(stage, e),
+      failure_detail: e instanceof BackupSnapshotReadError ? safeBackupFailureDetail(e.failureDetail) : null,
     };
   }
 }
@@ -986,7 +1131,7 @@ async function runDailyBackupUncoordinated(
 export async function runDailyBackup(
   env: any,
   opts?: { forceFull?: boolean; consistent?: boolean; recoveryKey?: string; recoveryBy?: string },
-): Promise<{ ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; snapshot_sha256?: string; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage; failure_reason?: BackupFailureReason | null }> {
+): Promise<{ ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; snapshot_sha256?: string; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage; failure_reason?: BackupFailureReason | null; failure_detail?: BackupFailureDetail | null }> {
   if (!env.DB) return { ok: false, error: 'D1 DB binding missing', failure_code: 'BACKUP_DATABASE_UNAVAILABLE', failure_stage: 'configuration' };
   if (!env.IMAGES) return { ok: false, error: 'R2 IMAGES binding missing', failure_code: 'BACKUP_R2_UNAVAILABLE', failure_stage: 'configuration' };
   const token = crypto.randomUUID();
@@ -1216,7 +1361,7 @@ export async function executeCronBackup(
   opts: { force?: boolean; skipBackup?: boolean } = {},
 ): Promise<{ success: boolean; error?: string; [k: string]: unknown }> {
   const force = Boolean(opts.force);
-  let backup: { ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage; failure_reason?: BackupFailureReason | null } = {
+  let backup: { ok: boolean; key?: string; error?: string; bytes?: number; r2_keys?: number; skipped?: boolean; changed_tables?: number; failure_code?: BackupFailureCode; failure_stage?: BackupFailureStage; failure_reason?: BackupFailureReason | null; failure_detail?: BackupFailureDetail | null } = {
     ok: true,
     skipped: true,
   };
@@ -1227,7 +1372,14 @@ export async function executeCronBackup(
       const failureStage = safeBackupFailureStage(backup.failure_stage) || 'unknown';
       const failureReason = safeBackupFailureReason(backup.failure_reason);
       console.error('cron_backup_fail', failureCode, failureStage, failureReason || 'no_safe_reason');
-      return { success: false, error: backupFailureMessage(failureCode), failure_code: failureCode, failure_stage: failureStage, failure_reason: failureReason };
+      return {
+        success: false,
+        error: backupFailureMessage(failureCode),
+        failure_code: failureCode,
+        failure_stage: failureStage,
+        failure_reason: failureReason,
+        failure_detail: safeBackupFailureDetail(backup.failure_detail),
+      };
     }
   }
   const backupSkipped = Boolean(opts.skipBackup) || Boolean(backup.skipped);
@@ -1748,6 +1900,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
       code: safeBackupFailureCode(result.failure_code) || 'BACKUP_SCHEDULED_JOB_FAILED',
       failure_stage: safeBackupFailureStage(result.failure_stage),
       failure_reason: safeBackupFailureReason(result.failure_reason),
+      failure_detail: safeBackupFailureDetail(result.failure_detail),
       error: backupFailureMessage(result.failure_code),
     }, 500);
     // Background: purge old backups without blocking the response
@@ -1784,6 +1937,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         failure_code: BackupFailureCode | null;
         failure_stage: BackupFailureStage | null;
         failure_reason: BackupFailureReason | null;
+        failure_detail: BackupFailureDetail | null;
         skip_reason: BackupSkipReason;
       } | null = null;
       try {
@@ -1819,6 +1973,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
             failure_code: failureCode,
             failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
             failure_reason: failureReason,
+            failure_detail: job.status === 'failed' ? safeBackupFailureDetail(jobResult.failure_detail) : null,
             skip_reason: skipReason,
           };
         }
@@ -2422,6 +2577,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         failure_code: safeBackupFailureCode(result.failure_code),
         failure_stage: safeBackupFailureStage(result.failure_stage),
         failure_reason: safeBackupFailureReason(result.failure_reason),
+        failure_detail: safeBackupFailureDetail(result.failure_detail),
       };
       await recordBackupRunHistory(c.env.DB, {
         source: 'scheduled', startedAt: started, finishedAt: new Date().toISOString(),
@@ -2438,6 +2594,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           code: failureCode,
           failure_stage: failureStage,
           failure_reason: safeBackupFailureReason(result.failure_reason),
+          failure_detail: safeBackupFailureDetail(result.failure_detail),
           timestamp: started,
         }, 500);
       }
@@ -2483,6 +2640,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         ? safeBackupFailureCode(job.failure_code) || safeBackupFailureCode(job.error) || 'BACKUP_SCHEDULED_JOB_FAILED'
         : null;
       const failureReason = job.status === 'failed' ? safeBackupFailureReason(jobResult.failure_reason) : null;
+      const failureDetail = job.status === 'failed' ? safeBackupFailureDetail(jobResult.failure_detail) : null;
       const skipReason: BackupSkipReason = job.skip_reason === 'cooldown' || job.skip_reason === 'unchanged'
         ? job.skip_reason
         : jobResult.skip_reason === 'cooldown' || jobResult.skip_reason === 'unchanged'
@@ -2501,6 +2659,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         failure_code: failureCode,
         failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
         failure_reason: failureReason,
+        failure_detail: failureDetail,
         skip_reason: skipReason,
         error: failureCode || undefined,
         result: {
@@ -2513,6 +2672,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           failure_code: failureCode,
           failure_stage: job.status === 'failed' ? safeBackupFailureStage(job.failure_stage) || safeBackupFailureStage(jobResult.failure_stage) : null,
           failure_reason: failureReason,
+          failure_detail: failureDetail,
         },
       } });
     } catch {

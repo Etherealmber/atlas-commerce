@@ -12,7 +12,7 @@ import {
   Server,
   XCircle,
 } from 'lucide-react';
-import { api } from '../../api';
+import { api, type UpstashDiagnostic } from '../../api';
 import './database-health.css';
 
 type ActorHealth = {
@@ -23,13 +23,6 @@ type ActorHealth = {
   last_failure?: { reason: string; at: string | null } | null;
   schema?: number | null;
   read_rpc?: string;
-};
-type UpstashDiagnostic = {
-  stage: string | null;
-  httpStatus: number | null;
-  credentialSource: 'worker_env' | 'none';
-  reason: string | null;
-  errorName?: string | null;
 };
 type UpstashTokenProbe = {
   configured: boolean;
@@ -167,11 +160,22 @@ function fetchErrorDetail(diagnostic?: UpstashDiagnostic): string {
   return `classe fetch : ${safeName}`;
 }
 
+function invalidTokenDetail(diagnostic?: UpstashDiagnostic): string {
+  if (diagnostic?.reason !== 'invalid_token_header_chars') return '';
+  const byteLength = Number.isSafeInteger(diagnostic.tokenByteLength) && Number(diagnostic.tokenByteLength) >= 0
+    ? `${Number(diagnostic.tokenByteLength)} octet(s)` : 'longueur inconnue';
+  const position = Number.isSafeInteger(diagnostic.invalidCharacterPosition) && Number(diagnostic.invalidCharacterPosition) >= 0
+    ? ` · premier caractère non autorisé à l’offset octet ${Number(diagnostic.invalidCharacterPosition)} (base 0)` : '';
+  return `format du jeton invalide · ${byteLength}${position}`;
+}
+
 const UPSTASH_REASON_LABELS: Record<string, string> = {
   url_missing: 'URL absente des bindings Worker',
   url_invalid: 'URL absente ou non conforme au point REST Upstash HTTPS',
   token_missing: 'jeton absent des bindings Worker',
   token_masked: 'valeur masquée, non envoyée',
+  invalid_token_header_chars: 'jeton contenant des caractères non autorisés dans l’en-tête HTTP',
+  request_arguments_invalid: 'arguments de requête HTTP non valides avant fetch()',
   fetch_rejected: 'fetch() rejeté avant réponse HTTP',
   dns_lookup_failed: 'résolution DNS du point Upstash échouée',
   tls_handshake_failed: 'négociation TLS avec Upstash échouée',
@@ -198,16 +202,17 @@ function diagnosticDetail(diagnostic?: UpstashDiagnostic): string {
   const stage = diagnostic.stage ? UPSTASH_STAGE_LABELS[diagnostic.stage] || diagnostic.stage : '';
   const reason = diagnostic.reason ? UPSTASH_REASON_LABELS[diagnostic.reason] || diagnostic.reason : '';
   const fetchError = fetchErrorDetail(diagnostic);
+  const tokenFormat = invalidTokenDetail(diagnostic);
   const source = diagnostic.credentialSource === 'worker_env' ? 'liaison Worker' : 'aucun jeton';
   const httpStatus = diagnostic.httpStatus == null ? '' : ` · HTTP ${diagnostic.httpStatus}`;
-  const details = [stage, reason, fetchError].filter(Boolean).join(' · ');
+  const details = [stage, reason, tokenFormat, fetchError].filter(Boolean).join(' · ');
   return details ? `Diagnostic : ${details}${httpStatus} · source : ${source}.` : '';
 }
 
 function probeDetail(probe?: UpstashTokenProbe): string {
   if (!probe) return 'non vérifié';
   if (!probe.configured) {
-    return probe.diagnostic.reason === 'token_masked' ? 'valeur masquée' : 'jeton absent ou URL non configurée';
+    return diagnosticDetail(probe.diagnostic) || (probe.diagnostic.reason === 'token_masked' ? 'valeur masquée' : 'jeton absent ou URL non configurée');
   }
   if (!probe.attempted) return diagnosticDetail(probe.diagnostic) || 'non sondé';
   if (probe.connected) return `PING réussi · ${latency(probe.latency_ms)}`;
@@ -514,7 +519,7 @@ export default function ProviderHealthPanel() {
             {upstashReadFallbackNote && <p>{upstashReadFallbackNote}</p>}
             {upstashDiagnostic && <p>{upstashDiagnostic}</p>}
             {cacheActivity && <p>{cacheActivity}</p>}
-            <p>Aucun jeton, message ni stack d’exception amont n’est affiché.</p>
+            <p>Aucun jeton, URL, message d’erreur brut ni stack n’est affiché ; seule la classe d’erreur fetch standard peut apparaître.</p>
           </div>
         </details>
       </section>

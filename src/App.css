@@ -21713,3 +21713,156 @@ html[data-theme="dark"] body .balance-page .bal-tx-amount.is-in { color: #d4d4d8
   html[data-theme="dark"] body .page-skeleton .skeleton,
   html body .ac-skeleton-bento-card .skeleton { animation: none !important; }
 }
+
+/* /login lazy-chunk fallback: match the authentication card, not the public landing page. */
+.atlas-login-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 100dvh;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 32px 16px;
+  color: #fafafa;
+  background:
+    radial-gradient(ellipse 70% 50% at 18% 12%, rgba(250, 248, 244, 0.07), transparent 55%),
+    radial-gradient(ellipse 55% 40% at 88% 88%, rgba(148, 163, 184, 0.06), transparent 50%),
+    linear-gradient(160deg, #121214 0%, #0c0c0e 45%, #080809 100%);
+}
+.atlas-login-loading__card {
+  display: flex;
+  align-items: stretch;
+  width: min(800px, 96vw);
+  min-height: 430px;
+  overflow: hidden;
+  border: 1px solid #2e2e33;
+  border-radius: 14px;
+  background: linear-gradient(165deg, #1a1a1d 0%, #141416 50%, #101012 100%);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.atlas-login-loading__form {
+  display: flex;
+  flex: 1 1 56%;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  padding: 34px 36px 28px;
+  background: #141414;
+}
+.atlas-login-loading__lockup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 72px;
+  margin-bottom: 14px;
+  color: #fafafa;
+}
+.atlas-login-loading__glyph {
+  position: relative;
+  display: block;
+  width: 54px;
+  height: 54px;
+  flex: 0 0 54px;
+}
+.atlas-login-loading__mark {
+  position: absolute;
+  inset: 0;
+  background: repeating-conic-gradient(from -9deg, transparent 0deg 7deg, currentColor 7deg 12deg, transparent 12deg 22.5deg);
+  -webkit-mask: radial-gradient(circle, transparent 0 32%, #000 34% 100%);
+  mask: radial-gradient(circle, transparent 0 32%, #000 34% 100%);
+}
+.atlas-login-loading__beam {
+  position: absolute;
+  top: calc(50% - 1px);
+  left: 35%;
+  width: 55%;
+  height: 2px;
+  background: currentColor;
+}
+.atlas-login-loading__word {
+  font-family: var(--display, system-ui, sans-serif);
+  font-size: 2.6rem;
+  font-weight: 750;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+.atlas-login-loading__heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 25px;
+}
+.atlas-login-loading__bar {
+  display: block;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  background: linear-gradient(100deg, #252529 20%, #35353b 45%, #252529 70%);
+  background-size: 200% 100%;
+  animation: atlas-login-loading-shimmer 1.4s ease-in-out infinite;
+}
+.atlas-login-loading__bar--title { width: 122px; height: 24px; border-radius: 7px; }
+.atlas-login-loading__bar--subtitle { width: min(92%, 330px); height: 12px; }
+.atlas-login-loading__fields { display: flex; flex-direction: column; gap: 15px; }
+.atlas-login-loading__field { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.atlas-login-loading__bar--label { width: 78px; height: 9px; border-radius: 5px; }
+.atlas-login-loading__bar--input { width: 100%; height: 44px; border: 1px solid #34343a; border-radius: 10px; }
+.atlas-login-loading__bar--remember { width: 142px; height: 10px; margin-top: 17px; }
+.atlas-login-loading__bar--challenge { width: min(300px, 100%); height: 65px; align-self: center; margin-top: 16px; border-radius: 3px; }
+.atlas-login-loading__bar--submit { width: 100%; height: 48px; margin-top: 8px; border-radius: 999px; }
+.atlas-login-loading__qr {
+  display: flex;
+  flex: 0 0 280px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 30px 24px;
+  border-left: 1px solid #27272a;
+  background: #141414;
+}
+.atlas-login-loading__bar--qr { width: 176px; aspect-ratio: 1; border-radius: 14px; background-color: #f4f4f5; }
+.atlas-login-loading__bar--qr-title { width: 155px; height: 17px; }
+.atlas-login-loading__bar--qr-copy { width: 100%; max-width: 200px; height: 30px; }
+.atlas-login-loading__bar--qr-button { width: 100%; height: 48px; margin-top: 2px; border: 1px solid #34343a; border-radius: 12px; }
+@keyframes atlas-login-loading-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+@media (max-width: 900px) {
+  .atlas-login-loading {
+    justify-content: flex-start;
+    padding: max(24px, env(safe-area-inset-top, 0px)) 16px max(24px, env(safe-area-inset-bottom, 0px));
+    color: #0a0a0a;
+    background: #f5f2eb;
+  }
+  .atlas-login-loading__card {
+    flex-direction: column;
+    width: min(420px, 100%);
+    min-height: 0;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .atlas-login-loading__form { padding: 12px 0 20px; background: transparent; }
+  .atlas-login-loading__lockup { color: #0a0a0a; }
+  .atlas-login-loading__bar { background: linear-gradient(100deg, #e4e1d9 20%, #f7f5f0 45%, #e4e1d9 70%); background-size: 200% 100%; }
+  .atlas-login-loading__bar--input { border-color: #d4d4d8; }
+  .atlas-login-loading__qr { display: none; }
+}
+@media (max-height: 740px) {
+  .atlas-login-loading { justify-content: flex-start; }
+  .atlas-login-loading__card { min-height: 0; }
+  .atlas-login-loading__form { padding-block: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atlas-login-loading__bar { animation: none; }
+}

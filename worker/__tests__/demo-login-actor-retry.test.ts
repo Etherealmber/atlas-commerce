@@ -47,6 +47,30 @@ function fakeApp() {
 
 const env = { RIVET_TOKEN: 'test-only', JWT_SECRET: 'test-only' } as any;
 
+it('keeps missing Rivet configuration responses generic and avoids creating an actor', async () => {
+  const unconfiguredEnv = { JWT_SECRET: 'test-only' } as any;
+  const createClient = vi.fn(() => fakeClient(async () => ({ ok: true, meta: null })));
+  const config = await handleDemoRequest(
+    new Request('https://stock.afmarbre.com/api/demo/config'),
+    unconfiguredEnv,
+    {} as ExecutionContext,
+    fakeApp(),
+    async () => ({ ok: true }),
+  );
+  expect(await config!.json()).toMatchObject({ success: true, data: { enabled: false } });
+
+  const response = await handleDemoRequest(
+    loginRequest(), unconfiguredEnv, {} as ExecutionContext, fakeApp(), async () => ({ ok: true }), undefined, createClient,
+  );
+  expect(response?.status).toBe(503);
+  expect(await response!.json()).toEqual({
+    success: false,
+    code: 'DEMO_UNAVAILABLE',
+    error: 'Le mode démo est indisponible sur ce déploiement.',
+  });
+  expect(createClient).not.toHaveBeenCalled();
+});
+
 it('retries a Rivet actor stop before acceptance and completes demo login', async () => {
   let statusCalls = 0;
   const client = fakeClient(async () => {

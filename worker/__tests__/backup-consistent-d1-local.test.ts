@@ -184,7 +184,7 @@ it('uses one bounded transaction for scheduled captures and refuses oversized sn
   expect((await executeCronBackup(env)).success).toBe(true);
   expect(batchCount).toBe(1);
   expect(statements.some(s => s.includes('FROM clients LIMIT 50001'))).toBe(true);
-  expect(statements.some(s => s.includes('FROM audit_log ORDER BY id DESC LIMIT 5000'))).toBe(true);
+  expect(statements.some(s => s.includes("FROM (SELECT * FROM audit_log ORDER BY `id` DESC LIMIT 5000) ORDER BY `id` ASC"))).toBe(true);
   const latest = store.get('backups/latest.abk')!;
   expect((await decryptBackupBytes(env, latest)).tables.clients).toHaveLength(5001);
   size = 50001;
@@ -192,6 +192,51 @@ it('uses one bounded transaction for scheduled captures and refuses oversized sn
   expect(batchCount).toBe(2);
   expect(store.get('backups/latest.abk')).toBe(latest);
 });
+
+it('reports a sanitized table and SQLite code when a capped-log ordering column is missing', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec('CREATE TABLE ip_reputation(ip TEXT PRIMARY KEY, score REAL);');
+    const store = new Map<string, Uint8Array>();
+    const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'log-order-failure-test', IMAGES: {
+      put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+      list: async () => ({ objects: [], truncated: false }),
+    } };
+    const result = await runDailyBackup(env, { forceFull: false, consistent: true });
+    expect(result).toMatchObject({
+      ok: false,
+      failure_code: 'BACKUP_DATABASE_SNAPSHOT_FAILED',
+      failure_stage: 'database_snapshot',
+      failure_reason: 'database_read_failed',
+      failure_detail: { operation: 'table_read', table: 'ip_reputation', database_error_code: 'SQLITE_ERROR' },
+    });
+    expect(store.size).toBe(0);
+  } finally { await mf.dispose(); }
+}, 30000);
+
+it('reads capped log tables using their declared keys instead of assuming an id column', async () => {
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec(`
+      CREATE TABLE ip_reputation(ip TEXT PRIMARY KEY, score INTEGER NOT NULL DEFAULT 50, failed_count INTEGER DEFAULT 0, success_count INTEGER DEFAULT 0, blocked_until TEXT, updated_at TEXT DEFAULT (datetime('now')));
+      CREATE TABLE idempotency_keys(key TEXT PRIMARY KEY, route TEXT NOT NULL DEFAULT '', response_json TEXT NOT NULL DEFAULT '', status_code INTEGER DEFAULT 200, created_at TEXT DEFAULT (datetime('now')));
+      INSERT INTO ip_reputation VALUES ('10.0.0.3', 3, 3, 0, NULL, '2026-01-03'), ('10.0.0.1', 1, 1, 0, NULL, '2026-01-01'), ('10.0.0.2', 2, 2, 0, NULL, '2026-01-02');
+      INSERT INTO idempotency_keys VALUES ('key-c', '/c', '{}', 200, '2026-01-03'), ('key-a', '/a', '{}', 200, '2026-01-01'), ('key-b', '/b', '{}', 200, '2026-01-02');
+    `);
+    const store = new Map<string, Uint8Array>();
+    const env = { DB: db, BACKUP_ENCRYPTION_KEY: 'log-order-test', IMAGES: {
+      put: async (key: string, bytes: Uint8Array) => { store.set(key, new Uint8Array(bytes)); },
+      list: async () => ({ objects: [], truncated: false }),
+    } };
+    const result = await runDailyBackup(env, { forceFull: false, consistent: true });
+    expect(result.ok).toBe(true);
+    const payload = await decryptBackupBytes(env, store.get('backups/latest.abk')!);
+    expect(payload.tables.ip_reputation.map((row: { ip: string }) => row.ip)).toEqual(['10.0.0.1', '10.0.0.2', '10.0.0.3']);
+    expect(payload.tables.idempotency_keys.map((row: { key: string }) => row.key)).toEqual(['key-a', 'key-b', 'key-c']);
+  } finally { await mf.dispose(); }
+}, 30000);
 
 it.each([null, '', 'null', '[null]', '[1]', '[""]', '["  "]'])('rejects malformed tombstone value %s without publishing a snapshot', async value => {
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));

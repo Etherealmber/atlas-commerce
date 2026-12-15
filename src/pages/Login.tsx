@@ -15,6 +15,7 @@ function postLoginPath(fallback = '/dashboard'): string {
 import { APP_BUILD_DATE, APP_NAME, APP_VERSION, APP_GITHUB } from '../version';
 import { getApiBase } from '../config';
 import { validateLoginForm, firstError } from '../lib/formValidate';
+import { resolveLoginErrorMessage } from '../lib/loginError';
 import { fetchDemoConfig, isDemoToken, setDemoSession, startDemoGuides, type DemoConfig } from '../lib/demoSession';
 import { motion, AnimatePresence } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -821,7 +822,7 @@ export default function Login() {
         avatar_url?: string;
       };
       if (!res.ok) {
-        setError((data.code && REASON_MESSAGES[data.code]) || data.error || 'Échec de la connexion.');
+        setError(resolveLoginErrorMessage(data.code, data.error, REASON_MESSAGES, 'Échec de la connexion.'));
         if (data.code === 'TURNSTILE_FAILED') {
           pendingSubmitAt.current = 0;
           setTurnstileHint(true);

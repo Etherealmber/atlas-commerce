@@ -216,7 +216,49 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('fetch() rejeté avant réponse HTTP');
       expect(host.textContent).toContain('classe fetch : TypeError');
       expect(host.textContent).toContain('source : liaison Worker');
+      expect(host.textContent).not.toContain('private.example');
+      expect(host.textContent).not.toContain('upstream-secret');
       expect(host.textContent).not.toContain('test-only-upstash');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('renders only byte length and invalid position for malformed bearer-token configuration', async () => {
+    const invalidDiagnostic = {
+      stage: 'configuration', httpStatus: null, credentialSource: 'worker_env',
+      reason: 'invalid_token_header_chars', tokenByteLength: 9, invalidCharacterPosition: 3,
+    };
+    apiMock.getProviderHealth.mockResolvedValue({
+      ...connectedHealth,
+      data: {
+        ...connectedHealth.data,
+        upstash: {
+          selected: true, configured: false, connected: false, status: 'not_configured',
+          failure_category: null, latency_ms: null, credential_source: 'worker_env', readTokenMode: 'unavailable',
+          diagnostic: invalidDiagnostic,
+          probes: {
+            read_write: {
+              configured: false, attempted: false, connected: null, status: 'not_configured',
+              failure_category: null, latency_ms: null, diagnostic: invalidDiagnostic,
+            },
+            read_only: {
+              configured: false, attempted: false, connected: null, status: 'not_configured',
+              failure_category: null, latency_ms: null, diagnostic: invalidDiagnostic,
+            },
+          },
+        },
+      },
+    });
+
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('caractères non autorisés dans l’en-tête HTTP');
+      expect(host.textContent).toContain('9 octet(s)');
+      expect(host.textContent).toContain('offset octet 3 (base 0)');
+      expect(host.textContent).not.toContain('secret-token');
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -393,17 +435,27 @@ describe('read-only provider health in Settings', () => {
     }
   });
 
-  it('renders the real health panel on the database settings page, not in integrations', () => {
+  it('keeps Provider Health on a distinct owner-only Integrations / System Health route', () => {
     const settingsSource = readFileSync(resolvePath(process.cwd(), 'src/pages/Settings.tsx'), 'utf8');
     const databaseStart = settingsSource.indexOf("{activeTab === 'database' && adminSettings");
+    const providerHealthStart = settingsSource.indexOf("{activeTab === 'provider-health' && canViewProviderHealth");
+    const profileStart = settingsSource.indexOf("{activeTab === 'profile' &&", providerHealthStart);
     const integrationsStart = settingsSource.indexOf("{activeTab === 'integrations' &&");
     const adminStart = settingsSource.indexOf("{activeTab === 'admin' &&");
-    const databaseSection = settingsSource.slice(databaseStart, integrationsStart);
+    const databaseSection = settingsSource.slice(databaseStart, providerHealthStart);
+    const providerHealthSection = settingsSource.slice(providerHealthStart, profileStart);
     const integrationsSection = settingsSource.slice(integrationsStart, adminStart);
 
     expect(databaseStart).toBeGreaterThan(-1);
-    expect(databaseSection).toContain("getRole() === 'owner' && <ProviderHealthPanel />");
-    expect(databaseSection).not.toContain('RivetActorTestPanel');
+    expect(providerHealthStart).toBeGreaterThan(databaseStart);
+    expect(profileStart).toBeGreaterThan(providerHealthStart);
+    expect(settingsSource).toContain("const canViewProviderHealth = getRole() === 'owner';");
+    expect(settingsSource).toContain("'provider-health', 'app'");
+    expect(settingsSource).toContain("'provider-health': 'Intégrations / santé système'");
+    expect(databaseSection).toContain('<DatabaseHealth');
+    expect(databaseSection).not.toContain('ProviderHealthPanel');
+    expect(providerHealthSection).toContain('<ProviderHealthPanel />');
+    expect(integrationsSection).toContain('<IntegrationsPanel />');
     expect(integrationsSection).not.toContain('ProviderHealthPanel');
   });
 });

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Clipboard, RefreshCw } from 'lucide-react';
 import type { BackupRunHistoryRow } from '../../api';
 import { isBackupSnapshotKey } from '../../../shared/backupKeys';
-import { safeBackupFailureReason } from '../../../shared/backupDiagnostics';
+import { safeBackupFailureDetail, safeBackupFailureReason, type BackupFailureDetail } from '../../../shared/backupDiagnostics';
 import { backupFailureReasonLabel } from '../../lib/backupFailureReason';
 import './backup-panel.css';
 
@@ -21,6 +21,7 @@ type CronJob = {
   failure_code: string | null;
   failure_stage: string | null;
   failure_reason: string | null;
+  failure_detail?: BackupFailureDetail | null;
   skip_reason: 'cooldown' | 'unchanged' | null;
 };
 
@@ -84,6 +85,7 @@ export default function BackupDiagnosticsPanel({ cronJob, cronStatus, history, h
       failure_code: cronJob.failure_code,
       failure_stage: cronJob.failure_stage,
       failure_reason: safeBackupFailureReason(cronJob.failure_reason),
+      failure_detail: safeBackupFailureDetail(cronJob.failure_detail),
       skip_reason: cronJob.skip_reason,
     } : null,
     history: {
@@ -149,6 +151,10 @@ export default function BackupDiagnosticsPanel({ cronJob, cronStatus, history, h
             <div><dt>Code d’échec assaini</dt><dd><code>{cronJob.failure_code || '—'}</code></dd></div>
             <div><dt>Étape</dt><dd><code>{cronJob.failure_stage || '—'}</code></dd></div>
             <div><dt>Cause assainie</dt><dd>{backupFailureReasonLabel(safeBackupFailureReason(cronJob.failure_reason)) || '—'}</dd></div>
+            <div><dt>Détail de lecture assaini</dt><dd>{(() => {
+              const detail = safeBackupFailureDetail(cronJob.failure_detail);
+              return detail ? <code>{detail.operation} · {detail.table || 'snapshot'} · {detail.database_error_code}</code> : '—';
+            })()}</dd></div>
             <div><dt>Mis en file</dt><dd>{formatTime(cronJob.queued_at)}</dd></div>
             <div><dt>Démarré</dt><dd>{formatTime(cronJob.started_at)}</dd></div>
             <div><dt>Terminé</dt><dd>{formatTime(cronJob.finished_at)}</dd></div>

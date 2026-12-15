@@ -56,6 +56,39 @@ describe('Rivet-coordinated scheduled backup failures', () => {
     expect(JSON.stringify(report)).not.toContain(quotaError);
   });
 
+  it('returns only allowlisted database read context from a failed scheduled-job status', async () => {
+    const { registerBackupRoutes } = await import('../routes/backups');
+    const app = new Hono<{ Bindings: any }>();
+    const job: any = {
+      id: 'backup-safe-detail', status: 'failed', queued_at: '2026-12-11T00:00:00.000Z',
+      started_at: '2026-12-11T00:00:01.000Z', finished_at: '2026-12-11T00:00:02.000Z', attempts: 1,
+      failure_code: 'BACKUP_DATABASE_SNAPSHOT_FAILED', failure_stage: 'database_snapshot',
+      result: { success: false, failure_reason: 'database_read_failed', failure_detail: {
+        operation: 'table_read', table: 'ip_reputation', database_error_code: 'SQLITE_ERROR',
+      } },
+    };
+    registerBackupRoutes(app, {
+      requireOwner: () => ({ ok: true, username: 'owner' }),
+      hmacSha256Hex: async () => 'hmac', writeAudit: async () => {},
+      purgeAgentConversationsOlderThan: async () => ({ deleted: 0 }),
+      createRestoreCoordinator: () => ({ status: async () => ({ restore: null, backup: job }) }) as any,
+    });
+    const env: any = { DB: {}, IMAGES: { head: async () => null } };
+    const readStatus = async () => app.request('/api/admin/backup-status', {}, env);
+
+    let response = await readStatus();
+    expect(response.status).toBe(200);
+    let body = await response.json() as any;
+    expect(body.data.cron_job.failure_detail).toEqual({
+      operation: 'table_read', table: 'ip_reputation', database_error_code: 'SQLITE_ERROR',
+    });
+    job.result.failure_detail = { operation: 'table_read', table: 'ip_reputation; private token', database_error_code: 'SQLITE_ERROR' };
+    response = await readStatus();
+    body = await response.json() as any;
+    expect(body.data.cron_job.failure_detail).toBeNull();
+    expect(JSON.stringify(body)).not.toContain('private token');
+  });
+
   it('notifies when the bounded supervisor cannot enqueue because the coordinator rejects the request', async () => {
     const { runScheduledBackup } = await import('../lib/scheduledBackup');
     const quotaError = 'private Rivet storage quota and credential details';
@@ -70,7 +103,14 @@ describe('Rivet-coordinated scheduled backup failures', () => {
 
   it('persists a sanitized terminal job and notifies after Worker backup execution fails', async () => {
     const backups = await import('../routes/backups');
-    vi.spyOn(backups, 'executeCronBackup').mockResolvedValue({ success: false, error: 'private R2 path and credentials' });
+    vi.spyOn(backups, 'executeCronBackup').mockResolvedValue({
+      success: false,
+      error: 'private R2 path and credentials',
+      failure_code: 'BACKUP_DATABASE_SNAPSHOT_FAILED',
+      failure_stage: 'database_snapshot',
+      failure_reason: 'database_read_failed',
+      failure_detail: { operation: 'table_read', table: 'ip_reputation', database_error_code: 'SQLITE_ERROR' },
+    });
     const { processRivetScheduledWork } = await import('../lib/restoreJobProcessor');
     const { createMemoryRestoreCoordinator } = await import('./fixtures/memory-restore-coordinator');
     const coordinator = createMemoryRestoreCoordinator();
@@ -85,8 +125,13 @@ describe('Rivet-coordinated scheduled backup failures', () => {
     await expect(processRivetScheduledWork(env, factory)).resolves.toMatchObject({ idle: false, kind: 'backup', job_id: queued.data?.id });
     expect(coordinator.getBackup()).toMatchObject({
       id: queued.data?.id, status: 'failed', attempts: 1,
-      failure_code: 'BACKUP_SCHEDULED_JOB_FAILED', failure_stage: 'worker_execution',
-      result: { success: false, failure_code: 'BACKUP_SCHEDULED_JOB_FAILED' },
+      failure_code: 'BACKUP_DATABASE_SNAPSHOT_FAILED', failure_stage: 'database_snapshot',
+      result: {
+        success: false,
+        failure_code: 'BACKUP_DATABASE_SNAPSHOT_FAILED',
+        failure_reason: 'database_read_failed',
+        failure_detail: { operation: 'table_read', table: 'ip_reputation', database_error_code: 'SQLITE_ERROR' },
+      },
     });
     expect(JSON.stringify(coordinator.getBackup())).not.toMatch(/private R2 path|credentials/);
     expect(reports.ensure).toHaveBeenCalledOnce();

@@ -126,6 +126,30 @@ describe('optional Upstash shared read cache', () => {
     expect(masked.readWriteReason).toBe('token_masked');
     expect(masked.readOnlyToken).toBe('read-only-test-token');
     expect(upstashRedisConfig({ UPSTASH_REDIS_REST_URL: URL, UPSTASH_REDIS_REST_TOKEN: '********' })).toBeNull();
+
+    const invalidReadOnlyToken = 'x\ny';
+    const invalidHeaderTokens = resolveUpstashRedisCredentials({
+      UPSTASH_REDIS_REST_URL: URL,
+      UPSTASH_REDIS_REST_TOKEN: 'ab cd',
+      UPSTASH_REDIS_REST_READONLY_TOKEN: invalidReadOnlyToken,
+    });
+    expect(invalidHeaderTokens).toMatchObject({
+      readWriteToken: null,
+      readWriteReason: 'invalid_token_header_chars',
+      readWriteTokenByteLength: 5,
+      readWriteInvalidCharacterPosition: 2,
+      readOnlyToken: null,
+      readOnlyReason: 'invalid_token_header_chars',
+      readOnlyTokenByteLength: 3,
+      readOnlyInvalidCharacterPosition: 1,
+      readToken: null,
+      readTokenMode: 'unavailable',
+      readTokenReason: 'invalid_token_header_chars',
+      readTokenByteLength: 3,
+      readTokenInvalidCharacterPosition: 1,
+    });
+    expect(JSON.stringify(invalidHeaderTokens)).not.toContain('ab cd');
+    expect(JSON.stringify(invalidHeaderTokens)).not.toContain(invalidReadOnlyToken);
   });
 
   it('normalizes quoted dotenv assignments and accidental Bearer prefixes', () => {
@@ -172,6 +196,28 @@ describe('optional Upstash shared read cache', () => {
     expect(redis.calls[0].headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
   });
 
+  it('rejects invalid bearer header characters before calling fetch and reports only byte offsets', async () => {
+    const invalidToken = 'safe\nsecret';
+    const fetcher = vi.fn(async () => Response.json({ result: 'PONG' }));
+    const probe = await new UpstashRedisRestCache(URL, invalidToken, fetcher).probePing();
+
+    expect(probe).toMatchObject({
+      attempted: false,
+      connected: false,
+      category: 'invalid_configuration',
+      diagnostic: {
+        stage: 'configuration',
+        reason: 'invalid_token_header_chars',
+        credentialSource: 'worker_env',
+        tokenByteLength: 11,
+        invalidCharacterPosition: 4,
+      },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(JSON.stringify(probe)).not.toContain(invalidToken);
+    expect(JSON.stringify(probe)).not.toContain('secret');
+  });
+
   it('classifies an upstream credential rejection without retaining provider details', async () => {
     const client = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ error: `invalid token ${TOKEN}` }, { status: 401 }));
     let failure: unknown;
@@ -201,6 +247,7 @@ describe('optional Upstash shared read cache', () => {
       const safeLog = JSON.stringify(log.mock.calls);
       expect(safeLog).toContain('TypeError');
       expect(safeLog).toContain('connection_refused');
+      expect(probe.diagnostic).not.toHaveProperty('fetchMessage');
       for (const privateValue of [TOKEN, URL, 'connect failed', 'private endpoint']) {
         expect(JSON.stringify(probe)).not.toContain(privateValue);
         expect(safeLog).not.toContain(privateValue);
@@ -227,8 +274,9 @@ describe('optional Upstash shared read cache', () => {
       },
     });
     expect(networkProbe.latencyMs).not.toBeNull();
-    expect(JSON.stringify(networkProbe)).not.toContain(TOKEN);
+    expect(networkProbe.diagnostic).not.toHaveProperty('fetchMessage');
     expect(JSON.stringify(networkProbe)).not.toContain('network blocked');
+    expect(JSON.stringify(networkProbe)).not.toContain(TOKEN);
 
     const rejected = new UpstashRedisRestCache(URL, TOKEN, async () => Response.json({ error: `invalid token ${TOKEN}` }, { status: 401 }));
     const httpProbe = await rejected.probePing();

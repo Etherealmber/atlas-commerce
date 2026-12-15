@@ -233,7 +233,7 @@ function withDemoExpiryHeader(response: Response, expiresAt?: number): Response 
 }
 
 async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, claims: DemoClaims, req: Request, client: DemoRivetClient | null): Promise<Response> {
-  const db = demoDbFor(client, claims);
+  const db = client ? demoDbFor(client, claims) : null;
   if (!db || !client) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible sur ce déploiement.' }, 503);
   const sandboxKey = `${claims.fp}:${claims.gen}`;
   const path = new URL(req.url).pathname;

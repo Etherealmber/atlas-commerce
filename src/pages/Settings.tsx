@@ -37,7 +37,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { APP_VERSION } from '../version';
 import { createPortal } from 'react-dom';
 import { api, BASE, peekCachedSettings, type BackupRunHistoryRow } from '../api';
-import type { BackupFailureReason } from '../../shared/backupDiagnostics';
+import type { BackupFailureDetail, BackupFailureReason } from '../../shared/backupDiagnostics';
 import { isBackupSnapshotKey } from '../../shared/backupKeys';
 import { START_PAGES, getStartPage, setStartPage } from '../lib/startPage';
 import { removePasskeyLocally, registerWebAuthn, getCachedFingerprint, getDeviceLabel, getDeviceMeta, setStoredBiometricCredentialId, isWebAuthnAvailable } from '../fingerprint';
@@ -201,9 +201,12 @@ export default function Settings() {
 
   // v0.7.7 — 'agent' était absent : ?tab=agent retombait sur profile (« tap = page profil »)
   // v0.9.3 — payroll / fec / dunning avaient un panneau mais retombaient sur profile.
-  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'app', 'admin', 'audit', 'database']);
+  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'provider-health', 'app', 'admin', 'audit', 'database']);
   const tabFromUrl = searchParams.get('tab') || 'profile';
   const activeTab = VALID_TABS.has(tabFromUrl) ? tabFromUrl : 'profile';
+  // Provider diagnostics remain owner-only even though legacy admins can access
+  // the broader Database and API & Keys settings.
+  const canViewProviderHealth = getRole() === 'owner';
   const needsCompanySettings = ['company', 'attendance', 'legal', 'invoicing', 'documents', 'warehouse'].includes(activeTab);
 
   // When tab content is ready, honor pending anchor (Windows-style: open page + focus control)
@@ -258,7 +261,7 @@ export default function Settings() {
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('');
   const [backupCheckedAt, setBackupCheckedAt] = useState<string | null>(null);
-  const [backupCronJob, setBackupCronJob] = useState<{ id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null; failure_stage: string | null; failure_reason: BackupFailureReason | null; skip_reason: 'cooldown' | 'unchanged' | null } | null>(null);
+  const [backupCronJob, setBackupCronJob] = useState<{ id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null; failure_stage: string | null; failure_reason: BackupFailureReason | null; failure_detail: BackupFailureDetail | null; skip_reason: 'cooldown' | 'unchanged' | null } | null>(null);
   const [backupStatusStatus, setBackupStatusStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [backupHistory, setBackupHistory] = useState<BackupRunHistoryRow[]>([]);
   const [backupHistoryStatus, setBackupHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -413,12 +416,13 @@ export default function Settings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, auditRange, auditAction, auditQ, auditCursorStack, isOwner, journalMode]);
 
-  // Force profile tab when role cannot access company settings (stock / user)
+  // Force profile when the current role cannot access this Settings destination.
   useEffect(() => {
-    if (!canAccessCompanySettings() && activeTab !== 'profile' && activeTab !== 'agent') {
+    if ((!canAccessCompanySettings() && activeTab !== 'profile' && activeTab !== 'agent') ||
+        (activeTab === 'provider-health' && !canViewProviderHealth)) {
       setActiveTab('profile');
     }
-  }, [activeTab, isOwner]);
+  }, [activeTab, isOwner, canViewProviderHealth]);
 
 
   const refreshBackupStatus = useCallback(async (isCurrent: () => boolean = () => true) => {
@@ -769,6 +773,7 @@ export default function Settings() {
     warehouse: 'Entrepôts',
     categories: 'Catégories',
     integrations: 'API & Clés',
+    'provider-health': 'Intégrations / santé système',
     app: 'Mise à jour app',
     admin: 'Administration',
     audit: 'Journal d’audit',
@@ -939,8 +944,9 @@ export default function Settings() {
       { id: 'categories', label: 'Catégories', group: 'Stock', icon: 'M4 6h16M4 12h16M4 18h10' },
     ] : []),
     ...(adminSettings ? [
-      { id: 'database', label: 'Base de données', group: 'Admin', icon: 'M12 3C7 3 4 4.5 4 6.5S7 10 12 10s8-1.5 8-3.5S17 3 12 3zM4 6.5v11C4 19.5 7 21 12 21s8-1.5 8-3.5v-11M4 12c0 2 3 3.5 8 3.5s8-1.5 8-3.5' },
-      { id: 'integrations', label: 'API', group: 'Admin', icon: 'M10 13a5 5 0 0 0 7.07 0l1.41-1.41a5 5 0 0 0-7.07-7.07L10 5.93M14 11a5 5 0 0 0-7.07 0L5.52 12.4a5 5 0 0 0 7.07 7.07L14 18.07' },
+      { id: 'database', label: 'Base de données', group: 'Admin', icon: 'M22 12h-4l-3 9L9 3l-3 9H2' },
+      { id: 'integrations', label: 'API & Clés', group: 'Admin', icon: 'M22 12h-4l-3 9L9 3l-3 9H2' },
+      ...(canViewProviderHealth ? [{ id: 'provider-health', label: 'Intégrations / santé système', group: 'Admin', icon: 'M22 12h-4l-3 9L9 3l-3 9H2' }] : []),
       { id: 'admin', label: 'Admin', group: 'Admin', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8' },
       { id: 'audit', label: 'Journal d’audit', group: 'Admin', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4' },
     ] : []),
@@ -1204,11 +1210,10 @@ export default function Settings() {
 
 
       {activeTab === 'database' && adminSettings && (
-        <>
-          <Suspense fallback={<SettingsPanelFallback title="Base de données" description="Chargement des contrôles de santé et des outils de diagnostic…" />}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
-          {getRole() === 'owner' && <ProviderHealthPanel />}
-        </>
+        <Suspense fallback={<SettingsPanelFallback title="Base de données" description="Chargement des contrôles de santé et des outils de diagnostic…" />}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
       )}
+
+      {activeTab === 'provider-health' && canViewProviderHealth && <ProviderHealthPanel />}
 
       {activeTab === 'profile' && (
         <div className="ac-settings-profile">

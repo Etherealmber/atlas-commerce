@@ -24,6 +24,8 @@ export type UpstashDiagnosticReason =
   | 'url_invalid'
   | 'token_missing'
   | 'token_masked'
+  | 'invalid_token_header_chars'
+  | 'request_arguments_invalid'
   | 'fetch_rejected'
   | 'dns_lookup_failed'
   | 'tls_handshake_failed'
@@ -61,6 +63,9 @@ export type UpstashDiagnostic = {
   reason: UpstashDiagnosticReason | null;
   /** Standard error name or a fixed fallback; never the provider's message or stack. */
   errorName?: UpstashFetchErrorName;
+  /** Safe token-format metadata; never the token or invalid character itself. */
+  tokenByteLength?: number;
+  invalidCharacterPosition?: number;
 };
 
 export type UpstashResolvedCredentials = {
@@ -68,16 +73,23 @@ export type UpstashResolvedCredentials = {
   url: string | null;
   urlReason: 'url_missing' | 'url_invalid' | null;
   readWriteToken: string | null;
-  readWriteReason: 'token_missing' | 'token_masked' | null;
+  readWriteReason: 'token_missing' | 'token_masked' | 'invalid_token_header_chars' | null;
+  readWriteTokenByteLength?: number;
+  readWriteInvalidCharacterPosition?: number;
   readOnlyToken: string | null;
-  readOnlyReason: 'token_missing' | 'token_masked' | null;
+  readOnlyReason: 'token_missing' | 'token_masked' | 'invalid_token_header_chars' | null;
+  readOnlyTokenByteLength?: number;
+  readOnlyInvalidCharacterPosition?: number;
   /** Effective read credential; uses the read/write token only when the read-only binding is blank. */
   readToken: string | null;
   readTokenMode: UpstashReadTokenMode;
-  readTokenReason: 'token_missing' | 'token_masked' | null;
+  readTokenReason: 'token_missing' | 'token_masked' | 'invalid_token_header_chars' | null;
+  readTokenByteLength?: number;
+  readTokenInvalidCharacterPosition?: number;
 };
 
 export type UpstashFailureCategory =
+  | 'invalid_configuration'
   | 'auth_rejected'
   | 'redirect_rejected'
   | 'http_error'
@@ -104,11 +116,14 @@ const SAFE_FETCH_ERROR_NAMES = new Set<UpstashFetchErrorName>([
   'AbortError', 'TimeoutError', 'TypeError', 'NetworkError', 'Error',
 ]);
 
-type DiagnosticOverrides = Partial<Pick<UpstashDiagnostic, 'stage' | 'httpStatus' | 'reason' | 'errorName'>>;
+type DiagnosticOverrides = Partial<Pick<UpstashDiagnostic,
+  'stage' | 'httpStatus' | 'reason' | 'errorName' | 'tokenByteLength' | 'invalidCharacterPosition'
+>>;
 type RequestMetrics = { attempted: boolean; latencyMs: number | null; httpStatus: number | null };
 
 function reasonForCategory(category: UpstashFailureCategory): UpstashDiagnosticReason {
   switch (category) {
+    case 'invalid_configuration': return 'request_arguments_invalid';
     case 'auth_rejected': return 'auth_rejected';
     case 'redirect_rejected': return 'redirect_rejected';
     case 'http_error': return 'upstream_http_error';
@@ -123,6 +138,7 @@ function reasonForCategory(category: UpstashFailureCategory): UpstashDiagnosticR
 }
 
 function defaultStage(category: UpstashFailureCategory): UpstashDiagnosticStage {
+  if (category === 'invalid_configuration') return 'configuration';
   if (category === 'rust_core_unavailable' || category === 'invalid_response') return 'protocol';
   if (category === 'network_error' || category === 'timeout') return 'fetch';
   if (category === 'auth_rejected' || category === 'redirect_rejected' || category === 'http_error') return 'upstash_http';
@@ -184,6 +200,10 @@ export class UpstashRedisError extends Error {
       credentialSource: 'none',
       reason: diagnostic.reason ?? reasonForCategory(category),
       ...(diagnostic.errorName ? { errorName: diagnostic.errorName } : {}),
+      ...(Number.isSafeInteger(diagnostic.tokenByteLength) && Number(diagnostic.tokenByteLength) >= 0
+        ? { tokenByteLength: Number(diagnostic.tokenByteLength) } : {}),
+      ...(Number.isSafeInteger(diagnostic.invalidCharacterPosition) && Number(diagnostic.invalidCharacterPosition) >= 0
+        ? { invalidCharacterPosition: Number(diagnostic.invalidCharacterPosition) } : {}),
     };
   }
 }
@@ -192,7 +212,7 @@ export function upstashFailureCategory(error: unknown): UpstashFailureCategory {
   if (error instanceof UpstashRedisError) return error.category;
   const message = error instanceof Error ? error.message : '';
   const categories: UpstashFailureCategory[] = [
-    'auth_rejected', 'redirect_rejected', 'http_error', 'command_error', 'invalid_response',
+    'invalid_configuration', 'auth_rejected', 'redirect_rejected', 'http_error', 'command_error', 'invalid_response',
     'network_error', 'timeout', 'response_too_large', 'rust_core_unavailable',
   ];
   for (const category of categories) if (message === `upstash_cache_${category}`) return category;
@@ -242,13 +262,40 @@ function normalizedUpstashUrl(rawUrl: string): string | null {
   }
 }
 
-function resolveToken(value: string | undefined): { token: string | null; reason: 'token_missing' | 'token_masked' | null } {
+type TokenResolution = {
+  token: string | null;
+  reason: 'token_missing' | 'token_masked' | 'invalid_token_header_chars' | null;
+  byteLength?: number;
+  invalidCharacterPosition?: number;
+};
+
+/** Bearer values are deliberately stricter than the general HTTP field-value grammar. */
+function visibleAsciiHeaderValue(value: string): { valid: boolean; byteLength: number; invalidCharacterPosition: number | null } {
+  const byteLength = new TextEncoder().encode(value).byteLength;
+  let byteOffset = 0;
+  let invalidCharacterPosition: number | null = null;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0) || 0;
+    if (invalidCharacterPosition === null && (codePoint < 0x21 || codePoint > 0x7e)) invalidCharacterPosition = byteOffset;
+    byteOffset += codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4;
+  }
+  return { valid: value.length > 0 && invalidCharacterPosition === null, byteLength, invalidCharacterPosition };
+}
+
+function resolveToken(value: string | undefined): TokenResolution {
   const token = String(value || '').trim();
   if (!token) return { token: null, reason: 'token_missing' };
   // A masked placeholder must never be sent as if it were the actual secret.
   if (/^(?:\*{3,}|•{3,}|redacted|masked|\[redacted\]|\[masked\])$/i.test(token) || /[•*]{4,}/.test(token)) {
     return { token: null, reason: 'token_masked' };
   }
+  const validation = visibleAsciiHeaderValue(token);
+  if (!validation.valid) return {
+    token: null,
+    reason: 'invalid_token_header_chars',
+    byteLength: validation.byteLength,
+    ...(validation.invalidCharacterPosition !== null ? { invalidCharacterPosition: validation.invalidCharacterPosition } : {}),
+  };
   return { token, reason: null };
 }
 
@@ -281,11 +328,25 @@ export function resolveUpstashRedisCredentials(env: UpstashRedisConfig | undefin
     urlReason: rawUrl ? (url ? null : 'url_invalid') : 'url_missing',
     readWriteToken: readWrite.token,
     readWriteReason: readWrite.reason,
+    ...(readWrite.reason === 'invalid_token_header_chars' ? {
+      readWriteTokenByteLength: readWrite.byteLength,
+      ...(readWrite.invalidCharacterPosition !== undefined ? { readWriteInvalidCharacterPosition: readWrite.invalidCharacterPosition } : {}),
+    } : {}),
     readOnlyToken: readOnly.token,
     readOnlyReason: readOnly.reason,
+    ...(readOnly.reason === 'invalid_token_header_chars' ? {
+      readOnlyTokenByteLength: readOnly.byteLength,
+      ...(readOnly.invalidCharacterPosition !== undefined ? { readOnlyInvalidCharacterPosition: readOnly.invalidCharacterPosition } : {}),
+    } : {}),
     readToken,
     readTokenMode,
     readTokenReason,
+    ...((rawReadOnly ? readOnly : readWrite).reason === 'invalid_token_header_chars' ? {
+      readTokenByteLength: (rawReadOnly ? readOnly : readWrite).byteLength,
+      ...((rawReadOnly ? readOnly : readWrite).invalidCharacterPosition !== undefined
+        ? { readTokenInvalidCharacterPosition: (rawReadOnly ? readOnly : readWrite).invalidCharacterPosition }
+        : {}),
+    } : {}),
   };
 }
 
@@ -365,6 +426,8 @@ async function readResponseBody(response: Response, controller: AbortController)
 export class UpstashRedisRestCache {
   private readonly url: string;
   private readonly token: string;
+  private readonly urlFailureReason: 'url_missing' | 'url_invalid' | null;
+  private readonly tokenResolution: TokenResolution;
 
   constructor(
     url: string,
@@ -372,8 +435,12 @@ export class UpstashRedisRestCache {
     private readonly fetcher: typeof fetch = fetch,
     private readonly credentialSource: UpstashCredentialSource = 'worker_env',
   ) {
-    this.url = String(url || '').trim();
-    this.token = String(token || '').trim();
+    const rawUrl = String(url || '').trim();
+    const normalizedUrl = rawUrl ? normalizedUpstashUrl(rawUrl) : null;
+    this.url = normalizedUrl || rawUrl;
+    this.urlFailureReason = rawUrl ? (normalizedUrl ? null : 'url_invalid') : 'url_missing';
+    this.tokenResolution = resolveToken(String(token || '').trim());
+    this.token = this.tokenResolution.token || String(token || '').trim();
   }
 
   /** Read-only connectivity check; it does not create or alter cache keys. */
@@ -449,6 +516,21 @@ export class UpstashRedisRestCache {
     minimum = 0,
     metrics?: RequestMetrics,
   ): Promise<unknown> {
+    if (this.urlFailureReason) {
+      throw new UpstashRedisError('invalid_configuration', {
+        stage: 'configuration', reason: this.urlFailureReason,
+      });
+    }
+    if (this.tokenResolution.reason) {
+      throw new UpstashRedisError('invalid_configuration', {
+        stage: 'configuration',
+        reason: this.tokenResolution.reason,
+        ...(this.tokenResolution.byteLength !== undefined ? { tokenByteLength: this.tokenResolution.byteLength } : {}),
+        ...(this.tokenResolution.invalidCharacterPosition !== undefined
+          ? { invalidCharacterPosition: this.tokenResolution.invalidCharacterPosition } : {}),
+      });
+    }
+
     const protocol = upstashProtocol();
     let requestBody: string;
     try {
@@ -470,6 +552,20 @@ export class UpstashRedisRestCache {
         });
       }
     };
+    let headers: Headers;
+    try {
+      headers = new Headers();
+      headers.set('Authorization', `Bearer ${this.token}`);
+      headers.set('Content-Type', 'application/json');
+      headers.set('Cache-Control', 'no-store');
+    } catch (error) {
+      throw new UpstashRedisError('invalid_configuration', {
+        stage: 'configuration',
+        reason: 'request_arguments_invalid',
+        errorName: safeFetchErrorName(error),
+      });
+    }
+
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let requestStartedAt: number | null = null;
@@ -483,16 +579,14 @@ export class UpstashRedisRestCache {
       requestStartedAt = monotonicNow();
       if (metrics) metrics.attempted = true;
       try {
+        // URL, bearer header, Headers instance, body type, redirect mode, and
+        // AbortSignal are all validated/fixed before passing init to workerd.
         response = await this.fetcher(this.url, {
           method: 'POST',
           // Manual mode refuses redirects, so the bearer token stays on the configured host.
           redirect: 'manual',
           signal: controller.signal,
-          headers: {
-            Authorization: `Bearer ${this.token}`,
-            'Content-Type': 'application/json',
-            'Cache-Control': 'no-store',
-          },
+          headers,
           body: requestBody,
         });
       } catch (error) {

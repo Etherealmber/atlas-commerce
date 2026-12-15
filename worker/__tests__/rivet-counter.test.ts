@@ -385,8 +385,49 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
       },
     });
     expect(body.data.upstash.latency_ms).toEqual(expect.any(Number));
+    expect(body.data.upstash.diagnostic).not.toHaveProperty('fetchMessage');
     expect(JSON.stringify(body)).not.toContain(upstashToken);
     expect(JSON.stringify(body)).not.toContain('failed to reach');
+  });
+
+  it('reports invalid token header characters without sending either credential', async () => {
+    const h = setup();
+    const readWriteToken = 'rw\nsecret';
+    const readOnlyToken = 'ro secret';
+    Object.assign(h.env, {
+      CACHE_BACKEND: 'upstash',
+      UPSTASH_REDIS_REST_URL: 'https://atlas-cache-test.upstash.io',
+      UPSTASH_REDIS_REST_TOKEN: readWriteToken,
+      UPSTASH_REDIS_REST_READONLY_TOKEN: readOnlyToken,
+    });
+    const fetcher = vi.fn(async () => Response.json({ result: 'PONG' }));
+    vi.stubGlobal('fetch', fetcher);
+
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    const body = await response.json() as any;
+    expect(body.data.upstash).toMatchObject({
+      configured: false,
+      status: 'not_configured',
+      probes: {
+        read_write: {
+          configured: false, attempted: false,
+          diagnostic: {
+            stage: 'configuration', reason: 'invalid_token_header_chars',
+            tokenByteLength: 9, invalidCharacterPosition: 2,
+          },
+        },
+        read_only: {
+          configured: false, attempted: false,
+          diagnostic: {
+            stage: 'configuration', reason: 'invalid_token_header_chars',
+            tokenByteLength: 9, invalidCharacterPosition: 2,
+          },
+        },
+      },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(JSON.stringify(body)).not.toContain('secret');
+    expect(JSON.stringify(body)).not.toContain('ro secret');
   });
 
   it('requires the owner before creating an SDK client', async () => {

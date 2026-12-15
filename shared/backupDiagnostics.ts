@@ -57,9 +57,35 @@ export const BACKUP_FAILURE_REASONS = [
 export type BackupFailureReason = typeof BACKUP_FAILURE_REASONS[number];
 export type BackupSkipReason = 'cooldown' | 'unchanged' | null;
 
+export const BACKUP_FAILURE_DETAIL_OPERATIONS = ['table_read', 'snapshot_batch'] as const;
+export type BackupFailureDetailOperation = typeof BACKUP_FAILURE_DETAIL_OPERATIONS[number];
+export const BACKUP_DATABASE_ERROR_CODES = [
+  'SQLITE_ERROR',
+  'SQLITE_AUTH',
+  'SQLITE_BUSY',
+  'SQLITE_CONSTRAINT',
+  'SQLITE_SCHEMA',
+  'SQLITE_MISMATCH',
+  'SQLITE_TOOBIG',
+  'SQLITE_FULL',
+  'SQLITE_CORRUPT',
+  'SQLITE_READONLY',
+  'SQLITE_ABORT',
+  'D1_ERROR',
+] as const;
+export type BackupDatabaseErrorCode = typeof BACKUP_DATABASE_ERROR_CODES[number];
+export type BackupFailureDetail = {
+  operation: BackupFailureDetailOperation;
+  table: string | null;
+  database_error_code: BackupDatabaseErrorCode;
+};
+
 const FAILURE_CODE_SET: ReadonlySet<string> = new Set(BACKUP_FAILURE_CODES);
 const FAILURE_STAGE_SET: ReadonlySet<string> = new Set(BACKUP_FAILURE_STAGES);
 const FAILURE_REASON_SET: ReadonlySet<string> = new Set(BACKUP_FAILURE_REASONS);
+const FAILURE_DETAIL_OPERATION_SET: ReadonlySet<string> = new Set(BACKUP_FAILURE_DETAIL_OPERATIONS);
+const DATABASE_ERROR_CODE_SET: ReadonlySet<string> = new Set(BACKUP_DATABASE_ERROR_CODES);
+const SAFE_SQL_TABLE_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 
 export function safeBackupFailureCode(value: unknown): BackupFailureCode | null {
   const code = typeof value === 'string' ? value : '';
@@ -75,4 +101,20 @@ export function safeBackupFailureStage(value: unknown): BackupFailureStage | nul
 export function safeBackupFailureReason(value: unknown): BackupFailureReason | null {
   const reason = typeof value === 'string' ? value : '';
   return FAILURE_REASON_SET.has(reason) ? reason as BackupFailureReason : null;
+}
+
+/** Allowlist D1 metadata; raw error messages, SQL, and row data are never returned. */
+export function safeBackupFailureDetail(value: unknown): BackupFailureDetail | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const operation = typeof record.operation === 'string' && FAILURE_DETAIL_OPERATION_SET.has(record.operation)
+    ? record.operation as BackupFailureDetailOperation : null;
+  const table = record.table === null
+    ? null
+    : typeof record.table === 'string' && SAFE_SQL_TABLE_NAME.test(record.table)
+      ? record.table : undefined;
+  const errorCode = typeof record.database_error_code === 'string' && DATABASE_ERROR_CODE_SET.has(record.database_error_code)
+    ? record.database_error_code as BackupDatabaseErrorCode : null;
+  if (!operation || table === undefined || !errorCode) return null;
+  return { operation, table, database_error_code: errorCode };
 }

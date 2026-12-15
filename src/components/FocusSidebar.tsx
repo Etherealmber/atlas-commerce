@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   BellRing,
   Bot,
   Boxes,
@@ -11,7 +12,7 @@ import {
   Clock,
   Coins,
   Cookie,
-  Database,
+  HeartPulse,
   Compass,
   FileCheck2,
   FileText,
@@ -42,6 +43,7 @@ import {
 import {
   canAccessAdminSettings,
   canAccessCompanySettings,
+  getRole,
   isLoggedIn,
 } from '../auth';
 import { openConsentSettings } from '../lib/cookieConsent';
@@ -207,6 +209,9 @@ export default function FocusSidebar({
 
   const canCompany = typeof canAccessCompanySettings === 'function' ? canAccessCompanySettings() : false;
   const canAdmin = typeof canAccessAdminSettings === 'function' ? canAccessAdminSettings() : false;
+  // Provider diagnostics are intentionally narrower than general admin settings:
+  // only the owner sees this route; legacy admins keep Database and API & Keys.
+  const canViewProviderHealth = getRole() === 'owner';
 
   const go = (to: string, opts?: { hard?: boolean }) => {
     onCloseMobile?.();
@@ -334,17 +339,24 @@ export default function FocusSidebar({
         {
           id: 'database',
           label: 'Base de données',
-          icon: Database,
+          icon: Activity,
           active: settingsTab === 'database',
           onClick: () => goSettingsTab('database'),
         },
         {
           id: 'integrations',
           label: 'API & Clés',
-          icon: Link2,
+          icon: HeartPulse,
           active: settingsTab === 'integrations',
           onClick: () => goSettingsTab('integrations'),
         },
+        ...(canViewProviderHealth ? [{
+          id: 'provider-health',
+          label: 'Intégrations / santé système',
+          icon: Activity,
+          active: settingsTab === 'provider-health',
+          onClick: () => goSettingsTab('provider-health'),
+        }] : []),
         {
           id: 'app',
           label: 'Mise à jour app',

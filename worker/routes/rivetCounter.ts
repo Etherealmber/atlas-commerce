@@ -206,24 +206,33 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
       category: UpstashFailureCategory | null;
       diagnostic: UpstashDiagnostic;
     };
-    const noProbe = (reason: UpstashDiagnosticReason, credentialSource: UpstashDiagnostic['credentialSource']): HealthProbe => ({
+    const noProbe = (
+      reason: UpstashDiagnosticReason,
+      credentialSource: UpstashDiagnostic['credentialSource'],
+      tokenDetails: Pick<UpstashDiagnostic, 'tokenByteLength' | 'invalidCharacterPosition'> = {},
+    ): HealthProbe => ({
       attempted: false,
       connected: null,
       latencyMs: null,
       category: null,
-      diagnostic: { stage: 'configuration', httpStatus: null, credentialSource, reason },
+      diagnostic: { stage: 'configuration', httpStatus: null, credentialSource, reason, ...tokenDetails },
     });
     const probeToken = async (
       token: string | null,
-      tokenReason: 'token_missing' | 'token_masked' | null,
+      tokenReason: 'token_missing' | 'token_masked' | 'invalid_token_header_chars' | null,
+      tokenByteLength?: number,
+      invalidCharacterPosition?: number,
     ): Promise<HealthProbe> => {
       if (!redisCredentials.url) {
-        const source = token || tokenReason === 'token_masked' ? redisCredentials.source : 'none';
-        return noProbe(redisCredentials.urlReason || 'url_invalid', source);
+        const configured = Boolean(token || tokenReason === 'token_masked' || tokenReason === 'invalid_token_header_chars');
+        return noProbe(redisCredentials.urlReason || 'url_invalid', configured ? redisCredentials.source : 'none');
       }
       if (!token) {
-        const source = tokenReason === 'token_masked' ? redisCredentials.source : 'none';
-        return noProbe(tokenReason || 'token_missing', source);
+        const configured = tokenReason === 'token_masked' || tokenReason === 'invalid_token_header_chars';
+        return noProbe(tokenReason || 'token_missing', configured ? redisCredentials.source : 'none', {
+          ...(tokenByteLength !== undefined ? { tokenByteLength } : {}),
+          ...(invalidCharacterPosition !== undefined ? { invalidCharacterPosition } : {}),
+        });
       }
       return new UpstashRedisRestCache(
         redisCredentials.url,
@@ -233,10 +242,20 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
       ).probePing();
     };
     const [readWriteProbe, explicitReadProbe] = await Promise.all([
-      probeToken(redisCredentials.readWriteToken, redisCredentials.readWriteReason),
+      probeToken(
+        redisCredentials.readWriteToken,
+        redisCredentials.readWriteReason,
+        redisCredentials.readWriteTokenByteLength,
+        redisCredentials.readWriteInvalidCharacterPosition,
+      ),
       redisCredentials.readTokenMode === 'fallback_rw'
         ? Promise.resolve(null)
-        : probeToken(redisCredentials.readToken, redisCredentials.readTokenReason),
+        : probeToken(
+          redisCredentials.readToken,
+          redisCredentials.readTokenReason,
+          redisCredentials.readTokenByteLength,
+          redisCredentials.readTokenInvalidCharacterPosition,
+        ),
     ]);
     // With no read-only binding, the already-verified read/write PING is also
     // the read-probe result; avoid an unnecessary duplicate request.

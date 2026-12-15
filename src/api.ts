@@ -1,4 +1,4 @@
-import type { BackupFailureCode, BackupFailureReason, BackupFailureStage, BackupSkipReason } from '../shared/backupDiagnostics';
+import type { BackupFailureCode, BackupFailureDetail, BackupFailureReason, BackupFailureStage, BackupSkipReason } from '../shared/backupDiagnostics';
 
 export type WorkStatusSource = {
   availability: string;
@@ -423,6 +423,16 @@ export type GithubReportsStatus = GithubChannelStatus & {
   triage?: { enabled: boolean; model: string; used_today: number; daily_limit: number; paused_until: number | null };
 };
 
+export type UpstashDiagnostic = {
+  stage: string | null;
+  httpStatus: number | null;
+  credentialSource: 'worker_env' | 'none';
+  reason: string | null;
+  errorName?: string | null;
+  tokenByteLength?: number | null;
+  invalidCharacterPosition?: number | null;
+};
+
 export type BackupRunHistoryRow = {
   source: 'scheduled' | 'synchronous' | 'unknown';
   started_at: string | null;
@@ -453,13 +463,7 @@ export const api = {
         operation: 'generation_read' | 'generation_bump' | 'cache_read' | 'cache_write';
         category: string;
         at: string;
-        diagnostic: {
-          stage: string | null;
-          httpStatus: number | null;
-          credentialSource: 'worker_env' | 'none';
-          reason: string | null;
-          errorName?: string | null;
-        };
+        diagnostic: UpstashDiagnostic;
       } | null;
     };
     rivet: {
@@ -484,13 +488,7 @@ export const api = {
       latency_ms: number | null;
       credential_source: 'worker_env' | 'none';
       readTokenMode: 'readonly' | 'fallback_rw' | 'unavailable';
-      diagnostic: {
-        stage: string | null;
-        httpStatus: number | null;
-        credentialSource: 'worker_env' | 'none';
-        reason: string | null;
-        errorName?: string | null;
-      };
+      diagnostic: UpstashDiagnostic;
       probes: {
         read_write: {
           configured: boolean;
@@ -499,13 +497,7 @@ export const api = {
           status: string;
           failure_category: string | null;
           latency_ms: number | null;
-          diagnostic: {
-            stage: string | null;
-            httpStatus: number | null;
-            credentialSource: 'worker_env' | 'none';
-            reason: string | null;
-            errorName?: string | null;
-          };
+          diagnostic: UpstashDiagnostic;
         };
         read_only: {
           configured: boolean;
@@ -514,13 +506,7 @@ export const api = {
           status: string;
           failure_category: string | null;
           latency_ms: number | null;
-          diagnostic: {
-            stage: string | null;
-            httpStatus: number | null;
-            credentialSource: 'worker_env' | 'none';
-            reason: string | null;
-            errorName?: string | null;
-          };
+          diagnostic: UpstashDiagnostic;
         };
       };
     };
@@ -807,6 +793,7 @@ export const api = {
       failure_code: BackupFailureCode | null;
       failure_stage: BackupFailureStage | null;
       failure_reason: BackupFailureReason | null;
+      failure_detail: BackupFailureDetail | null;
       skip_reason: BackupSkipReason;
     } | null;
   } }>('/api/admin/backup-status', signal ? { signal } : undefined),
