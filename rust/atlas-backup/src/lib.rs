@@ -331,3 +331,25 @@ mod typed_row_tests {
         assert!(!valid_typed_row(&[TypedCell { kind: "integer", value: Some("-") }], 1));
     }
 }
+
+/// Fixed public manifest vectors for diagnostics only; never authenticates or restores data.
+#[no_mangle]
+pub extern "C" fn backup_shadow_probe_v1() -> u32 {
+    const HASH: &str = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
+    const DIGEST: [u8; 32] = [0x4f,0x53,0xcd,0xa1,0x8c,0x2b,0xaa,0x0c,0x03,0x54,0xbb,0x5f,0x9a,0x3e,0xcb,0xe5,0xed,0x12,0xab,0x4d,0x8e,0x11,0xba,0x87,0x3c,0x2f,0x11,0x16,0x12,0x02,0xb9,0x45];
+    let entries = [TableEntry { name: "child", canonical_rows: b"[]", sha256_hex: HASH }, TableEntry { name: "parent", canonical_rows: b"[]", sha256_hex: HASH }];
+    let m = Manifest { format: "atlas-snapshot", version: 1, tables: &entries };
+    let hash = |bytes: &[u8]| if bytes == b"[]" { DIGEST } else { [0; 32] };
+    let allowed = ["child", "parent"];
+    let mut result = 0;
+    if validate_restore_plan(&m, &allowed, &[("child", "parent")], hash) == Ok(vec!["parent", "child"]) { result |= 1; }
+    if validate_restore_plan(&m, &allowed, &[("child", "parent"), ("parent", "child")], hash) == Err(PlanError::Order(OrderError::Cycle)) { result |= 2; }
+    let bad = [TableEntry { name: "child", canonical_rows: b"[]", sha256_hex: "0000000000000000000000000000000000000000000000000000000000000000" }];
+    if matches!(validate_restore_plan(&Manifest { format: "atlas-snapshot", version: 1, tables: &bad }, &allowed, &[], hash), Err(PlanError::ChecksumMismatch(_))) { result |= 4; }
+    result
+}
+
+#[cfg(test)]
+mod phase3_shadow_tests {
+    #[test] fn synthetic_manifest_checksum_and_fk_probe() { assert_eq!(super::backup_shadow_probe_v1(), 7); }
+}

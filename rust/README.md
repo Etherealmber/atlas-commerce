@@ -56,11 +56,22 @@ needs its third-party crates cached or vendored in restricted environments.
 
 Set `RUST_SHADOW_ENABLED=true` and `RUST_SHADOW_SAMPLE_RATE` to a fraction in
 `(0, 1]` (for example `0.05`) in a Worker environment to sample dashboard
-cache misses. With both unset, no shadow comparison runs. The only current
-check compares the bundled finance WASM whole-dirham rounding with an
-independent TypeScript reference; it does not change the dashboard response or
-execute auth or restore candidates. An unavailable or failing module is
-reported as `CANDIDATE_ERROR` and is otherwise ignored.
+cache misses. With both unset, no shadow comparison runs. Finance compares the
+live dashboard balance rounding against a TypeScript reference. Phase 3 also
+compares fixed, public synthetic inventory receive/issue/count, backup manifest
+checksum/FK, and auth claim/DPoP/challenge vectors. These probes never receive
+live stock, snapshot contents, credentials, replay or challenge state and cannot
+certify full parity. They do not change the dashboard response. An unavailable
+or failing module is reported as `CANDIDATE_ERROR` and otherwise ignored.
+
+`npm run build` builds the optional shadow modules in `worker/wasm`; CI uses
+`node scripts/build-shadow-wasm.mjs --strict` so missing modules fail the
+certification job. The browser Speed Test fetches its own finance WASM asset on
+demand, separate from the Worker CompiledWasm binding. Production bundle
+verification checks that the browser asset exists, is referenced, and matches
+the Worker source artifact. Local builds without the WASM target cannot verify
+these paths; strict CI tests must execute the compiled modules. Synthetic
+probes are not a substitute for live-input parity or staging restore tests.
 
 Inspect `[rust-shadow]` structured Worker logs for the fixed crate/check name,
 match status, duration and fixed code. No balance, token, URL, input or output

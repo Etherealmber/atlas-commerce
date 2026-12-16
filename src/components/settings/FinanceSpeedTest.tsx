@@ -3,8 +3,8 @@ import { loadFinanceBenchmarkWasm, runFinanceSpeedTest, type SpeedMetrics, type 
 
 function Metrics({ label, metrics }: { label: string; metrics: SpeedMetrics | null }) {
   return <div className="speed-test__metric"><strong>{label}</strong>{metrics ? <dl>
-    <div><dt>Total</dt><dd>{metrics.totalMs.toFixed(3)} ms</dd></div>
-    <div><dt>Moyenne / itération</dt><dd>{metrics.averageMs.toFixed(6)} ms</dd></div>
+    <div><dt>Total</dt><dd>{metrics.totalMs.toFixed(3)} ms{metrics.operationsPerSecond === null ? ' (mesure trop courte)' : ''}</dd></div>
+    <div><dt>Moyenne / itération</dt><dd>{metrics.operationsPerSecond === null ? '—' : `${metrics.averageMs.toFixed(6)} ms`}</dd></div>
     <div><dt>Opérations / sec</dt><dd>{metrics.operationsPerSecond === null ? 'Résolution insuffisante' : Math.round(metrics.operationsPerSecond).toLocaleString('fr-FR')}</dd></div>
   </dl> : <p>Indisponible dans ce navigateur.</p>}</div>;
 }
@@ -29,10 +29,10 @@ export default function FinanceSpeedTest() {
       <button type="button" className="secondary" onClick={() => void run()} disabled={busy}>{busy ? 'Test en cours…' : 'Lancer le Speed Test'}</button></div>
     <p>Arrondi finance sur données fictives, dans ce navigateur uniquement. Le chargement du module WASM statique peut être nécessaire ; aucune donnée métier n’est utilisée.</p>
     <div aria-live="polite">{failed && <p>Le test n’a pas pu être exécuté.</p>}{result && <>
-      <p>{result.iterations} itérations après échauffement · temps de chargement exclu. Les résultats varient selon le navigateur et la résolution du chronomètre.</p>
+      <p>{result.iterations} itérations après échauffement · temps de chargement exclu. Les résultats varient selon le navigateur et la résolution du chronomètre. Les débits et comparaisons sont masqués si la mesure est trop courte ou trop proche.</p>
       <div className="speed-test__grid"><Metrics label="TypeScript" metrics={result.typescript} /><Metrics label="Rust/WASM" metrics={result.wasm} /></div>
       <p><strong>Parité :</strong> {result.parity === null ? 'indisponible' : String(result.parity)}</p>
-      <p><strong>Plus rapide :</strong> {result.parity === false ? 'comparaison non valide (résultats différents)' : result.faster === 'tie' ? 'égalité (1,00×)' : result.faster && result.speedup !== null ? `${result.faster} · ${result.speedup.toFixed(2)}× plus rapide` : 'indéterminé'}</p>
+      <p><strong>Plus rapide :</strong> {result.parity === false ? 'comparaison non valide (résultats différents)' : result.faster && result.speedup !== null ? `${result.faster} · ${result.speedup.toFixed(2)}× plus rapide` : 'indéterminé'}</p>
     </>}</div>
   </section>;
 }

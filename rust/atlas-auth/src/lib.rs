@@ -194,3 +194,27 @@ mod token_tests {
         assert!(!check_ath("bad token", &ath, |_| panic!("invalid input must not be hashed")));
     }
 }
+
+/// Synthetic diagnostic only: no live tokens, claims, replay state or secrets.
+/// Bits describe results for fixed public test vectors, not authorization.
+#[no_mangle]
+pub extern "C" fn auth_shadow_probe_v1() -> u32 {
+    let claims = SessionClaims { issuer: "fixture", subject: "user", scopes: &["read"], expires_at: 100, not_before: 10 };
+    let nonce = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let proof = DpopClaims { typ: "dpop+jwt", alg: "ES256", jti: "AAAAAAAAAAAAAAAAAAAAAA", htm: "POST", htu: "https://example.test/", nonce, iat: 100, ath: None, transaction_id: None };
+    let mut expected = DpopExpected { method: "POST", canonical_target: "https://example.test/", nonce, now: 100, jti_seen: false, access_token_sha256: None, transaction_id: None };
+    let mut result = 0;
+    if check_session_claims(&claims, "fixture", "user", &["read"], 99, 0).is_ok() { result |= 1; }
+    if check_session_claims(&claims, "fixture", "user", &["read"], 100, 0).is_err() { result |= 2; }
+    if check_dpop_claims(&proof, &expected).is_ok() { result |= 4; }
+    expected.jti_seen = true;
+    if check_dpop_claims(&proof, &expected) == Err(DpopError::Replay) { result |= 8; }
+    if transition(ChallengeState::Approved, ChallengeAction::Consume) == Some(ChallengeState::Consumed) { result |= 16; }
+    if transition(ChallengeState::Consumed, ChallengeAction::Approve).is_none() { result |= 32; }
+    result
+}
+
+#[cfg(test)]
+mod phase3_shadow_tests {
+    #[test] fn synthetic_claims_dpop_and_challenge_probe() { assert_eq!(super::auth_shadow_probe_v1(), 63); }
+}

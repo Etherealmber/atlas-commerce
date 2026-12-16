@@ -103,10 +103,13 @@ jobs:
             exit "$status"
           fi
 
+      - name: Build and verify Phase 3 shadow WASM modules
+        run: node scripts/build-shadow-wasm.mjs --strict
+
       - name: Strict compiled-WASM <-> TypeScript parity & benchmark tests
         run: |
           npm run test:finance-wasm
-          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts
+          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts worker/__tests__/rust-phase3-wasm.test.ts src/__tests__/finance-speed-wasm.test.ts
 
       - name: Rust Auth Core (atlas-auth-core) unit, contract-vector tests & example build
         run: |

@@ -31,6 +31,18 @@ it('runs only on demand in provider health and displays metrics and an unavailab
     await act(async () => button.click());
     expect(host.textContent).toContain('Parité : true');
     expect(host.textContent).toContain('Rust/WASM · 2.00× plus rapide');
+    expect(host.textContent).toContain(Math.round(500000).toLocaleString('fr-FR'));
+    mocks.run.mockReturnValue({ iterations: 50000, typescript: { totalMs: 0.2, averageMs: 0.000004, operationsPerSecond: null }, wasm: { totalMs: 0.2, averageMs: 0.000004, operationsPerSecond: null }, parity: true, faster: null, speedup: null });
+    await act(async () => button.click());
+    expect(host.textContent).toContain('Résolution insuffisante');
+    expect(host.textContent).toContain('mesure trop courte');
+    expect(host.textContent).toContain('Plus rapide : indéterminé');
+    expect(host.textContent).not.toContain('1,00×');
+    expect(host.textContent).not.toContain('5000000');
+    mocks.run.mockReturnValue({ iterations: 50000, typescript: { totalMs: 20, averageMs: 0.0004, operationsPerSecond: 2500000 }, wasm: { totalMs: 15, averageMs: 0.0003, operationsPerSecond: 3333333 }, parity: false, faster: null, speedup: null });
+    await act(async () => button.click());
+    expect(host.textContent).toContain('Parité : false');
+    expect(host.textContent).toContain('comparaison non valide');
     expect(mocks.health).toHaveBeenCalledTimes(1);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
