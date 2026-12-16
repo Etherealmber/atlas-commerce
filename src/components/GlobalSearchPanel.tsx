@@ -107,7 +107,7 @@ let dynCache: { at: number; rows: SearchRow[] } | null = null;
 function scoreRow(row: SearchRow, tokens: string[], fullQuery: string): number {
   const label = norm(row.label);
   const sub = norm(row.sub || '');
-  const hay = norm(`${row.label} ${row.sub || ''} ${row.meta || ''} ${row.keywords || ''}`);
+  const hay = norm(`${row.label} ${row.sub || ''} ${row.meta || ''} ${row.keywords || ''} ${row.href}`);
   for (const tk of tokens) {
     if (!hay.includes(tk)) return -1;
   }
@@ -215,7 +215,7 @@ export default function GlobalSearchPanel() {
               meta: 'Produit',
               ava: 'PR',
               cat: 'product' as const,
-              keywords: `${p.barcode || ''} ${p.category || ''}`,
+              keywords: `${p.sku || ''} ${p.barcode || ''} ${p.reference || ''} ${p.code || ''} ${p.category || ''} ${Array.isArray(p.tags) ? p.tags.join(' ') : p.tags || ''}`,
             };
           }),
           ...val(clRes).slice(0, 200).map((c: any, i: number) => ({
@@ -272,7 +272,7 @@ export default function GlobalSearchPanel() {
               meta: kindLabel,
               ava: isVr ? 'VR' : isQuote ? 'DV' : isWr ? 'WR' : 'FA',
               cat: 'doc' as const,
-              keywords: `${v.issue_date || ''} ${v.status || ''}`,
+              keywords: `${v.issue_date || ''} ${v.status || ''} ${v.reference || ''} ${v.code || ''} ${Array.isArray(v.tags) ? v.tags.join(' ') : v.tags || ''}`,
             };
           }),
           ...val(bilRes).slice(0, 150).map((b: any, i: number) => ({
@@ -283,7 +283,7 @@ export default function GlobalSearchPanel() {
             meta: 'Achat',
             ava: 'AC',
             cat: 'doc' as const,
-            keywords: `${b.issue_date || ''} ${b.status || ''}`,
+            keywords: `${b.issue_date || ''} ${b.status || ''} ${b.reference || ''} ${b.code || ''} ${Array.isArray(b.tags) ? b.tags.join(' ') : b.tags || ''}`,
           })),
         ];
         dynCache = { at: Date.now(), rows };
@@ -336,10 +336,12 @@ export default function GlobalSearchPanel() {
   const results = useMemo<SearchRow[]>(() => {
     const filtered = cat === 'all' ? scoredAll : scoredAll.filter((r) => r.cat === cat);
     if (!norm(q)) return [];
-    return filtered.slice(0, 45);
+    const order: SearchRow['cat'][] = ['product', 'doc', 'party', 'page', 'settings'];
+    return order.flatMap((category) => filtered.filter((row) => row.cat === category)).slice(0, 45);
   }, [scoredAll, cat, q]);
 
   useEffect(() => { setHi(0); }, [q, cat]);
+  useEffect(() => { setHi((index) => Math.min(index, Math.max(0, results.length - 1))); }, [results.length]);
 
   useEffect(() => {
     if (!open || !listRef.current) return;
@@ -366,6 +368,7 @@ export default function GlobalSearchPanel() {
         role="dialog"
         aria-modal="true"
         aria-label="Recherche globale"
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); } }}
         style={{ zIndex: 'var(--z-search, 115)' } as React.CSSProperties}
       >
         <div className="gsp-head">
@@ -378,6 +381,8 @@ export default function GlobalSearchPanel() {
             value={q}
             autoComplete="off"
             aria-label="Recherche globale"
+            aria-controls="gsp-results"
+            aria-activedescendant={hasQuery && results[hi] ? `gsp-result-${hi}` : undefined}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') { e.preventDefault(); setOpen(false); return; }
@@ -386,28 +391,18 @@ export default function GlobalSearchPanel() {
               if (e.key === 'Enter' && results[hi]) { e.preventDefault(); go(results[hi]); }
             }}
           />
-          {hasQuery && (
-            <button
-              type="button"
-              className="gsp-clear secondary"
-              aria-label="Effacer le texte"
-              title="Effacer"
-              onClick={() => { setQ(''); inputRef.current?.focus(); }}
-            >
-              <X size={14} aria-hidden="true" />
-            </button>
-          )}
           <button
             type="button"
-            className="gsp-close secondary"
-            aria-label="Fermer la recherche"
-            title="Fermer (Échap)"
-            onClick={() => setOpen(false)}
+            className={`gsp-close secondary${hasQuery ? ' gsp-clear' : ''}`}
+            aria-label={hasQuery ? 'Effacer le texte' : 'Fermer la recherche'}
+            title={hasQuery ? 'Effacer' : 'Fermer (Échap)'}
+            onClick={() => { if (hasQuery) { setQ(''); inputRef.current?.focus(); } else setOpen(false); }}
           >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
 
+        {!hasQuery && <p className="gsp-waiting">Saisissez un nom, une référence ou une page pour commencer.</p>}
         {hasQuery && <><div className="gsp-tabs" role="tablist" aria-label="Filtrer les résultats">
           {CAT_LABELS.filter((c) => c.id === 'all' || catCounts[c.id] > 0 || (loggedIn && c.id !== 'settings')).map((c) => {
             const active = cat === c.id;
@@ -428,10 +423,12 @@ export default function GlobalSearchPanel() {
           })}
         </div>
 
-        <div ref={listRef} className="atlas-typeahead-menu gsp-list" role="listbox" aria-label="Résultats">
+        <div ref={listRef} id="gsp-results" className="atlas-typeahead-menu gsp-list" role="listbox" aria-label="Résultats">
           {results.map((r, i) => (
+            <div key={r.id} role="presentation">
+            {(i === 0 || results[i - 1].cat !== r.cat) && <div className="gsp-section-label" role="presentation">{CAT_LABELS.find((c) => c.id === r.cat)?.label}</div>}
             <button
-              key={r.id}
+              id={`gsp-result-${i}`}
               type="button"
               role="option"
               aria-selected={i === hi}
@@ -446,6 +443,7 @@ export default function GlobalSearchPanel() {
               </span>
               {r.meta ? <span className="atlas-typeahead-meta">{r.meta}</span> : null}
             </button>
+            </div>
           ))}
 
           {hasQuery && !results.length && (

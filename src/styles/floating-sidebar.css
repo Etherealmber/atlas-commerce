@@ -132,7 +132,18 @@ html[data-theme="dark"] .settings-surface { background: #19191b; border-color: #
     background: var(--ac-paper, #fff);
     box-shadow: 0 14px 40px rgba(24, 24, 27, .12), 0 2px 8px rgba(24, 24, 27, .06) !important;
   }
-  html body #root aside.sidebar.ac-sidebar nav a:not(#floating-sidebar-specificity) { border-radius: 16px !important; }
+  html body #root aside.sidebar.ac-sidebar.is-collapsed nav a:not(#floating-sidebar-specificity) {
+    width: 40px !important; height: 40px !important; min-height: 40px !important;
+    aspect-ratio: 1 / 1; padding: 0 !important; margin-inline: auto !important;
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    border-radius: 50% !important;
+  }
+  html body #root aside.sidebar.ac-sidebar.is-collapsed nav a.active:not(#floating-sidebar-specificity) {
+    box-shadow: inset 0 0 0 1px rgba(100, 116, 139, .2) !important;
+  }
+  html[data-theme="dark"] body #root aside.sidebar.ac-sidebar.is-collapsed nav a.active:not(#floating-sidebar-specificity) {
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16) !important;
+  }
   html body #root .settings-surface-overlay { inset-inline-start: 72px !important; width: auto !important; min-width: 0 !important; padding: 24px !important; }
   html body #root .settings-surface { position: absolute; inset-inline: 24px; top: 50%; transform: translateY(-50%); width: auto !important; max-width: none !important; }
 }

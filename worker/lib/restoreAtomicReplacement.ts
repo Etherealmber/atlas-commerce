@@ -123,7 +123,7 @@ export function restoreBatchFailure(error: unknown): Error {
   };
   visit(error, 0);
   const code = details.find(value => known.has(value));
-  const safeCode = code || (details.some(value => /FOREIGN KEY constraint failed/i.test(value))
+  const safeCode = code || (details.some(value => /FOREIGN KEY constraint failed|SQLITE_CONSTRAINT_FOREIGNKEY/i.test(value))
     ? 'RESTORE_FOREIGN_KEY_CONSTRAINT'
     : 'RESTORE_BATCH_FAILED');
   return new Error(safeCode, { cause: error });

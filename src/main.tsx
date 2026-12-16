@@ -35,13 +35,14 @@ import './styles/guard-confirm.css'; /* « Abandonner la saisie ? » above dialo
 import './styles/atlas-agent-workspace.css'; /* Agent workspace, before dark overrides */
 import './styles/luxury-settings.css'; /* restrained settings surfaces; :not(#lux) outranks dark-force */
 import './styles/floating-sidebar.css'; /* shared navigation surface */
-import './styles/dark-force.css'; /* absolute last — dark surfaces */
 import { isNativeApp } from './config';
 import { applyDensityFromStorage } from './lib/density';
 import { installCrashReporting } from './lib/crashReporter';
 import { installUnsavedGuards } from './lib/unsavedGuard';
 import { installScrollGutter } from './lib/scrollGutter';
 import { installI18n } from './i18n';
+import './styles/search-profile-polish.css'; /* scoped dialog contrast and layout */
+import './styles/dark-force.css'; /* last theme stylesheet — dark surfaces */
 import './styles/rtl.css'; /* Arabic: right-to-left shell */
 import './styles/controls.css'; /* shared checkbox / select look — after every theme file */
 

@@ -54,3 +54,7 @@ wrangler.local.jsonc
 
 # Local-only visual review output
 artifacts/visual-review/
+
+# Cargo workspace build outputs
+/rust/target/
+/rust/atlas-inventory/target/

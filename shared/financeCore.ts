@@ -348,7 +348,7 @@ function resolveDecimals(currencyOrDecimals?: string | number | null, stage: 'in
  * Exact decimal string scaling to avoid IEEE-754 half-way loss
  * (e.g. `1.005 * 100 === 100.49999999999999` in raw JS float).
  */
-function jsMathRound(v: number): number {
+export function jsMathRound(v: number): number {
   if (!Number.isFinite(v) || v === 0) return 0;
   if (Math.abs(v) >= 4503599627370496) return v;
   const t = Math.floor(v);

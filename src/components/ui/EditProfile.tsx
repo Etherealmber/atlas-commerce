@@ -292,14 +292,7 @@ export const EditProfile: FC<Props> = ({ isOpen, onClose, initialData, onSave })
                         void onPickFile(f);
                       }}
                     />
-                    <button
-                      type="button"
-                      className="secondary ac-edit-profile-change-photo"
-                      onClick={() => fileRef.current?.click()}
-                      disabled={cropBusy}
-                    >
-                      {cropBusy ? 'Recadrage…' : 'Changer la photo'}
-                    </button>
+                    {cropBusy ? <span role="status">Recadrage…</span> : null}
                     {cropError ? <span className="field-error">{cropError}</span> : null}
                     <strong>{formData.fullName || '—'}</strong>
                     <p>{formData.title || '—'}</p>
