@@ -57,7 +57,7 @@ Native APK : pas de Turnstile.
 
 - Cron interne ou externe : `POST /api/cron/backup-execute`  
   Header optionnel selon config (voir code / secret cron si activé).
-- Snapshots chiffrés `.abk` sous `backups/30m` + `backups/latest.abk`.
+- Snapshots chiffrés `.abk` sous `backups/snapshots/` + `backups/latest.abk`. Les archives existantes sous `backups/30m/` restent compatibles.
 - Restore R2 : session **owner** ; le serveur utilise `ADMIN_BACKUP_TOKEN` (pas de collage UI).
 - Import fichier `.abk` hors serveur : jeton optionnel.
 
@@ -181,6 +181,8 @@ CSV parse runs via **inline Blob Worker** inside `Bank.tsx` (no separate unused 
 
 
 # Updates 2026-09-09
+
+> Historical note: the RestoreHub/DO implementation below has been retired. Current restore and scheduled-backup jobs use Rivet's `restoreCoordinator`; see `docs/backup-scheduling.md` and `docs/purchase-receipt-api.md`.
 
 ## Restore progress
 - RestoreHub processes the **first table immediately** on start (no longer stuck at 20%).
@@ -772,6 +774,8 @@ Existing user passwords continue to work (legacy verify). On next password chang
 
 
 # One-table-at-a-time restore (no more stuck at 35–38%)
+
+> Historical implementation: the RestoreHub Durable Object described here has been retired. Current job persistence and execution use Rivet's `restoreCoordinator` and a Worker scheduled consumer; the following details are retained as migration history only.
 
 ## Cause
 A single Worker `waitUntil` tried to restore **all tables** in one go. After a few small tables the CPU/time budget was exhausted and the isolate died — UI froze on the last message (`product_units` / `product_categories`).

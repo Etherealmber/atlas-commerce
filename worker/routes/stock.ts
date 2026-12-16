@@ -6,13 +6,14 @@ import { withInventoryActors } from '../lib/inventory-actors';
 import { withMovementCreators } from '../lib/documentCreators';
 import { normalizeInventoryRole } from '../lib/inventory-policy';
 import {
-  buildIdempotencyInsertStmt,
-  bumpPlacementRevision,
+  buildPlacementGuardedIdempotencyInsertStmt,
+  buildPlacementRevisionCasStmt,
   ensureOfflineOpsSchema,
   hashCanonicalPayload,
   resolveAccountIdFromContext,
   scheduleOfflineIdempotencyPurge,
   withIdempotency,
+  withReplayedFlag,
   type IdempotentHandlerResult,
 } from '../lib/idempotency';
 import { ensureStockLocations, getDefaultLocationId } from './inventoryOps';
@@ -210,7 +211,7 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
         accountId,
         deviceId,
         payload: body,
-        handler: async ({ key }) => {
+        handler: async ({ key, requestHash }) => {
           const opId = String(body.operation_id || '').trim();
           if (!opId || opId !== key) {
             return {
@@ -312,23 +313,24 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
             allowNegative = false;
           }
 
+          // Read the placement revision before any quantity snapshots. The CAS below
+          // will reject the operation if inventory changes while these reads run.
+          const revRow = (await db
+            .prepare(`SELECT revision FROM stock_location_revisions WHERE product_id = ? AND location_id = ?`)
+            .bind(prodId, locId)
+            .first()) as { revision: number } | null;
+          const currentRev = revRow ? Number(revRow.revision) : 0;
+
           // Seed unallocated product stock onto default location if product has no placement rows yet
           const locCountRow = (await db
             .prepare(`SELECT COUNT(*) AS c FROM stock_location_qty WHERE product_id = ?`)
             .bind(prodId)
             .first()) as { c: number } | null;
-          const preStatements: D1PreparedStatement[] = [];
           let seededDefaultQty = 0;
           let seededLocId = 0;
           if (!Number(locCountRow?.c || 0) && Number(prodRow.stock_quantity || 0) > 0) {
-            const defId = (await getDefaultLocationId(db)) || locId;
+            seededLocId = (await getDefaultLocationId(db)) || locId;
             seededDefaultQty = Number(prodRow.stock_quantity || 0);
-            seededLocId = defId;
-            preStatements.push(
-              db
-                .prepare(`INSERT INTO stock_location_qty (location_id, product_id, quantity) VALUES (?, ?, ?)`)
-                .bind(defId, prodId, seededDefaultQty),
-            );
           }
 
           const qtyRow = (await db
@@ -342,12 +344,6 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
             .bind(prodId)
             .first()) as { s: number } | null;
           const currentPlacementSum = Number(locCountRow?.c || 0) > 0 ? Number(sumRow?.s || 0) : Number(prodRow.stock_quantity || 0);
-
-          const revRow = (await db
-            .prepare(`SELECT revision FROM stock_location_revisions WHERE CAST(product_id AS INTEGER) = ? AND CAST(location_id AS INTEGER) = ?`)
-            .bind(prodId, locId)
-            .first()) as { revision: number } | null;
-          const currentRev = revRow ? Number(revRow.revision) : 0;
 
           let delta = 0;
           let newLocQty = prevLocQty;
@@ -442,44 +438,43 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
           const nextRev = currentRev + 1;
           const appliedAt = new Date().toISOString();
           const clientOccurredAt = String(body.client_occurred_at || appliedAt).slice(0, 64);
-
-          const maxMvRow = (await db.prepare(`SELECT COALESCE(MAX(id), 0) AS max_id FROM stock_movements`).first()) as { max_id: number } | null;
-          const predictedMovementId = Number(maxMvRow?.max_id || 0) + 1;
-
+          const mutationToken = crypto.randomUUID();
+          const casGuard = `EXISTS (
+            SELECT 1 FROM stock_location_revisions
+            WHERE product_id = ? AND location_id = ? AND revision = ? AND last_mutation_token = ?
+          )`;
+          const guardParams = [prodId, locId, nextRev, mutationToken];
           const stmts: D1PreparedStatement[] = [
-            ...preStatements,
-            db
-              .prepare(
-                `INSERT INTO stock_location_qty (location_id, product_id, quantity)
-                 VALUES (?, ?, ?)
-                 ON CONFLICT(location_id, product_id) DO UPDATE SET quantity = excluded.quantity`,
-              )
-              .bind(locId, prodId, newLocQty),
-            db
-              .prepare(`UPDATE products SET stock_quantity = ?, updated_at = datetime('now') WHERE id = ?`)
-              .bind(newProductTotal, prodId),
+            buildPlacementRevisionCasStmt(db, {
+              productId: prodId,
+              locationId: locId,
+              expectedRevision: currentRev,
+              mutationToken,
+              accountId,
+              idempotencyKey: key,
+            }),
           ];
-          await bumpPlacementRevision(db, stmts, prodId, locId);
+
+          if (seededDefaultQty > 0 && seededLocId > 0) {
+            stmts.push(
+              db.prepare(
+                `INSERT OR IGNORE INTO stock_location_qty (location_id, product_id, quantity)
+                 SELECT ?, ?, ? WHERE ${casGuard}`,
+              ).bind(seededLocId, prodId, seededDefaultQty, ...guardParams),
+            );
+          }
           stmts.push(
-            db
-              .prepare(
-                `INSERT INTO stock_movements (product_id, type, quantity, previous_quantity, new_quantity, reason, reference, created_by, location_id, device_id, client_ts, client_occurred_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              )
-              .bind(
-                prodId,
-                movementType,
-                delta,
-                prevLocQty,
-                newLocQty,
-                reason,
-                `offline:${opId}`,
-                gate.username || 'user',
-                String(locId),
-                deviceId,
-                clientOccurredAt,
-                clientOccurredAt,
-              ),
+            db.prepare(
+              `INSERT INTO stock_location_qty (location_id, product_id, quantity)
+               SELECT ?, ?, ? WHERE ${casGuard}
+               ON CONFLICT(location_id, product_id) DO UPDATE SET quantity = excluded.quantity`,
+            ).bind(locId, prodId, newLocQty, ...guardParams),
+            db.prepare(
+              `UPDATE products SET stock_quantity = (
+                 SELECT COALESCE(SUM(quantity), 0) FROM stock_location_qty WHERE product_id = ?
+               ), updated_at = datetime('now')
+               WHERE id = ? AND ${casGuard}`,
+            ).bind(prodId, prodId, ...guardParams),
           );
 
           const responseData = {
@@ -490,11 +485,70 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
             previous_quantity: prevLocQty,
             new_quantity: newLocQty,
             product_total: newProductTotal,
-            movement_id: predictedMovementId,
+            movement_id: 0,
             revision: nextRev,
             applied_at: appliedAt,
             replayed: false,
           };
+          const responseBody = { success: true, data: responseData };
+          const responseJson = JSON.stringify(responseBody);
+
+          stmts.push(
+            db.prepare(
+              `INSERT INTO stock_movements (product_id, type, quantity, previous_quantity, new_quantity, reason, reference, created_by, location_id, device_id, client_ts, client_occurred_at)
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${casGuard}`,
+            ).bind(
+              prodId,
+              movementType,
+              delta,
+              prevLocQty,
+              newLocQty,
+              reason,
+              `offline:${opId}`,
+              gate.username || 'user',
+              String(locId),
+              deviceId,
+              clientOccurredAt,
+              clientOccurredAt,
+              ...guardParams,
+            ),
+            buildPlacementGuardedIdempotencyInsertStmt(db, {
+              key,
+              accountId,
+              deviceId,
+              kind: 'offline-operation',
+              op: 'offline-operation',
+              requestHash,
+              status: 200,
+              responseJson,
+              createdAt: appliedAt,
+              productId: prodId,
+              locationId: locId,
+              revision: nextRev,
+              mutationToken,
+              productTotalProductId: prodId,
+            }),
+          );
+          stmts.push(
+            db.prepare(
+              `UPDATE offline_idempotency
+               SET response = json_set(response, '$.data.movement_id', COALESCE((
+                 SELECT MAX(id) FROM stock_movements
+                 WHERE product_id = ? AND type = ? AND reference = ? AND location_id = ? AND device_id = ? AND client_occurred_at = ?
+               ), 0))
+               WHERE account_id = ? AND key = ? AND ${casGuard}`,
+            ).bind(
+              prodId,
+              movementType,
+              `offline:${opId}`,
+              String(locId),
+              deviceId,
+              clientOccurredAt,
+              accountId,
+              key,
+              ...guardParams,
+            ),
+          );
 
           webhookEvent = {
             event: kind === 'receive' ? 'stock.receive' : kind === 'count' ? 'stock.count' : 'stock.issue',
@@ -509,14 +563,77 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
 
           return {
             status: 200,
-            body: { success: true, data: responseData },
+            persist: false,
+            body: responseBody,
             statements: stmts,
+            afterBatch: async (batchResults) => {
+              if (Number(batchResults[0]?.meta?.changes || 0) === 1) {
+                const stored = (await db.prepare(
+                  `SELECT status, response FROM offline_idempotency WHERE account_id = ? AND key = ?`,
+                ).bind(accountId, key).first()) as { status: number; response: string } | null;
+                if (stored) {
+                  return new Response(stored.response, {
+                    status: Number(stored.status || 200),
+                    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                  });
+                }
+                return new Response(JSON.stringify({
+                  success: false,
+                  code: 'IDEMPOTENCY_PERSIST_FAILED',
+                  error: 'Le mouvement a été appliqué, mais son reçu idempotent est indisponible.',
+                }), { status: 500, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+              }
+
+              const concurrent = (await db.prepare(
+                `SELECT request_hash, status, response FROM offline_idempotency WHERE account_id = ? AND key = ?`,
+              ).bind(accountId, key).first()) as { request_hash: string; status: number; response: string } | null;
+              if (concurrent) {
+                if (concurrent.request_hash !== requestHash) {
+                  return new Response(JSON.stringify({
+                    success: false,
+                    code: 'IDEMPOTENCY_KEY_REUSED',
+                    error: 'Clé d’idempotence déjà utilisée avec une charge différente.',
+                  }), { status: 409, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
+                }
+                return new Response(withReplayedFlag(concurrent.response), {
+                  status: Number(concurrent.status || 200),
+                  headers: { 'Content-Type': 'application/json; charset=utf-8', 'Idempotent-Replay': 'true' },
+                });
+              }
+
+              const [qtyRowNow, revisionRowNow, totalRowNow] = await Promise.all([
+                db.prepare(`SELECT quantity FROM stock_location_qty WHERE product_id = ? AND location_id = ?`).bind(prodId, locId).first(),
+                db.prepare(`SELECT revision FROM stock_location_revisions WHERE product_id = ? AND location_id = ?`).bind(prodId, locId).first(),
+                db.prepare(`SELECT stock_quantity FROM products WHERE id = ?`).bind(prodId).first(),
+              ]) as [any, any, any];
+              const currentQuantity = Number(qtyRowNow?.quantity || 0);
+              const actualRevision = Number(revisionRowNow?.revision || 0);
+              const productTotal = Number(totalRowNow?.stock_quantity || 0);
+              const conflictCode = kind === 'count' ? 'COUNT_CONFLICT' : 'REVISION_CONFLICT';
+              const conflictBody = {
+                success: false,
+                code: conflictCode,
+                current_quantity: currentQuantity,
+                current_revision: actualRevision,
+                product_total: productTotal,
+                data: {
+                  current_quantity: currentQuantity,
+                  current_revision: actualRevision,
+                  product_total: productTotal,
+                },
+                error: `Conflit de révision : observée ${currentRev}, actuelle ${actualRevision}.`,
+              };
+              return new Response(JSON.stringify(conflictBody), {
+                status: 409,
+                headers: { 'Content-Type': 'application/json; charset=utf-8' },
+              });
+            },
           };
         },
       });
 
       if (resp.status === 200 && !resp.headers.get('Idempotent-Replay')) {
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        await afterBusinessMutation(c.env.CACHE, c.env);
         if (webhookEvent && deps?.dispatchWebhook) {
           let execCtx: any;
           try { execCtx = c.executionCtx; } catch { execCtx = undefined; }
@@ -682,23 +799,21 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
 
         const locIdNum = Number(locRow.id);
         const locIdText = String(locIdNum);
+        const revRow = (await db
+          .prepare(`SELECT revision FROM stock_location_revisions WHERE product_id = ? AND location_id = ?`)
+          .bind(prodIdNum, locIdNum)
+          .first()) as { revision: number } | null;
+        const currentRev = revRow ? Number(revRow.revision) : 0;
 
         const locCountRow = (await db
           .prepare(`SELECT COUNT(*) AS c FROM stock_location_qty WHERE product_id = ?`)
           .bind(prodIdNum)
           .first()) as { c: number } | null;
-        const preStatements: D1PreparedStatement[] = [];
         let seededDefaultQty = 0;
         let seededLocId = 0;
         if (!Number(locCountRow?.c || 0) && Number(prodRow.stock_quantity || 0) > 0) {
-          const defId = (await getDefaultLocationId(db)) || locIdNum;
+          seededLocId = (await getDefaultLocationId(db)) || locIdNum;
           seededDefaultQty = Number(prodRow.stock_quantity || 0);
-          seededLocId = defId;
-          preStatements.push(
-            db
-              .prepare(`INSERT INTO stock_location_qty (location_id, product_id, quantity) VALUES (?, ?, ?)`)
-              .bind(defId, prodIdNum, seededDefaultQty),
-          );
         }
 
         const qtyRow = (await db
@@ -706,13 +821,6 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
           .bind(locIdNum, prodIdNum)
           .first()) as { quantity: number } | null;
         const prevLocQty = qtyRow ? Number(qtyRow.quantity || 0) : seededLocId === locIdNum ? seededDefaultQty : 0;
-        const prevProdQty = Number(prodRow.stock_quantity || 0);
-
-        const revRow = (await db
-          .prepare(`SELECT revision FROM stock_location_revisions WHERE CAST(product_id AS INTEGER) = ? AND CAST(location_id AS INTEGER) = ?`)
-          .bind(prodIdNum, locIdNum)
-          .first()) as { revision: number } | null;
-        const currentRev = revRow ? Number(revRow.revision) : 0;
 
         let delta = 0;
         let nextLocQty = prevLocQty;
@@ -811,9 +919,9 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
           movementReason = movementReason || `Comptage hors-ligne ${prevLocQty}→${counted} (${locRow.name})`;
         }
 
-        const nextProdQty = Math.max(0, prevProdQty + delta);
         const nextRev = currentRev + 1;
         const nowIso = new Date().toISOString();
+        const mutationToken = crypto.randomUUID();
         const opResult: OfflineOpResult = {
           op: opName,
           idempotency_key: idemKey,
@@ -823,42 +931,60 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
           quantity: nextLocQty,
           message: 'Opération appliquée.',
         };
-
+        const casGuard = `EXISTS (
+          SELECT 1 FROM stock_location_revisions
+          WHERE product_id = ? AND location_id = ? AND revision = ? AND last_mutation_token = ?
+        )`;
+        const guardParams = [prodIdNum, locIdNum, nextRev, mutationToken];
         const stmts: D1PreparedStatement[] = [
-          ...preStatements,
-          db
-            .prepare(
-              `INSERT INTO stock_location_qty (location_id, product_id, quantity)
-               VALUES (?, ?, ?)
-               ON CONFLICT(location_id, product_id) DO UPDATE SET quantity = excluded.quantity`,
-            )
-            .bind(locIdNum, prodIdNum, nextLocQty),
-          db
-            .prepare(`UPDATE products SET stock_quantity = ?, updated_at = datetime('now') WHERE id = ?`)
-            .bind(nextProdQty, prodIdNum),
+          buildPlacementRevisionCasStmt(db, {
+            productId: prodIdNum,
+            locationId: locIdNum,
+            expectedRevision: currentRev,
+            mutationToken,
+            accountId,
+            idempotencyKey: idemKey,
+          }),
         ];
-        await bumpPlacementRevision(db, stmts, prodIdNum, locIdNum);
+        if (seededDefaultQty > 0 && seededLocId > 0) {
+          stmts.push(
+            db.prepare(
+              `INSERT OR IGNORE INTO stock_location_qty (location_id, product_id, quantity)
+               SELECT ?, ?, ? WHERE ${casGuard}`,
+            ).bind(seededLocId, prodIdNum, seededDefaultQty, ...guardParams),
+          );
+        }
         stmts.push(
-          db
-            .prepare(
-              `INSERT INTO stock_movements (product_id, type, quantity, previous_quantity, new_quantity, reason, reference, created_by, location_id, device_id, client_ts, client_occurred_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .bind(
-              prodIdNum,
-              movementType,
-              delta,
-              prevLocQty,
-              nextLocQty,
-              movementReason,
-              canonical.reference || `offline:${idemKey}`,
-              gate.username || 'user',
-              locIdText,
-              batchDeviceId,
-              opClientTs,
-              opClientTs,
-            ),
-          buildIdempotencyInsertStmt(db, {
+          db.prepare(
+            `INSERT INTO stock_location_qty (location_id, product_id, quantity)
+             SELECT ?, ?, ? WHERE ${casGuard}
+             ON CONFLICT(location_id, product_id) DO UPDATE SET quantity = excluded.quantity`,
+          ).bind(locIdNum, prodIdNum, nextLocQty, ...guardParams),
+          db.prepare(
+            `UPDATE products SET stock_quantity = (
+               SELECT COALESCE(SUM(quantity), 0) FROM stock_location_qty WHERE product_id = ?
+             ), updated_at = datetime('now')
+             WHERE id = ? AND ${casGuard}`,
+          ).bind(prodIdNum, prodIdNum, ...guardParams),
+          db.prepare(
+            `INSERT INTO stock_movements (product_id, type, quantity, previous_quantity, new_quantity, reason, reference, created_by, location_id, device_id, client_ts, client_occurred_at)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${casGuard}`,
+          ).bind(
+            prodIdNum,
+            movementType,
+            delta,
+            prevLocQty,
+            nextLocQty,
+            movementReason,
+            canonical.reference || `offline:${idemKey}`,
+            gate.username || 'user',
+            locIdText,
+            batchDeviceId,
+            opClientTs,
+            opClientTs,
+            ...guardParams,
+          ),
+          buildPlacementGuardedIdempotencyInsertStmt(db, {
             key: idemKey,
             accountId,
             deviceId: batchDeviceId,
@@ -868,16 +994,72 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
             status: 200,
             responseJson: JSON.stringify(opResult),
             createdAt: nowIso,
+            productId: prodIdNum,
+            locationId: locIdNum,
+            revision: nextRev,
+            mutationToken,
           }),
         );
 
-        await db.batch(stmts);
+        const batchResults = await db.batch(stmts);
+        if (Number(batchResults[0]?.meta?.changes || 0) !== 1) {
+          const concurrentIdem = (await db
+            .prepare(`SELECT request_hash, status, response FROM offline_idempotency WHERE account_id = ? AND key = ?`)
+            .bind(accountId, idemKey)
+            .first()) as { request_hash: string; status: number; response: string } | null;
+          if (concurrentIdem) {
+            if (concurrentIdem.request_hash !== opHash) {
+              results.push({
+                op: opName,
+                idempotency_key: idemKey,
+                status: 'rejected',
+                http: 409,
+                code: 'IDEMPOTENCY_KEY_REUSED',
+                message: 'Clé d’idempotence déjà utilisée avec un contenu différent.',
+              });
+              continue;
+            }
+            try {
+              const stored = JSON.parse(concurrentIdem.response) as OfflineOpResult;
+              results.push({ ...stored, status: 'replayed', http: 200 });
+            } catch {
+              results.push({
+                op: opName,
+                idempotency_key: idemKey,
+                status: 'replayed',
+                http: 200,
+                message: 'Opération déjà appliquée (rejouée).',
+              });
+            }
+            continue;
+          }
+
+          const [qtyNow, revisionNow, totalNow] = await Promise.all([
+            db.prepare(`SELECT quantity FROM stock_location_qty WHERE product_id = ? AND location_id = ?`).bind(prodIdNum, locIdNum).first(),
+            db.prepare(`SELECT revision FROM stock_location_revisions WHERE product_id = ? AND location_id = ?`).bind(prodIdNum, locIdNum).first(),
+            db.prepare(`SELECT stock_quantity FROM products WHERE id = ?`).bind(prodIdNum).first(),
+          ]) as [any, any, any];
+          const currentQuantity = Number(qtyNow?.quantity || 0);
+          const actualRevision = Number(revisionNow?.revision || 0);
+          results.push({
+            op: opName,
+            idempotency_key: idemKey,
+            status: 'conflict',
+            http: 409,
+            revision: actualRevision,
+            quantity: currentQuantity,
+            current_quantity: currentQuantity,
+            code: 'REVISION_CONFLICT',
+            message: `Conflit de révision : observée ${currentRev}, révision actuelle ${actualRevision} (stock total ${Number(totalNow?.stock_quantity || 0)}).`,
+          });
+          continue;
+        }
         anyApplied = true;
         results.push(opResult);
       }
 
       if (anyApplied) {
-        await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+        await afterBusinessMutation(c.env.CACHE, c.env);
       }
       let execCtx: { waitUntil: (p: Promise<unknown>) => void } | undefined;
       try {

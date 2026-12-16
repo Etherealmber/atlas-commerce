@@ -401,6 +401,29 @@ button:disabled { cursor: not-allowed; }
   font-weight: 600;
   line-height: 1.4;
 }
+.ph-queue-count.is-conflict { color: #92400e; }
+.ph-queue-count.is-failed { color: #b91c1c; }
+.ph-queue-count.is-blocked { color: #6d28d9; }
+.ph-offline-queue {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #dbe1ea;
+  border-radius: 12px;
+  background: #fff;
+  color: #172033;
+  font-size: 12px;
+}
+.ph-offline-queue summary { cursor: pointer; font-weight: 700; line-height: 1.4; }
+.ph-offline-queue summary:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; border-radius: 4px; }
+.ph-offline-queue-help { margin: 8px 0; color: #64748b; line-height: 1.45; }
+.ph-offline-queue > ul { list-style: none; padding: 0; margin: 8px 0 0; }
+.ph-offline-queue > ul > li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid #e5e7eb; }
+.ph-offline-queue > ul > li > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.ph-offline-queue li strong { overflow-wrap: anywhere; }
+.ph-offline-queue li small { color: #64748b; line-height: 1.4; }
+.ph-offline-queue li.is-conflict { color: #92400e; }
+.ph-offline-queue li.is-failed { color: #b91c1c; }
+.ph-offline-queue .ph-chip { flex: 0 0 auto; min-height: 32px; padding: 4px 8px; font-size: 11px; }
 
 /* Phase 2 — more menu & embed */
 .phone-more-list { list-style: none; padding: 0; margin: 0; background: #fff; border-radius: 12px; overflow: hidden; }
@@ -2056,6 +2079,16 @@ html[data-theme="dark"] .ph-hub-badge {
   border-color: #2a2a2e;
   color: #d4e5e2;
 }
+html[data-theme="dark"] .ph-queue-count.is-conflict,
+html[data-theme="dark"] .ph-offline-queue li.is-conflict { color: #fbbf24; }
+html[data-theme="dark"] .ph-queue-count.is-failed,
+html[data-theme="dark"] .ph-offline-queue li.is-failed { color: #fca5a5; }
+html[data-theme="dark"] .ph-queue-count.is-blocked,
+html[data-theme="dark"] .ph-offline-queue li.is-blocked { color: #c4b5fd; }
+html[data-theme="dark"] .ph-offline-queue { background: #1c1c1f; border-color: #3f3f46; color: #f4f4f5; }
+html[data-theme="dark"] .ph-offline-queue-help,
+html[data-theme="dark"] .ph-offline-queue li small { color: #a1a1aa; }
+html[data-theme="dark"] .ph-offline-queue > ul > li { border-color: #3f3f46; }
 html[data-theme="dark"] .ph-boot-strip { background: #111113; }
 
 /* Agent chat */

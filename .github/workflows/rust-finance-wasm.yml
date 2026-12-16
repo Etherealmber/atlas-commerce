@@ -9,8 +9,10 @@ on:
       - 'worker/**'
       - 'src/**'
       - 'vite.config.ts'
+      - 'vitest.config.ts'
       - 'wrangler.jsonc'
       - 'scripts/build-finance-wasm.mjs'
+      - 'scripts/build-upstash-wasm.mjs'
       - '.github/workflows/rust-finance-wasm.yml'
   push:
     branches: [main]
@@ -21,8 +23,10 @@ on:
       - 'worker/**'
       - 'src/**'
       - 'vite.config.ts'
+      - 'vitest.config.ts'
       - 'wrangler.jsonc'
       - 'scripts/build-finance-wasm.mjs'
+      - 'scripts/build-upstash-wasm.mjs'
       - '.github/workflows/rust-finance-wasm.yml'
   workflow_dispatch:
     inputs:
@@ -64,16 +68,48 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
-            rust/atlas-finance-core
+            rust
             rust/atlas-auth-core
+            rust/atlas-upstash-core
 
       - run: npm ci
 
-      - name: Rust unit + ABI tests, release wasm32 build & export verification
-        run: npm run build:finance-wasm
+      - name: Rust workspace tests and WASM compilation
+        run: |
+          cargo test --manifest-path rust/Cargo.toml --workspace --locked
+          cargo build --manifest-path rust/Cargo.toml --workspace --target wasm32-unknown-unknown --release --locked
+
+      - name: Rust unit + finance WASM build
+        run: |
+          set +e
+          npm run build:finance-wasm > /tmp/finance-wasm-build.log 2>&1
+          status=$?
+          cat /tmp/finance-wasm-build.log
+          if [ "$status" -ne 0 ]; then
+            summary="$(tail -n 25 /tmp/finance-wasm-build.log | tr '\r\n' '  ' | tr -s ' ' | cut -c1-5000)"
+            echo "::error title=Finance WASM build diagnostic::$summary"
+            exit "$status"
+          fi
+
+      - name: Rust unit + Upstash WASM build and ABI verification
+        run: |
+          set +e
+          npm run build:upstash-wasm > /tmp/upstash-wasm-build.log 2>&1
+          status=$?
+          cat /tmp/upstash-wasm-build.log
+          if [ "$status" -ne 0 ]; then
+            summary="$(tail -n 25 /tmp/upstash-wasm-build.log | tr '\r\n' '  ' | tr -s ' ' | cut -c1-5000)"
+            echo "::error title=Upstash WASM build diagnostic::$summary"
+            exit "$status"
+          fi
+
+      - name: Build and verify Phase 3 shadow WASM modules
+        run: node scripts/build-shadow-wasm.mjs --strict
 
       - name: Strict compiled-WASM <-> TypeScript parity & benchmark tests
-        run: npm run test:finance-wasm
+        run: |
+          npm run test:finance-wasm
+          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts worker/__tests__/rust-phase3-wasm.test.ts src/__tests__/finance-speed-wasm.test.ts
 
       - name: Rust Auth Core (atlas-auth-core) unit, contract-vector tests & example build
         run: |
@@ -104,7 +140,7 @@ jobs:
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: |
           npm sbom --sbom-format cyclonedx > dist/sbom.cdx.json
-          sha256sum worker/wasm/atlas_finance_core.wasm dist/company_stock/index.js dist/company_stock/wrangler.json dist/client/index.html dist/sbom.cdx.json dist/company_stock/assets/*atlas_finance_core*.wasm > dist/SHA256SUMS.txt
+          sha256sum worker/wasm/atlas_finance_core.wasm worker/wasm/atlas_upstash_core.wasm dist/company_stock/index.js dist/company_stock/wrangler.json dist/client/index.html dist/sbom.cdx.json dist/company_stock/assets/*atlas_finance_core*.wasm dist/company_stock/assets/*atlas_upstash_core*.wasm > dist/SHA256SUMS.txt
           cat dist/SHA256SUMS.txt
 
       - name: Upload verified build + WASM artifact
@@ -115,6 +151,7 @@ jobs:
           path: |
             dist/
             worker/wasm/atlas_finance_core.wasm
+            worker/wasm/atlas_upstash_core.wasm
           retention-days: 14
 
   deploy-production:

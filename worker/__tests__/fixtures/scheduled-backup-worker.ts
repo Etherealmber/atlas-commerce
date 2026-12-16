@@ -1,19 +1,21 @@
-import { RestoreHub } from '../../durable/RestoreHub';
-import { runScheduledBackup } from '../../lib/scheduledBackup';
+import { processRivetScheduledWork } from '../../lib/restoreJobProcessor';
+import { createMemoryRestoreCoordinator } from './memory-restore-coordinator';
 
-export { RestoreHub };
+const coordinator = createMemoryRestoreCoordinator();
+const actorClientFactory = () => ({ restoreCoordinator: { getOrCreate: () => coordinator.actor } }) as any;
 
-/** Test-only HTTP shim for the optional bounded supervisor; production scheduling is external. */
+/** Test-only Worker shim. D1/R2 are disposable Miniflare bindings; the Actor state is in-memory. */
 export default {
   async fetch(request: Request, env: any): Promise<Response> {
-    if (new URL(request.url).pathname !== '/__test/scheduled-backup' || request.method !== 'POST') {
-      return new Response('Not found', { status: 404 });
+    const path = new URL(request.url).pathname;
+    if (path === '/__test/scheduled-backup-status' && request.method === 'GET') {
+      return Response.json({ success: true, data: (await coordinator.actor.status()).backup });
     }
-    try {
-      const job = await runScheduledBackup(env, { timeoutMs: 20_000, pollIntervalMs: 10 });
-      return Response.json({ success: true, data: job });
-    } catch {
-      return Response.json({ success: false, code: 'BACKUP_SCHEDULED_JOB_FAILED' }, { status: 503 });
-    }
+    if (path !== '/__test/scheduled-backup' || request.method !== 'POST') return new Response('Not found', { status: 404 });
+    const enqueued = await coordinator.actor.enqueueBackup({ force: false, skip_backup: false });
+    if (enqueued.ok !== true || !enqueued.data?.id) return Response.json({ success: false }, { status: 503 });
+    await processRivetScheduledWork(env, actorClientFactory);
+    const status = await coordinator.actor.status({ backup_id: enqueued.data.id });
+    return Response.json({ success: true, data: status.backup });
   },
 };

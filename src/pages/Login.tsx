@@ -15,6 +15,7 @@ function postLoginPath(fallback = '/dashboard'): string {
 import { APP_BUILD_DATE, APP_NAME, APP_VERSION, APP_GITHUB } from '../version';
 import { getApiBase } from '../config';
 import { validateLoginForm, firstError } from '../lib/formValidate';
+import { resolveLoginErrorMessage } from '../lib/loginError';
 import { fetchDemoConfig, isDemoToken, setDemoSession, startDemoGuides, type DemoConfig } from '../lib/demoSession';
 import { motion, AnimatePresence } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -170,11 +171,8 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
     let stopped = false;
     let timer: number | undefined;
     let inFlight = false;
-    let pendingHint = false;
-    let socket: WebSocket | undefined;
     const poll = async () => {
-      if (stopped) return;
-      if (inFlight) { pendingHint = true; return; }
+      if (stopped || inFlight) return;
       window.clearTimeout(timer);
       inFlight = true;
       if (document.visibilityState === 'hidden') {
@@ -237,30 +235,14 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
         }
       } catch { /* */ }
       inFlight = false;
-      if (!stopped) {
-        const delay = pendingHint ? 0 : 4000;
-        pendingHint = false;
-        timer = window.setTimeout(poll, delay);
-      }
+      if (!stopped) timer = window.setTimeout(poll, 4000);
     };
-    // Notification messages contain no state or credentials. A normal status
-    // request (and the existing D1-backed one-time completion) remains authoritative.
-    try {
-      const base = new URL(getApiBase() || window.location.origin, window.location.href);
-      if (base.origin === window.location.origin) {
-        base.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
-        base.pathname = `/api/auth/qr/session/${encodeURIComponent(token)}/watch`;
-        base.search = ''; base.hash = '';
-        socket = new WebSocket(base.toString());
-        socket.onopen = () => { void poll(); };
-        socket.onmessage = event => { if (event.data === 'changed') void poll(); };
-      }
-    } catch { /* polling remains available */ }
+    // The public D1 status read is authoritative; QR updates are polled without
+    // the retired MobileHub WebSocket notification path.
     void poll();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      if (socket) { socket.onopen = null; socket.onmessage = null; socket.close(); }
     };
   }, [token, navigate, phase, onSuccessFlash]);
 
@@ -840,7 +822,7 @@ export default function Login() {
         avatar_url?: string;
       };
       if (!res.ok) {
-        setError((data.code && REASON_MESSAGES[data.code]) || data.error || 'Échec de la connexion.');
+        setError(resolveLoginErrorMessage(data.code, data.error, REASON_MESSAGES, 'Échec de la connexion.'));
         if (data.code === 'TURNSTILE_FAILED') {
           pendingSubmitAt.current = 0;
           setTurnstileHint(true);

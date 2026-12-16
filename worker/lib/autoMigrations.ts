@@ -50,6 +50,10 @@ export async function runAutoSqlMigrationsForRequest(db: D1Database | null | und
  * proposals only; approval and all business mutation routes remain guarded. */
 export function requiresAutoSqlMigrations(method: string, path: string): boolean {
   const verb = method.toUpperCase();
+  // Login only touches auth-owned tables initialized by the auth handlers. The
+  // business schemas below are unrelated, and running every one before a demo
+  // login turns each DDL statement into a separate Rivet actor subrequest.
+  if (verb === 'POST' && path === '/api/auth/login') return false;
   // Crash intake uses its own report/rate-limit tables, not the tables rebuilt
   // by 0013–0020; allow it to record a migration-busy failure.
   if (verb === 'POST' && path === '/api/crash-reports') return false;

@@ -35,6 +35,7 @@ import { createConfiguredNativeMailbox, createNativeOtpSender } from '../lib/des
 import { addColumnIfMissing, forgetTableSchema } from '../lib/schema';
 import { ensureSecurityTables } from '../lib/authHelpers';
 import { parseClientData, policyFromEnv, expectedOrigin, verifyAuthentication, credentialDescriptors } from '../lib/webauthn';
+import { boundedAuthQrCall, createAuthQrActor, type AuthQrActorFactory, type AuthQrSession } from '../lib/authQrRivet';
 import { qrToSvg } from '../qrSvg';
 import {
   ensureRevokedWebTokensTable,
@@ -107,6 +108,8 @@ type DesktopV3Deps = {
   ) => Promise<void>;
   mailFetcher?: typeof fetch;
   turnstileFetcher?: typeof fetch;
+  /** Optional Rivet Actor factory injection for QR-session tests. */
+  createAuthQrActor?: AuthQrActorFactory;
 };
 
 class Failure extends Error {
@@ -420,17 +423,6 @@ async function ensureV3Schema(db: D1Database): Promise<void> {
     )
     .run();
 
-  // QR approval bound to a native v3 request (DPoP key + PKCE/state)
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS desktop_v3_qr (
-        request_id TEXT PRIMARY KEY,
-        qr_token TEXT NOT NULL UNIQUE,
-        expires_at INTEGER NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending'
-      )`,
-    )
-    .run();
   // Passkey challenge bound to a native v3 request
   await db
     .prepare(
@@ -535,6 +527,32 @@ async function pairingCode(row: { origin: string; id: string; challenge: string 
 
 export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): void {
   const app = new Hono<any>();
+  const authQrActorForEnv = deps.createAuthQrActor || createAuthQrActor;
+
+  async function authQrRpc<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+      return await boundedAuthQrCall(operation);
+    } catch {
+      return fail('UNAVAILABLE', 503);
+    }
+  }
+
+  function authQrFailure(code: string): never {
+    switch (code) {
+      case 'NOT_FOUND': return fail('INVALID_REQUEST');
+      case 'EXPIRED': return fail('EXPIRED', 410);
+      case 'DENIED': return fail('DENIED', 410);
+      case 'USED':
+      case 'CONFLICT': return fail('USED', 409);
+      case 'NOT_APPROVED':
+      case 'WAIT':
+      case 'NOT_CLAIMED': return fail('NOT_APPROVED', 409);
+      case 'DEVICE_MISMATCH': return fail('INVALID_PROOF', 401);
+      case 'NO_USER':
+      case 'DESKTOP_EXCHANGE_REQUIRED': return fail('INVALID_REQUEST');
+      default: return fail('UNAVAILABLE', 503);
+    }
+  }
 
   app.onError((error, c) => {
     const known = error instanceof Failure;
@@ -1102,6 +1120,8 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
       method: 'qr' | 'passkey';
       /** Explicit opt-in from the exchange request body. */
       rememberMe: boolean;
+      /** Best-effort side effect after D1 has atomically created the session. */
+      afterCommit?: () => Promise<void>;
     },
   ) {
     const { reqRow, dpop, identity } = opts;
@@ -1136,6 +1156,9 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
     ]);
     const tail = committed.slice(dpop.consumeStatements.length);
     if (tail.some((r) => Number(r?.meta?.changes || 0) !== 1)) return genericAuthFailure();
+    if (opts.afterCommit) {
+      try { await opts.afterCommit(); } catch { /* D1 is authoritative after session commit; the QR reservation expires safely. */ }
+    }
     await deps.audit(c, {
       username: identity.username,
       role: identity.role,
@@ -1176,36 +1199,46 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
   }
 
   // 4b. QR login: the phone (already signed in) approves; the desktop exchanges with its key + PKCE.
+  // Rivet owns all short-lived QR state. D1 remains the source of truth for the
+  // native request, DPoP replay protection, and the resulting desktop session.
   app.post(`${NATIVE_V3}/qr/start`, async (c) => {
     if (!nativePresentationEnabled(c.env)) fail('METHOD_DISABLED', 503);
     const b = await readJsonBody(c, proofFields);
     const { row, dpop } = await verifyDesktopProof(c, b);
     requireUsableNativeRequest(row);
     await budget(c.env.DB, 'v3-qr-start-ip', c.req.header('CF-Connecting-IP')!, 600_000, 20);
-    await ensureSecurityTables(c.env.DB);
-    const token = randHex();
     const now = Date.now();
     const expires = Math.min(now + QR_TTL_MS, Number(row.expires_at));
-    const res: any[] = await c.env.DB.batch([
+    const consumed: any[] = await c.env.DB.batch([
       ...dpop.consumeStatements,
       c.env.DB
-        .prepare("INSERT INTO desktop_v3_qr (request_id, qr_token, expires_at, status) SELECT id, ?, ?, 'pending' FROM desktop_v3_requests WHERE id=? AND status='verified' AND expires_at>?")
-        .bind(token, expires, row.id, now),
-      c.env.DB
-        .prepare(`INSERT INTO qr_login_sessions (token, username, role, created_by, status, expires_at) VALUES (?, '', '', 'desktop-v3', 'pending', ?)`)
-        .bind(token, new Date(expires).toISOString()),
+        .prepare("UPDATE desktop_v3_requests SET status='verified' WHERE id=? AND status='verified' AND expires_at>? AND device_thumbprint=?")
+        .bind(row.id, now, dpop.thumbprint),
     ]).catch(() => fail('USED', 409));
-    if (res.slice(dpop.consumeStatements.length).some((r) => Number(r?.meta?.changes || 0) !== 1)) fail('USED', 409);
-    const qrUrl = `${row.origin}/login/qr?t=${token}&mode=pc`;
+    if (consumed.slice(dpop.consumeStatements.length).some((r) => Number(r?.meta?.changes || 0) !== 1)) fail('USED', 409);
+
+    const created: any = await authQrRpc(() => authQrActorForEnv(c.env).create({
+      token: randHex(),
+      username: '',
+      role: '',
+      created_by: 'desktop-v3',
+      request_id: row.id,
+      expires_at: expires,
+      now,
+    }));
+    if (!created?.ok || !created.data) authQrFailure(String(created?.code || 'AUTH_QR_UNAVAILABLE'));
+    const qr = created.data as AuthQrSession;
+    if (qr.created_by !== 'desktop-v3' || qr.request_id !== row.id) fail('UNAVAILABLE', 503);
+    const qrUrl = `${row.origin}/login/qr?t=${qr.token}&mode=pc`;
     let qrSvg = '';
     try { qrSvg = qrToSvg(qrUrl, 220, 2); } catch { /* client can render qr_url itself */ }
     return c.json({
       success: true,
       data: {
-        status: 'pending',
+        status: qr.status,
         qr_url: qrUrl,
         qr_svg: qrSvg,
-        expires_in: Math.max(1, Math.floor((expires - now) / 1000)),
+        expires_in: Math.max(1, Math.floor((qr.expires_at - now) / 1000)),
         interval: Math.floor(QR_POLL_INTERVAL_MS / 1000),
       },
     }, 201);
@@ -1217,13 +1250,17 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
     const rememberMe = parseRememberMe(b);
     const { row, dpop } = await verifyDesktopProof(c, b, { ignoreRequestExpiry: true });
     await budget(c.env.DB, 'v3-qr-poll', row.id, 300_000, 150);
-    const link: any = await c.env.DB.prepare('SELECT * FROM desktop_v3_qr WHERE request_id=?').bind(row.id).first();
-    if (!link) { await consumeOnly(c, dpop); fail('INVALID_REQUEST'); }
-    const qr: any = await c.env.DB.prepare('SELECT * FROM qr_login_sessions WHERE token=?').bind(link.qr_token).first();
     const now = Date.now();
-    if (!qr || link.status === 'consumed' || qr.status === 'consumed') { await consumeOnly(c, dpop); fail('USED', 409); }
+    const found: any = await authQrRpc(() => authQrActorForEnv(c.env).getByRequestId({ request_id: row.id, now }));
+    if (!found?.ok || !found.data || found.data.created_by !== 'desktop-v3') {
+      await consumeOnly(c, dpop);
+      if (found?.code && found.code !== 'NOT_FOUND') authQrFailure(String(found.code));
+      fail('INVALID_REQUEST');
+    }
+    const qr = found.data as AuthQrSession;
+    if (qr.status === 'consumed') { await consumeOnly(c, dpop); fail('USED', 409); }
     if (qr.status === 'denied') { await consumeOnly(c, dpop); fail('DENIED', 410); }
-    if (link.expires_at <= now || qr.status === 'expired' || Date.parse(String(qr.expires_at || '')) <= now) {
+    if (qr.status === 'expired' || (qr.expires_at <= now && qr.exchange_reserved !== true)) {
       await consumeOnly(c, dpop);
       fail('EXPIRED', 410);
     }
@@ -1233,24 +1270,45 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
     }
     const identity = await deps.currentIdentity(c.env, String(qr.username || ''), String(qr.role || ''));
     if (!identity) { await consumeOnly(c, dpop); return genericAuthFailure(); }
+
+    // Reserve the approved Actor record first, but do not consume it yet. The
+    // D1 batch is authoritative for DPoP replay protection and session creation;
+    // only after that succeeds do we best-effort finalize the Actor state. This
+    // leaves an approved reservation retryable if the D1 commit fails.
+    let reserved: any;
+    try {
+      reserved = await authQrRpc(() => authQrActorForEnv(c.env).reserveDesktopV3({
+        request_id: row.id,
+        token: qr.token,
+        username: identity.username,
+        role: identity.role,
+        now: Date.now(),
+      }));
+    } catch (error) {
+      await consumeOnly(c, dpop);
+      throw error;
+    }
+    if (!reserved?.ok) {
+      await consumeOnly(c, dpop);
+      authQrFailure(String(reserved?.code || 'AUTH_QR_UNAVAILABLE'));
+    }
     return commitSession(c, {
       reqRow: row,
       dpop,
       identity,
       method: 'qr',
       rememberMe,
-      guards: [
-        c.env.DB
-          .prepare("UPDATE qr_login_sessions SET status='consumed', consumed_at=datetime('now') WHERE token=? AND status='approved' AND created_by='desktop-v3' AND username=? AND role=?")
-          .bind(link.qr_token, identity.username, identity.role),
-        c.env.DB
-          .prepare("UPDATE desktop_v3_qr SET status='consumed' WHERE request_id=? AND status='pending' AND expires_at>?")
-          .bind(row.id, now),
-      ],
-      insertWhen: [
-        { sql: "EXISTS (SELECT 1 FROM desktop_v3_qr WHERE request_id=? AND qr_token=? AND status='consumed')", params: [row.id, link.qr_token] },
-        { sql: "EXISTS (SELECT 1 FROM qr_login_sessions WHERE token=? AND status='consumed' AND username=? AND role=?)", params: [link.qr_token, identity.username, identity.role] },
-      ],
+      guards: [],
+      insertWhen: [],
+      afterCommit: async () => {
+        await authQrRpc(() => authQrActorForEnv(c.env).consumeDesktopV3({
+          request_id: row.id,
+          token: qr.token,
+          username: identity.username,
+          role: identity.role,
+          now: Date.now(),
+        }));
+      },
     });
   });
 

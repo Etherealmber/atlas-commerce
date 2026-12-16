@@ -4,7 +4,8 @@ import { registerDashboardIntegrityRoutes } from '../routes/dashboardIntegrity';
 
 vi.mock('../lib/cache', () => ({
   DEFAULT_CACHE_TTL: 1800,
-  doCacheGet: vi.fn(async (_hub: unknown, _kv: unknown, key: string) => key === 'dash' ? { productCount: 4 } : { products_low: 2, employees_pay_due: 8 }),
+  getCacheGen: vi.fn(async () => 1),
+  doCacheGet: vi.fn(async (_kv: unknown, key: string) => key === 'dash' ? { productCount: 4 } : { products_low: 2, employees_pay_due: 8 }),
   doCachePut: vi.fn(),
 }));
 

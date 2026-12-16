@@ -35,13 +35,14 @@ import './styles/guard-confirm.css'; /* « Abandonner la saisie ? » above dialo
 import './styles/atlas-agent-workspace.css'; /* Agent workspace, before dark overrides */
 import './styles/luxury-settings.css'; /* restrained settings surfaces; :not(#lux) outranks dark-force */
 import './styles/floating-sidebar.css'; /* shared navigation surface */
-import './styles/dark-force.css'; /* absolute last — dark surfaces */
 import { isNativeApp } from './config';
 import { applyDensityFromStorage } from './lib/density';
 import { installCrashReporting } from './lib/crashReporter';
 import { installUnsavedGuards } from './lib/unsavedGuard';
 import { installScrollGutter } from './lib/scrollGutter';
 import { installI18n } from './i18n';
+import './styles/search-profile-polish.css'; /* scoped dialog contrast and layout */
+import './styles/dark-force.css'; /* last theme stylesheet — dark surfaces */
 import './styles/rtl.css'; /* Arabic: right-to-left shell */
 import './styles/controls.css'; /* shared checkbox / select look — after every theme file */
 
@@ -61,12 +62,16 @@ try {
       color: #0f172a !important;
       border-right: 1px solid #e8eaef !important;
     }
-    html[data-theme="dark"] .sidebar, html[data-theme="dark"] aside.sidebar,
+    html[data-theme="dark"] .sidebar, html[data-theme="dark"] aside.sidebar {
+      background: #171719 !important;
+      color: #e4e4e7 !important;
+      border-color: #303036 !important;
+    }
     html[data-theme="dark"] .ac-topbar, html[data-theme="dark"] .settings-topbar,
     html[data-theme="dark"] .content, html[data-theme="dark"] body {
-      background: #121215 !important;
+      background: #111113 !important;
       color: #e4e4e7 !important;
-      border-color: rgba(255, 255, 255, 0.08) !important;
+      border-color: #303036 !important;
     }
     html[data-theme="dark"] .ac-mail-panel .ac-notif-item,
     html[data-theme="dark"] button.ac-notif-item {
@@ -77,12 +82,12 @@ try {
     html[data-theme="dark"] .ac-mail-panel .ac-notif-item:hover,
     html[data-theme="dark"] button.ac-notif-item:hover,
     html[data-theme="dark"] button.ac-notif-item:active {
-      background: #27272b !important;
+      background: #27272a !important;
       color: #fafafa !important;
     }
     html[data-theme="dark"] .account-menu-panel .account-menu-item,
     html[data-theme="dark"] .account-menu-panel--portal .account-menu-item {
-      background: #27272b !important;
+      background: #27272a !important;
       color: #f4f4f5 !important;
       border: 1px solid rgba(255, 255, 255, 0.08) !important;
     }
@@ -90,7 +95,7 @@ try {
     .sidebar nav a { color: #475569 !important; }
     html[data-theme="dark"] .sidebar nav a { color: #a1a1aa !important; }
     .sidebar nav a.active { background: #f1f5f9 !important; color: #0f172a !important; }
-    html[data-theme="dark"] .sidebar nav a.active { background: #27272b !important; color: #fafafa !important; }
+    html[data-theme="dark"] .sidebar nav a.active { background: #27272a !important; color: #fafafa !important; }
     [data-atlas-delete-btn="1"], .ac-timed-delete [role="button"],
     button.ac-timed-delete-btn, .ac-timed-delete-btn, .ac-btn.ac-btn-delete,
     .content button.ac-timed-delete-btn, .content button.danger.ac-timed-delete-btn,

@@ -4,11 +4,12 @@
  */
 
 const DB_NAME = 'atlas-commerce-offline';
-const DB_VER = 4;
+const DB_VER = 5;
 const STORE = 'products';
 const OUTBOX = 'outbox';
 const META = 'meta';
 const LOCATIONS = 'locations';
+const PLACEMENTS = 'placements';
 const OFFLINE_INV_OPS = 'offline_inv_ops';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -38,6 +39,10 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(LOCATIONS)) {
         db.createObjectStore(LOCATIONS, { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains(PLACEMENTS)) {
+        const placements = db.createObjectStore(PLACEMENTS, { keyPath: 'key' });
+        placements.createIndex('product_id', 'product_id', { unique: false });
+      }
       if (!db.objectStoreNames.contains(OFFLINE_INV_OPS)) {
         const s = db.createObjectStore(OFFLINE_INV_OPS, { keyPath: 'seq', autoIncrement: true });
         s.createIndex('operation_id', 'operation_id', { unique: true });
@@ -66,21 +71,36 @@ function mapProduct(p: any) {
   };
 }
 
-/** Bulk upsert products (single transaction). Clears only once per full sync. */
+/** Upsert the catalog rows returned by the API without assuming the response is complete. */
 export async function cacheProducts(products: any[]): Promise<number> {
-  if (!products?.length) return 0;
+  const snapshot = Array.isArray(products) ? products : [];
+  if (snapshot.length === 0) return 0;
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, 'readwrite');
     const store = tx.objectStore(STORE);
-    store.clear();
     let n = 0;
-    for (const p of products) {
+    for (const p of snapshot) {
       if (!p?.id) continue;
       store.put(mapProduct(p));
       n++;
     }
     tx.oncomplete = () => resolve(n);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function updateCachedProductStock(productId: number, stockQuantity: number): Promise<void> {
+  if (!Number.isInteger(productId) || productId <= 0 || !Number.isFinite(stockQuantity)) return;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    const req = store.get(productId);
+    req.onsuccess = () => {
+      if (req.result) store.put({ ...req.result, stock_quantity: stockQuantity, cached_at: Date.now() });
+    };
+    tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
 }
@@ -188,7 +208,7 @@ export function isOnline(): boolean {
 /** Request Background Sync so offline scans flush when connectivity returns */
 async function requestBackgroundSync(tag = 'atlas-outbox-sync'): Promise<boolean> {
   try {
-    if (!('serviceWorker' in navigator)) return false;
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
     const reg = await navigator.serviceWorker.ready;
     // Background Sync API (Chrome/Android). iOS Safari ignores — online event still works.
     if ('sync' in reg) {
@@ -239,6 +259,91 @@ export async function cacheLocations(locations: any[]): Promise<number> {
   });
 }
 
+export async function cacheProductPlacements(productId: number, placements: any[]): Promise<number> {
+  if (!Number.isInteger(productId) || productId <= 0) return 0;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PLACEMENTS, 'readwrite');
+    const store = tx.objectStore(PLACEMENTS);
+    let count = 0;
+    for (const placement of Array.isArray(placements) ? placements : []) {
+      const locationId = Number(placement?.location_id ?? placement?.id);
+      const rawQuantity = placement?.quantity;
+      const rawRevision = placement?.revision;
+      if (rawQuantity == null || rawRevision == null || rawQuantity === '' || rawRevision === '') continue;
+      const quantity = Number(rawQuantity);
+      const revision = Number(rawRevision);
+      if (!Number.isInteger(locationId) || locationId <= 0 || !Number.isFinite(quantity) || !Number.isInteger(revision) || revision < 0) continue;
+      store.put({
+        key: `${productId}:${locationId}`,
+        product_id: productId,
+        location_id: locationId,
+        id: locationId,
+        code: String(placement?.code || ''),
+        name: String(placement?.name || `Emplacement ${locationId}`),
+        is_default: !!placement?.is_default,
+        quantity,
+        revision,
+        cached_at: Date.now(),
+      });
+      count++;
+    }
+    tx.oncomplete = () => resolve(count);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function listCachedProductPlacements(productId: number): Promise<any[]> {
+  if (!Number.isInteger(productId) || productId <= 0) return [];
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(PLACEMENTS, 'readonly').objectStore(PLACEMENTS).index('product_id').getAll(productId);
+    req.onsuccess = () => resolve((req.result || []).sort((a: any, b: any) => Number(b.is_default) - Number(a.is_default)));
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function updateCachedProductPlacement(
+  productId: number,
+  locationId: number,
+  quantity: number,
+  revision: number,
+): Promise<void> {
+  if (!Number.isInteger(productId) || productId <= 0 || !Number.isInteger(locationId) || locationId <= 0) return;
+  if (!Number.isFinite(quantity) || !Number.isInteger(revision) || revision < 0) return;
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([PLACEMENTS, LOCATIONS], 'readwrite');
+    const placements = tx.objectStore(PLACEMENTS);
+    const existingReq = placements.get(`${productId}:${locationId}`);
+    const locationReq = tx.objectStore(LOCATIONS).get(locationId);
+    let existing: any;
+    let location: any;
+    let haveExisting = false;
+    let haveLocation = false;
+    const save = () => {
+      if (!haveExisting || !haveLocation || (!existing && !location)) return;
+      placements.put({
+        ...existing,
+        key: `${productId}:${locationId}`,
+        product_id: productId,
+        location_id: locationId,
+        id: locationId,
+        code: existing?.code || location?.code || '',
+        name: existing?.name || location?.name || `Emplacement ${locationId}`,
+        is_default: existing?.is_default ?? !!location?.is_default,
+        quantity,
+        revision,
+        cached_at: Date.now(),
+      });
+    };
+    existingReq.onsuccess = () => { existing = existingReq.result; haveExisting = true; save(); };
+    locationReq.onsuccess = () => { location = locationReq.result; haveLocation = true; save(); };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function listCachedLocations(): Promise<any[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
@@ -264,7 +369,9 @@ export interface QueuedOfflineInventoryOp {
   client_occurred_at: string;
   product_name?: string;
   location_name?: string;
-  status: 'pending' | 'conflict' | 'failed';
+  status: 'pending' | 'conflict' | 'failed' | 'blocked';
+  actor_username?: string;
+  source_api_base?: string;
   conflict?: { current_quantity: number; current_revision: number; product_total?: number };
   error_message?: string;
 }
@@ -287,11 +394,11 @@ export async function enqueueOfflineInventoryOp(
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
-  await requestBackgroundSync('atlas-offline-inv-ops');
+  void requestBackgroundSync('atlas-offline-inv-ops');
   return item;
 }
 
-async function listOfflineInventoryOps(): Promise<QueuedOfflineInventoryOp[]> {
+export async function listOfflineInventoryOps(): Promise<QueuedOfflineInventoryOp[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const req = db.transaction(OFFLINE_INV_OPS, 'readonly').objectStore(OFFLINE_INV_OPS).getAll();
@@ -304,11 +411,13 @@ async function listOfflineInventoryOps(): Promise<QueuedOfflineInventoryOp[]> {
   });
 }
 
-export async function countOfflineInventoryOps(): Promise<{ pending: number; conflicts: number; total: number }> {
+export async function countOfflineInventoryOps(): Promise<{ pending: number; conflicts: number; failed: number; blocked: number; total: number }> {
   const rows = await listOfflineInventoryOps();
   const pending = rows.filter((r) => r.status === 'pending').length;
   const conflicts = rows.filter((r) => r.status === 'conflict').length;
-  return { pending, conflicts, total: rows.length };
+  const failed = rows.filter((r) => r.status === 'failed').length;
+  const blocked = rows.filter((r) => r.status === 'blocked').length;
+  return { pending, conflicts, failed, blocked, total: rows.length };
 }
 
 async function removeOfflineInventoryOpBySeq(seq: number): Promise<void> {
@@ -319,6 +428,11 @@ async function removeOfflineInventoryOpBySeq(seq: number): Promise<void> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+export async function discardOfflineInventoryOp(seq: number): Promise<void> {
+  if (!Number.isInteger(seq) || seq <= 0) return;
+  await withOfflineInventoryLock(() => removeOfflineInventoryOpBySeq(seq));
 }
 
 async function updateOfflineInventoryOp(item: QueuedOfflineInventoryOp): Promise<void> {
@@ -335,35 +449,58 @@ export type OfflineOpSendOutcome =
   | { kind: 'applied'; data: any }
   | { kind: 'conflict'; current_quantity: number; current_revision: number; product_total?: number; message: string }
   | { kind: 'terminal_error'; status: number; code?: string; message: string }
+  | { kind: 'blocked'; message: string }
   | { kind: 'retryable_error'; message: string };
 
-/**
- * Flush pending offline inventory operations in strict FIFO order.
- * - 200 -> delete from queue
- * - 409 COUNT_CONFLICT -> mark status='conflict' (visible, never retried in a loop)
- * - Other 4xx -> mark status='failed' (terminal, never retried in a loop)
- * - 5xx / network error -> keep status='pending' with same operation_id to retry later
- */
-export async function flushOfflineInventoryOps(
+/** Pure queue driver; callbacks let tests exercise replay without a browser IndexedDB. */
+export async function flushOfflineInventoryRows(
+  rows: QueuedOfflineInventoryOp[],
   sender: (op: QueuedOfflineInventoryOp) => Promise<OfflineOpSendOutcome>,
-): Promise<{ applied: number; conflicts: number; failed: number; remaining: number }> {
-  const rows = await listOfflineInventoryOps();
+  persist: {
+    remove: (seq: number) => Promise<void>;
+    update: (op: QueuedOfflineInventoryOp) => Promise<void>;
+  },
+): Promise<{ applied: number; conflicts: number; failed: number; blocked: number; remaining: number }> {
   let applied = 0;
   let conflicts = 0;
   let failed = 0;
+  let blocked = 0;
   let remaining = 0;
+  const pendingFrom = (index: number) => rows.slice(index).filter((row) => row.status === 'pending').length;
 
-  for (const item of rows) {
-    if (item.status !== 'pending' || item.seq == null) {
-      if (item.status === 'conflict') conflicts++;
-      continue;
+  for (let index = 0; index < rows.length; index++) {
+    const item = rows[index];
+    if (item.status === 'conflict') {
+      conflicts++;
+      remaining = pendingFrom(index + 1);
+      break;
     }
-    const outcome = await sender(item);
+    if (item.status === 'failed') {
+      failed++;
+      remaining = pendingFrom(index + 1);
+      break;
+    }
+    if (item.status !== 'pending' && item.status !== 'blocked') continue;
+    if (item.seq == null) {
+      remaining = pendingFrom(index);
+      break;
+    }
+
+    let outcome: OfflineOpSendOutcome;
+    try {
+      outcome = await sender(item);
+    } catch (error) {
+      outcome = {
+        kind: 'retryable_error',
+        message: error instanceof Error ? error.message : 'Erreur de synchronisation.',
+      };
+    }
+
     if (outcome.kind === 'applied') {
-      await removeOfflineInventoryOpBySeq(item.seq);
+      await persist.remove(item.seq);
       applied++;
     } else if (outcome.kind === 'conflict') {
-      await updateOfflineInventoryOp({
+      await persist.update({
         ...item,
         status: 'conflict',
         conflict: {
@@ -374,19 +511,54 @@ export async function flushOfflineInventoryOps(
         error_message: outcome.message,
       });
       conflicts++;
+      remaining = pendingFrom(index + 1);
+      break;
     } else if (outcome.kind === 'terminal_error') {
-      await updateOfflineInventoryOp({
-        ...item,
-        status: 'failed',
-        error_message: outcome.message,
-      });
+      await persist.update({ ...item, status: 'failed', error_message: outcome.message });
       failed++;
+      remaining = pendingFrom(index + 1);
+      break;
+    } else if (outcome.kind === 'blocked') {
+      await persist.update({ ...item, status: 'blocked', error_message: outcome.message });
+      blocked++;
+      remaining = pendingFrom(index + 1);
+      break;
     } else {
-      remaining++;
-      // Stop FIFO replay so later operations preserve causal order
+      // Keep this operation and all later ones pending with the same IDs; the
+      // next attempt must not overtake an uncertain earlier write.
+      if (item.status === 'blocked') {
+        await persist.update({ ...item, status: 'pending', error_message: outcome.message });
+      }
+      remaining = pendingFrom(index) + (item.status === 'blocked' ? 1 : 0);
       break;
     }
   }
 
-  return { applied, conflicts, failed, remaining };
+  return { applied, conflicts, failed, blocked, remaining };
+}
+
+/** A browser-managed, origin-wide lock. Without Web Locks, fail closed rather
+ * than rely on expiring localStorage leases that can overlap a stalled tab. */
+export async function withOfflineInventoryLock<T>(work: () => Promise<T>): Promise<T> {
+  if (typeof navigator === 'undefined' || !navigator.locks?.request) {
+    throw new Error('Synchronisation stock indisponible : verrou inter-onglets non pris en charge.');
+  }
+  return navigator.locks.request('atlas-offline-inventory-mutations', { mode: 'exclusive' }, work);
+}
+
+/** Caller must hold the inventory lock. */
+export async function flushOfflineInventoryOpsLocked(
+  sender: (op: QueuedOfflineInventoryOp) => Promise<OfflineOpSendOutcome>,
+): Promise<{ applied: number; conflicts: number; failed: number; blocked: number; remaining: number }> {
+  const rows = await listOfflineInventoryOps();
+  return flushOfflineInventoryRows(rows, sender, {
+    remove: removeOfflineInventoryOpBySeq,
+    update: updateOfflineInventoryOp,
+  });
+}
+
+export function flushOfflineInventoryOps(
+  sender: (op: QueuedOfflineInventoryOp) => Promise<OfflineOpSendOutcome>,
+): Promise<{ applied: number; conflicts: number; failed: number; blocked: number; remaining: number }> {
+  return withOfflineInventoryLock(() => flushOfflineInventoryOpsLocked(sender));
 }

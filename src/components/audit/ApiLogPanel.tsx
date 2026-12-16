@@ -259,14 +259,14 @@ function JournalArchive({ onOpen, r2Only = false }: { onOpen: (row: any) => void
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [invalidCount, setInvalidCount] = useState(0);
-  const [buffer, setBuffer] = useState<{ pending_at_least: number; has_more: boolean; alarm_scheduled: boolean } | null>(null);
+  const [buffer, setBuffer] = useState<{ pending_at_least: number; has_more: boolean; scheduled_drain?: string } | null>(null);
   const [bufferError, setBufferError] = useState(false);
   const generation = useRef(0);
   const refreshBuffer = async () => {
     if (!r2Only) return;
     try {
       const result = await api.getJournalBufferStatus();
-      if (!result.data || typeof result.data.pending_at_least !== 'number' || typeof result.data.alarm_scheduled !== 'boolean') throw new Error('invalid response');
+      if (!result.data || typeof result.data.pending_at_least !== 'number' || result.data.backend !== 'rivet') throw new Error('invalid response');
       setBuffer(result.data); setBufferError(false);
     } catch { setBuffer(null); setBufferError(true); }
   };
@@ -349,8 +349,8 @@ function JournalArchive({ onOpen, r2Only = false }: { onOpen: (row: any) => void
         </div>
       </section>
     </>}
-    {buffer && buffer.pending_at_least > 0 && <p role="status">{buffer.pending_at_least}{buffer.has_more ? '+' : ''} entrée(s) en attente de transfert vers R2{buffer.alarm_scheduled ? '.' : ' ; aucune alarme de transfert n’est programmée.'}</p>}
-    {bufferError && r2Only && <p role="status">État de la file R2 indisponible ; la liste ne permet pas de confirmer que tous les événements ont été enregistrés.</p>}
+    {buffer && buffer.pending_at_least > 0 && <p role="status">{buffer.pending_at_least}{buffer.has_more ? '+' : ''} entrée(s) en attente dans la file Rivet ; drain Worker {buffer.scheduled_drain === 'every-15-minutes' ? 'planifié toutes les 15 minutes.' : 'planifié.'}</p>}
+    {bufferError && r2Only && <p role="status">État de la file Rivet indisponible ; la liste ne permet pas de confirmer que tous les événements ont été livrés.</p>}
     {message && <p role="status">{message}{buffer?.pending_at_least ? ' Des événements attendent encore leur transfert.' : ''}</p>}
     {invalidCount > 0 && <p role="alert">{invalidCount} objet(s) ignoré(s) : nom invalide ou hors période de conservation.</p>}
     {entries.some(entry => entry.unreadable) && <p role="alert">Certaines entrées R2 ne peuvent pas être déchiffrées ou ont disparu. Vérifiez la clé et la configuration du journal.</p>}

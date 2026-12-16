@@ -6,12 +6,17 @@ export interface Env {
   /** Optional second D1 (migration target, e.g. atlas-db). Absent in prod until the binding is added. */
   DB_TARGET?: D1Database;
   ASSETS: Fetcher;
-  /** Optional KV for short-lived read cache (dashboard, settings). Reduces D1 free-tier load. */
+  /** Cloudflare KV for rate limits, operational state, and default shared read cache. */
   CACHE?: KVNamespace;
-  /** Free-tier Durable Object for mobile pending counts */
-  MOBILE_HUB?: DurableObjectNamespace;
+  /** Optional shared read-cache provider: 'cloudflare' (default) or 'upstash'. */
+  CACHE_BACKEND?: string;
+  /** Upstash REST URL/tokens; server-side bindings only, never expose to clients. */
+  UPSTASH_REDIS_REST_URL?: string;
+  /** Required read/write token for the selected Upstash cache backend. */
+  UPSTASH_REDIS_REST_TOKEN?: string;
+  /** Optional read-only token for health checks; blank/missing falls back to the read/write token. */
+  UPSTASH_REDIS_REST_READONLY_TOKEN?: string;
   AGENT_EXPORT_PUBLIC_ORIGIN?: string;
-  AGENT_QUOTA_HUB?: DurableObjectNamespace;
   /** Stable 32-hex deployment namespace for Agent quota preview and Supabase memory. */
   AGENT_QUOTA_NAMESPACE?: string;
   /** Explicit fresh-start Supabase Agent memory selection; requires provisioned schema. */
@@ -28,11 +33,6 @@ export interface Env {
   AGENT_QUOTA_EXISTING_USERS?: string;
   /** Disabled until strict Supabase quota enforcement and cutover are ready. */
   AGENT_QUOTA_PROVISIONING?: string;
-  RESTORE_HUB?: DurableObjectNamespace;
-  /** Atomic document number sequences */
-  NUMBER_HUB?: DurableObjectNamespace;
-  /** Demo sandboxes (« test / test »): one SQLite Durable Object per fingerprint. */
-  DEMO_HUB?: DurableObjectNamespace;
   /** Set to '1' only inside a demo sandbox request. */
   ATLAS_DEMO?: string;
   /** R2 bucket for product/company images — company-stock-images */
@@ -59,7 +59,8 @@ export interface Env {
   SUPABASE_JOURNAL_SECRET_KEY?: string;
   SUPABASE_JOURNAL_PUBLISHABLE_KEY?: string;
   SUPABASE_JOURNAL_JWKS_URL?: string;
-  JOURNAL_BUFFER?: DurableObjectNamespace;
+  /** Encrypted journal queue/consumer backend. Rivet is the only supported backend. */
+  JOURNAL_BUFFER_BACKEND?: string;
   /** Optional best-effort audit shadow, disabled unless explicitly enabled. */
   JOURNAL_AUDIT_SHADOW?: string;
   JOURNAL_AUDIT_NAMESPACE?: string;
@@ -83,7 +84,7 @@ export interface Env {
   GITHUB_WEB_ISSUE_TOKEN?: string;
   /** owner/repo for web reports (default Etherealmber/atlas-commerce). */
   GITHUB_WEB_ISSUE_REPO?: string;
-  /** Public Rivet endpoint used by the owner-only Actor bridge. */
+  /** Rivet endpoint used by the owner-only Actor bridge and the isolated business-demo actor. */
   RIVET_ENDPOINT?: string;
   /** Rivet cluster token; configure only as a Worker Secret, never as a var. */
   RIVET_TOKEN?: string;
@@ -146,6 +147,8 @@ export interface Env {
   FINANCE_REQUIRE_WASM?: string;
   /** Optional explicit fallback mode ('ts-fallback') for non-WASM dev/test environments. */
   FINANCE_ENGINE_MODE?: string;
+  RUST_SHADOW_ENABLED?: string;
+  RUST_SHADOW_SAMPLE_RATE?: string;
   /** Enable v2 phone approval in addition to discovery; use only after client/staging validation. */
   DESKTOP_NATIVE_V2_PHONE_APPROVAL?: string;
   /** Desktop v3 production auth gates — keep disabled until full protocol & clients are ready. */

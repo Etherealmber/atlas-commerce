@@ -35,7 +35,8 @@ import {
   APP_TEAM_GITHUB,
   APP_INSTAGRAM,
   APP_DESCRIPTION,
-  RELEASE_096_PUBLISHED_AT,
+  RELEASE_097_PUBLISHED_AT,
+  RELEASE_097_NOTES_DATE,
 } from '../version';
 import { api } from '../api';
 import { isLoggedIn } from '../auth';
@@ -371,7 +372,7 @@ export default function About() {
         <article className="ac-metric">
           <span className="ac-metric-label">Version active</span>
           <strong className="ac-metric-val">v{APP_VERSION}</strong>
-          <span className="ac-metric-meta"><ReleaseTimestamp ownerPublishedAt={RELEASE_096_PUBLISHED_AT} noteDate="9 décembre 2026" lang={lang} now={releaseNow} /></span>
+          <span className="ac-metric-meta"><ReleaseTimestamp ownerPublishedAt={RELEASE_097_PUBLISHED_AT} noteDate={RELEASE_097_NOTES_DATE} lang={lang} now={releaseNow} /></span>
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Modules métier</span>

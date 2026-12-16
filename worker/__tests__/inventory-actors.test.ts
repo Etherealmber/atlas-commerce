@@ -269,6 +269,77 @@ describe('inventory actor responses', () => {
     const rows: any = await (await call(`/api/products/${id}/movements?full=1`, alice)).json();
     expect(rows.data.find((x: any) => x.reference === `mobile_action:${created.data.id}`)).toMatchObject({ created_by: 'admin', approved_by: 'admin' });
   });
+  it('invalidates mobile-action list and stats caches after completion, rejection, and queued cycle counts', async () => {
+    const previousCache = env.CACHE;
+    const cacheValues = new Map<string, string>();
+    env.CACHE = {
+      get: async (key: string) => cacheValues.get(key) ?? null,
+      put: async (key: string, value: string) => { cacheValues.set(key, value); },
+    };
+    const owner = await token('admin', 'owner'), stock = await token('alice', 'stock');
+    const readList = async (): Promise<any> => (await call('/api/mobile-actions?status=pending', stock)).json();
+    const readStats = async (): Promise<any> => (await call('/api/mobile-actions/stats', stock)).json();
+    const createAction = async (title: string) => {
+      const response = await call('/api/mobile-actions', stock, 'POST', { type: 'stock_check', title });
+      expect(response.status).toBe(201);
+      return (await response.json() as any).data;
+    };
+
+    vi.useFakeTimers();
+    try {
+      const completedAction = await createAction('Cache completion');
+      const warmCompletionList = await readList();
+      expect(warmCompletionList.data.some((action: any) => action.id === completedAction.id)).toBe(true);
+      expect((await readList()).cached).toBe(true);
+      const beforeCompletionStats = await readStats();
+      expect((await readStats()).cached).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(45_001);
+      const completion = await call(`/api/mobile-actions/${completedAction.id}/complete`, owner, 'POST', {});
+      expect(completion.status).toBe(200);
+      const afterCompletionList = await readList();
+      const afterCompletionStats = await readStats();
+      expect(afterCompletionList.cached).not.toBe(true);
+      expect(afterCompletionList.data.some((action: any) => action.id === completedAction.id)).toBe(false);
+      expect(afterCompletionStats.cached).not.toBe(true);
+      expect(afterCompletionStats.data.pending).toBe(beforeCompletionStats.data.pending - 1);
+
+      await vi.advanceTimersByTimeAsync(45_001);
+      const rejectedAction = await createAction('Cache rejection');
+      const beforeRejectionList = await readList();
+      expect(beforeRejectionList.data.some((action: any) => action.id === rejectedAction.id)).toBe(true);
+      const beforeRejectionStats = await readStats();
+      await readStats();
+
+      await vi.advanceTimersByTimeAsync(45_001);
+      const rejection = await call(`/api/mobile-actions/${rejectedAction.id}/reject`, owner, 'POST', { reason: 'Cache test' });
+      expect(rejection.status).toBe(200);
+      const afterRejectionList = await readList();
+      const afterRejectionStats = await readStats();
+      expect(afterRejectionList.cached).not.toBe(true);
+      expect(afterRejectionList.data.some((action: any) => action.id === rejectedAction.id)).toBe(false);
+      expect(afterRejectionStats.cached).not.toBe(true);
+      expect(afterRejectionStats.data.pending).toBe(beforeRejectionStats.data.pending - 1);
+
+      const beforeQueueStats = await readStats();
+      await readList();
+      await vi.advanceTimersByTimeAsync(45_001);
+      const queued = await call('/api/inventory/cycle-count/batch', stock, 'POST', {
+        lines: [{ product_id: 1, counted_qty: 0 }], note: 'Cache test',
+      });
+      expect(queued.status).toBe(201);
+      const afterQueueList = await readList();
+      const afterQueueStats = await readStats();
+      expect(afterQueueList.cached).not.toBe(true);
+      expect(afterQueueList.data.some((action: any) => action.title === 'Inventaire 1 produit(s)')).toBe(true);
+      expect(afterQueueStats.cached).not.toBe(true);
+      expect(afterQueueStats.data.pending).toBe(beforeQueueStats.data.pending + 1);
+    } finally {
+      vi.useRealTimers();
+      if (previousCache === undefined) delete env.CACHE;
+      else env.CACHE = previousCache;
+    }
+  });
   it('automatically attributes direct cycle counts without inventing an approver', async () => {
     const productId = sqlite.prepare("SELECT id FROM products WHERE sku='ACTOR-1'").get().id;
     const t = await token('bob', 'stock');

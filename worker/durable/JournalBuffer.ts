@@ -9,6 +9,7 @@ const MAX_BATCH = 25;
 const MAX_BYTES = 100_000;
 const CURSOR = 'meta/drain-cursor';
 const FAILURE = 'meta/last-failure';
+const RIVET_MIGRATION_CURSOR = 'meta/rivet-migration-cursor';
 const PATH = /^(?:api|audit)-journal\/v1\/\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[0-9a-f-]{36}\.journal$/;
 type Item = { path: string; bytes: Uint8Array; destination?: 'r2' | 'supabase' };
 
@@ -31,6 +32,12 @@ function equal(a: Uint8Array, b: Uint8Array) {
   return a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
 export class JournalBuffer {
   constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
 
@@ -41,6 +48,36 @@ export class JournalBuffer {
       const entries = await this.state.storage.list({ prefix: PREFIX, limit: 101 });
       const alarm = await this.state.storage.getAlarm();
       return Response.json({ pending_at_least: Math.min(entries.size, 100), has_more: entries.size > 100, alarm_scheduled: alarm !== null, last_failure: lastFailure || null }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    if (path === '/migration/cursor' && request.method === 'GET') {
+      return Response.json({ cursor: await this.state.storage.get<string>(RIVET_MIGRATION_CURSOR) || null }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    if (path === '/migration/cursor' && request.method === 'POST') {
+      const body = await request.json().catch(() => null) as { cursor?: unknown } | null;
+      const cursor = body?.cursor;
+      if (cursor !== null && cursor !== undefined && (typeof cursor !== 'string' || !PATH.test(cursor))) return new Response(null, { status: 400 });
+      await this.state.storage.transaction(async tx => {
+        if (cursor === null || cursor === undefined) await tx.delete(RIVET_MIGRATION_CURSOR);
+        else await tx.put(RIVET_MIGRATION_CURSOR, cursor);
+      });
+      return Response.json({ success: true }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+    if (request.method === 'GET' && path === '/migration/export') {
+      const url = new URL(request.url);
+      const after = url.searchParams.get('after') || '';
+      const limit = Number(url.searchParams.get('limit') || MAX_BATCH);
+      if ((after && !PATH.test(after)) || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_BATCH) return new Response(null, { status: 400 });
+      const entries = await this.state.storage.list<Item>({ prefix: PREFIX, limit, ...(after ? { startAfter: PREFIX + after } : {}) });
+      const items = [...entries.values()].map(item => ({
+        path: item.path,
+        ciphertext: encodeBase64(item.bytes),
+        destination: item.destination || 'r2',
+      }));
+      return Response.json({
+        items,
+        next_cursor: items.at(-1)?.path || null,
+        has_more: entries.size === limit,
+      }, { headers: { 'Cache-Control': 'no-store' } });
     }
     if (request.method !== 'POST' || path !== '/enqueue') return new Response(null, { status: 404 });
     const length = Number(request.headers.get('content-length') || 0);

@@ -5,8 +5,8 @@
   "compatibility_date": "2026-11-19",
   "compatibility_flags": ["nodejs_compat"],
   "preview_urls": false,
-  // Rebuilds and verifies `worker/wasm/atlas_finance_core.wasm` (cached when unchanged)
-  // whenever `wrangler dev` watches Rust source changes or `wrangler deploy --config wrangler.jsonc` runs.
+  // This Wrangler hook rebuilds only the required finance WASM. The optional Upstash
+  // artifact is built by the Vite/package pipeline; Worker runtime falls back to JSON if absent.
   "build": {
     "command": "node scripts/build-finance-wasm.mjs --strict",
     "watch_dir": [
@@ -15,7 +15,7 @@
       "rust-toolchain.toml"
     ]
   },
-  // v257 — Smart Placement: this Worker is D1/KV/DO-round-trip heavy (every
+  // v257 — Smart Placement: this Worker is D1/KV-round-trip heavy (every
   // API request runs several queries against a single-region D1 primary) while
   // all users sit in one country. Running the isolate next to those backends
   // removes one cross-region RTT per query. Declared here (not only in the
@@ -27,10 +27,10 @@
   // The job is idempotent (durable outbox + UNIQUE idem keys), so a missed or
   // duplicated trigger never re-notifies. POST /api/cron/finance-reminders
   // (CRON_SECRET) remains available for external schedulers.
-  // Scheduled workloads other than database backups are routed by exact
-  // expression in worker/index.ts. Database backups use cron-job.org only.
+  // cron-job.org enqueues scheduled backup requests. The one-minute Worker
+  // trigger only drains durable Rivet restore/backup jobs; it is not a backup schedule.
   "triggers": {
-    "crons": ["35 7 * * *", "*/15 * * * *"]
+    "crons": ["35 7 * * *", "*/15 * * * *", "* * * * *"]
   },
   "assets": {
     "directory": "./dist",
@@ -91,6 +91,7 @@
   // Public / non-secret config only. Everything sensitive → `wrangler secret put`
   "vars": {
     "ENVIRONMENT": "production",
+    "CACHE_BACKEND": "upstash",
     "RIVET_ENDPOINT": "https://haytamhgghts02-api.onrivet.dev",
     // Agent conversations and transcripts use Supabase only; missing credentials fail closed.
     // Existing R2 history is not imported or deleted. Agent encryption key is a Worker secret.
@@ -115,10 +116,11 @@
     "AGENT_DOCUMENTS_STORAGE": "supabase",
     // On deployment, expire inactive Agent conversations and process their image cleanup queue.
     "AGENT_CLEANUP_ENABLED": "1",
-    // Journal events use the encrypted Durable Object outbox → Supabase only.
-    // Install the Supabase schema and Worker secrets before deploying; no journal fallback.
+    // New journal events use the encrypted Rivet outbox → Supabase only.
+    // Install the Supabase schema and Worker secrets before deploying; no local or legacy queue fallback.
     // JOURNAL_ENCRYPTION_KEY must be installed as a Worker secret, not a var.
     "JOURNAL_ARCHIVE_MODE": "supabase",
+    "JOURNAL_BUFFER_BACKEND": "rivet",
     "CACHE_TTL_SECONDS": "900",
     "TURNSTILE_SITE_KEY": "0x4AAAAAAEco33YS31FvWems",
     // v259 — WebAuthn/passkeys capability config (non-secret). Hardened
@@ -180,63 +182,20 @@
   },
 
 
-  // SQLite Durable Objects
-  "durable_objects": {
-    "bindings": [
-      {
-        "name": "MOBILE_HUB",
-        "class_name": "MobileHub"
-      },
-      {
-        "name": "RESTORE_HUB",
-        "class_name": "RestoreHub"
-      },
-      {
-        "name": "NUMBER_HUB",
-        "class_name": "NumberHub"
-      },
-      {
-        "name": "AGENT_QUOTA_HUB",
-        "class_name": "AgentQuotaHub"
-      },
-      {
-        "name": "JOURNAL_BUFFER",
-        "class_name": "JournalBuffer"
-      },
-      {
-        "name": "DEMO_HUB",
-        "class_name": "DemoHub"
-      }
-    ]
-  },
+  // Keep the published migration sequence and explicitly retire the former
+  // RestoreHub namespace after restore/backup job state moves to Rivet.
   "migrations": [
-    {
-      "tag": "v1-mobile-hub",
-      "new_sqlite_classes": ["MobileHub"]
-    },
-    {
-      "tag": "v2-restore-hub",
-      "new_sqlite_classes": ["RestoreHub"]
-    },
-    {
-      "tag": "v3-number-hub",
-      "new_sqlite_classes": ["NumberHub"]
-    },
-    {
-      "tag": "v4-agent-quota-hub",
-      "new_sqlite_classes": ["AgentQuotaHub"]
-    },
-    {
-      "tag": "v5-demo-hub",
-      "new_sqlite_classes": ["DemoHub"]
-    },
-    {
-      "tag": "v6-journal-buffer",
-      "new_sqlite_classes": ["JournalBuffer"]
-    },
+    { "tag": "v1-mobile-hub", "new_sqlite_classes": ["MobileHub"] },
+    { "tag": "v2-restore-hub", "new_sqlite_classes": ["RestoreHub"] },
+    { "tag": "v3-number-hub", "new_sqlite_classes": ["NumberHub"] },
+    { "tag": "v4-agent-quota-hub", "new_sqlite_classes": ["AgentQuotaHub"] },
+    { "tag": "v5-demo-hub", "new_sqlite_classes": ["DemoHub"] },
+    { "tag": "v6-journal-buffer", "new_sqlite_classes": ["JournalBuffer"] },
     { "tag": "v7-french-speech", "new_sqlite_classes": ["FrenchSpeechContainer"] },
-    { "tag": "v8-remove-french-speech", "deleted_classes": ["FrenchSpeechContainer"] }
+    { "tag": "v8-remove-french-speech", "deleted_classes": ["FrenchSpeechContainer"] },
+    { "tag": "v9-remove-restore-hub", "deleted_classes": ["RestoreHub"] }
   ],
+
   // Workers Logs + Traces (dashboard Observability toggles also work after deploy)
   
   // Optional: Cloudflare Queues for async jobs (create queue in dashboard, then uncomment)
