@@ -23,7 +23,7 @@ pub fn order_tables<'a>(tables: &[&'a str], dependencies: &[(&str, &str)]) -> Re
         children.insert(table, BTreeSet::new());
     }
     for &(child, parent) in dependencies {
-        if !pending.contains_key(child) { return Err(OrderError::UnknownTable(child.to_owned())); }
+        let child = *pending.get_key_value(child).ok_or_else(|| OrderError::UnknownTable(child.to_owned()))?.0;
         if !pending.contains_key(parent) { return Err(OrderError::UnknownTable(parent.to_owned())); }
         if children.get_mut(parent).expect("known parent").insert(child) {
             *pending.get_mut(child).expect("known child") += 1;
@@ -32,8 +32,7 @@ pub fn order_tables<'a>(tables: &[&'a str], dependencies: &[(&str, &str)]) -> Re
     let mut ready: BTreeSet<&str> = pending.iter().filter_map(|(&name, &n)| (n == 0).then_some(name)).collect();
     let mut ordered = Vec::with_capacity(tables.len());
     while let Some(name) = ready.pop_first() {
-        // Recover the reference from the supplied table list, not an edge.
-        ordered.push(*tables.iter().find(|&&table| table == name).expect("known table"));
+        ordered.push(name);
         for child in &children[name] {
             let remaining = pending.get_mut(child).expect("known child");
             *remaining -= 1;

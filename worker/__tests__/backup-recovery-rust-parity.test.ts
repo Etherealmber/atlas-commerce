@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { buildCargoExamples } from './helpers/cargoExamples';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createPreRestoreBackupEvidence, encryptBackupBody } from '../routes/backups';
 
 const required = process.env.ATLAS_REQUIRE_AUTH_CORE_CONTRACT === '1';
 const hasCargo = spawnSync('cargo', ['--version']).status === 0;
-const binary = resolve('rust/target/debug/examples/recovery_contract');
+let binary = '';
 const base = {
   exported_at: '2026-10-01T00:00:00.000Z', version: 2, app: 'atlas-commerce',
   tables: { invoices: [{ id: 9, client_id: 1 }], clients: [{ id: 1, name: 'Example' }] },
@@ -21,8 +21,7 @@ const base = {
 describe.skipIf(!hasCargo && !required)('recovery evidence Rust subset versus Worker', () => {
   beforeAll(() => {
     if (!hasCargo) throw new Error('Cargo required for recovery parity');
-    const result = spawnSync('cargo', ['build', '--manifest-path', 'rust/Cargo.toml', '--locked', '-p', 'atlas-backup', '--example', 'recovery_contract'], { encoding: 'utf8', timeout: 120000 });
-    if (result.status !== 0) throw new Error(result.stderr);
+    binary = buildCargoExamples(['-p', 'atlas-backup', '--example', 'recovery_contract'], ['recovery_contract']).recovery_contract;
   }, 130000);
 
   it('checks actual v2 encrypted evidence, full-payload hash and typed/schema shape', async () => {

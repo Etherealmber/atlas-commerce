@@ -46,11 +46,19 @@ describe('shared floating navigation styling', () => {
     expect(lightActiveRule).toContain('box-shadow: inset 0 0 0 1px rgba(100, 116, 139, .2) !important;');
     expect(darkIdleIconRule).toContain('color: #aeb6c9 !important;');
     expect(darkActiveIconRule).toContain('color: #e4e4e7 !important;');
-    // The floating capsule rules later in dark-force.css must not restore an oval.
-    const floating = darkCss.slice(darkCss.lastIndexOf(".atlas-quick-actions-menu { font-family:"));
-    expect(floating).toContain('padding: 6px !important;');
-    expect(floating).toContain('flex: 0 0 40px !important;');
-    expect(floating).toContain('border-radius: 50% !important;');
+    // The final primary rule is more specific than the generic rail-link rule.
+    // The Settings rule is less specific than that generic rule, so all three
+    // must agree on the geometry; unrelated declarations cannot satisfy this.
+    const primaryLink = extractRuleBlock(darkCss, `${railSelector} > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b) a:not(#rail-a):not(#rail-b)`);
+    const settingsLink = extractRuleBlock(darkCss, `${railSelector} > nav.sidebar-settings-nav a:not(#rail-a):not(#rail-b)`);
+    for (const rule of [navLinkRule, primaryLink, settingsLink]) {
+      expect(rule).toContain('flex: 0 0 40px !important;');
+      expect(rule).toContain('width: 40px !important;');
+      expect(rule).toContain('height: 40px !important;');
+      expect(rule).toContain('border-radius: 50% !important;');
+    }
+    const finalPrimaryNav = extractRuleBlock(darkCss.slice(darkCss.lastIndexOf('.atlas-quick-actions-menu { font-family:')), `${railSelector} > nav:not(.sidebar-settings-nav):not(#rail-a):not(#rail-b)`);
+    expect(finalPrimaryNav).toContain('padding: 6px !important;');
     expect(css).toContain('prefers-reduced-motion: reduce');
     expect(css).toContain(':focus-visible');
     expect(css).toContain('html[dir="rtl"]');

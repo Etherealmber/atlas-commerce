@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { buildCargoExamples } from './helpers/cargoExamples';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { validTypedRestoreRow } from '../lib/typedRestoreSnapshot';
 
@@ -9,10 +9,10 @@ import { validTypedRestoreRow } from '../lib/typedRestoreSnapshot';
 const required = process.env.ATLAS_REQUIRE_AUTH_CORE_CONTRACT === '1';
 const cargo = spawnSync('cargo', ['--version'], { encoding: 'utf8' });
 const hasCargo = cargo.status === 0;
-const binDir = resolve('rust/target/debug/examples');
+let executables: Record<string, string> = {};
 const nonce = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 function driver(name: string, args: string[]) {
-  const result = spawnSync(resolve(binDir, name), args, { encoding: 'utf8' });
+  const result = spawnSync(executables[name], args, { encoding: 'utf8' });
   if (result.status !== 0) throw new Error(result.stderr || `driver exited ${result.status}`);
   return result.stdout.trim();
 }
@@ -20,8 +20,7 @@ function driver(name: string, args: string[]) {
 describe.skipIf(!hasCargo && !required)('Rust phase 2 native parity', () => {
   beforeAll(() => {
     if (!hasCargo) throw new Error('cargo is required for phase 2 parity');
-    const result = spawnSync('cargo', ['build', '--manifest-path', 'rust/Cargo.toml', '--locked', '-p', 'atlas-auth', '-p', 'atlas-backup', '--examples'], { encoding: 'utf8', timeout: 120000 });
-    if (result.status !== 0) throw new Error(result.stderr || `cargo exited ${result.status}`);
+    executables = buildCargoExamples(['-p', 'atlas-auth', '-p', 'atlas-backup', '--examples'], ['phase2_auth', 'phase2_backup', 'typed_contract']);
   }, 130000);
 
   it('matches the candidate session policy at expiry and skew boundaries', () => {
@@ -61,8 +60,11 @@ describe.skipIf(!hasCargo && !required)('Rust phase 2 native parity', () => {
   it('compares a host-SHA256 checked plan and rejects bad manifest inputs', () => {
     const rows = '[]';
     const digest = createHash('sha256').update(rows).digest('hex');
+    const parentRows = '[{"id":1}]';
+    const parentDigest = createHash('sha256').update(parentRows).digest('hex');
     const vectors = [
       { name: 'child', hash: digest, actual: digest, version: '1', edge: 'normal', ok: true },
+      { name: 'child', hash: digest, actual: digest, parentHash: digest, version: '1', edge: 'normal', ok: false },
       { name: 'child', hash: '0'.repeat(64), actual: digest, version: '1', edge: 'normal', ok: false },
       { name: 'child', hash: '', actual: digest, version: '1', edge: 'normal', ok: false },
       { name: '_cf_meta', hash: digest, actual: digest, version: '1', edge: 'normal', ok: false },
@@ -72,7 +74,7 @@ describe.skipIf(!hasCargo && !required)('Rust phase 2 native parity', () => {
       { name: 'child', hash: digest, actual: digest, version: '1', edge: 'missing', ok: false },
     ];
     for (const v of vectors) {
-      expect(driver('phase2_backup', [rows, v.name, v.hash, v.actual, v.version, v.edge])).toBe(v.ok ? 'parent,child' : 'error');
+      expect(driver('phase2_backup', [rows, v.name, v.hash, v.actual, v.version, v.edge, parentRows, v.parentHash ?? parentDigest, parentDigest])).toBe(v.ok ? 'parent,child' : 'error');
     }
   });
 
