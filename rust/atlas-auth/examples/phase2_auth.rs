@@ -15,5 +15,9 @@ fn main() {
         let proof = DpopClaims { typ: "dpop+jwt", alg: "ES256", jti: &a[2], htm: &a[3], htu: &a[4], nonce: &a[5], iat: a[6].parse().unwrap(), ath: if a[7] == "-" { None } else { Some(&a[7]) }, transaction_id: None };
         let expected = DpopExpected { method: "POST", canonical_target: "https://example.test/x", nonce, now: 100, jti_seen: a[8] == "true", access_token_sha256: if a[9] != "-" { Some(&digest) } else { None }, transaction_id: None };
         println!("{}", check_dpop_claims(&proof, &expected).is_ok());
+    } else if a.get(1).map(String::as_str) == Some("ath") {
+        let mut digest = [0u8; 32];
+        for (i, out) in digest.iter_mut().enumerate() { *out = u8::from_str_radix(&a[4][2*i..2*i+2], 16).unwrap(); }
+        println!("{}", atlas_auth::check_ath(&a[2], &a[3], |_| digest));
     } else { std::process::exit(2); }
 }

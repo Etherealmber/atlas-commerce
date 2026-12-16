@@ -165,3 +165,32 @@ mod tests {
         for state in [Denied, Expired, Consumed] { for action in [Approve, Deny, Expire, Consume] { assert_eq!(transition(state, action), None); } }
     }
 }
+
+/// Desktop-v3 token input shape used before hashing in the Worker. This is not
+/// token verification. SHA-256 must be supplied by a trusted host implementation.
+pub fn valid_access_token_input(token: &str) -> bool {
+    !token.is_empty() && token.len() <= 4096 && token.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
+/// Compare `ath` with a trusted hash of the exact access token. This performs
+/// no signature, expiry, token ownership, or replay verification.
+pub fn check_ath(token: &str, ath: &str, sha256: impl Fn(&[u8]) -> [u8; 32]) -> bool {
+    valid_access_token_input(token) && ath == encode_sha256_base64url(&sha256(token.as_bytes()))
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+    #[test]
+    fn access_token_shape_and_hash_binding() {
+        for value in ["", "with space", "a\nb", "é"] { assert!(!valid_access_token_input(value)); }
+        assert!(valid_access_token_input("token-123._"));
+        assert!(valid_access_token_input(&"a".repeat(4096)));
+        assert!(!valid_access_token_input(&"a".repeat(4097)));
+        let hash = |bytes: &[u8]| { assert_eq!(bytes, b"token"); [42; 32] };
+        let ath = encode_sha256_base64url(&[42; 32]);
+        assert!(check_ath("token", &ath, hash));
+        assert!(!check_ath("token", "incorrect", hash));
+        assert!(!check_ath("bad token", &ath, |_| panic!("invalid input must not be hashed")));
+    }
+}

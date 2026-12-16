@@ -1,0 +1,40 @@
+/* Scoped dialog overrides: do not change buttons or inputs elsewhere. */
+html body .gsp:not(#atlas-search-scope):not(#atlas-search-scope-2) {
+  display: flex !important; flex-direction: column !important;
+  gap: 14px !important; padding: 20px !important;
+  background: var(--ac-paper, #fff) !important; color: var(--ac-ink, #18181b) !important;
+}
+html body .gsp .gsp-head:not(#atlas-search-scope) {
+  border-radius: 14px !important; padding: 7px 8px 7px 14px !important;
+  background: #f8fafc !important; border: 1px solid #cbd5e1 !important;
+}
+html[data-theme="dark"] body .gsp .gsp-head:not(#atlas-search-scope) { background: #202024 !important; border-color: #52525b !important; }
+html body .gsp .gsp-input:not(#atlas-search-scope):focus,
+html body .gsp .gsp-input:not(#atlas-search-scope) {
+  outline: 0 !important; border: 0 !important; box-shadow: none !important;
+  background: transparent !important; color: #18181b !important; -webkit-text-fill-color: #18181b !important;
+}
+html[data-theme="dark"] body .gsp .gsp-input:not(#atlas-search-scope) { color: #fafafa !important; -webkit-text-fill-color: #fafafa !important; }
+html body .gsp .gsp-input::placeholder { color: #64748b !important; -webkit-text-fill-color: #64748b !important; opacity: 1; }
+html[data-theme="dark"] body .gsp .gsp-input::placeholder { color: #a1a1aa !important; -webkit-text-fill-color: #a1a1aa !important; }
+html body .gsp button.gsp-tab:not(#atlas-search-scope):not(#atlas-search-scope-2) { background: #f4f4f5 !important; color: #3f3f46 !important; -webkit-text-fill-color: #3f3f46 !important; border-color: #d4d4d8 !important; }
+html body .gsp button.gsp-tab.is-active:not(#atlas-search-scope):not(#atlas-search-scope-2) { background: #18181b !important; color: #fff !important; -webkit-text-fill-color: #fff !important; border-color: #18181b !important; }
+html[data-theme="dark"] body .gsp button.gsp-tab:not(#atlas-search-scope):not(#atlas-search-scope-2) { background: #27272a !important; color: #e4e4e7 !important; -webkit-text-fill-color: #e4e4e7 !important; border-color: #52525b !important; }
+html[data-theme="dark"] body .gsp button.gsp-tab.is-active:not(#atlas-search-scope):not(#atlas-search-scope-2) { background: #fafafa !important; color: #18181b !important; -webkit-text-fill-color: #18181b !important; border-color: #fafafa !important; }
+html body .gsp .gsp-list { max-height: min(52dvh, 420px) !important; }
+html body .gsp .gsp-waiting { margin: 0; padding: 8px 4px 2px; font-size: 13px; color: #64748b; }
+html[data-theme="dark"] body .gsp .gsp-waiting { color: #a1a1aa; }
+html body:has(.gsp[role="dialog"]) button.atlas-agent-fab:not(#atlas-search-scope):not(#atlas-search-scope-2) { display: none !important; }
+html body .ac-edit-profile-modal .ac-edit-profile-actions button.secondary:not(#atlas-profile-scope):not(#atlas-profile-scope-2) { background: #fff !important; color: #18181b !important; -webkit-text-fill-color: #18181b !important; border: 1px solid #a1a1aa !important; }
+html body .ac-edit-profile-modal .ac-edit-profile-actions button.ac-edit-profile-save:not(#atlas-profile-scope):not(#atlas-profile-scope-2) { background: #18181b !important; color: #fff !important; -webkit-text-fill-color: #fff !important; border-color: #18181b !important; }
+html[data-theme="dark"] body .ac-edit-profile-modal .ac-edit-profile-actions button.secondary:not(#atlas-profile-scope):not(#atlas-profile-scope-2) { background: #27272a !important; color: #fafafa !important; -webkit-text-fill-color: #fafafa !important; border-color: #71717a !important; }
+html[data-theme="dark"] body .ac-edit-profile-modal .ac-edit-profile-actions button.ac-edit-profile-save:not(#atlas-profile-scope):not(#atlas-profile-scope-2) { background: #fafafa !important; color: #18181b !important; -webkit-text-fill-color: #18181b !important; border-color: #fafafa !important; }
+html body .ac-edit-profile-modal .ac-edit-profile-actions button:disabled { opacity: .6 !important; }
+html body .gsp .atlas-typeahead-menu button.atlas-typeahead-item:not(#atlas-search-scope):not(#atlas-search-scope-2) {
+  border-radius: 12px !important; color: #18181b !important; -webkit-text-fill-color: #18181b !important;
+}
+html body .gsp .atlas-typeahead-menu button.atlas-typeahead-item.is-active:not(#atlas-search-scope):not(#atlas-search-scope-2) { background: #f1f5f9 !important; border-color: #cbd5e1 !important; }
+html[data-theme="dark"] body .gsp .atlas-typeahead-menu button.atlas-typeahead-item:not(#atlas-search-scope):not(#atlas-search-scope-2) { color: #f4f4f5 !important; -webkit-text-fill-color: #f4f4f5 !important; }
+html[data-theme="dark"] body .gsp .atlas-typeahead-menu button.atlas-typeahead-item.is-active:not(#atlas-search-scope):not(#atlas-search-scope-2) { background: #303036 !important; border-color: #52525b !important; }
+html body .gsp .atlas-typeahead-meta:not(#atlas-search-scope) { color: #3f3f46 !important; -webkit-text-fill-color: #3f3f46 !important; background: #f4f4f5 !important; border-color: #d4d4d8 !important; }
+html[data-theme="dark"] body .gsp .atlas-typeahead-meta:not(#atlas-search-scope) { color: #f4f4f5 !important; -webkit-text-fill-color: #f4f4f5 !important; background: #3f3f46 !important; border-color: #71717a !important; }

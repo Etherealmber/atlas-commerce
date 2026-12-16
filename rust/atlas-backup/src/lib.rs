@@ -274,3 +274,61 @@ mod recovery_tests {
         assert_eq!(check_v2_recovery("atlas-commerce", 2, b"{}", ZERO_HASH, &tables, 2, 2, &[("invoices", "missing")], hash), Err(RecoveryError::Order(OrderError::UnknownTable("missing".into()))));
     }
 }
+
+/// Encoded SQLite value from `typedRestoreSnapshot.ts`. Pure shape checking;
+/// it does not validate schema provenance, row equality, or database state.
+pub struct TypedCell<'a> { pub kind: &'a str, pub value: Option<&'a str> }
+
+fn decimal_real(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut i = usize::from(bytes.first() == Some(&b'-'));
+    let start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
+    let before = i - start;
+    let mut after = 0;
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        let start_after = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
+        after = i - start_after;
+    }
+    if before == 0 && after == 0 { return false; }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) { i += 1; }
+        let start_exp = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() { i += 1; }
+        if i == start_exp { return false; }
+    }
+    i == bytes.len()
+}
+
+/// Mirrors the Worker's typed cell format for an already-decoded row.
+pub fn valid_typed_row(cells: &[TypedCell<'_>], column_count: usize) -> bool {
+    cells.len() == column_count && cells.iter().all(|cell| match (cell.kind, cell.value) {
+        ("null", None) => true,
+        ("integer", Some(v)) => {
+            let digits = v.strip_prefix('-').unwrap_or(v);
+            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+        },
+        ("real", Some(v)) => decimal_real(v),
+        ("text" | "blob", Some(v)) => v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b)),
+        _ => false,
+    })
+}
+
+#[cfg(test)]
+mod typed_row_tests {
+    use super::*;
+    #[test]
+    fn checks_sqlite_value_encodings() {
+        for real in ["1", "-1.25", ".5", "1.", "1e-3", "-2E+4"] { assert!(valid_typed_row(&[TypedCell { kind: "real", value: Some(real) }], 1), "{real}"); }
+        for real in ["", ".", "+1", "NaN", "1e", "1.2.3", " 1"] { assert!(!valid_typed_row(&[TypedCell { kind: "real", value: Some(real) }], 1), "{real}"); }
+        let row = [TypedCell { kind: "integer", value: Some("9007199254740993") }, TypedCell { kind: "text", value: Some("610062") }, TypedCell { kind: "blob", value: Some("00FF") }, TypedCell { kind: "null", value: None }];
+        assert!(valid_typed_row(&row, 4));
+        assert!(!valid_typed_row(&row, 3));
+        assert!(!valid_typed_row(&[TypedCell { kind: "blob", value: Some("aa") }], 1));
+        assert!(!valid_typed_row(&[TypedCell { kind: "null", value: Some("") }], 1));
+        assert!(!valid_typed_row(&[TypedCell { kind: "integer", value: Some("-") }], 1));
+    }
+}

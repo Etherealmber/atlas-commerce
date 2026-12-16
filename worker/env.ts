@@ -147,6 +147,8 @@ export interface Env {
   FINANCE_REQUIRE_WASM?: string;
   /** Optional explicit fallback mode ('ts-fallback') for non-WASM dev/test environments. */
   FINANCE_ENGINE_MODE?: string;
+  RUST_SHADOW_ENABLED?: string;
+  RUST_SHADOW_SAMPLE_RATE?: string;
   /** Enable v2 phone approval in addition to discovery; use only after client/staging validation. */
   DESKTOP_NATIVE_V2_PHONE_APPROVAL?: string;
   /** Desktop v3 production auth gates — keep disabled until full protocol & clients are ready. */

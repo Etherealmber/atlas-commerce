@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { api, type UpstashDiagnostic } from '../../api';
 import './database-health.css';
+import FinanceSpeedTest from './FinanceSpeedTest';
 
 type ActorHealth = {
   status: string;
@@ -523,6 +524,8 @@ export default function ProviderHealthPanel() {
           </div>
         </details>
       </section>
+
+      <FinanceSpeedTest />
 
       <div className="database-health__controls">
         <label><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.target.checked)} /> Actualiser toutes les minutes pendant l’ouverture</label>

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { validTypedRestoreRow } from '../lib/typedRestoreSnapshot';
 
 // Native contract drivers exercise the actual Rust functions. They are test
 // adapters only, not a WASM ABI or a live Worker authorization/restore path.
@@ -72,6 +73,28 @@ describe.skipIf(!hasCargo && !required)('Rust phase 2 native parity', () => {
     ];
     for (const v of vectors) {
       expect(driver('phase2_backup', [rows, v.name, v.hash, v.actual, v.version, v.edge])).toBe(v.ok ? 'parent,child' : 'error');
+    }
+  });
+
+  it('compares SQLite typed-value encodings with the live Worker validator', () => {
+    const cases: [string, string | null][] = [
+      ['integer', '9007199254740993'], ['integer', '-'], ['real', '.5'],
+      ['real', '1e-3'], ['real', '1e'], ['real', '+1'], ['real', 'NaN'],
+      ['text', '610062'], ['blob', '00FF'], ['blob', 'aa'], ['blob', '0'],
+      ['null', null], ['null', ''], ['unknown', ''],
+    ];
+    for (const [kind, value] of cases) {
+      const actual = driver('typed_contract', [kind, value === null ? 'none' : 'some', value ?? '']);
+      expect(actual, `${kind} ${value}`).toBe(String(validTypedRestoreRow([[kind, value]], 1)));
+    }
+  });
+  it('compares access-token input shape and ath encoding using host SHA-256', () => {
+    for (const token of ['token-123', '', 'bad token', 'é', 'x'.repeat(4097)]) {
+      const digest = createHash('sha256').update(token).digest();
+      const ath = digest.toString('base64url');
+      const expected = /^[\x21-\x7e]{1,4096}$/.test(token);
+      expect(driver('phase2_auth', ['ath', token, ath, digest.toString('hex')])).toBe(String(expected));
+      expect(driver('phase2_auth', ['ath', token, 'wrong', digest.toString('hex')])).toBe('false');
     }
   });
 

@@ -43,3 +43,27 @@ and typed-row counts). A test adapter parses the JSON and supplies the SHA-256;
 Rust does not parse or authenticate the snapshot itself. The Worker accepts
 some historical forms this experiment rejects, and its safety checks and atomic
 restore remain authoritative. Never use the test adapter for live restores.
+
+The current Phase 2 additions validate typed SQLite cell encodings and the
+shape/hash binding of a desktop access-token input. Native Vitest vectors cover
+selected cases against Worker typed-row validation and Node SHA-256; neither
+helper verifies a token signature or authenticates a snapshot. Full protocol,
+canonicalization, cryptographic, replay, and production-transaction parity
+remain prerequisites to cutover. The separate `atlas-auth-core` contract still
+needs its third-party crates cached or vendored in restricted environments.
+
+## Opt-in Worker shadow diagnostic
+
+Set `RUST_SHADOW_ENABLED=true` and `RUST_SHADOW_SAMPLE_RATE` to a fraction in
+`(0, 1]` (for example `0.05`) in a Worker environment to sample dashboard
+cache misses. With both unset, no shadow comparison runs. The only current
+check compares the bundled finance WASM whole-dirham rounding with an
+independent TypeScript reference; it does not change the dashboard response or
+execute auth or restore candidates. An unavailable or failing module is
+reported as `CANDIDATE_ERROR` and is otherwise ignored.
+
+Inspect `[rust-shadow]` structured Worker logs for the fixed crate/check name,
+match status, duration and fixed code. No balance, token, URL, input or output
+is logged. `getRustShadowSummary()` provides non-sensitive isolate-local
+counters to server-side callers; it is not a public monitoring endpoint and
+counters reset when the isolate restarts.

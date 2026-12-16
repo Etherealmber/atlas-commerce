@@ -333,3 +333,15 @@ html[data-theme="dark"] body .database-status__card-skeleton { background: linea
 @media (prefers-reduced-motion: reduce) {
   .database-status__spin, .database-status__card-skeleton { animation: none; }
 }
+
+.speed-test { margin-top: 16px; padding: 18px; border: 1px solid var(--border, #d4d4d8); border-radius: 14px; background: var(--card, #fff); color: var(--ink, #18181b); }
+.speed-test__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.speed-test h3 { margin: 2px 0; }
+.speed-test > p, .speed-test [aria-live] > p { font-size: 13px; line-height: 1.5; }
+.speed-test__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.speed-test__metric { border: 1px solid var(--border, #d4d4d8); border-radius: 10px; padding: 12px; }
+.speed-test__metric dl { margin: 8px 0 0; font-size: 12px; }
+.speed-test__metric dl div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.speed-test__metric dd { margin: 0; font-variant-numeric: tabular-nums; }
+html[data-theme="dark"] body .speed-test { background: #202024; color: #f4f4f5; border-color: #3f3f46; }
+html[data-theme="dark"] body .speed-test__metric { border-color: #52525b; }

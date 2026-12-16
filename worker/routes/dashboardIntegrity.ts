@@ -1,3 +1,4 @@
+import { shadowDashboardBalance } from '../lib/rustShadowDiagnostics';
 import type { Hono } from 'hono';
 import { generateInvoiceEmailHTML } from '../lib/printTemplates';
 import { doCacheGet, doCachePut, getCacheGen, DEFAULT_CACHE_TTL } from '../lib/cache';
@@ -690,6 +691,7 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
           total: Number(r.total || 0),
         })),
       };
+    shadowDashboardBalance(c.env, balance);
     await doCachePut(c.env.CACHE, 'dash', payload, ttl, cacheGeneration, c.env);
     // KPI sparklines: the cash balance only exists as a computed total, so keep
     // one value per day for the « Solde actuel » card (best effort).
