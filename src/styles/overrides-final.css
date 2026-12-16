@@ -3264,15 +3264,16 @@ html[data-theme="dark"] body .account-seg button.active {
   }
   .sidebar.is-collapsed nav a,
   .ac-sidebar.is-collapsed nav a {
-    width: 44px !important;
-    height: 44px !important;
-    min-height: 44px !important;
+    width: 40px !important;
+    height: 40px !important;
+    min-height: 40px !important;
+    aspect-ratio: 1 / 1 !important;
     margin: 0 auto !important;
     padding: 0 !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    border-radius: 12px !important;
+    border-radius: 50% !important;
   }
   .sidebar.is-collapsed nav a .nav-main,
   .ac-sidebar.is-collapsed nav a .nav-main {

@@ -26,7 +26,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(__dirname, '..');
 const crateDir = resolve(rootDir, 'rust/atlas-finance-core');
 const manifestPath = resolve(crateDir, 'Cargo.toml');
-const targetWasm = resolve(crateDir, 'target/wasm32-unknown-unknown/release/atlas_finance_core.wasm');
+const targetWasm = resolve(rootDir, 'rust/target/wasm32-unknown-unknown/release/atlas_finance_core.wasm');
 const outWasm = resolve(rootDir, 'worker/wasm/atlas_finance_core.wasm');
 const cacheStampPath = resolve(rootDir, 'worker/wasm/.finance-wasm-build.json');
 
@@ -75,6 +75,8 @@ function computeBuildFingerprint(rustcVer) {
   const trackedFiles = [
     resolve(rootDir, 'rust-toolchain.toml'),
     resolve(crateDir, 'Cargo.toml'),
+    resolve(rootDir, 'rust/Cargo.toml'),
+    ...(existsSync(resolve(rootDir, 'rust/Cargo.lock')) ? [resolve(rootDir, 'rust/Cargo.lock')] : []),
     ...(existsSync(resolve(crateDir, 'Cargo.lock')) ? [resolve(crateDir, 'Cargo.lock')] : []),
     resolve(rootDir, 'scripts/build-finance-wasm.mjs'),
     ...collectRustInputs(resolve(crateDir, 'src')),

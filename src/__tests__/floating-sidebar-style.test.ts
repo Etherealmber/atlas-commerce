@@ -41,10 +41,16 @@ describe('shared floating navigation styling', () => {
     expect(railRule).toContain('width: 64px !important;');
     expect(railRule).toContain('height: 100dvh !important;');
     expect(primaryNavRule).toContain('gap: 4px !important;');
-    expect(navLinkRule).toContain('flex: 0 0 44px !important;');
-    expect(lightActiveRule).toContain('box-shadow: inset 3px 0 0 #fafafa !important;');
+    expect(navLinkRule).toContain('flex: 0 0 40px !important;');
+    expect(navLinkRule).toContain('border-radius: 50% !important;');
+    expect(lightActiveRule).toContain('box-shadow: inset 0 0 0 1px rgba(100, 116, 139, .2) !important;');
     expect(darkIdleIconRule).toContain('color: #aeb6c9 !important;');
     expect(darkActiveIconRule).toContain('color: #e4e4e7 !important;');
+    // The floating capsule rules later in dark-force.css must not restore an oval.
+    const floating = darkCss.slice(darkCss.lastIndexOf(".atlas-quick-actions-menu { font-family:"));
+    expect(floating).toContain('padding: 6px !important;');
+    expect(floating).toContain('flex: 0 0 40px !important;');
+    expect(floating).toContain('border-radius: 50% !important;');
     expect(css).toContain('prefers-reduced-motion: reduce');
     expect(css).toContain(':focus-visible');
     expect(css).toContain('html[dir="rtl"]');

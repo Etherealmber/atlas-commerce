@@ -1,0 +1,78 @@
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+
+// Native contract drivers exercise the actual Rust functions. They are test
+// adapters only, not a WASM ABI or a live Worker authorization/restore path.
+const required = process.env.ATLAS_REQUIRE_AUTH_CORE_CONTRACT === '1';
+const cargo = spawnSync('cargo', ['--version'], { encoding: 'utf8' });
+const hasCargo = cargo.status === 0;
+const binDir = resolve('rust/target/debug/examples');
+const nonce = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+function driver(name: string, args: string[]) {
+  const result = spawnSync(resolve(binDir, name), args, { encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(result.stderr || `driver exited ${result.status}`);
+  return result.stdout.trim();
+}
+
+describe.skipIf(!hasCargo && !required)('Rust phase 2 native parity', () => {
+  beforeAll(() => {
+    if (!hasCargo) throw new Error('cargo is required for phase 2 parity');
+    const result = spawnSync('cargo', ['build', '--manifest-path', 'rust/Cargo.toml', '--locked', '-p', 'atlas-auth', '-p', 'atlas-backup', '--examples'], { encoding: 'utf8', timeout: 120000 });
+    if (result.status !== 0) throw new Error(result.stderr || `cargo exited ${result.status}`);
+  }, 130000);
+
+  it('matches the candidate session policy at expiry and skew boundaries', () => {
+    const rows: [string, string, string, number][] = [
+      ['issuer', 'user', 'read', 5], ['issuer', 'user', 'read', 4],
+      ['issuer', 'user', 'read', 104], ['issuer', 'user', 'read', 105],
+      ['other', 'user', 'read', 50], ['issuer', 'other', 'read', 50], ['issuer', 'user', 'write', 50],
+    ];
+    for (const [iss, sub, scope, now] of rows) {
+      const expected = iss === 'issuer' && sub === 'user' && scope === 'read' && now + 5 >= 10 && now < 105;
+      expect(driver('phase2_auth', ['session', iss, sub, scope, String(now)])).toBe(String(expected));
+    }
+  });
+
+  it('matches DPoP claim checks including replay, nonce, request and ath', () => {
+    const jti = Buffer.alloc(16).toString('base64url');
+    const tokenDigest = createHash('sha256').update('test-access-token').digest();
+    const tokenHex = tokenDigest.toString('hex');
+    const ath = tokenDigest.toString('base64url');
+    const good = [jti, 'POST', 'https://example.test/x', nonce, '100', '-', 'false', '-'];
+    const vectors = [good, [jti, 'GET', good[2], nonce, '100', '-', 'false', '-'],
+      [jti, good[1], good[2] + '?x=1', nonce, '100', '-', 'false', '-'],
+      [jti, good[1], good[2], 'bad', '100', '-', 'false', '-'],
+      [jti, good[1], good[2], nonce, '39', '-', 'false', '-'],
+      [jti, good[1], good[2], nonce, '100', '-', 'true', '-'],
+      [jti, good[1], good[2], nonce, '100', ath, 'false', tokenHex],
+      [jti, good[1], good[2], nonce, '100', '-', 'false', tokenHex],
+      [jti.slice(0, -1) + 'B', good[1], good[2], nonce, '100', '-', 'false', '-']];
+    for (const [id, method, target, n, issued, a, seen, bound] of vectors) {
+      const raw = Buffer.from(id, 'base64url');
+      const validId = /^[A-Za-z0-9_-]+$/.test(id) && raw.toString('base64url') === id && raw.length >= 16 && raw.length <= 64;
+      const expected = validId && method === 'POST' && target === good[2] && n === nonce && Math.abs(100 - Number(issued)) <= 60 && seen === 'false' && (bound === tokenHex ? a === ath : a === '-');
+      expect(driver('phase2_auth', ['dpop', id, method, target, n, issued, a, seen, bound])).toBe(String(expected));
+    }
+  });
+
+  it('compares a host-SHA256 checked plan and rejects bad manifest inputs', () => {
+    const rows = '[]';
+    const digest = createHash('sha256').update(rows).digest('hex');
+    const vectors = [
+      { name: 'child', hash: digest, actual: digest, version: '1', edge: 'normal', ok: true },
+      { name: 'child', hash: '0'.repeat(64), actual: digest, version: '1', edge: 'normal', ok: false },
+      { name: 'child', hash: '', actual: digest, version: '1', edge: 'normal', ok: false },
+      { name: '_cf_meta', hash: digest, actual: digest, version: '1', edge: 'normal', ok: false },
+      { name: 'unknown', hash: digest, actual: digest, version: '1', edge: 'normal', ok: false },
+      { name: 'child', hash: digest, actual: digest, version: '2', edge: 'normal', ok: false },
+      { name: 'child', hash: digest, actual: digest, version: '1', edge: 'cycle', ok: false },
+      { name: 'child', hash: digest, actual: digest, version: '1', edge: 'missing', ok: false },
+    ];
+    for (const v of vectors) {
+      expect(driver('phase2_backup', [rows, v.name, v.hash, v.actual, v.version, v.edge])).toBe(v.ok ? 'parent,child' : 'error');
+    }
+  });
+
+});

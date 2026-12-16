@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["atlas-core", "atlas-finance-core", "atlas-inventory", "atlas-auth", "atlas-backup"]
+# These existing, separately built crates retain their own targets and lockfiles.
+exclude = ["atlas-auth-core", "atlas-upstash-core"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.82"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

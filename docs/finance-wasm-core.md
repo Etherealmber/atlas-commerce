@@ -5,7 +5,7 @@
 `rust/atlas-finance-core/` is a **zero-dependency** Rust financial, calendar, and validation kernel compiled to `wasm32-unknown-unknown` and mirrored deterministically by `shared/financeCore.ts`.
 
 ### WASM Artifact Strategy (Build-Generated, Not Committed to Git)
-- Compiled binaries (`worker/wasm/*.wasm`, `worker/wasm/.finance-wasm-build.json`, and `rust/atlas-finance-core/target/`) are **excluded from Git** (`.gitignore`) so repository history stays clean and deterministic.
+- Compiled binaries (`worker/wasm/*.wasm`, `worker/wasm/.finance-wasm-build.json`, and `rust/target/`) are **excluded from Git** (`.gitignore`) so repository history stays clean and deterministic.
 - `rust-toolchain.toml` pins **`1.82.0`** (`rustfmt`, `clippy`, target `wasm32-unknown-unknown`, profile `minimal`).
 - `scripts/ensure-rust-wasm-toolchain.mjs` verifies the pinned toolchain and automatically bootstraps `rustup` (`1.82.0` + `wasm32-unknown-unknown`) in automated build environments (`CF_PAGES`, `WORKERS_CI`, `CLOUDFLARE_WORKERS_BUILD`, `CI`, or `--install`).
 - `scripts/build-finance-wasm.mjs --strict` computes a SHA-256 content fingerprint over `rust-toolchain.toml`, `Cargo.toml`, `Cargo.lock`, `rust/atlas-finance-core/src/**/*.rs`, `scripts/build-finance-wasm.mjs`, and `rustc --version`. When unchanged and verified in `worker/wasm/.finance-wasm-build.json`, Rust recompilation is skipped while the `.wasm` binary still undergoes full ABI v2 + 19-export + 0-import + memory safety verification.
@@ -45,7 +45,7 @@ Configure **Cloudflare Workers Builds** (Workers & Pages → `company-stock` →
 | **Alternative explicit Build command** | `npm run build:cf` | Explicitly runs `prepare:rust-wasm` before `npm run build` (redundant with `npm run build` inside Cloudflare/CI) |
 | **Deploy command** | `npx wrangler deploy` | Uses `.wrangler/deploy/config.json` → `dist/company_stock/wrangler.json` (`no_bundle: true`, includes compiled `.wasm` asset) |
 | **Non-production / Preview deploy command** | `npx wrangler versions upload` | Uploads preview version without overwriting production |
-| **Build cache directories** (if configured) | `node_modules`, `rust/atlas-finance-core/target`, `~/.cargo` | Avoids reinstalling crates/artifacts across builds |
+| **Build cache directories** (if configured) | `node_modules`, `rust/target`, `~/.cargo` | Avoids reinstalling crates/artifacts across builds |
 | **Recommended production env var** | `FINANCE_REQUIRE_WASM = "true"` | Fails closed (`503 FINANCE_ENGINE_UNAVAILABLE`) if WASM is ever absent or invalid |
 
 ## 5. GitHub Actions CI & Avoiding Duplicate Production Deployments
