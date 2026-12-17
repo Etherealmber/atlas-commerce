@@ -38,6 +38,8 @@ describe('desktop rail labels', () => {
       const rtl = document.body.querySelector<HTMLElement>('.desktop-rail-tooltip')!;
       expect(rtl.classList.contains('is-rtl')).toBe(true);
       expect(rtl.style.left).toBe('-2px');
+      await act(async () => window.dispatchEvent(new Event('atlas-focus-overlay-closed')));
+      expect(document.body.querySelector('.desktop-rail-tooltip')).toBeNull();
     } finally {
       document.documentElement.dir = '';
       await act(async () => root.unmount());

@@ -8,10 +8,3 @@ description = "Deterministic, currency-aware finance, invoice, payroll, and vali
 
 [lib]
 crate-type = ["cdylib", "rlib"]
-
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = "symbols"

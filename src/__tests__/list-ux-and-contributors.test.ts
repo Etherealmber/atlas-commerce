@@ -215,5 +215,7 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(host.querySelector('.wn-thanks-card')).toBeNull();
     expect(host.textContent).not.toContain('Remerciements & contributeurs');
     expect(host.textContent).not.toContain('@arena-agent');
+    expect(host.querySelector('.ac-metric-meta time')?.getAttribute('datetime')).toBe('2026-12-15T16:00:00Z');
+    expect(host.querySelector('.ac-metric-meta time')?.getAttribute('title')).toContain('Date de publication');
   });
 });

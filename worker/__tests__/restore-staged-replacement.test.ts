@@ -2,6 +2,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it } from 'vitest';
 import { readStagedRestorePreimage, restoreStagedReplacement } from '../lib/restoreStagedReplacement';
+import { processClaimedRestoreJob } from '../lib/restoreJobProcessor';
+import { createMemoryRestoreCoordinator } from './fixtures/memory-restore-coordinator';
 
 // node:sqlite stand-in for D1: a batch is one transaction, as in D1.
 function dbFor(sqlite: DatabaseSync, hooks: { failBatch?: (sqls: string[]) => boolean } = {}) {
@@ -113,38 +115,40 @@ it('round-trips large incompressible backups through gzip without stream deadloc
   expect(JSON.stringify(await decryptBackupBytes(env, encrypted.bytes))).toBe(plain);
 }, 30000);
 
-it('keeps a staged job running and its pre-image in D1 until the export is verified', async () => {
-  const { RestoreHub } = await import('../durable/RestoreHub');
+it('keeps a staged Rivet job running and its pre-image in D1 until export verification', async () => {
   const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id, name) VALUES (1, 'live');`);
   const db = dbFor(sqlite);
-  const objects = new Map<string, Uint8Array | string>([['work', JSON.stringify({ tables: { clients: [{ id: 2, name: 'restored' }] } })]]);
+  const workKey = 'backups/restore-work/staged-job.json';
+  const objects = new Map<string, Uint8Array | string>([[workKey, JSON.stringify({ tables: { clients: [{ id: 2, name: 'restored' }] } })]]);
   let r2Down = true;
   const images = {
-    get: async (k: string) => objects.has(k) ? { json: async () => JSON.parse(String(objects.get(k))), arrayBuffer: async () => { const v = objects.get(k)!; return typeof v === 'string' ? new TextEncoder().encode(v).buffer : v.slice().buffer; } } : null,
-    put: async (k: string, v: Uint8Array) => { if (r2Down) throw new Error('R2 unavailable'); objects.set(k, v); },
-    delete: async (k: string) => { objects.delete(k); },
+    get: async (key: string) => objects.has(key) ? {
+      json: async () => JSON.parse(String(objects.get(key))),
+      arrayBuffer: async () => { const value = objects.get(key)!; return typeof value === 'string' ? new TextEncoder().encode(value).buffer : value.slice().buffer; },
+    } : null,
+    put: async (key: string, value: Uint8Array) => { if (r2Down) throw new Error('R2 unavailable'); objects.set(key, value); },
+    delete: async (key: string) => { objects.delete(key); },
   };
-  const store = new Map<string, any>([['job', { id: 'staged-job', status: 'running', start: true, work_key: 'work', table_order: ['clients'], table_index: 0, restore_mode: 'staged', restore_scope: 'full' }]]);
-  const alarms: number[] = [];
-  const state = { blockConcurrencyWhile: async (fn: () => Promise<any>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k, v); }, setAlarm: async (t: number) => { alarms.push(t); }, deleteAlarm: async () => {} } };
-  const hub = new RestoreHub(state as any, { DB: db, IMAGES: images, BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' } as any);
-  await hub.alarm();
-  expect(store.get('job')).toMatchObject({ status: 'running', error: 'RESTORE_SAFETY_EXPORT_PENDING', commit_started: true });
+  const coordinator = createMemoryRestoreCoordinator();
+  const task = coordinator.claimRestore({ id: 'staged-job', status: 'running', start: true, work_key: workKey, table_order: ['clients'], table_index: 0, restore_mode: 'staged', restore_scope: 'full' });
+  const env: any = { DB: db, IMAGES: images, BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' };
+  await processClaimedRestoreJob(env, coordinator.actor, task.job, task.lease_token);
+  expect(coordinator.getRestore()).toMatchObject({ status: 'running', error: 'RESTORE_SAFETY_EXPORT_PENDING', commit_started: true });
   expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'restored' });
   expect(sqlite.prepare('SELECT count(*) AS n FROM restore_preimage_rows').get()).toMatchObject({ n: 1 });
-  expect(alarms.length).toBeGreaterThan(0);
-  const contender = await hub.fetch(new Request('https://hub/reserve', { method: 'PUT', body: JSON.stringify({ id: 'next', status: 'running', reservation_required: true }) }));
-  expect(contender.status).toBe(409);
+  expect(await coordinator.actor.reserveRestore({ id: 'next', status: 'running' })).toMatchObject({ ok: false, code: 'RESTORE_BUSY_OR_FINISHED' });
 
   r2Down = false;
-  await hub.alarm();
-  const job = store.get('job');
+  const retry = coordinator.claimRestore({ ...coordinator.getRestore()!, status: 'running' });
+  await processClaimedRestoreJob(env, coordinator.actor, retry.job, retry.lease_token);
+  const job = coordinator.getRestore()!;
   expect(job).toMatchObject({ status: 'ok', safety_exported: true, safety_key: 'backups/pre-revert/atlas-prerevert-staged-staged-job.abk' });
   expect(sqlite.prepare('SELECT count(*) AS n FROM restore_preimage_rows').get()).toMatchObject({ n: 0 });
   const { decryptBackupBytes } = await import('../routes/backups');
-  const exported = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, objects.get(job.safety_key) as Uint8Array);
+  const exported = await decryptBackupBytes({ BACKUP_ENCRYPTION_KEY: 'synthetic-local-test-only' }, objects.get(job.safety_key!) as Uint8Array);
   expect(exported.tables.clients).toEqual([{ id: 1, name: 'live', tier: 'standard' }]);
   expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'restored' });
+  sqlite.close();
 });
 
 it('accepts an empty table absent from an old snapshot, but rejects a concurrent row', async () => {

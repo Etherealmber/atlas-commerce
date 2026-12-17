@@ -7,10 +7,11 @@
 import { describe, expect, it } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
-import { addColumnIfMissing, forgetTableSchema, tableExists } from '../lib/schema';
+import { addColumnIfMissing, addColumnsIfMissing, forgetTableSchema, tableExists } from '../lib/schema';
 
 function makeCountingD1(sqlite: DatabaseSync) {
   const log: string[] = [];
+  const batches = { count: 0 };
   function prepare(sql: string) {
     log.push(sql);
     return {
@@ -33,7 +34,19 @@ function makeCountingD1(sqlite: DatabaseSync) {
       },
     };
   }
-  return { db: { prepare } as unknown as D1Database, log };
+  return {
+    db: {
+      prepare,
+      async batch(statements: any[]) {
+        batches.count++;
+        const results: unknown[] = [];
+        for (const statement of statements) results.push(await statement.run());
+        return results;
+      },
+    } as unknown as D1Database,
+    log,
+    batches,
+  };
 }
 
 const count = (log: string[], re: RegExp) => log.filter((s) => re.test(s)).length;
@@ -53,6 +66,28 @@ describe('schema helpers read budget', () => {
     expect(count(log, /PRAGMA table_info/)).toBe(1);
     expect(count(log, /ALTER TABLE widgets ADD COLUMN color/)).toBe(1);
     expect(count(log, /ALTER TABLE widgets ADD COLUMN size/)).toBe(1);
+    const cols = sqlite.prepare('PRAGMA table_info(widgets)').all().map((r: any) => r.name);
+    expect(cols).toEqual(['id', 'name', 'color', 'size']);
+  });
+
+  it('batches multiple missing columns after one table-info read', async () => {
+    const sqlite = new DatabaseSync(':memory:');
+    sqlite.exec('CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)');
+    const { db, log, batches } = makeCountingD1(sqlite);
+
+    await addColumnsIfMissing(db, [
+      { table: 'widgets', column: 'name', typeSql: 'TEXT' },
+      { table: 'widgets', column: 'color', typeSql: `TEXT DEFAULT ''` },
+      { table: 'widgets', column: 'size', typeSql: 'INTEGER' },
+    ]);
+    await addColumnsIfMissing(db, [
+      { table: 'widgets', column: 'color', typeSql: `TEXT DEFAULT ''` },
+      { table: 'widgets', column: 'size', typeSql: 'INTEGER' },
+    ]);
+
+    expect(count(log, /PRAGMA table_info/)).toBe(1);
+    expect(count(log, /ALTER TABLE widgets ADD COLUMN/)).toBe(2);
+    expect(batches.count).toBe(1);
     const cols = sqlite.prepare('PRAGMA table_info(widgets)').all().map((r: any) => r.name);
     expect(cols).toEqual(['id', 'name', 'color', 'size']);
   });

@@ -12,7 +12,7 @@ function getExecCtx(c: any): { waitUntil: (p: Promise<unknown>) => void } | unde
 }
 
 export async function ensureOfflineOpsSchema(db: D1Database): Promise<void> {
-  await schemaOnceForDb(db, 'offline_ops_schema_v20', async () => {
+  await schemaOnceForDb(db, 'offline_ops_schema_v27', async () => {
     await db
       .prepare(
         `CREATE TABLE IF NOT EXISTS offline_idempotency (
@@ -65,16 +65,20 @@ export async function ensureOfflineOpsSchema(db: D1Database): Promise<void> {
     const revInfo = await db.prepare(`PRAGMA table_info(stock_location_revisions)`).all();
     const revCols = (revInfo.results || []) as Array<{ name?: string; type?: string }>;
     if (!revCols.length) throw new Error('Stock revision schema unavailable');
+    if (!revCols.some(r => r.name === 'last_mutation_token')) {
+      await addColumnIfMissing(db, 'stock_location_revisions', 'last_mutation_token', `TEXT NOT NULL DEFAULT ''`);
+      revCols.push({ name: 'last_mutation_token', type: 'TEXT' });
+    }
     const pidType = String(revCols.find(r => r.name === 'product_id')?.type || '').toUpperCase();
     const lidType = String(revCols.find(r => r.name === 'location_id')?.type || '').toUpperCase();
     if (pidType !== 'INTEGER' || lidType !== 'INTEGER') {
-      if (revCols.some(r => !['product_id','location_id','revision','updated_at'].includes(String(r.name)))) throw new Error('Stock revision schema requires review');
+      if (revCols.some(r => !['product_id','location_id','revision','updated_at','last_mutation_token'].includes(String(r.name)))) throw new Error('Stock revision schema requires review');
       await db.batch([
-        db.prepare(`CREATE TABLE stock_location_revisions_v2 (product_id INTEGER NOT NULL, location_id INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL, PRIMARY KEY (product_id,location_id))`),
+        db.prepare(`CREATE TABLE stock_location_revisions_v2 (product_id INTEGER NOT NULL, location_id INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL, last_mutation_token TEXT NOT NULL DEFAULT '', PRIMARY KEY (product_id,location_id))`),
         db.prepare(`CREATE TABLE atlas_revision_rebuild_guard (ok INTEGER NOT NULL CHECK(ok=1))`),
         db.prepare(`INSERT INTO atlas_revision_rebuild_guard SELECT CASE WHEN (SELECT count(*) FROM pragma_table_info('stock_location_revisions')) = ${revCols.length} AND upper(COALESCE((SELECT type FROM pragma_table_info('stock_location_revisions') WHERE name='product_id'),'')) = '${pidType.replaceAll("'", "''")}' AND upper(COALESCE((SELECT type FROM pragma_table_info('stock_location_revisions') WHERE name='location_id'),'')) = '${lidType.replaceAll("'", "''")}' THEN 1 ELSE 0 END`),
         db.prepare(`INSERT INTO atlas_revision_rebuild_guard SELECT CASE WHEN EXISTS (SELECT 1 FROM sqlite_master WHERE tbl_name='stock_location_revisions' AND (type='trigger' OR (type='index' AND sql IS NOT NULL))) OR EXISTS (SELECT 1 FROM pragma_index_list('stock_location_revisions') WHERE origin='u') OR EXISTS (SELECT 1 FROM pragma_foreign_key_list('stock_location_revisions')) OR EXISTS (SELECT 1 FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type='table' AND f."table"='stock_location_revisions') OR EXISTS (SELECT 1 FROM stock_location_revisions WHERE CAST(product_id AS INTEGER) <= 0 OR CAST(location_id AS INTEGER) <= 0 OR CAST(CAST(product_id AS INTEGER) AS TEXT) <> CAST(product_id AS TEXT) OR CAST(CAST(location_id AS INTEGER) AS TEXT) <> CAST(location_id AS TEXT)) THEN 0 ELSE 1 END`),
-        db.prepare(`INSERT INTO stock_location_revisions_v2 (product_id,location_id,revision,updated_at) SELECT CAST(product_id AS INTEGER),CAST(location_id AS INTEGER),revision,updated_at FROM stock_location_revisions`),
+        db.prepare(`INSERT INTO stock_location_revisions_v2 (product_id,location_id,revision,updated_at,last_mutation_token) SELECT CAST(product_id AS INTEGER),CAST(location_id AS INTEGER),revision,updated_at,last_mutation_token FROM stock_location_revisions`),
         db.prepare(`INSERT INTO atlas_revision_rebuild_guard SELECT CASE WHEN (SELECT count(*) FROM stock_location_revisions) = (SELECT count(*) FROM stock_location_revisions_v2) THEN 1 ELSE 0 END`),
         db.prepare(`DROP TABLE stock_location_revisions`),
         db.prepare(`ALTER TABLE stock_location_revisions_v2 RENAME TO stock_location_revisions`),
@@ -104,6 +108,93 @@ export async function ensureOfflineOpsSchema(db: D1Database): Promise<void> {
     await addColumnIfMissing(db, 'stock_movements', 'client_ts', 'TEXT');
     await addColumnIfMissing(db, 'stock_movements', 'client_occurred_at', 'TEXT');
   });
+}
+
+/** Build a compare-and-swap revision bump for an offline inventory operation. */
+export function buildPlacementRevisionCasStmt(
+  db: D1Database,
+  params: {
+    productId: number;
+    locationId: number;
+    expectedRevision: number;
+    mutationToken: string;
+    accountId: string;
+    idempotencyKey: string;
+  },
+): D1PreparedStatement {
+  const { productId, locationId, expectedRevision, mutationToken, accountId, idempotencyKey } = params;
+  if (!Number.isInteger(productId) || productId <= 0 || !Number.isInteger(locationId) || locationId <= 0) {
+    throw new Error('Invalid stock placement identity');
+  }
+    if (!Number.isInteger(expectedRevision) || expectedRevision < 0 || !mutationToken || !accountId || !idempotencyKey) {
+    throw new Error('Invalid stock placement revision fence');
+  }
+  if (expectedRevision === 0) {
+    return db.prepare(
+      `INSERT INTO stock_location_revisions (product_id, location_id, revision, updated_at, last_mutation_token)
+       SELECT ?, ?, 1, datetime('now'), ?
+       WHERE NOT EXISTS (SELECT 1 FROM offline_idempotency WHERE account_id = ? AND key = ?)
+       ON CONFLICT(product_id, location_id) DO UPDATE SET
+         revision = stock_location_revisions.revision + 1,
+         updated_at = datetime('now'),
+         last_mutation_token = excluded.last_mutation_token
+       WHERE stock_location_revisions.revision = 0
+         AND NOT EXISTS (SELECT 1 FROM offline_idempotency WHERE account_id = ? AND key = ?)`,
+    ).bind(productId, locationId, mutationToken, accountId, idempotencyKey, accountId, idempotencyKey);
+  }
+  return db.prepare(
+    `UPDATE stock_location_revisions
+     SET revision = revision + 1, updated_at = datetime('now'), last_mutation_token = ?
+     WHERE product_id = ? AND location_id = ? AND revision = ?
+       AND NOT EXISTS (SELECT 1 FROM offline_idempotency WHERE account_id = ? AND key = ?)`,
+  ).bind(mutationToken, productId, locationId, expectedRevision, accountId, idempotencyKey);
+}
+
+export function buildPlacementGuardedIdempotencyInsertStmt(
+  db: D1Database,
+  params: {
+    key: string;
+    accountId: string;
+    deviceId: string;
+    kind: string;
+    op: string;
+    requestHash: string;
+    status: number;
+    responseJson: string;
+    createdAt?: string;
+    productId: number;
+    locationId: number;
+    revision: number;
+    mutationToken: string;
+    productTotalProductId?: number;
+  },
+): D1PreparedStatement {
+  const responseExpr = params.productTotalProductId === undefined
+    ? '?'
+    : `json_set(?, '$.data.product_total', COALESCE((SELECT stock_quantity FROM products WHERE id = ?), 0))`;
+  return db.prepare(
+    `INSERT INTO offline_idempotency (key, account_id, device_id, kind, op, request_hash, status, response, created_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ${responseExpr}, ?
+     WHERE EXISTS (
+       SELECT 1 FROM stock_location_revisions
+       WHERE product_id = ? AND location_id = ? AND revision = ? AND last_mutation_token = ?
+     )`,
+  ).bind(
+    params.key,
+    params.accountId,
+    params.deviceId,
+    params.kind,
+    params.op,
+    params.requestHash,
+    params.status,
+    params.responseJson,
+    ...(params.productTotalProductId === undefined ? [] : [params.productTotalProductId]),
+    params.createdAt || new Date().toISOString(),
+    params.productId,
+    params.locationId,
+    params.revision,
+    params.mutationToken,
+  );
 }
 
 /**
@@ -193,6 +284,13 @@ export interface IdempotentHandlerResult {
   statements?: D1PreparedStatement[];
   /** Set false if the response is a non-applied conflict/validation error that should not reserve the key. */
   persist?: boolean;
+  /**
+   * For conditional write batches that insert their idempotency row only when a
+   * compare-and-swap succeeds, resolve the final HTTP response from the batch
+   * result and the committed row. This keeps the response and stored replay in
+   * agreement without treating a lost race as an applied write.
+   */
+  afterBatch?: (results: D1Result[]) => Promise<Response>;
 }
 
 interface WithIdempotencyOptions {
@@ -217,7 +315,7 @@ export function resolveAccountIdFromContext(c: any, explicit?: string): string {
   return 'default';
 }
 
-function withReplayedFlag(storedJson: string): string {
+export function withReplayedFlag(storedJson: string): string {
   try {
     const parsed = JSON.parse(storedJson);
     if (parsed && typeof parsed === 'object') {
@@ -309,11 +407,13 @@ export async function withIdempotency(c: any, opts: WithIdempotencyOptions): Pro
     );
   }
 
+  let batchResults: D1Result[] = [];
   if (stmts.length > 0) {
-    await db.batch(stmts);
+    batchResults = await db.batch(stmts);
   }
 
   scheduleOfflineIdempotencyPurge(getExecCtx(c), db);
+  if (result.afterBatch) return result.afterBatch(batchResults);
   return new Response(responseJson, {
     status: result.status,
     headers: { 'Content-Type': 'application/json; charset=utf-8' },

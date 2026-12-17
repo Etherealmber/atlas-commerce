@@ -28,7 +28,7 @@ Sommaire :
 | **Cloudflare** | oui (plan Free suffit) | https://dash.cloudflare.com/sign-up | Worker, D1 (base), KV (cache), R2 (images/APK), e-mail OTP |
 | Node.js ≥ 20 | — | https://nodejs.org | Uniquement pour le développement local / chemin B |
 
-Comptes **optionnels** selon les fonctions voulues (tout est en plan gratuit au démarrage) :
+Comptes **optionnels** selon les fonctions voulues :
 
 | Fournisseur | Lien console | Fonction dans Atlas |
 |---|---|---|
@@ -37,9 +37,10 @@ Comptes **optionnels** selon les fonctions voulues (tout est en plan gratuit au 
 | Resend | https://resend.com/api-keys | E-mails transactionnels — `RESEND_API_KEY` |
 | Cloudflare Turnstile | https://dash.cloudflare.com/?to=/:account/turnstile | Anti-bot login — `TURNSTILE_SECRET_KEY` (clé publique déjà dans `wrangler.jsonc`, remplacez par la vôtre) |
 | Firebase | https://console.firebase.google.com | Push notifications Android (FCM) — `FIREBASE_*` |
+| Rivet Actors | [`services/rivet-actors/README.md`](services/rivet-actors/README.md) | Stockage isolé du mode démo (`demoHub`), déployé séparément du Worker |
 
 > Aucune de ces clés n'est obligatoire pour démarrer : sans elles, la fonction correspondante
-> se désactive proprement (l'Agent répond « non configuré », pas d'OTP e-mail, etc.).
+> se désactive proprement (l'Agent répond « non configuré », pas d'OTP e-mail, mode démo indisponible, etc.).
 
 ## 2. Récupérer le code
 
@@ -60,8 +61,11 @@ Tout se crée dans le dashboard (https://dash.cloudflare.com) :
 1. **D1 (base de données SQLite managée)** — *Storage & databases → D1 → Create database*
    → nom : `company-stock-db` (ou le vôtre). Notez son **database_id** (onglet Details).
    Docs : https://developers.cloudflare.com/d1/
-2. **KV (cache)** — *Storage & databases → KV → Create namespace* → nom : `company-stock-cache`.
-   Notez l'**id**.
+2. **KV (cache opérationnel)** — *Storage & databases → KV → Create namespace* → nom : `company-stock-cache`.
+   Notez l'**id**. KV reste requis pour les consommateurs directs (`CACHE.get/put/delete`), notamment les limites de débit, l'état opérationnel et certains caches propres à des fonctions ; le cache partagé
+   passe par Upstash dans la configuration `wrangler.jsonc` actuelle (ou par KV si vous réglez
+   `CACHE_BACKEND=cloudflare`). Sans secrets Upstash, ce cache partagé reste en mémoire et
+   n'est pas basculé silencieusement vers un autre fournisseur.
 3. **R2 (objets : images produits + APK/mises à jour)** — *R2 → Create bucket* →
    nom : `company-stock-images`. (R2 demande une carte mais reste gratuit sous 10 Go —
    aucune facturation en usage normal.)
@@ -105,9 +109,13 @@ ou `npx wrangler secret put NOM` (chemin B) :
 | `ANDROID_RELEASE_TOKEN` | pour les releases APK | valeur aléatoire | ingestion des builds APK par la CI (`POST /api/admin/android-release`) |
 | `PARTNER_API_KEY(S)` | pour l'API partenaire | valeur aléatoire (`atlas_…`) | authentification Partner API v1 (`PARTNER_API.md`) |
 | `BACKUP_TOKEN` / `ADMIN_BACKUP_TOKEN` / `BACKUP_ENCRYPTION_KEY` | pour les sauvegardes | valeurs aléatoires | snapshots chiffrés + restauration |
+| `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` | si `CACHE_BACKEND=upstash` | console Upstash Redis | endpoint HTTPS + jeton lecture/écriture du cache partagé |
+| `UPSTASH_REDIS_REST_READONLY_TOKEN` | facultatif | console Upstash Redis | jeton lecture seule sondé séparément (jamais utilisé pour le cache) ; s'il est absent ou blanc, la sonde lecture réutilise le jeton lecture/écriture |
 | `GITHUB_WEB_ISSUE_TOKEN` | **non** — voir §9 | https://github.com/settings/personal-access-tokens/new (Issues R/W sur `atlas-commerce`) | crashs/signalements de l'**app web** → issues du dépôt web (`GITHUB_WEB_ISSUE_REPO` optionnel ; configurable aussi dans l'app) |
 | `GITHUB_ISSUE_TOKEN` | **non** — voir §9 | idem, Issues R/W sur `atlas-commerce-android` | crashs/signalements de l'**app Android** → issues du dépôt Android (`GITHUB_ISSUE_REPO` optionnel) |
 | `GROQ_ISSUES_API_KEY` | **non** — voir §9 | https://console.groq.com/keys (gratuit) | triage IA des nouvelles issues (repli sur `GROQ_API_KEY`) ; `GROQ_ISSUES_MODEL`, `GROQ_ISSUES_DAILY_LIMIT` (40), `GROQ_ISSUES_ENABLED` optionnels |
+
+Pour `CACHE_BACKEND=upstash`, configurez l'URL et le jeton **lecture/écriture** dans les bindings/secrets serveur du Worker ; ils ne sont ni enregistrés dans D1 ni envoyés au navigateur. Le jeton **lecture seule** est facultatif et réservé au contrôle ; s'il est absent ou blanc après suppression des espaces, le contrôle en lecture réutilise le jeton lecture/écriture et l'indique comme mode de repli. Après déploiement, ouvrez Paramètres → Base de données → Rivet & Upstash : le panneau affiche les sondes, le mode utilisé, l'étape, le statut HTTP éventuel et un motif assaini, sans révéler les valeurs. Il montre aussi des compteurs non secrets de hits, misses, erreurs et opérations d'écriture réussies/échouées/ignorées, limités à l'isolate Worker qui répond (pas un total global Upstash) ; PING n'écrit aucune clé. Si `CACHE_BACKEND=upstash` est sélectionné mais que les secrets requis ou le noyau WASM compilé manquent, le cache partagé reste en mémoire et aucun accès Upstash n'est tenté. `npm run deploy` compile et vérifie ce noyau. Aucun binding Upstash supplémentaire n'est requis : gardez le namespace Cloudflare KV pour les consommateurs directs de `CACHE` qui ne passent pas par les helpers partagés, y compris certains caches propres aux fonctions.
 
 Règle d'or : un secret ne se commit **jamais**. `.dev.vars` (local) est gitignoré.
 

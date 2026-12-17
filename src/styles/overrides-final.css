@@ -3264,15 +3264,16 @@ html[data-theme="dark"] body .account-seg button.active {
   }
   .sidebar.is-collapsed nav a,
   .ac-sidebar.is-collapsed nav a {
-    width: 44px !important;
-    height: 44px !important;
-    min-height: 44px !important;
+    width: 40px !important;
+    height: 40px !important;
+    min-height: 40px !important;
+    aspect-ratio: 1 / 1 !important;
     margin: 0 auto !important;
     padding: 0 !important;
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
-    border-radius: 12px !important;
+    border-radius: 50% !important;
   }
   .sidebar.is-collapsed nav a .nav-main,
   .ac-sidebar.is-collapsed nav a .nav-main {
@@ -4088,3 +4089,17 @@ html body aside.atlas-agent-panel .atlas-agent-meta { align-items: center; gap: 
 html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-meta { color: #b4bcc9; }
 html[data-theme="dark"] body aside.atlas-agent-panel .atlas-agent-retry { background: #27272a !important; color: #f4f4f5 !important; border-color: #52525b !important; }
 html body .modal-overlay .delivery-notes-list { width: min(680px, 100%); max-height: min(80vh, 760px); overflow-y: auto; margin: 0; }
+
+/* Centered global search: keep the launcher behind the modal and out of view. */
+html body .gsp {
+  inset: 50% auto auto 50% !important;
+  width: min(36rem, calc(100vw - 32px)) !important;
+  max-height: min(80dvh, 48rem);
+  transform: translate(-50%, -50%) !important;
+  animation: none !important;
+  border: 1px solid #e4e4e7 !important;
+  border-radius: 20px !important;
+  box-shadow: 0 24px 72px rgba(0, 0, 0, .24) !important;
+}
+html[data-theme="dark"] body .gsp { border-color: #3f3f46 !important; }
+body:has(.gsp[role="dialog"]) .atlas-agent-fab { display: none !important; }

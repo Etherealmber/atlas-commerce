@@ -144,6 +144,11 @@ describe('ensureAutoSqlMigrations (0013–0020 auto-applied at runtime)', () => 
   });
 });
 
+it('keeps auth login off the unrelated business-schema migration path', () => {
+  expect(requiresAutoSqlMigrations('POST', '/api/auth/login')).toBe(false);
+  expect(requiresAutoSqlMigrations('POST', '/api/stock/receive')).toBe(true);
+});
+
 it('only lets explicitly reviewed read paths bypass the unrelated initialization barrier', () => {
   for (const path of ['/api/products', '/api/clients', '/api/vendors', '/api/invoices', '/api/bills', '/api/dashboard', '/api/reports/aging', '/api/reports/tva', '/api/inventory/reorder', '/api/fiscal/period-lock', '/api/receipts', '/api/expenses', '/api/admin/journal-mode', '/api/admin/journal-archive', '/api/admin/journal-archive/item']) {
     expect(requiresAutoSqlMigrations('GET', path)).toBe(false);

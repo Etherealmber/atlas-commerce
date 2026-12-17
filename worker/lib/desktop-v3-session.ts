@@ -1,3 +1,4 @@
+import { shadowAuthTime, shadowSessionBindings, shadowSessionPolicy } from './rustShadowDiagnostics';
 /**
  * Desktop v3 device-bound session helpers (`nv3.`) and strict readiness gate.
  * Production stays disabled unless ALL runtime gates, mail transport, Turnstile
@@ -64,9 +65,16 @@ export function v3SessionCapMs(env: any, remembered: boolean): number {
 export function v3SessionWithinPolicy(env: any, row: any, now: number): boolean {
   const cap = v3SessionCapMs(env, Number(row?.remembered || 0) === 1);
   const abs = Number(row?.absolute_expires_at);
-  if (!Number.isFinite(abs) || abs <= now || abs - now > cap) return false;
+  if (!Number.isFinite(abs) || abs <= now || abs - now > cap) {
+    shadowSessionPolicy(env, now, cap, abs, undefined, false);
+    return false;
+  }
   const issued = row?.issued_at;
-  if (issued !== null && issued !== undefined && Number.isFinite(Number(issued)) && abs - Number(issued) > cap) return false;
+  if (issued !== null && issued !== undefined && Number.isFinite(Number(issued)) && abs - Number(issued) > cap) {
+    shadowSessionPolicy(env, now, cap, abs, issued, false);
+    return false;
+  }
+  shadowSessionPolicy(env, now, cap, abs, issued, true);
   return true;
 }
 
@@ -128,6 +136,11 @@ export async function validateDesktopV3AccessToken(
       .bind(accessHash)
       .first();
     const now = Date.now();
+    if (row) {
+      shadowSessionBindings(env, row, opts.origin, hint.username, hint.role);
+      shadowAuthTime(env, 'session_expiry', now, row.access_expires_at);
+      shadowAuthTime(env, 'session_expiry', now, row.absolute_expires_at);
+    }
     if (
       !row ||
       row.revoked !== 0 ||
@@ -158,6 +171,7 @@ export async function validateDesktopV3AccessToken(
       accessToken: token,
       singleUseNonce: false,
       skipReplayCheckAndInsert: opts.skipDpopReplayInsert,
+      shadowEnv: env,
     });
     if (!verified) {
       return { ok: false, reason: 'invalid_dpop' };

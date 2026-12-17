@@ -8,6 +8,7 @@ import {
   sumMoneyAmounts,
 } from '../lib/financeCore';
 import { canMutateBusiness, normalizeRole } from '../lib/rbac';
+import { nextDocumentNumber } from '../lib/numbering';
 import { roleCanSeeFinancial, roleCanSeeSellPrices } from '../lib/inventory-policy';
 
 interface ExportRouteDeps {
@@ -111,9 +112,7 @@ export function registerExportRoutes(app: Hono<any>, deps: ExportRouteDeps): voi
       if (invalidRow || !lineItems.length) continue;
       const billTotals = aggregateDocumentTotals([{ line_ht: subtotal, line_tax_real: tax_amount }], currency);
       subtotal = billTotals.subtotal; tax_amount = billTotals.tax_amount; const total = billTotals.total;
-      const prefix = settings?.bill_prefix || 'BILL-';
-      const nextNum = settings?.next_bill_number || 1;
-      const number = `${prefix}${String(nextNum).padStart(5, '0')}`;
+      const number = await nextDocumentNumber(c.env.DB, 'bill', settings, c.env);
       const issue_date = String(row.issue_date || row.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
       const due_date = row.due_date || null;
       const status = row.status === 'paid' ? 'paid' : 'sent';
@@ -129,7 +128,6 @@ export function registerExportRoutes(app: Hono<any>, deps: ExportRouteDeps): voi
           `INSERT INTO bill_items (bill_id, product_id, product_name, sku, quantity, unit_cost, tax_rate, line_total) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(billId, null, it.product_name, it.sku, it.quantity, it.unit_cost ?? it.unit_price, it.tax_rate, it.line_total).run();
       }
-      await c.env.DB.prepare(`UPDATE company_settings SET next_bill_number = COALESCE(next_bill_number, 1) + 1 WHERE id = 1`).run();
       created.push({ id: billId, number, vendor_name, total });
       inserted++;
     }

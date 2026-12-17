@@ -445,7 +445,7 @@ export function registerInvoicesWriteRoutes(app: Hono<any>, deps: InvoicesWriteR
     try {
       await archiveInvoiceSnapshot(c.env, invoice, invItems || []);
     } catch { /* */ }
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     if (idemKey) await idempotencyPut(c.env.DB, `inv:${idemKey}`, 'POST /invoices', 201, payload);
     return c.json(payload, 201);
     } catch (e: any) {
@@ -965,7 +965,7 @@ export function registerInvoicesWriteRoutes(app: Hono<any>, deps: InvoicesWriteR
         });
       } catch { /* */ }
 
-      await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB).catch(() => {});
+      await invalidateDashboardCache(c.env.CACHE, c.env).catch(() => {});
 
       const { results: invItems } = await c.env.DB.prepare(`SELECT * FROM invoice_items WHERE invoice_id = ?`).bind(creditId).all();
 
@@ -986,7 +986,7 @@ export function registerInvoicesWriteRoutes(app: Hono<any>, deps: InvoicesWriteR
           public_url: pubTok ? `${new URL(c.req.url).origin}/api/public/invoices/${pubTok}` : null,
         },
       };
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env);
       if (idemKey) await idempotencyPut(c.env.DB, `wr:${idemKey}`, 'POST /remboursement', 201, payload);
       return c.json(payload, 201);
     } catch (e: any) {
@@ -1438,7 +1438,7 @@ export function registerInvoicesWriteRoutes(app: Hono<any>, deps: InvoicesWriteR
         code: 'PAYMENT_CONFLICT',
       }, 409);
     }
-    await invalidateDashboardCache(c.env.CACHE, c.env.MOBILE_HUB);
+    await invalidateDashboardCache(c.env.CACHE, c.env);
 
     // v254 — notify authorized finance recipients that a client payment was
     // recorded (deduped by the durable outbox; re-checks role at delivery).
@@ -1481,24 +1481,9 @@ export function registerInvoicesWriteRoutes(app: Hono<any>, deps: InvoicesWriteR
             `SELECT * FROM receipts WHERE number = ? LIMIT 1`
           ).bind(number).first();
         } catch (e) {
+          // Payment state is already committed. Do not create a second,
+          // non-atomic fallback number if receipt allocation or insertion fails.
           console.error('receipt create failed', e);
-          // Fallback: try simple number
-          try {
-            const settings = await c.env.DB.prepare(`SELECT * FROM company_settings WHERE id = 1`).first() as any;
-            const prefix = settings?.receipt_prefix || 'RCP-';
-            const nextNum = Number(settings?.next_receipt_number || 1);
-            const number = `${prefix}${String(nextNum).padStart(5, '0')}`;
-            await c.env.DB.prepare(
-              `INSERT OR IGNORE INTO receipts (number, invoice_id, client_name, amount, payment_method, issue_date, notes, created_by)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-            ).bind(number, id, inv.client_name, total, method, paid_at, note || `Règlement complet facture ${inv.number}`, receiptCreator).run();
-            await c.env.DB.prepare(
-              `UPDATE company_settings SET next_receipt_number = COALESCE(next_receipt_number, 1) + 1 WHERE id = 1`
-            ).run();
-            receipt = await c.env.DB.prepare(`SELECT * FROM receipts WHERE number = ? LIMIT 1`).bind(number).first();
-          } catch (e2) {
-            console.error('receipt create fallback failed', e2);
-          }
         }
       }
     }
@@ -1517,7 +1502,7 @@ export function registerInvoicesWriteRoutes(app: Hono<any>, deps: InvoicesWriteR
         ? `Facture soldée. Total payé ${next}. Reçu généré.`
         : `Paiement enregistré (${applied}). Cumul ${next} · Reste ${remaining}.`,
     };
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     if (idemKey) await idempotencyPut(c.env.DB, `pay:${id}:${idemKey}`, 'POST /payments', 200, payload);
     return c.json(payload);
   });
@@ -1639,7 +1624,7 @@ export function registerInvoicesWriteRoutes(app: Hono<any>, deps: InvoicesWriteR
       return c.json({ success: false, error: 'Conversion impossible : le devis ou le stock a changé, ou le stock est insuffisant. Actualisez et réessayez.', code: 'QUOTE_CONVERSION_CONFLICT' }, 409);
     }
 
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     const updated = await c.env.DB.prepare(`SELECT * FROM invoices WHERE id = ?`).bind(id).first();
     const msg = asQuickSale
       ? `Devis converti en vente rapide ${newNumber}. Stock mis à jour.`
@@ -1746,7 +1731,7 @@ export function registerInvoicesWriteRoutes(app: Hono<any>, deps: InvoicesWriteR
       if (!links) return c.json({ success: false, error: 'Facture introuvable' }, 404);
 
       await cascadeDeleteInvoice(c.env.DB, id, { createdBy: gate.username || undefined });
-      await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+      await afterBusinessMutation(c.env.CACHE, c.env);
 
       await writeAudit(c.env.DB, {
         username: gate.username,

@@ -1,6 +1,6 @@
 import { scopedKey } from '../lib/dataScope';
 import type { Hono } from 'hono';
-import { doCacheGet, doCachePut } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen } from '../lib/cache';
 import { schemaOnceForDb } from '../lib/schema';
 import { normalizeInventoryRole, roleCanSeeFinancial } from '../lib/inventory-policy';
 
@@ -138,12 +138,18 @@ export const METRIC_INDEXES: readonly string[] = [
 export async function ensureMetricSnapshots(db: D1Database, includeLegacyAudit = true): Promise<void> {
   await schemaOnceForDb(db, includeLegacyAudit ? 'metric_snapshots_v2' : 'metric_snapshots_v2_r2', async () => {
     // Defensive fallback only — migration 0022 owns the table.
-    await db.prepare(
-      `CREATE TABLE IF NOT EXISTS metric_snapshots (
-         day TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL DEFAULT 0,
-         updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (day, key))`,
-    ).run();
-    for (const sql of [...METRIC_INDEXES, ...(includeLegacyAudit ? ['CREATE INDEX IF NOT EXISTS idx_metrics_audit_created ON audit_log(created_at)'] : [])]) {
+    const createTable = `CREATE TABLE IF NOT EXISTS metric_snapshots (
+      day TEXT NOT NULL, key TEXT NOT NULL, value REAL NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (day, key))`;
+    const indexes = [...METRIC_INDEXES, ...(includeLegacyAudit ? ['CREATE INDEX IF NOT EXISTS idx_metrics_audit_created ON audit_log(created_at)'] : [])];
+    if (typeof (db as any).batch === 'function') {
+      try {
+        await db.batch([db.prepare(createTable), ...indexes.map(sql => db.prepare(sql))]);
+        return;
+      } catch { /* optional module table or column missing — retain per-index fallback */ }
+    }
+    await db.prepare(createTable).run();
+    for (const sql of indexes) {
       try { await db.prepare(sql).run(); } catch { /* optional module table or column missing */ }
     }
   });
@@ -380,7 +386,8 @@ export function registerMetricsRoutes(app: Hono<any>, deps: MetricsRouteDeps): v
     // Key contains « dash » so business writes (bumpCacheGen) invalidate it.
     const includeLegacyAudit = c.env.JOURNAL_ARCHIVE_MODE !== 'buffered' || c.env.ATLAS_DEMO === '1';
     const cacheKey = `dash-metrics:${includeLegacyAudit ? 'legacy' : 'r2'}:${days}:${dates[dates.length - 1]}`;
-    let full = await doCacheGet<{ dates: string[]; series: Record<string, (number | null)[]> }>(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, 300);
+    const cacheGeneration = await getCacheGen(c.env.CACHE, c.env);
+    let full = await doCacheGet<{ dates: string[]; series: Record<string, (number | null)[]> }>(c.env.CACHE, cacheKey, 300, c.env, cacheGeneration);
     let cache = 'hit';
     if (!full) {
       // Every business write drops the shared cache; a burst of writes (a
@@ -401,7 +408,7 @@ export function registerMetricsRoutes(app: Hono<any>, deps: MetricsRouteDeps): v
       const levels = await levelSeries(db, dates, levelsNow, flows);
       full = { dates, series: { ...flows, ...levels } };
       rememberMetrics(cacheKey, full);
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, cacheKey, full, 300);
+      await doCachePut(c.env.CACHE, cacheKey, full, 300, cacheGeneration, c.env);
     }
     const series: Record<string, (number | null)[]> = {};
     const kinds: Record<string, MetricKind> = {};

@@ -2,11 +2,12 @@
 import { DatabaseSync } from 'node:sqlite';
 import { expect, it, vi } from 'vitest';
 import * as backupRoutes from '../routes/backups';
+import { processClaimedRestoreJob } from '../lib/restoreJobProcessor';
+import { createMemoryRestoreCoordinator } from './fixtures/memory-restore-coordinator';
 import { fixtureRestoreEvidence } from './fixtures/restore-guard-evidence';
 import { commitBillReceipt, ensureBillReceiptOperations, verifyReceiptReplay } from '../lib/billReceiptAtomic';
 import { restoreFromBackupPayload } from '../routes/backups';
 import { reverseBillReceipts } from '../lib/billReceiptReversal';
-import { RestoreHub } from '../durable/RestoreHub';
 
 const names = ['stock_locations', 'products', 'bills', 'bill_items', 'bill_payments', 'stock_location_qty', 'stock_location_revisions', 'stock_movements', 'bill_receipt_operations', 'bill_receipt_reversals', 'bill_receipt_lines'];
 async function setup() {
@@ -89,27 +90,27 @@ it('preserves a specifically linked reversed receipt when its bill was deleted',
   expect(await verifyReceiptReplay(dest.db, 'op', '1', [{ bill_item_id: 1, qty_received: 2 }])).toBe(true);
 });
 
-it('replaces a complete receipt group together through RestoreHub', async () => {
+it('replaces a complete receipt group atomically through the Rivet Worker consumer', async () => {
   const tables = await snapshot(); const dest = await setup();
   dest.sqlite.exec("INSERT INTO products VALUES(7,1,99,NULL); INSERT INTO stock_locations VALUES(1,1); INSERT INTO stock_location_qty VALUES(1,7,99);");
   vi.spyOn(backupRoutes, 'readPreRestoreBackupEvidence').mockImplementation(async () => fixtureRestoreEvidence(dest.sqlite, names));
-  const store = new Map<string, any>([['job', { id: 'hub-group', status: 'running', start: true, work_key: 'work', table_order: names, table_index: 0 }]]);
-  const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k,v); }, setAlarm: async () => {}, deleteAlarm: async () => {} } };
-  const hub = new RestoreHub(state as any, { DB: dest.db, IMAGES: { get: async () => ({ json: async () => ({ tables }) }), delete: async () => {} } } as any);
-  await hub.alarm();
-  expect(store.get('job').status).toBe('ok');
+  const coordinator = createMemoryRestoreCoordinator();
+  const workKey = 'backups/restore-work/receipt-group.json';
+  const task = coordinator.claimRestore({ id: 'rivet-group', status: 'running', start: true, work_key: workKey, table_order: names, table_index: 0 });
+  await processClaimedRestoreJob({ DB: dest.db, IMAGES: { get: async () => ({ json: async () => ({ tables }) }), delete: async () => {} } }, coordinator.actor, task.job, task.lease_token);
+  expect(coordinator.getRestore()).toMatchObject({ status: 'ok' });
   expect(dest.sqlite.prepare('SELECT stock_quantity FROM products WHERE id=7').get()).toMatchObject({ stock_quantity: 2 });
   expect(await verifyReceiptReplay(dest.db, 'op', '1', [{ bill_item_id: 1, qty_received: 2 }])).toBe(true);
 });
 
-it('rolls back a complete RestoreHub replacement if its receipt stock is inconsistent', async () => {
+it('rolls back a complete Rivet-coordinated restore if receipt stock is inconsistent', async () => {
   const tables: any = await snapshot(); tables.products[0].stock_quantity = 99;
   const dest = await setup(); dest.sqlite.exec("INSERT INTO products VALUES(7,1,8,NULL)");
   vi.spyOn(backupRoutes, 'readPreRestoreBackupEvidence').mockImplementation(async () => fixtureRestoreEvidence(dest.sqlite, names));
-  const store = new Map<string, any>([['job', { id: 'bad-group', status: 'running', start: true, work_key: 'work', table_order: names, table_index: 0 }]]);
-  const state = { blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), storage: { get: async (k: string) => store.get(k), put: async (k: string, v: any) => { store.set(k,v); }, setAlarm: async () => {}, deleteAlarm: async () => {} } };
-  const hub = new RestoreHub(state as any, { DB: dest.db, IMAGES: { get: async () => ({ json: async () => ({ tables }) }), delete: async () => {} } } as any);
-  await hub.alarm(); expect(store.get('job')).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
+  const coordinator = createMemoryRestoreCoordinator();
+  const task = coordinator.claimRestore({ id: 'rivet-bad-group', status: 'running', start: true, work_key: 'backups/restore-work/bad-receipt-group.json', table_order: names, table_index: 0 });
+  await processClaimedRestoreJob({ DB: dest.db, IMAGES: { get: async () => ({ json: async () => ({ tables }) }), delete: async () => {} } }, coordinator.actor, task.job, task.lease_token);
+  expect(coordinator.getRestore()).toMatchObject({ status: 'failed', error: 'RESTORE_BATCH_FAILED' });
   expect(dest.sqlite.prepare('SELECT stock_quantity FROM products').get()).toMatchObject({ stock_quantity: 8 });
   expect(dest.sqlite.prepare('SELECT count(*) AS n FROM bill_receipt_operations').get()).toMatchObject({ n: 0 });
 });

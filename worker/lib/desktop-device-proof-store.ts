@@ -1,3 +1,4 @@
+import type { RustShadowEnv } from './rustShadowDiagnostics';
 /**
  * D1-backed DPoP nonce issuance and atomic replay prevention for desktop v3.
  * Wraps `verifyDesktopDeviceProof` so cryptographic checks and one-time
@@ -104,6 +105,7 @@ export async function prepareDpopVerification(
     transactionId?: string;
     singleUseNonce: boolean;
     skipReplayCheckAndInsert?: boolean;
+    shadowEnv?: RustShadowEnv;
   },
 ): Promise<VerifiedProofWithStatements | null> {
   if (!proof || typeof proof !== 'string') return null;
@@ -126,6 +128,7 @@ export async function prepareDpopVerification(
     thumbprint: opts.thumbprint,
     accessToken: opts.accessToken,
     transactionId: opts.transactionId,
+    shadowEnv: opts.shadowEnv,
   });
   if (!verified) return null;
 

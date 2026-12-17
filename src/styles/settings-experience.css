@@ -1,0 +1,75 @@
+/* Settings page polish shared by the admin overview and profile security cards. */
+.ac-settings-bento .ac-settings-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ac-settings-company-metric { min-width: 0; }
+.ac-settings-company-metric .ac-metric-val { overflow-wrap: anywhere; word-break: normal; }
+.ac-settings-company-metric .ac-metric-meta { min-height: 1.3em; }
+.ac-settings-admin { display: grid; gap: 14px; min-width: 0; }
+.ac-settings-admin > .ac-panel,
+.ac-settings-admin > .card { min-width: 0; margin: 0 !important; border-radius: 17px !important; }
+.ac-settings-admin > .card { padding: clamp(16px, 2vw, 22px) !important; }
+.ac-settings-admin > .card > h2,
+.ac-settings-admin > .card > h3 { margin: 0 0 7px !important; font-size: 15px !important; letter-spacing: -.015em; }
+.ac-settings-admin > .card > p { max-width: 1000px; line-height: 1.55; }
+.ac-settings-admin .settings-month-pack-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; }
+.ac-settings-admin .settings-month-pack-actions .form-row { min-width: min(100%, 185px); }
+.ac-settings-admin .settings-role-summary > div { min-width: 0; }
+.ac-settings-admin .table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line, #e2e8f0); border-radius: 11px; }
+.ac-settings-admin .ac-role-matrix { min-width: 690px; margin: 0; }
+
+.ac-settings-profile { display: grid; gap: 14px; min-width: 0; }
+.ac-settings-profile > .ac-panel,
+.ac-settings-profile > .card { min-width: 0; margin: 0 !important; border-radius: 17px !important; }
+.ac-settings-security-card { padding: clamp(16px, 2vw, 22px) !important; }
+.ac-settings-security-card > .ac-settings-panel-head { margin-bottom: 12px; }
+.ac-settings-security-card .ac-settings-panel-sub { display: block; max-width: 900px; }
+.ac-settings-passkey-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.ac-settings-passkey-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.ac-passkey-table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--line, #e2e8f0); border-radius: 11px; }
+.ac-passkey-table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 12px; }
+.ac-passkey-table th { padding: 9px 10px; color: var(--muted, #64748b); background: var(--ac-bg, #f8fafc); font-size: 10px; text-align: start; white-space: nowrap; }
+.ac-passkey-table td { padding: 9px 10px; border-top: 1px solid var(--line, #e2e8f0); vertical-align: middle; }
+.ac-passkey-table .row-actions-cell { white-space: nowrap; }
+.ac-settings-webauthn__fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ac-settings-webauthn__field { min-width: 0; margin-bottom: 0; }
+.ac-settings-webauthn__field select { width: 100%; max-width: 100%; }
+.ac-settings-webauthn__toggle { display: flex; align-items: flex-start; gap: 9px; margin: 10px 0 8px; font-size: 12px; line-height: 1.45; }
+.ac-settings-webauthn__toggle input { flex: 0 0 auto; margin-top: 2px; }
+.ac-settings-webauthn__notes { margin: 10px 0 0; padding-inline-start: 19px; color: var(--muted, #64748b); font-size: 11px; line-height: 1.55; }
+.ac-settings-webauthn__save { display: inline-flex; align-items: center; gap: 7px; margin-top: 13px; }
+.ac-account-security__rows { display: grid; gap: 8px; }
+.ac-account-security__row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0; padding: 12px; border: 1px solid var(--line, #e2e8f0); border-radius: 12px; background: var(--ac-bg, #f8fafc); }
+.ac-account-security__copy { display: grid; gap: 4px; min-width: 0; }
+.ac-account-security__copy strong { font-size: 12px; }
+.ac-account-security__copy span { color: var(--muted, #64748b); font-size: 11px; line-height: 1.45; }
+.ac-account-security__row button { flex: 0 0 auto; }
+.ac-account-security__message { margin: 10px 0 0; padding: 9px 11px; border: 1px solid #efc2be; border-radius: 10px; color: #a12820; background: #fff3f2; font-size: 11px; line-height: 1.45; }
+.ac-account-security__retry { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ac-settings-profile .ac-settings-lang { margin: 0 !important; }
+
+html[data-theme="dark"] body .ac-settings-admin > .card,
+html[data-theme="dark"] body .ac-settings-profile > .card { background: #19191b !important; border-color: #343331 !important; }
+html[data-theme="dark"] body .ac-settings-admin .table-wrap,
+html[data-theme="dark"] body .ac-passkey-table-wrap { border-color: #3f3f46; }
+html[data-theme="dark"] body .ac-passkey-table th { color: #bbb6ad; background: #242322; }
+html[data-theme="dark"] body .ac-passkey-table td { border-color: #3b3936; }
+html[data-theme="dark"] body .ac-settings-webauthn__notes { color: #aaa69e; }
+html[data-theme="dark"] body .ac-account-security__row { background: #242322; border-color: #3f3f46; }
+html[data-theme="dark"] body .ac-account-security__copy strong { color: #f1eee8; }
+html[data-theme="dark"] body .ac-account-security__copy span { color: #aaa69e; }
+html[data-theme="dark"] body .ac-account-security__message { color: #ffb4ad; border-color: #694044; background: #3b2224; }
+
+@media (max-width: 900px) {
+  .ac-settings-bento .ac-settings-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .ac-settings-bento .ac-settings-metrics { grid-template-columns: 1fr; }
+  .ac-settings-webauthn__fields { grid-template-columns: 1fr; }
+  .ac-settings-admin .settings-month-pack-actions { align-items: stretch; }
+  .ac-settings-admin .settings-month-pack-actions > * { width: 100%; }
+  .ac-settings-passkey-actions > button { flex: 1 1 auto; }
+  .ac-account-security__row { align-items: stretch; flex-direction: column; }
+  .ac-account-security__row button { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ac-settings-admin *, .ac-settings-profile * { scroll-behavior: auto !important; }
+}

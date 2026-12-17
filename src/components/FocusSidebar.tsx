@@ -10,8 +10,9 @@ import {
   Check,
   Clock,
   Coins,
-  Cookie,
   Database,
+  Cookie,
+  HeartPulse,
   Compass,
   FileCheck2,
   FileText,
@@ -21,6 +22,7 @@ import {
   Layers,
   Link2,
   ListFilter,
+  KeyRound,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -42,6 +44,7 @@ import {
 import {
   canAccessAdminSettings,
   canAccessCompanySettings,
+  getRole,
   isLoggedIn,
 } from '../auth';
 import { openConsentSettings } from '../lib/cookieConsent';
@@ -207,6 +210,9 @@ export default function FocusSidebar({
 
   const canCompany = typeof canAccessCompanySettings === 'function' ? canAccessCompanySettings() : false;
   const canAdmin = typeof canAccessAdminSettings === 'function' ? canAccessAdminSettings() : false;
+  // Provider diagnostics are intentionally narrower than general admin settings:
+  // only the owner sees this route; legacy admins keep Database and API & Keys.
+  const canViewProviderHealth = getRole() === 'owner';
 
   const go = (to: string, opts?: { hard?: boolean }) => {
     onCloseMobile?.();
@@ -341,10 +347,17 @@ export default function FocusSidebar({
         {
           id: 'integrations',
           label: 'API & Clés',
-          icon: Link2,
+          icon: KeyRound,
           active: settingsTab === 'integrations',
           onClick: () => goSettingsTab('integrations'),
         },
+        ...(canViewProviderHealth ? [{
+          id: 'provider-health',
+          label: 'Intégrations / santé système',
+          icon: HeartPulse,
+          active: settingsTab === 'provider-health',
+          onClick: () => goSettingsTab('provider-health'),
+        }] : []),
         {
           id: 'app',
           label: 'Mise à jour app',

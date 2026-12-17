@@ -71,7 +71,10 @@ it('toggles via Ctrl+K and searches across products, documents, parties, pages a
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
   expect(host.querySelector('.gsp')).toBeTruthy();
-  expect(host.querySelector('.gsp-section-label')?.textContent).toContain('Accès rapides');
+  expect(host.querySelector('.gsp-tabs')).toBeNull();
+  expect(host.querySelector('.gsp-list')).toBeNull();
+  expect(host.querySelector('.gsp-waiting')).toBeTruthy();
+  expect(host.querySelectorAll('.gsp-head button')).toHaveLength(1);
 
   const input = host.querySelector<HTMLInputElement>('.gsp-input')!;
   await act(async () => {
@@ -79,6 +82,8 @@ it('toggles via Ctrl+K and searches across products, documents, parties, pages a
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(host.querySelector('.gsp-list')?.textContent).toContain('Marbre Blanc Carrare 60x60');
+  expect(host.querySelector('.gsp-section-label')?.textContent).toContain('Produits');
+  expect(host.querySelectorAll('.gsp-head button')).toHaveLength(1);
 
   const clearBtn = host.querySelector<HTMLButtonElement>('.gsp-clear')!;
   expect(clearBtn).toBeTruthy();
@@ -90,4 +95,11 @@ it('toggles via Ctrl+K and searches across products, documents, parties, pages a
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(host.querySelector('.gsp-list')?.textContent).toContain('Ticket VR VR-0041');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '/products/12');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(host.querySelector('.gsp-list')?.textContent).toContain('Marbre Blanc');
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(host.querySelector('.gsp')).toBeNull();
 });

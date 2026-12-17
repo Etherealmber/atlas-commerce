@@ -2,15 +2,17 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { registerStockReadRoutes } from '../routes/stock';
 import { registerInventoryOpsRoutes, adjustLocationStock } from '../routes/inventoryOps';
 import { registerAtlasV209Routes } from '../routes/atlas-v209';
 import { canonicalJson, ensureOfflineOpsSchema, purgeExpiredOfflineIdempotency, withIdempotency } from '../lib/idempotency';
+import { runInDataScope } from '../lib/dataScope';
 
 function makeSqliteD1(sqlite: DatabaseSync) {
   function prepare(sql: string) {
     return {
+      _sql: sql,
       _params: [] as any[],
       bind(...params: any[]) {
         this._params = params;
@@ -95,6 +97,7 @@ function setupTestApp(role: 'owner' | 'stock' | 'user' = 'stock') {
   `);
   sqlite.exec(readFileSync('migrations/0013_offline_operations.sql', 'utf8'));
   sqlite.exec(readFileSync('migrations/0020_offline_inventory_contract.sql', 'utf8'));
+  sqlite.exec(readFileSync('migrations/0027_offline_inventory_cas.sql', 'utf8'));
 
   const db = makeSqliteD1(sqlite);
   const app = new Hono<any>();
@@ -157,11 +160,126 @@ function setupTestApp(role: 'owner' | 'stock' | 'user' = 'stock') {
   return { app, env, sqlite, db, webhooks };
 }
 
+function applyOfflineCasMigration(sqlite: DatabaseSync): void {
+  sqlite.exec(readFileSync('migrations/0013_offline_operations.sql', 'utf8'));
+  sqlite.exec(readFileSync('migrations/0027_offline_inventory_cas.sql', 'utf8'));
+}
+
+function serializeConcurrentCasBatches(db: D1Database, expectedArrivals: number): void {
+  const originalBatch = db.batch.bind(db);
+  let arrived = 0;
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => { release = resolve; });
+  let queue: Promise<unknown> = Promise.resolve();
+  (db as any).batch = async (statements: any[]) => {
+    if (String(statements[0]?._sql || '').includes('last_mutation_token')) {
+      arrived += 1;
+      if (arrived === expectedArrivals) release();
+      await ready;
+    }
+    const run = queue.then(() => originalBatch(statements));
+    queue = run.then(() => undefined, () => undefined);
+    return run;
+  };
+}
+
 describe('Android & Web offline inventory contract + server idempotency', () => {
+  it('samples actual receive, issue, count and conflict without changing the authoritative stock responses', async () => {
+    const { app, env, sqlite } = setupTestApp('stock');
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const enabled = { ...env, RUST_SHADOW_ENABLED: 'true', RUST_SHADOW_SAMPLE_RATE: '1' };
+    const operations = [
+      { kind: 'receive', quantity_delta: 3 },
+      { kind: 'issue', quantity_delta: 2 },
+      { kind: 'count', counted_quantity: 6, observed_revision: 2 },
+      { kind: 'count', counted_quantity: 8, observed_revision: 0 },
+    ];
+    try {
+      for (const [index, operation] of operations.entries()) {
+        const key = `11111111-1111-4111-8111-11111111111${index}`;
+        const response = await app.fetch(new Request('http://test.local/api/inventory/offline-operations', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+          body: JSON.stringify({ ...operation, operation_id: key, product_id: 10, location_id: 1, note: 'private-payload-marker' }),
+        }), enabled as any);
+        expect(response.status).toBe(index === 3 ? 409 : 200);
+      }
+      expect((sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE product_id = 10 AND location_id = 1').get() as any).quantity).toBe(6);
+      const checks = log.mock.calls.filter(call => call[0] === '[rust-shadow]' && (call[1] as any).check === 'live_movement_v1');
+      expect(checks).toHaveLength(4);
+      for (const call of checks) expect((call[1] as any).code).toMatch(process.env.ATLAS_REQUIRE_WASM === '1' ? /^MATCH$/ : /^(MATCH|CANDIDATE_ERROR)$/);
+      expect(JSON.stringify(checks)).not.toContain('private-payload-marker');
+    } finally { log.mockRestore(); sqlite.close(); }
+  });
+
   it('canonicalizes JSON keys and normalized numbers deterministically', () => {
     expect(canonicalJson({ b: 12.0, a: -0, nested: { z: 1, a: 2 } })).toBe(
       canonicalJson({ nested: { a: 2, z: 1 }, a: 0, b: 12 }),
     );
+  });
+
+  it('fences simultaneous writes to one placement with the observed revision', async () => {
+    const { app, env, sqlite, db } = setupTestApp('stock');
+    serializeConcurrentCasBatches(db, 2);
+    const operations = [
+      { id: 'a1111111-1111-4111-8111-111111111111', quantity: 2 },
+      { id: 'b2222222-2222-4222-8222-222222222222', quantity: 3 },
+    ];
+    const responses = await Promise.all(operations.map(({ id, quantity }) => app.fetch(
+      new Request('http://test.local/api/inventory/offline-operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': id },
+        body: JSON.stringify({
+          operation_id: id,
+          kind: 'receive',
+          product_id: 10,
+          location_id: 1,
+          quantity_delta: quantity,
+        }),
+      }),
+      env as any,
+    )));
+
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+    const appliedIndex = responses.findIndex((response) => response.status === 200);
+    const applied = (await responses[appliedIndex].json()) as any;
+    const rejected = (await responses[1 - appliedIndex].json()) as any;
+    expect(rejected.code).toBe('REVISION_CONFLICT');
+    expect((sqlite.prepare(`SELECT quantity FROM stock_location_qty WHERE location_id = 1 AND product_id = 10`).get() as any).quantity)
+      .toBe(20 + applied.data.new_quantity - applied.data.previous_quantity);
+    expect((sqlite.prepare(`SELECT revision FROM stock_location_revisions WHERE product_id = 10 AND location_id = 1`).get() as any).revision).toBe(1);
+    expect((sqlite.prepare(`SELECT COUNT(*) AS c FROM stock_movements`).get() as any).c).toBe(1);
+    expect((sqlite.prepare(`SELECT COUNT(*) AS c FROM offline_idempotency WHERE key IN (?, ?)`).get(...operations.map(({ id }) => id)) as any).c).toBe(1);
+  });
+
+  it('recomputes the product total atomically for simultaneous writes to different placements', async () => {
+    const { app, env, sqlite, db } = setupTestApp('stock');
+    serializeConcurrentCasBatches(db, 2);
+    const operations = [
+      { id: 'c3333333-3333-4333-8333-333333333333', location: 1, quantity: 2 },
+      { id: 'd4444444-4444-4444-8444-444444444444', location: 2, quantity: 3 },
+    ];
+    const responses = await Promise.all(operations.map(({ id, location, quantity }) => app.fetch(
+      new Request('http://test.local/api/inventory/offline-operations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': id },
+        body: JSON.stringify({
+          operation_id: id,
+          kind: 'receive',
+          product_id: 10,
+          location_id: location,
+          quantity_delta: quantity,
+        }),
+      }),
+      env as any,
+    )));
+
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    const totals = await Promise.all(responses.map(async (response) => Number(((await response.json()) as any).data.product_total)));
+    expect(totals).toContain(30);
+    expect([27, 28]).toContain(totals.find((total) => total !== 30));
+    expect((sqlite.prepare(`SELECT stock_quantity FROM products WHERE id = 10`).get() as any).stock_quantity).toBe(30);
+    expect((sqlite.prepare(`SELECT SUM(quantity) AS quantity FROM stock_location_qty WHERE product_id = 10`).get() as any).quantity).toBe(30);
+    expect((sqlite.prepare(`SELECT SUM(revision) AS revision FROM stock_location_revisions WHERE product_id = 10`).get() as any).revision).toBe(2);
   });
 
   it('same key + same body -> one movement, replay returns replayed:true, identical movement_id, quantity unchanged; same key + diff body -> 409 IDEMPOTENCY_KEY_REUSED', async () => {
@@ -215,6 +333,7 @@ describe('Android & Web offline inventory contract + server idempotency', () => 
 
     const movements = sqlite.prepare(`SELECT * FROM stock_movements`).all() as any[];
     expect(movements).toHaveLength(1);
+    expect(json1.data.movement_id).toBe(movements[0].id);
     expect(movements[0].device_id).toBe('pixel-8');
     expect(movements[0].client_occurred_at).toBe('2026-10-21T09:30:00Z');
 
@@ -425,6 +544,7 @@ describe('lossless migration of offline operation metadata', () => {
       // An existing legacy revision table may contain values that cannot safely be converted.
       sqlite.exec(`DROP TABLE stock_location_revisions; CREATE TABLE stock_location_revisions(product_id TEXT, location_id TEXT, revision INTEGER, updated_at TEXT, PRIMARY KEY(product_id,location_id)); INSERT INTO stock_location_revisions VALUES ('legacy','warehouse',9,'date'),('10','20',7,'date')`);
       sqlite.exec(readFileSync('migrations/0020_offline_inventory_contract.sql','utf8'));
+      sqlite.exec(readFileSync('migrations/0027_offline_inventory_cas.sql','utf8'));
       expect(sqlite.prepare('SELECT count(*) n FROM offline_idempotency').get()).toMatchObject({n:2});
       await expect(ensureOfflineOpsSchema(makeSqliteD1(sqlite))).rejects.toThrow();
       expect(sqlite.prepare('SELECT count(*) n FROM stock_location_revisions').get()).toMatchObject({n:2});
@@ -440,6 +560,7 @@ describe('lossless migration of offline operation metadata', () => {
         CREATE TABLE stock_location_revisions(product_id TEXT NOT NULL,location_id TEXT NOT NULL,revision INTEGER NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(product_id,location_id));
         INSERT INTO stock_location_revisions VALUES ('10','20',7,'date');`);
       sqlite.exec(readFileSync('migrations/0020_offline_inventory_contract.sql','utf8'));
+      sqlite.exec(readFileSync('migrations/0027_offline_inventory_cas.sql','utf8'));
       await ensureOfflineOpsSchema(makeSqliteD1(sqlite));
       expect(sqlite.prepare('SELECT key,account_id,request_hash FROM offline_idempotency').get()).toMatchObject({key:'x',account_id:'default',request_hash:'hash'});
       expect(sqlite.prepare('SELECT product_id,location_id,revision FROM stock_location_revisions').get()).toMatchObject({product_id:10,location_id:20,revision:7});
@@ -451,6 +572,7 @@ describe('lossless migration of offline operation metadata', () => {
       sqlite.exec(`CREATE TABLE offline_idempotency (key TEXT PRIMARY KEY,device_id TEXT,op TEXT,request_hash TEXT,status INTEGER,response TEXT,created_at TEXT);
         INSERT INTO offline_idempotency VALUES ('x','d','o','h',200,'{}','date');
         CREATE TRIGGER custom_offline AFTER INSERT ON offline_idempotency BEGIN SELECT 1; END;`);
+      applyOfflineCasMigration(sqlite);
       await expect(ensureOfflineOpsSchema(makeSqliteD1(sqlite))).rejects.toThrow();
       expect(sqlite.prepare('SELECT key FROM offline_idempotency').get()).toMatchObject({key:'x'});
       expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='custom_offline'").get()).toMatchObject({name:'custom_offline'});
@@ -462,6 +584,7 @@ describe('lossless migration of offline operation metadata', () => {
     try {
       sqlite.exec(`CREATE TABLE offline_idempotency (key TEXT, account_id TEXT, device_id TEXT, op TEXT, request_hash TEXT, status INTEGER, response TEXT, created_at TEXT);
         INSERT INTO offline_idempotency VALUES ('x','a','d','o','h1',200,'{}','date'),('x','a','d','o','h2',200,'{}','date');`);
+      applyOfflineCasMigration(sqlite);
       await expect(ensureOfflineOpsSchema(makeSqliteD1(sqlite))).rejects.toThrow();
       expect(sqlite.prepare('SELECT count(*) n FROM offline_idempotency').get()).toMatchObject({n:2});
       expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='offline_idempotency_v2'").get()).toBeUndefined();
@@ -472,6 +595,7 @@ describe('lossless migration of offline operation metadata', () => {
     try {
       sqlite.exec(`CREATE TABLE offline_idempotency (key TEXT PRIMARY KEY,device_id TEXT,op TEXT,request_hash TEXT,status INTEGER,response TEXT,created_at TEXT);
         INSERT INTO offline_idempotency VALUES ('x','d','o','h',200,'{}','date');`);
+      applyOfflineCasMigration(sqlite);
       const db:any=makeSqliteD1(sqlite); const batch=db.batch.bind(db); let first=true;
       db.batch=async (stmts:any[]) => {
         if(first) { first=false; sqlite.exec(`DROP TABLE offline_idempotency; CREATE TABLE offline_idempotency (key TEXT NOT NULL, account_id TEXT NOT NULL, device_id TEXT,kind TEXT,op TEXT,request_hash TEXT,status INTEGER,response TEXT,created_at TEXT,PRIMARY KEY(account_id,key)); INSERT INTO offline_idempotency VALUES ('x','a','d','k','o','h1',200,'{}','date'),('x','b','d','k','o','h2',200,'{}','date');`); }
@@ -488,10 +612,51 @@ describe('lossless migration of offline operation metadata', () => {
     try {
       sqlite.exec(`PRAGMA foreign_keys=ON; CREATE TABLE offline_idempotency (key TEXT PRIMARY KEY,device_id TEXT,op TEXT,request_hash TEXT,status INTEGER,response TEXT,created_at TEXT);
         INSERT INTO offline_idempotency VALUES ('x','d','o','h',200,'{}','date'); CREATE TABLE child (ref TEXT REFERENCES offline_idempotency(key) ON DELETE CASCADE); INSERT INTO child VALUES ('x');`);
+      applyOfflineCasMigration(sqlite);
       await expect(ensureOfflineOpsSchema(makeSqliteD1(sqlite))).rejects.toThrow();
       expect(sqlite.prepare('SELECT count(*) n FROM child').get()).toMatchObject({n:1});
       expect(sqlite.prepare('SELECT count(*) n FROM offline_idempotency').get()).toMatchObject({n:1});
     } finally {sqlite.close();}
   });
 
+});
+
+describe('inventory location cache invalidation', () => {
+  it('refreshes cached location lists after creation and patch', async () => {
+    const { app, env, sqlite } = setupTestApp('owner');
+    const cacheValues = new Map<string, string>();
+    (env as any).CACHE = {
+      get: async (key: string) => cacheValues.get(key) ?? null,
+      put: async (key: string, value: string) => { cacheValues.set(key, value); },
+    };
+    const scope = `inventory-locations-${crypto.randomUUID()}`;
+    const request = (method: string, path: string, body?: unknown) => app.fetch(new Request(`https://test.local${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }), env as any);
+
+    try {
+      await runInDataScope(scope, async () => {
+        const getLocations = () => request('GET', '/api/inventory/locations');
+        const initial = await getLocations();
+        expect(initial.status).toBe(200);
+        const warmed: any = await (await getLocations()).json();
+        expect(warmed.cached).toBe(true);
+
+        const created = await request('POST', '/api/inventory/locations', { code: 'NEW', name: 'New warehouse' });
+        expect(created.status).toBe(201);
+        const afterCreate: any = await (await getLocations()).json();
+        expect(afterCreate.cached).not.toBe(true);
+        expect(afterCreate.data.some((location: any) => location.code === 'NEW')).toBe(true);
+
+        const locationId = Number(afterCreate.data.find((location: any) => location.code === 'NEW').id);
+        const patched = await request('PATCH', `/api/inventory/locations/${locationId}`, { name: 'Renamed warehouse' });
+        expect(patched.status).toBe(200);
+        const afterPatch: any = await (await getLocations()).json();
+        expect(afterPatch.cached).not.toBe(true);
+        expect(afterPatch.data.find((location: any) => location.id === locationId)?.name).toBe('Renamed warehouse');
+      });
+    } finally { sqlite.close(); }
+  });
 });

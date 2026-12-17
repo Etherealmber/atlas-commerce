@@ -229,7 +229,7 @@ async function notifyClientsFlush() {
 }
 
 self.addEventListener('sync', (event) => {
-  if (event.tag === OUTBOX_TAG || event.tag === 'atlas-outbox-sync') {
+  if (event.tag === OUTBOX_TAG || event.tag === 'atlas-offline-inv-ops') {
     event.waitUntil(notifyClientsFlush());
   }
 });

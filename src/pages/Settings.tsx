@@ -1,3 +1,4 @@
+import '../styles/settings-experience.css';
 import { reportBackupDiagnostic } from '../lib/backupDiagnostics';
 import { describeRestoreFailure } from '../lib/restoreFeedback';
 import BackupRestoreScope, { isSupportedAbk, restoreScopeExplanation, restoreScopeOption } from '../components/settings/BackupRestoreScope';
@@ -16,7 +17,7 @@ import { ListPager } from '../components/ui/ListPager';
 import { TimedUndoDelete, SaveToggle } from '../components/ui';
 import TopPageActions from '../components/TopPageActions';
 import { bounce, setPageGuard } from '../lib/unsavedGuard';
-import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
+import { Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import { MonthPicker } from '../components/DatePicker';
 import {
   Activity,
@@ -35,7 +36,9 @@ import {
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { APP_VERSION } from '../version';
 import { createPortal } from 'react-dom';
-import { api, BASE, peekCachedSettings } from '../api';
+import { api, BASE, peekCachedSettings, type BackupRunHistoryRow } from '../api';
+import type { BackupFailureDetail, BackupFailureReason } from '../../shared/backupDiagnostics';
+import { isBackupSnapshotKey } from '../../shared/backupKeys';
 import { START_PAGES, getStartPage, setStartPage } from '../lib/startPage';
 import { removePasskeyLocally, registerWebAuthn, getCachedFingerprint, getDeviceLabel, getDeviceMeta, setStoredBiometricCredentialId, isWebAuthnAvailable } from '../fingerprint';
 import { isDemoToken } from '../lib/demoSession';
@@ -48,17 +51,19 @@ import { useUi } from '../components/AppDialogs';
 import { friendlyError, validateWrPrefix } from '../lib/errors';
 import { validateSettingsCompany, firstError } from '../lib/formValidate';
 import { getDensity, getUiScale, setDensity, subscribeUiPrefs, type Density, type UiScale } from '../lib/density';
+import { lazyRetry } from '../lib/lazyRetry';
 import { restartOnboarding } from '../lib/onboarding';
 import { startAtlasLoading, setAtlasLoading, doneAtlasLoading } from '../components/AtlasLoadingBar';
 import { VALUATION_METHOD_OPTIONS } from '../lib/labels';
 import IntegrationsPanel from '../components/IntegrationsPanel';
-import RivetActorTestPanel from '../components/settings/RivetActorTestPanel';
+import ProviderHealthPanel from '../components/settings/ProviderHealthPanel';
 import PageSkeleton, { DesktopTableSkeleton } from '../components/PageSkeleton';
 import GithubReportsPanel from '../components/settings/GithubReportsPanel';
 import AuditIpCell from '../components/audit/AuditIpCell';
 import { AuditRequestDetails } from '../components/audit/AuditRequestDetails';
 import { AuditAgentExplanation } from '../components/audit/AuditAgentExplanation';
 import BackupStatusStrip from '../components/settings/BackupStatusStrip';
+import BackupDiagnosticsPanel from '../components/settings/BackupDiagnosticsPanel';
 import { AlertsPanel } from '../components/atlas-v209-panels';
 import AgentPermissionsPanel from '../components/AgentPermissionsPanel';
 import AppUpdatePanel from '../components/settings/AppUpdatePanel';
@@ -69,11 +74,26 @@ import { DeltaChip } from '../components/DeltaChip';
 import Select from '../components/ui/Select';
 // Load specialized panels only when the user visits their section. Each
 // boundary resolves independently so a slow panel cannot hide other settings.
-const AgentModelSettings = lazy(() => import('../components/settings/AgentModelSettings'));
-const DatabaseHealth = lazy(() => import('../components/settings/DatabaseHealth'));
-const AgentDataExport = lazy(() => import('../components/settings/AgentDataExport'));
-const ApiLogPanel = lazy(() => import('../components/audit/ApiLogPanel'));
-const AgentKnowledgePanel = lazy(() => import('../components/settings/AgentKnowledgePanel'));
+const AgentModelSettings = lazyRetry(() => import('../components/settings/AgentModelSettings'));
+const DatabaseHealth = lazyRetry(() => import('../components/settings/DatabaseHealth'));
+const AgentDataExport = lazyRetry(() => import('../components/settings/AgentDataExport'));
+const ApiLogPanel = lazyRetry(() => import('../components/audit/ApiLogPanel'));
+const AgentKnowledgePanel = lazyRetry(() => import('../components/settings/AgentKnowledgePanel'));
+function SettingsPanelFallback({ title, description }: { title: string; description: string }) {
+  return (
+    <section className="card" aria-busy="true" aria-label={title} role="status" style={{ marginBottom: 16, padding: 18 }}>
+      <h2 style={{ margin: '0 0 6px', fontSize: 19 }}>{title}</h2>
+      <p className="muted" style={{ margin: '0 0 14px', fontSize: 12 }}>{description}</p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))', gap: 10 }}>
+        {[0, 1, 2].map(index => <div key={index} className="card" style={{ minHeight: 66, padding: 12 }}>
+          <div className="skeleton" style={{ width: '48%', height: 12, marginBottom: 12 }} />
+          <div className="skeleton" style={{ width: '88%', height: 10, marginBottom: 8 }} />
+          <div className="skeleton" style={{ width: '62%', height: 10 }} />
+        </div>)}
+      </div>
+    </section>
+  );
+}
 const panelLoading = <p role="status">Chargement de la section…</p>;
 
 export default function Settings() {
@@ -103,6 +123,7 @@ export default function Settings() {
   const [profileSaving, setProfileSaving] = useState(false);
 
   const [loading, setLoading] = useState(!initialSettings);
+  const [companySummaryStatus, setCompanySummaryStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(initialSettings ? 'ready' : 'idle');
   const [settingsLoadError, setSettingsLoadError] = useState(false);
   const [settingsRetry, setSettingsRetry] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -181,9 +202,12 @@ export default function Settings() {
 
   // v0.7.7 — 'agent' était absent : ?tab=agent retombait sur profile (« tap = page profil »)
   // v0.9.3 — payroll / fec / dunning avaient un panneau mais retombaient sur profile.
-  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'app', 'admin', 'audit', 'database']);
+  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'provider-health', 'app', 'admin', 'audit', 'database']);
   const tabFromUrl = searchParams.get('tab') || 'profile';
   const activeTab = VALID_TABS.has(tabFromUrl) ? tabFromUrl : 'profile';
+  // Provider diagnostics remain owner-only even though legacy admins can access
+  // the broader Database and API & Keys settings.
+  const canViewProviderHealth = getRole() === 'owner';
   const needsCompanySettings = ['company', 'attendance', 'legal', 'invoicing', 'documents', 'warehouse'].includes(activeTab);
 
   // When tab content is ready, honor pending anchor (Windows-style: open page + focus control)
@@ -238,8 +262,14 @@ export default function Settings() {
   const [backupList, setBackupList] = useState<{ key: string; size?: number; uploaded?: string | null }[]>([]);
   const [selectedBackupKey, setSelectedBackupKey] = useState('');
   const [backupCheckedAt, setBackupCheckedAt] = useState<string | null>(null);
-  const [backupCronJob, setBackupCronJob] = useState<{ status: string; finished_at: string | null; skipped: boolean | null } | null>(null);
+  const [backupCronJob, setBackupCronJob] = useState<{ id: string; status: string; queued_at: string | null; started_at: string | null; finished_at: string | null; attempts: number; skipped: boolean | null; snapshot_written: boolean | null; bytes: number | null; changed_tables: number | null; failure_code: string | null; failure_stage: string | null; failure_reason: BackupFailureReason | null; failure_detail: BackupFailureDetail | null; skip_reason: 'cooldown' | 'unchanged' | null } | null>(null);
+  const [backupStatusStatus, setBackupStatusStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [backupHistory, setBackupHistory] = useState<BackupRunHistoryRow[]>([]);
+  const [backupHistoryStatus, setBackupHistoryStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [backupHistoryTruncated, setBackupHistoryTruncated] = useState(false);
   const [backupListStatus, setBackupListStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [backupListTruncated, setBackupListTruncated] = useState(false);
+  const [backupListTotal, setBackupListTotal] = useState(0);
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreBusinessOnly, setRestoreBusinessOnly] = useState(true);
   const [restoreJob, setRestoreJob] = useState<any>(null);
@@ -257,6 +287,7 @@ export default function Settings() {
   }, [restoreBusy, backupBusy]);
   const backupListGeneration = useRef(0);
   const backupStatusGeneration = useRef(0);
+  const backupHistoryGeneration = useRef(0);
   const reportedBackupCronFailure = useRef<string | null>(null);
   const [opStartedAt, setOpStartedAt] = useState<number>(0);
   // secretaire never stays on admin tab
@@ -340,7 +371,8 @@ export default function Settings() {
   const canViewJournal = canAccessAdminSettings() || isOwner;
   const [journalMode, setJournalMode] = useState<'pending' | 'r2' | 'legacy' | 'supabase' | 'error'>('pending');
   const [journalModeRetry, setJournalModeRetry] = useState(0);
-  const [journalQueue, setJournalQueue] = useState<{ pending_at_least: number; has_more: boolean; alarm_scheduled: boolean; config_valid?: boolean; last_failure?: { reason: string; at: string } | null } | null>(null);
+  type JournalQueueStatus = Awaited<ReturnType<typeof api.getJournalBufferStatus>>['data'];
+  const [journalQueue, setJournalQueue] = useState<JournalQueueStatus | null>(null);
   const [journalQueueError, setJournalQueueError] = useState(false);
   useEffect(() => {
     if (activeTab !== 'audit' || journalMode !== 'supabase') return;
@@ -385,24 +417,31 @@ export default function Settings() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, auditRange, auditAction, auditQ, auditCursorStack, isOwner, journalMode]);
 
-  // Force profile tab when role cannot access company settings (stock / user)
+  // Force profile when the current role cannot access this Settings destination.
   useEffect(() => {
-    if (!canAccessCompanySettings() && activeTab !== 'profile' && activeTab !== 'agent') {
+    if ((!canAccessCompanySettings() && activeTab !== 'profile' && activeTab !== 'agent') ||
+        (activeTab === 'provider-health' && !canViewProviderHealth)) {
       setActiveTab('profile');
     }
-  }, [activeTab, isOwner]);
+  }, [activeTab, isOwner, canViewProviderHealth]);
 
 
   const refreshBackupStatus = useCallback(async (isCurrent: () => boolean = () => true) => {
     const generation = ++backupStatusGeneration.current;
+    setBackupStatusStatus('loading');
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15_000);
     try {
       const check = await api.backupStatus(controller.signal);
       if (!isCurrent() || generation !== backupStatusGeneration.current) return;
       setBackupCheckedAt(check.data?.last_checked || null);
+      if (check.data?.cron_status === 'unavailable') {
+        setBackupStatusStatus('error');
+        return;
+      }
       const cronJob = check.data?.cron_job || null;
       setBackupCronJob(cronJob);
+      setBackupStatusStatus('ready');
       if (cronJob?.status === 'failed') {
         const failureKey = cronJob.finished_at || 'failed';
         if (reportedBackupCronFailure.current !== failureKey) {
@@ -412,8 +451,36 @@ export default function Settings() {
       } else {
         reportedBackupCronFailure.current = null;
       }
-    } catch { /* retain the last known status when the status endpoint is unavailable */ }
-    finally { window.clearTimeout(timeout); }
+    } catch {
+      if (isCurrent() && generation === backupStatusGeneration.current) setBackupStatusStatus('error');
+    } finally { window.clearTimeout(timeout); }
+  }, []);
+
+  // A 202 means only that Rivet accepted the backup job. Keep the Settings
+  // status fresh while a queued/running job is still in flight.
+  const backupCronStatus = backupCronJob?.status;
+  useEffect(() => {
+    if (activeTab !== 'database' || !backupCronStatus || !['queued', 'running'].includes(backupCronStatus)) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshBackupStatus();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [activeTab, backupCronStatus, refreshBackupStatus]);
+
+  const refreshBackupHistory = useCallback(async () => {
+    const generation = ++backupHistoryGeneration.current;
+    setBackupHistoryStatus('loading');
+    try {
+      const result = await api.backupHistory();
+      if (generation !== backupHistoryGeneration.current) return;
+      if (!Array.isArray(result.data)) throw new Error('Historique indisponible');
+      setBackupHistory(result.data);
+      setBackupHistoryTruncated(result.truncated === true);
+      setBackupHistoryStatus('ready');
+    } catch {
+      if (generation !== backupHistoryGeneration.current) return;
+      setBackupHistoryStatus('error');
+    }
   }, []);
 
   const loadBackupList = useCallback(async (quiet = false) => {
@@ -421,17 +488,17 @@ export default function Settings() {
     setBackupListStatus('loading');
     setBackupCheckedAt(null);
     void refreshBackupStatus(() => generation === backupListGeneration.current);
+    void refreshBackupHistory();
     try {
       const r = await api.backupList();
-      if (!Array.isArray(r.data)) throw new Error('Liste indisponible');
+      if (!Array.isArray(r.data) || r.complete !== true) throw new Error('Liste indisponible ou incomplète');
       const raw = r.data;
       if (generation !== backupListGeneration.current) return raw;
-      // Only 30m snapshots + latest pointer — hide pre-revert safety copies from the UI
-      const items = raw.filter(
-        (x) =>
-          x.key === 'backups/latest.abk' ||
-          String(x.key || '').startsWith('backups/30m/')
-      );
+      // Current snapshots and legacy 30m archives are restore-compatible;
+      // pre-revert safety copies remain hidden from the restore dropdown.
+      const items = raw.filter((x) => x.key === 'backups/latest.abk' || isBackupSnapshotKey(x.key));
+      setBackupListTruncated(r.truncated === true);
+      setBackupListTotal(Number.isSafeInteger(r.total) && r.total >= 0 ? r.total : items.length);
       setBackupList(items);
       setSelectedBackupKey(current => items.some(item => item.key === current) ? current : (items.find(item => item.key === 'backups/latest.abk')?.key || items[0]?.key || ''));
       setBackupListStatus('ready');
@@ -443,22 +510,23 @@ export default function Settings() {
       if (!quiet) toast(e?.message || 'Liste indisponible', 'error');
       return [];
     }
-  }, [refreshBackupStatus, toast]);
+  }, [refreshBackupHistory, refreshBackupStatus, toast]);
 
-  const backupLoaded = useRef(false);
+  const previousBackupCronStatus = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = previousBackupCronStatus.current;
+    previousBackupCronStatus.current = backupCronStatus || null;
+    if (activeTab === 'database' && (previous === 'queued' || previous === 'running') && (backupCronStatus === 'ok' || backupCronStatus === 'failed')) {
+      void loadBackupList(true);
+    }
+  }, [activeTab, backupCronStatus, loadBackupList]);
+
   useEffect(() => {
     if (activeTab !== 'database' || !(canAccessAdminSettings() || isOwner)) return;
-    let alive = true;
-    if (!backupLoaded.current) {
-      backupLoaded.current = true;
-      void loadBackupList(true);
-    } else {
-      // Refresh on tab re-entry without polling the Durable Object while the
-      // page stays open; cron-job.org owns the schedule, not this UI.
-      void refreshBackupStatus(() => alive);
-    }
-    return () => { alive = false; };
-  }, [activeTab, isOwner, loadBackupList, refreshBackupStatus]);
+    // Refresh the cron, history, and R2 evidence on entry; do not poll while
+    // the backup tab is idle. cron-job.org owns the actual schedule.
+    void loadBackupList(true);
+  }, [activeTab, isOwner, loadBackupList]);
 
   // Persistent restore progress (survives refresh)
   useEffect(() => {
@@ -499,22 +567,36 @@ export default function Settings() {
 
 
   useEffect(() => {
-    if (!needsCompanySettings || (savedSettingsRef.current && settingsRetry === 0)) return;
+    const refreshSummary = activeTab === 'profile' || activeTab === 'admin';
+    const shouldLoad = refreshSummary || needsCompanySettings || settingsRetry > 0;
+    if (!shouldLoad) { setLoading(false); return; }
+    if (settingsDirty) {
+      setCompanySummaryStatus((status) => status === 'loading'
+        ? savedSettingsRef.current ? 'ready' : 'idle'
+        : status);
+      return;
+    }
     let alive = true;
-    setLoading(true);
+    if (needsCompanySettings && !savedSettingsRef.current) setLoading(true);
+    setCompanySummaryStatus('loading');
     setSettingsLoadError(false);
-    api.getSettings()
+    api.getSettings(true)
       .then((r) => {
         if (!alive) return;
         const next = r.data;
         if (!next || typeof next !== 'object') throw new Error('Invalid settings');
         savedSettingsRef.current = next;
         setSettings(next);
+        setCompanySummaryStatus('ready');
       })
-      .catch(() => { if (alive && !savedSettingsRef.current) setSettingsLoadError(true); })
+      .catch(() => {
+        if (!alive) return;
+        setCompanySummaryStatus('error');
+        if (!savedSettingsRef.current) setSettingsLoadError(true);
+      })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [settingsRetry, needsCompanySettings]);
+  }, [activeTab, settingsRetry, needsCompanySettings, settingsDirty]);
 
   useEffect(() => {
     api.getMe().then((r) => {
@@ -609,6 +691,7 @@ export default function Settings() {
 
   const update = (field: string, value: any) => {
     setSettings((prev: any) => ({ ...prev, [field]: value }));
+    if (field === 'company_name') setCompanySummaryStatus('ready');
   };
   /** Settings dirtiness is derived from the edited values and saved snapshot. */
   const editSettings = (fn: (prev: any) => any) => {
@@ -691,6 +774,7 @@ export default function Settings() {
     warehouse: 'Entrepôts',
     categories: 'Catégories',
     integrations: 'API & Clés',
+    'provider-health': 'Intégrations / santé système',
     app: 'Mise à jour app',
     admin: 'Administration',
     audit: 'Journal d’audit',
@@ -861,8 +945,9 @@ export default function Settings() {
       { id: 'categories', label: 'Catégories', group: 'Stock', icon: 'M4 6h16M4 12h16M4 18h10' },
     ] : []),
     ...(adminSettings ? [
-      { id: 'database', label: 'Base de données', group: 'Admin', icon: 'M12 3C7 3 4 4.5 4 6.5S7 10 12 10s8-1.5 8-3.5S17 3 12 3zM4 6.5v11C4 19.5 7 21 12 21s8-1.5 8-3.5v-11M4 12c0 2 3 3.5 8 3.5s8-1.5 8-3.5' },
-      { id: 'integrations', label: 'API', group: 'Admin', icon: 'M10 13a5 5 0 0 0 7.07 0l1.41-1.41a5 5 0 0 0-7.07-7.07L10 5.93M14 11a5 5 0 0 0-7.07 0L5.52 12.4a5 5 0 0 0 7.07 7.07L14 18.07' },
+      { id: 'database', label: 'Base de données', group: 'Admin', icon: 'M12 3c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3zM3 6v12c0 1.66 4.03 3 9 3s9-1.34 9-3V6M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3' },
+      { id: 'integrations', label: 'API & Clés', group: 'Admin', icon: 'M2 18v3h3l2.27-2.27a6.96 6.96 0 0 0 9.4-9.4L21 4l-4-4-4.33 4.33a6.96 6.96 0 0 0-9.4 9.4L2 18zm11.45-6.55a2 2 0 1 0 2.83-2.83 2 2 0 0 0-2.83 2.83z' },
+      ...(canViewProviderHealth ? [{ id: 'provider-health', label: 'Intégrations / santé système', group: 'Admin', icon: 'M22 12h-4l-3 9L9 3l-3 9H2' }] : []),
       { id: 'admin', label: 'Admin', group: 'Admin', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8' },
       { id: 'audit', label: 'Journal d’audit', group: 'Admin', icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4' },
     ] : []),
@@ -870,16 +955,16 @@ export default function Settings() {
 
 
 
-if (needsCompanySettings && loading && !settings) return (
-    <div className="atlas-page atlas-settings">
-      <h1 className="sr-only">Paramètres</h1>
-      <PageSkeleton variant="settings" />
-    </div>
-  );
-  if (needsCompanySettings && settingsLoadError && !settings) return (
+  if (needsCompanySettings && settingsLoadError && !settings && !loading) return (
     <div className="atlas-page atlas-settings" role="alert">
       <p>Impossible de charger les paramètres. Réessayez.</p>
       <button type="button" onClick={() => { setLoading(true); setSettingsRetry(n => n + 1); }}>Réessayer</button>
+    </div>
+  );
+  if (needsCompanySettings && !settings) return (
+    <div className="atlas-page atlas-settings">
+      <h1 className="sr-only">Paramètres</h1>
+      <PageSkeleton variant="settings" />
     </div>
   );
   const s = settings || {
@@ -1007,10 +1092,12 @@ if (needsCompanySettings && loading && !settings) return (
           <strong className="ac-metric-val">{profileForm.display_name || profileData.fullName || 'Utilisateur'}</strong>
           <span className="ac-metric-meta">{profileForm.role || 'Compte'}</span>
         </article>
-        <article className="ac-metric">
+        <article className="ac-metric ac-settings-company-metric" data-settings-company-summary>
           <span className="ac-metric-label">Société</span>
-          <strong className="ac-metric-val">{settings?.company_name || 'Atlas Commerce'}</strong>
-          <span className="ac-metric-meta">{settings ? `${settings.currency || 'MAD'} · TVA ${settings.tax_rate ?? 20}%` : '—'}</span>
+          <strong className="ac-metric-val" data-company-name aria-live="polite">{typeof settings?.company_name === 'string' && settings.company_name.trim()
+            ? settings.company_name.trim()
+            : companySummaryStatus === 'loading' ? 'Chargement…' : companySummaryStatus === 'error' ? 'Indisponible' : companySummaryStatus === 'idle' ? 'Nom non chargé' : 'Nom à renseigner'}</strong>
+          <span className="ac-metric-meta">{settings ? `${settings.currency || 'MAD'} · TVA ${settings.tax_rate ?? 20}%${companySummaryStatus === 'loading' ? ' · Actualisation…' : companySummaryStatus === 'error' ? ' · non actualisé' : ''}` : companySummaryStatus === 'error' ? 'Paramètres indisponibles' : companySummaryStatus === 'idle' ? 'Ouvrez Société pour actualiser' : companySummaryStatus === 'loading' ? 'Chargement des paramètres…' : 'Aucun nom renseigné'}</span>
         </article>
         <article className="ac-metric">
           <span className="ac-metric-label">Synchronisation</span>
@@ -1124,14 +1211,13 @@ if (needsCompanySettings && loading && !settings) return (
 
 
       {activeTab === 'database' && adminSettings && (
-        <>
-          <Suspense fallback={panelLoading}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
-          {getRole() === 'owner' && <RivetActorTestPanel />}
-        </>
+        <Suspense fallback={<SettingsPanelFallback title="Base de données" description="Chargement des contrôles de santé et des outils de diagnostic…" />}><DatabaseHealth onNavigate={(tab, id) => window.dispatchEvent(new CustomEvent('atlas-settings-go-anchor', { detail: { tab, id } }))} /></Suspense>
       )}
 
+      {activeTab === 'provider-health' && canViewProviderHealth && <ProviderHealthPanel />}
+
       {activeTab === 'profile' && (
-        <div>
+        <div className="ac-settings-profile">
           <section className="ac-panel profile-qr-section" aria-labelledby="profile-qr-title">
             <div className="profile-qr-heading"><div><h2 id="profile-qr-title">Connexion par QR</h2><p>Connectez un téléphone avec un code à usage unique.</p></div>
               <button type="button" className="secondary" aria-expanded={qrSectionOpen} aria-controls="profile-qr-content" onClick={() => setQrSectionOpen(open => !open)}>{qrSectionOpen ? 'Fermer' : 'Ouvrir'}</button>
@@ -1306,13 +1392,14 @@ if (needsCompanySettings && loading && !settings) return (
             </button>
           </div>
           )}
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 8 }} data-settings-anchor="passkeys">Mes clés d&apos;accès (passkeys)</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              Biométrie et clés enregistrées pour <strong>cet appareil</strong>.
-              Supprimer retire la clé du site Atlas ; le navigateur peut aussi la retirer de l&apos;appareil (sinon : Réglages système → Mots de passe / Clés d&apos;accès).
-            </p>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+          <section className="ac-panel ac-settings-security-card ac-settings-passkeys">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2 data-settings-anchor="passkeys">Mes clés d&apos;accès</h2>
+                <span className="ac-settings-panel-sub">Passkeys biométriques ou clés de sécurité enregistrées pour ce compte. La révocation côté Atlas n’efface pas nécessairement la passkey du trousseau de l’appareil.</span>
+              </div>
+            </div>
+            <div className="ac-settings-passkey-actions">
               {isWebAuthnAvailable() && (
                 <button type="button" className="secondary" style={{ padding: '6px 12px', fontSize: 13 }} disabled={passkeyAdding || passkeysLoading} onClick={() => addPasskey()}>
                   {passkeyAdding ? 'Enregistrement…' : '+ Ajouter une passkey'}
@@ -1332,7 +1419,8 @@ if (needsCompanySettings && loading && !settings) return (
               <p style={{ fontSize: 13, color: 'var(--muted)' }}>Aucune clé enregistrée sur cet appareil. Utilisez « + Ajouter une passkey » (biométrie ou clé de sécurité), comme sur mobile.</p>
             )}
             {passkeys.length > 0 && (
-              <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
+              <div className="ac-passkey-table-wrap">
+              <table className="ac-passkey-table">
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--muted)' }}>
                     <th style={{ padding: '6px 4px' }}>Appareil / biométrie</th>
@@ -1364,17 +1452,21 @@ if (needsCompanySettings && loading && !settings) return (
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
-          </div>
+          </section>
 
-          <div className="card" style={{ marginBottom: 16 }}>
-            <h2 style={{ fontSize: 16, marginBottom: 12 }}>Sécurité d&apos;accès (WebAuthn / FIDO2)</h2>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              Biométrie (Face ID, Touch ID, Windows Hello) et clés physiques (YubiKey…).
-            </p>
+          <section className="ac-panel ac-settings-security-card ac-settings-webauthn">
+            <div className="ac-settings-panel-head">
+              <div>
+                <h2>Sécurité d&apos;accès (WebAuthn / FIDO2)</h2>
+                <span className="ac-settings-panel-sub">Biométrie (Face ID, Touch ID, Windows Hello) et clés physiques (YubiKey et autres).</span>
+              </div>
+            </div>
             {adminConfig?.webauthn && (
               <>
-                <div className="form-row" data-settings-anchor="webauthn">
+                <div className="ac-settings-webauthn__fields">
+                <div className="form-row ac-settings-webauthn__field" data-settings-anchor="webauthn">
                   <label>Type d&apos;attestation</label>
                   <Select
                     value={adminConfig.webauthn.attestation || 'none'}
@@ -1389,7 +1481,7 @@ if (needsCompanySettings && loading && !settings) return (
                     <option value="enterprise">Entreprise (flotte gérée)</option>
                   </Select>
                 </div>
-                <div className="form-row">
+                <div className="form-row ac-settings-webauthn__field">
                   <label>Exiger PIN / biométrie sur la clé</label>
                   <Select
                     value={adminConfig.webauthn.user_verification || 'preferred'}
@@ -1403,7 +1495,8 @@ if (needsCompanySettings && loading && !settings) return (
                     <option value="discouraged">Désactivé si possible</option>
                   </Select>
                 </div>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 12 }}>
+                </div>
+                <label className="ac-settings-webauthn__toggle">
                   <input
                     type="checkbox"
                     checked={!!adminConfig.webauthn.fido2_only}
@@ -1414,18 +1507,18 @@ if (needsCompanySettings && loading && !settings) return (
                   />
                   Préférer authentifiants certifiés FIDO2
                 </label>
-                <ul style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, paddingLeft: 18 }}>
+                <ul className="ac-settings-webauthn__notes">
                   {(adminConfig.webauthn.fido2_notes || []).map((n: string, i: number) => (
                     <li key={i}>{n}</li>
                   ))}
                 </ul>
 
-<button type="button" onClick={saveAdminConfig} style={{ marginTop: 12 }}>
-                  Enregistrer la config WebAuthn
+<button type="button" className="primary ac-settings-webauthn__save" onClick={saveAdminConfig}>
+                  <ShieldCheck size={15} aria-hidden="true" /> Enregistrer la config WebAuthn
                 </button>
               </>
             )}
-          </div>
+          </section>
 
           {/* v0.7.7 — sécurité du compte (2FA, appareils connectés, compte) : sortie de l'onglet Agent */}
           <AccountSecurityPanel
@@ -2906,9 +2999,9 @@ if (needsCompanySettings && loading && !settings) return (
             </div>}
             <div className="ac-panel journal-history" aria-label="Journaux">
             <p role="note">{journalMode === 'supabase' ? 'Journal Supabase · conservation visée : 30 jours. Actualisation toutes les 2 minutes sur la première page visible ; une panne ou une file d’attente peut retarder les événements. Les anciens journaux ne sont pas importés automatiquement.' : translateText('Conservation visée : 30 jours · Archivage non vérifié, purge suspendue.')}</p>
-            {journalMode === 'supabase' && journalQueue && journalQueue.pending_at_least > 0 && <p role="status">{journalQueue.pending_at_least}{journalQueue.has_more ? '+' : ''} événement(s) en attente de transfert{journalQueue.alarm_scheduled ? '.' : ' ; aucune alarme programmée.'}</p>}
+            {journalMode === 'supabase' && journalQueue && journalQueue.pending_at_least > 0 && <p role="status">{journalQueue.pending_at_least}{journalQueue.has_more ? '+' : ''} événement(s) en attente dans la file {journalQueue.backend === 'rivet' ? 'Rivet' : 'sélectionnée'} ; drain Worker {journalQueue.scheduled_drain === 'every-15-minutes' ? 'planifié toutes les 15 minutes.' : 'planifié.'}</p>}
             {journalMode === 'supabase' && journalQueue?.config_valid === false && <p role="alert">Configuration Supabase du journal invalide : de nouveaux événements peuvent ne pas être capturés. Vérifiez les secrets du Worker.</p>}
-            {journalMode === 'supabase' && journalQueue?.last_failure && <p role="alert">Dernier échec de transfert : {({ configuration: 'configuration du Worker à vérifier', credentials: 'clé ou droits Supabase refusés', schema: 'fonction du journal introuvable ou point d’accès Supabase incorrect', event_or_schema: 'événement ou schéma refusé', rate_limit: 'limite Supabase atteinte', decrypt: 'déchiffrement impossible : vérifier la clé de la file', service: 'service ou connexion indisponible', legacy_storage: 'ancien stockage indisponible' } as Record<string, string>)[journalQueue.last_failure.reason] || 'erreur de transfert'} · {journalQueue.last_failure.at}. Les événements restent en attente.</p>}
+            {journalMode === 'supabase' && journalQueue?.last_failure && <p role="alert">Dernier échec de transfert : {({ configuration: 'configuration du Worker à vérifier', credentials: 'clé ou droits Supabase refusés', schema: 'fonction du journal introuvable ou point d’accès Supabase incorrect', event_or_schema: 'événement ou schéma refusé', rate_limit: 'limite Supabase atteinte', decrypt: 'déchiffrement impossible : vérifier la clé de la file', service: 'service ou connexion indisponible' } as Record<string, string>)[journalQueue.last_failure.reason] || 'erreur de transfert'} · {journalQueue.last_failure.at}. Les événements restent en attente.</p>}
             {journalMode === 'supabase' && journalQueueError && <p role="alert">État de la file indisponible : les données peuvent être incomplètes.</p>}
             <div className="journal-toolbar">
               <div className="ac-dash-period-pills journal-view-switch" role="group" aria-label="Type de journal">
@@ -3273,7 +3366,7 @@ if (needsCompanySettings && loading && !settings) return (
       {activeTab === 'agent' && (
         <div>
           <div className="ac-panel"><Suspense fallback={panelLoading}><AgentDataExport /></Suspense></div>
-          <Suspense fallback={panelLoading}><AgentKnowledgePanel /></Suspense>
+          <Suspense fallback={<SettingsPanelFallback title="Mémoire & savoir de l’Atlas Agent" description="Chargement des souvenirs, garde-fous et documents de référence…" />}><AgentKnowledgePanel /></Suspense>
           <AgentSecurityPanel
             isOwner={(typeof getRole === 'function' ? getRole() : '') === 'owner'}
             role={typeof getRole === 'function' ? String(getRole() || '') : ''}
@@ -3325,7 +3418,19 @@ if (needsCompanySettings && loading && !settings) return (
           </div>
           {/* v0.9.3 — status strip built from the R2 listing already loaded
               (no extra request, no D1 read). */}
-          <BackupStatusStrip list={backupList} status={backupListStatus} checkedAt={backupCheckedAt} cronJob={backupCronJob} />
+          <BackupStatusStrip list={backupList} status={backupListStatus} truncated={backupListTruncated} total={backupListTotal} checkedAt={backupCheckedAt} cronJob={backupCronJob} cronStatus={backupStatusStatus} />
+          <BackupDiagnosticsPanel
+            cronJob={backupCronJob}
+            cronStatus={backupStatusStatus}
+            history={backupHistory}
+            historyStatus={backupHistoryStatus}
+            historyTruncated={backupHistoryTruncated}
+            r2Items={backupList}
+            r2Status={backupListStatus}
+            r2Truncated={backupListTruncated}
+            r2Total={backupListTotal}
+            onRefresh={() => { void loadBackupList(true); }}
+          />
           <div className="bk-grid">
           <section className="bk-card" aria-labelledby="bk-now-title">
             <div className="bk-card-head">
@@ -3696,7 +3801,7 @@ if (needsCompanySettings && loading && !settings) return (
         , document.body)}
 
       {activeTab === 'admin' && (canAccessAdminSettings() || isOwner) && (
-        <div>
+        <div className="ac-settings-admin">
       <div className="ac-panel">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div style={{ minWidth: 0, flex: '1 1 260px' }}>

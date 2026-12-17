@@ -1,0 +1,18 @@
+[package]
+name = "atlas-upstash-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Rust protocol core for Upstash Redis REST commands used by Atlas Commerce Workers."
+
+[lib]
+name = "atlas_upstash_core"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

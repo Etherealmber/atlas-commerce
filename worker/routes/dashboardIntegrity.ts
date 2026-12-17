@@ -1,6 +1,7 @@
+import { shadowDashboardBalance, shadowPhase3Probes } from '../lib/rustShadowDiagnostics';
 import type { Hono } from 'hono';
 import { generateInvoiceEmailHTML } from '../lib/printTemplates';
-import { doCacheGet, doCachePut, DEFAULT_CACHE_TTL } from '../lib/cache';
+import { doCacheGet, doCachePut, getCacheGen, DEFAULT_CACHE_TTL } from '../lib/cache';
 import { nextDocumentNumber } from '../lib/numbering';
 import { assertSafeOutboundUrl } from '../lib/security';
 import { ensureMailSchema } from './mailbox';
@@ -273,7 +274,7 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
     }
     if (body.clear) through = '';
     await c.env.DB.prepare(`UPDATE company_settings SET fiscal_locked_through = ? WHERE id = 1`).bind(through).run();
-    await afterBusinessMutation(c.env.CACHE, c.env.MOBILE_HUB);
+    await afterBusinessMutation(c.env.CACHE, c.env);
     return c.json({
       success: true,
       data: { fiscal_locked_through: through || null },
@@ -291,7 +292,8 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
     try {
       const canSeePayroll = !(await requireEmployeeAdmin(c));
       const NAV_BADGES_TTL = 300;
-      const cached = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'nav-badges', NAV_BADGES_TTL);
+      const cacheGeneration = await getCacheGen(c.env.CACHE, c.env);
+      const cached = await doCacheGet<any>(c.env.CACHE, 'nav-badges', NAV_BADGES_TTL, c.env, cacheGeneration);
       if (cached) {
         return c.json({ success: true, data: canSeePayroll ? cached : { ...cached, employees_pay_due: 0 }, meta: { cache: 'hit' } }, 200, {
           'Cache-Control': 'private, max-age=60',
@@ -351,7 +353,7 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
         vr_open: Number(invRow?.vr_open || 0),
         employees_pay_due: Number(employees_pay_due || 0),
       };
-      await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'nav-badges', data, NAV_BADGES_TTL);
+      await doCachePut(c.env.CACHE, 'nav-badges', data, NAV_BADGES_TTL, cacheGeneration, c.env);
       return c.json({ success: true, data: canSeePayroll ? data : { ...data, employees_pay_due: 0 } }, 200, { 'Cache-Control': 'private, max-age=60' });
     } catch (e: any) {
       console.error('nav-badges', e);
@@ -401,7 +403,8 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
     }
     // DO + memory cache reduces D1 reads & avoids KV write limits.
     const ttl = Math.max(120, Math.min(1800, Number(c.env.CACHE_TTL_SECONDS || DEFAULT_CACHE_TTL)));
-    const cached = await doCacheGet<any>(c.env.MOBILE_HUB, c.env.CACHE, 'dash', ttl);
+    const cacheGeneration = await getCacheGen(c.env.CACHE, c.env);
+    const cached = await doCacheGet<any>(c.env.CACHE, 'dash', ttl, c.env, cacheGeneration);
     if (cached) {
       return c.json({ success: true, data: cached, meta: { cache: 'hit' } });
     }
@@ -688,7 +691,9 @@ export function registerDashboardIntegrityRoutes(app: Hono<any>, deps: Dashboard
           total: Number(r.total || 0),
         })),
       };
-    await doCachePut(c.env.MOBILE_HUB, c.env.CACHE, 'dash', payload, ttl);
+    shadowDashboardBalance(c.env, balance);
+    shadowPhase3Probes(c.env);
+    await doCachePut(c.env.CACHE, 'dash', payload, ttl, cacheGeneration, c.env);
     // KPI sparklines: the cash balance only exists as a computed total, so keep
     // one value per day for the « Solde actuel » card (best effort).
     try {

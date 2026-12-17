@@ -1,0 +1,80 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { shadowPhase3Probes, shadowAuthTime, shadowBackupDigest, shadowBackupRestoreOrder, shadowBackupCompatibility, shadowSessionPolicy, shadowDpopJti, shadowRestoreRow, shadowRestoreSelection, shadowQrExchangeBranch, shadowDpopField, shadowSessionBindings, shadowRestoreSize, shadowChallengeRequest, shadowBackupEvidenceShape, shadowDpopHeader, shadowStagedSurrogates, shadowStagedLimit, shadowQrCreateInput, shadowAbsentTableSentinel, shadowQrTerminal, shadowRestoreTableFilter, shadowQrStatusEligibility, shadowBackupEnvelope, shadowDpopClaimKeys, shadowQrPredicates, shadowScrubAction, shadowStrictJsonBudget } from '../lib/rustShadowDiagnostics';
+
+const required = process.env.ATLAS_REQUIRE_WASM === '1';
+const directory = 'worker/wasm';
+const files = ['atlas_inventory', 'atlas_backup', 'atlas_auth'];
+describe('Phase 3 compiled Rust synthetic contract probes', () => {
+  it.skipIf(!required && !files.every(name => existsSync(`${directory}/${name}.wasm`)))('executes each compiled candidate against the TypeScript shadow reference', async () => {
+    const instances: WebAssembly.Instance[] = [];
+    for (const name of files) {
+      const path = `${directory}/${name}.wasm`;
+      expect(existsSync(path), `${name} WASM required`).toBe(true);
+      const mod = await WebAssembly.compile(new Uint8Array(readFileSync(path)));
+      expect(WebAssembly.Module.imports(mod)).toEqual([]);
+      instances.push(new WebAssembly.Instance(mod, {}));
+    }
+    const [inventory, backup, auth] = instances.map(instance => instance.exports);
+    const parser = (text: string) => {
+      const memory = auth.memory as WebAssembly.Memory;
+      const ptr = Number((auth.auth_json_alloc_v1 as Function)(text.length));
+      try {
+        const units = new Uint16Array(memory.buffer, ptr, text.length);
+        for (let i = 0; i < text.length; i++) units[i] = text.charCodeAt(i);
+        return Number((auth.auth_json_validate_v1 as Function)(ptr, text.length));
+      } finally { (auth.auth_json_free_v1 as Function)(ptr, text.length); }
+    };
+    for (const text of ['{}', '[true,false,null,-1.2e+3]', '{"a":{"b":2}}', '{"𝄞":1}']) expect(parser(text), text).toBe(1);
+    for (const text of ['', '[1,]', '01', '1.', '{"a":1,"a":2}', '{"a":1,"\\u0061":2}', '{"x":{"y":1,"y":2}}', '"\\q"', `[${Array(100).fill('0').join(',')}]`, '[[[[[[[[[0]]]]]]]]]']) expect(parser(text), text).toBe(0);
+    const inv = () => Number((inventory.inventory_status as Function)(10, 3, 0, 0, 2.5, 0) === 0 && (inventory.inventory_quantity as Function)(10, 3, 0, 0, 2.5, 0) === 12.5)
+      | (Number((inventory.inventory_status as Function)(1, 3, 0, 1, 2, 0) === 2) << 1)
+      | (Number((inventory.inventory_status as Function)(4, 9, 0, 2, 5, 8) === 3) << 2);
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      shadowPhase3Probes({ RUST_SHADOW_ENABLED: 'true', RUST_SHADOW_SAMPLE_RATE: '1' }, {
+        'atlas-inventory': inv, 'atlas-backup': () => Number((backup.backup_shadow_probe_v1 as Function)()), 'atlas-auth': () => Number((auth.auth_shadow_probe_v1 as Function)()),
+      });
+      expect(log.mock.calls.map(call => (call[1] as any).code)).toEqual(['MATCH', 'MATCH', 'MATCH']);
+      log.mockClear();
+      shadowPhase3Probes({ RUST_SHADOW_ENABLED: 'true', RUST_SHADOW_SAMPLE_RATE: '1' });
+      expect(log.mock.calls.map(call => (call[1] as any).code)).toEqual(['MATCH', 'MATCH', 'MATCH']);
+      log.mockClear();
+      const shadowEnv = { RUST_SHADOW_ENABLED: 'true', RUST_SHADOW_SAMPLE_RATE: '1' };
+      shadowAuthTime(shadowEnv, 'dpop_time', 1700000000, 1699999940);
+      shadowAuthTime(shadowEnv, 'session_expiry', 1700000000000, 1700000000000);
+      shadowBackupDigest(shadowEnv, 'a'.repeat(64), 'a'.repeat(64));
+      shadowBackupDigest(shadowEnv, 'a'.repeat(64), 'b'.repeat(64));
+      shadowBackupRestoreOrder(shadowEnv, ['child', 'other', 'parent'], ['parent', 'child'], ['parent', 'child', 'other']);
+      shadowBackupCompatibility(shadowEnv, { version: 1 }, true);
+      shadowSessionPolicy(shadowEnv, 100, 10, 110, 100, true);
+      shadowDpopJti(shadowEnv, 'A'.repeat(22), true);
+      shadowDpopJti(shadowEnv, 'A'.repeat(21) + 'B', false);
+      shadowRestoreRow(shadowEnv, { id: 1 }, new Set(['id']), true);
+      shadowRestoreRow(shadowEnv, { id: false }, new Set(['id']), false);
+      shadowDpopField(shadowEnv, 0, 'POST', true, 'POST', true, true, true);
+      shadowDpopField(shadowEnv, 2, undefined, false, undefined, false, true, true);
+      shadowQrExchangeBranch(shadowEnv, { status: 'approved', expires_at: 99, exchange_reserved: true }, 100, 6);
+      shadowRestoreSelection(shadowEnv, 'job', ['products'], { products: [] }, new Set(['products']), new Set(), [], [], null);
+      shadowSessionBindings(shadowEnv, { revoked: 0, origin: 'origin', username: 'username', role: 'role' }, 'origin', 'username', 'role');
+      shadowRestoreSize(shadowEnv, ['products'], { products: [] }, 5000, 8388608, true);
+      shadowChallengeRequest(shadowEnv, 'approve', 'system_browser', false, 'proof', false);
+      shadowDpopField(shadowEnv, 3, undefined, false, undefined, false, true, true);
+      shadowBackupEvidenceShape(shadowEnv, ['t'], { t: 'schema' }, { t: [] }, ['t'], { t: { columns: [], rows: [] } });
+      shadowDpopHeader(shadowEnv, { typ: 'dpop+jwt', alg: 'ES256', jwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' } });
+      shadowStagedSurrogates(shadowEnv, ['\ud800'], false);
+      shadowStagedLimit(shadowEnv, 401, 400, false);
+      shadowQrCreateInput(shadowEnv, { token: 'a'.repeat(48), username: '', role: '', created_by: 'desktop-v3', request_id: 'id', expires_at: 101 }, 100);
+      shadowAbsentTableSentinel(shadowEnv, { error: 'table_missing_or_skip' }, true);
+      shadowQrTerminal(shadowEnv, 'denied');
+      shadowRestoreTableFilter(shadowEnv, { t: [] }, new Set(['t']), false, new Set(), new Set(), ['t'], []);
+      shadowQrStatusEligibility(shadowEnv, 'claimed');
+      shadowBackupEnvelope(shadowEnv, new Uint8Array([65,66,75,49,...Array.from({ length: 13 }, () => 0)]), true);
+      shadowDpopClaimKeys(shadowEnv, { jti: '', htm: '', htu: '', iat: 1, nonce: '' });
+      shadowQrPredicates(shadowEnv, { reserved: 1, expiry: 100, now: 100, status: 'claimed', stored: 'a', incoming: 'b', creator: 'x', username: 'y', role: 'user' });
+      shadowScrubAction(shadowEnv, 1, true, false, 2);
+      shadowStrictJsonBudget(shadowEnv, 8, 100, true);
+      expect(log.mock.calls.map(call => (call[1] as any).code)).toEqual(Array(33).fill('MATCH'));
+    } finally { log.mockRestore(); }
+  });
+});
