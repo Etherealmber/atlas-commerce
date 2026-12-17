@@ -5,13 +5,18 @@
   "compatibility_date": "2026-11-19",
   "compatibility_flags": ["nodejs_compat"],
   "preview_urls": false,
-  // This Wrangler hook rebuilds only the required finance WASM. The optional Upstash
-  // artifact is built by the Vite/package pipeline; Worker runtime falls back to JSON if absent.
+  // Build the required finance and shadow modules before Worker bundling.
+  // Upstash remains optional and is built by the Vite/package pipeline.
   "build": {
-    "command": "node scripts/build-finance-wasm.mjs --strict",
+    "command": "node scripts/build-finance-wasm.mjs --strict && node scripts/build-shadow-wasm.mjs --strict",
     "watch_dir": [
       "rust/atlas-finance-core/src",
       "rust/atlas-finance-core/Cargo.toml",
+      "rust/atlas-inventory/src",
+      "rust/atlas-auth/src",
+      "rust/atlas-backup/src",
+      "rust/Cargo.toml",
+      "rust/Cargo.lock",
       "rust-toolchain.toml"
     ]
   },

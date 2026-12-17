@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { verifyDesktopDeviceProof } from '../lib/desktop-device-proof';
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const encode = (s: string) => b64(new TextEncoder().encode(s));
@@ -34,6 +34,21 @@ describe('candidate device proof verifier (no replay store)', () => {
     expect(await verifyDesktopDeviceProof(token,{...expected,transactionId:'other'})).toBeNull();
     expect(await verifyDesktopDeviceProof(token,{...expected,nowSeconds:expected.nowSeconds+61})).toBeNull();
     expect(await verifyDesktopDeviceProof(token,{...expected,nowSeconds:expected.nowSeconds+60})).not.toBeNull();
+  });
+  it('samples real proof time without changing the verification result or logging proof data', async () => {
+    const { header, claims } = inputs(); const proof = await signed(header, claims);
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const shadowEnv = { RUST_SHADOW_ENABLED: 'true', RUST_SHADOW_SAMPLE_RATE: '1' };
+    try {
+      expect(await verifyDesktopDeviceProof(proof, { ...expected, shadowEnv })).not.toBeNull();
+      expect(await verifyDesktopDeviceProof(proof, { ...expected, nowSeconds: expected.nowSeconds + 61, shadowEnv })).toBeNull();
+      const checks = log.mock.calls.filter(call => call[0] === '[rust-shadow]' && (call[1] as any).check === 'dpop_time');
+      expect(checks).toHaveLength(2);
+      for (const entry of checks) expect((entry[1] as any).code).toMatch(process.env.ATLAS_REQUIRE_WASM === '1' ? /^MATCH$/ : /^(MATCH|CANDIDATE_ERROR)$/);
+      expect(JSON.stringify(checks)).not.toContain(proof);
+      expect(JSON.stringify(checks)).not.toContain(expected.target);
+      expect(JSON.stringify(checks)).not.toContain(nonce);
+    } finally { log.mockRestore(); }
   });
   it('does not pretend the stateless verifier provides replay prevention', async () => {
     const {header,claims}=inputs(); const token=await signed(header,claims);

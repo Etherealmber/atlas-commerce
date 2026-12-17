@@ -1,3 +1,4 @@
+import { shadowChallengeRequest, shadowQrCreateInput, shadowQrTerminal, shadowQrStatusEligibility, shadowQrExchangeBranch } from '../lib/rustShadowDiagnostics';
 /**
  * Desktop native authentication protocol v3 (`/api/auth/desktop/v3/*`).
  *
@@ -599,6 +600,7 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
       transactionId: opts.transactionId,
       accessToken: opts.accessToken,
       singleUseNonce: opts.singleUseNonce ?? true,
+      shadowEnv: c.env,
     });
     if (!verified) return fail('INVALID_PROOF', 401);
     return verified;
@@ -745,16 +747,11 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
     if (c.req.header('Origin') !== server) fail('ORIGIN_MISMATCH', 403);
     const b = await readJsonBody(c, ['origin', 'request_id', 'decision', 'compare_confirmed', 'turnstile_token']);
     const row = await getChallengeRow(c, b);
-    if (b.decision !== 'approve' && b.decision !== 'deny') fail('INVALID_REQUEST');
-    if (
-      b.decision === 'approve' &&
-      ((row.presentation === 'system_browser' && b.compare_confirmed !== true) ||
-        typeof b.turnstile_token !== 'string' ||
-        !b.turnstile_token ||
-        b.turnstile_token.length > 2048)
-    ) {
-      fail('INVALID_REQUEST');
-    }
+    const validChallengeRequest = (b.decision === 'approve' || b.decision === 'deny') &&
+      (b.decision !== 'approve' || ((row.presentation !== 'system_browser' || b.compare_confirmed === true) &&
+        typeof b.turnstile_token === 'string' && !!b.turnstile_token && b.turnstile_token.length <= 2048));
+    shadowChallengeRequest(c.env, b.decision, row.presentation, b.compare_confirmed, b.turnstile_token, validChallengeRequest);
+    if (!validChallengeRequest) fail('INVALID_REQUEST');
     if (b.decision === 'deny') {
       const denied = await c.env.DB
         .prepare("UPDATE desktop_v3_requests SET status='denied' WHERE id=? AND status='pending' AND expires_at>? RETURNING id")
@@ -1217,15 +1214,9 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
     ]).catch(() => fail('USED', 409));
     if (consumed.slice(dpop.consumeStatements.length).some((r) => Number(r?.meta?.changes || 0) !== 1)) fail('USED', 409);
 
-    const created: any = await authQrRpc(() => authQrActorForEnv(c.env).create({
-      token: randHex(),
-      username: '',
-      role: '',
-      created_by: 'desktop-v3',
-      request_id: row.id,
-      expires_at: expires,
-      now,
-    }));
+    const qrCreate = { token: randHex(), username: '', role: '', created_by: 'desktop-v3', request_id: row.id, expires_at: expires, now };
+    shadowQrCreateInput(c.env, qrCreate, now);
+    const created: any = await authQrRpc(() => authQrActorForEnv(c.env).create(qrCreate));
     if (!created?.ok || !created.data) authQrFailure(String(created?.code || 'AUTH_QR_UNAVAILABLE'));
     const qr = created.data as AuthQrSession;
     if (qr.created_by !== 'desktop-v3' || qr.request_id !== row.id) fail('UNAVAILABLE', 503);
@@ -1258,16 +1249,21 @@ export function registerDesktopNativeV3(root: Hono<any>, deps: DesktopV3Deps): v
       fail('INVALID_REQUEST');
     }
     const qr = found.data as AuthQrSession;
-    if (qr.status === 'consumed') { await consumeOnly(c, dpop); fail('USED', 409); }
-    if (qr.status === 'denied') { await consumeOnly(c, dpop); fail('DENIED', 410); }
+    shadowQrTerminal(c.env, qr.status);
+    shadowQrStatusEligibility(c.env, qr.status);
+    if (qr.status === 'consumed') { shadowQrExchangeBranch(c.env, qr, now, 1); await consumeOnly(c, dpop); fail('USED', 409); }
+    if (qr.status === 'denied') { shadowQrExchangeBranch(c.env, qr, now, 2); await consumeOnly(c, dpop); fail('DENIED', 410); }
     if (qr.status === 'expired' || (qr.expires_at <= now && qr.exchange_reserved !== true)) {
+      shadowQrExchangeBranch(c.env, qr, now, 3);
       await consumeOnly(c, dpop);
       fail('EXPIRED', 410);
     }
     if (qr.status !== 'approved') {
+      shadowQrExchangeBranch(c.env, qr, now, qr.status === 'claimed' ? 4 : 5);
       await consumeOnly(c, dpop);
       return c.json({ success: true, data: { status: qr.status === 'claimed' ? 'scanned' : 'pending', interval: Math.floor(QR_POLL_INTERVAL_MS / 1000) } }, 202);
     }
+    shadowQrExchangeBranch(c.env, qr, now, 6);
     const identity = await deps.currentIdentity(c.env, String(qr.username || ''), String(qr.role || ''));
     if (!identity) { await consumeOnly(c, dpop); return genericAuthFailure(); }
 

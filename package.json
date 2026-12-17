@@ -13,7 +13,7 @@
     "dev": "vite",
     "prepare:rust-wasm": "node scripts/ensure-rust-wasm-toolchain.mjs --install",
     "build:finance-wasm": "node scripts/build-finance-wasm.mjs --strict",
-    "build:shadow-wasm": "node scripts/build-shadow-wasm.mjs",
+    "build:shadow-wasm": "node scripts/build-shadow-wasm.mjs --strict",
     "build:upstash-wasm": "node scripts/build-upstash-wasm.mjs --strict",
     "build:upstash-wasm:optional": "node scripts/build-upstash-wasm.mjs",
     "verify:worker-bundle": "node scripts/verify-worker-bundle.mjs",

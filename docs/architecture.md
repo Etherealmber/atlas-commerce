@@ -20,3 +20,85 @@ Introduce a `rust/Cargo.toml` workspace with versioned crates `atlas-core` (shar
 ## Release criteria
 
 Require `cargo test` for all workspace members, reproducible WASM builds, TypeScript type checking and lint, complete Worker and frontend tests, real workerd/D1 integration tests, independent auth review, and staging exercises before production cutover. Until those gates are met, auth and login remain on the existing Worker implementation.
+
+## Phase 3 status and exit checklist
+
+Phase 3 is **not complete** and is not yet a Phase 4 authorization for backend
+cutover. The following checks must pass on the exact release artifact:
+
+- [x] Frontend remains TypeScript/React; Worker TypeScript remains authoritative
+  for auth, replay, D1 transactions and responses.
+- [x] Default-off sampled Worker inventory shadow compares the existing Rust
+  numerical ABI to actual receive, issue and count route results and rejection
+  statuses. It is read-only, catches candidate failures, and logs no inputs.
+  ABI v1 only accepts u32 revisions; larger or invalid revisions are not sampled.
+- [ ] Build and run the actual WASM in CI and workerd, including the browser
+  Speed Test asset and live inventory route tests, and verify the deployed build.
+  A native-only test, an injected mock, or a skipped artifact test is not proof.
+- [x] Backup evidence shadows equality of the live WebCrypto SHA-256 digest
+  against the claimed digest for canonical lowercase 64-hex values. Only digest
+  words enter WASM; results do not affect verification. This is equality only,
+  not hashing, authentication, format validation or restore planning.
+- [x] Managed restore shadows its initial legacy/v2 compatibility predicate
+  and preferred-list ordering of selected tables using numeric ranks and snapshot
+  indices; atomic preflight also shadows row shape against live columns.
+  Managed selection checks also shadow allowlist, identifiers, array presence,
+  security tables and receipt-group error precedence, and compare atomic/staged
+  row and serialized-byte limits. Pre-restore evidence structure and staged
+  ABK1/ABK2 envelope prefix, surrogate/row-byte/run bounds, partial-scope sentinel and managed table
+  filtering are also shadowed. These do not validate all
+  snapshot formats, restore paths or FKs. Raw JSON-representable snapshot
+  scrubbing is also shadowed in a fresh, wiped WASM instance. The candidate is
+  bounded to one million UTF-16 units and parser depth 128; non-JSON JavaScript
+  values and Unicode-version differences are not established as full parity.
+- [x] Auth shadows DPoP timestamp skew and desktop session expiry on safe
+  integer inputs, plus the stored-session lifetime-cap policy using numeric
+  inputs; canonical DPoP JTI shape is also compared character by character.
+  DPoP method/target/ath string comparisons are shadowed, using the host URL
+  canonicality and WebCrypto digest; QR exchange read-side status/expiry
+  branches are shadowed, not actor transitions. QR actor create-input and
+  terminal-code, status-only eligibility, reservation grace, fingerprint and
+  reviewer predicates are compared without
+  predicting actor writes. DPoP required/optional payload keys and parser depth/
+  node budgets are shadowed. The default-off raw UTF-16 proof JSON shadow
+  (`strict_proof_json` / `auth_json_*_v1`) temporarily copies sampled proof
+  strings into a zero-initialized WASM input buffer, which is wiped on free
+  after each comparison; inputs are not logged. The parser also creates
+  temporary string copies, which are not explicitly wiped, and the instance is
+  reused. Compiled-WASM verification has passed locally but remains a CI gate.
+  Stored session revoked/origin/username/role strict-equality bindings are also
+  compared via boolean flags. DPoP header/JWK key shape, nonce/transaction
+  equality and challenge request decision, browser confirmation and token-length
+  rules are sampled without logging values.
+- [ ] Backup: define a versioned live-snapshot ABI and compare the real Worker
+  format, digest rules, selected tables, authoritative schema/FK graph and
+  ordering without changing any restore operation. The current Rust experimental
+  manifest is not the Worker backup format: per-table digests and FK sort are
+  not equivalent to the Worker's full snapshot hash and preferred table order.
+- [ ] Auth: extend beyond timestamp and expiry comparisons: define and test
+  an audited live-input ABI matching the Worker
+  session, DPoP and challenge contracts. The candidate checks decoded claims and
+  a separate state machine; it does not verify signatures, persistent replay,
+  actual Worker challenge transitions or complete authorization. Never pass raw
+  tokens into logs or long-lived WASM memory. Preserve atomic consumption.
+- [ ] Prove parity across malformed inputs, boundaries, versioned snapshots,
+  schema drift and real D1 FK graphs, including failures and concurrent replay;
+  validate safe memory handling, bounded resource use and secret-free logs.
+- [ ] Reproduce locked builds, artifact hashes, and workerd loading for every
+  required deployed ABI. `atlas-core` is currently an rlib dependency, not a
+  standalone loadable WASM module; `atlas-upstash-core` and desktop
+  `atlas-auth-core` are separate workspaces. Define explicit ABI/packaging
+  before asserting standalone readiness.
+- [ ] Exercise real staging restores and failure diagnostics, get independent
+  security review, and document monitoring, rollout and rollback evidence.
+
+## Phase 4 backend migration gates
+
+After the above checklist is evidenced, migrate one pure backend operation at a
+time behind server-controlled flags and explicit versioned host interfaces.
+Keep D1/R2, WebCrypto, clocks and replay/restore coordination authoritative in
+TypeScript until equivalent transactional behavior is proven in workerd. Evaluate
+`workers-rs` with a minimal isolated service and explicit host bindings rather
+than assuming a library ABI is a deployable Worker. Require performance and
+resource budgets, cross-version compatibility, staging and rollback tests, and
+independent auth review before any security-sensitive or destructive cutover.

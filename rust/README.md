@@ -57,14 +57,23 @@ needs its third-party crates cached or vendored in restricted environments.
 Set `RUST_SHADOW_ENABLED=true` and `RUST_SHADOW_SAMPLE_RATE` to a fraction in
 `(0, 1]` (for example `0.05`) in a Worker environment to sample dashboard
 cache misses. With both unset, no shadow comparison runs. Finance compares the
-live dashboard balance rounding against a TypeScript reference. Phase 3 also
-compares fixed, public synthetic inventory receive/issue/count, backup manifest
+live dashboard balance rounding against a TypeScript reference. Sampled offline
+inventory movements also compare the live TypeScript numeric outcome with the
+Rust ABI, excluding revisions outside u32 range. Backup evidence shadows
+equality of already-computed SHA-256 words, initial restore compatibility, and
+the managed restore preferred ordering (numeric ranks only, not FK ordering or selection), plus managed atomic
+preflight row shape and managed table selection; auth shadows DPoP time skew and
+session expiry on JavaScript-safe integers, canonical JTI shape and the numeric
+stored-session lifetime-cap policy, DPoP field string comparisons (with host URL
+normalization and hashing), and QR exchange read-side status branches. These narrow live checks do not
+perform hashing, authenticate a snapshot, verify DPoP fields/signatures or
+validate a session. Phase 3 also compares fixed, public synthetic inventory receive/issue/count, backup manifest
 checksum/FK, and auth claim/DPoP/challenge vectors. These probes never receive
 live stock, snapshot contents, credentials, replay or challenge state and cannot
 certify full parity. They do not change the dashboard response. An unavailable
 or failing module is reported as `CANDIDATE_ERROR` and otherwise ignored.
 
-`npm run build` builds the optional shadow modules in `worker/wasm`; CI uses
+`npm run build` and Wrangler require shadow modules in `worker/wasm`; CI uses
 `node scripts/build-shadow-wasm.mjs --strict` so missing modules fail the
 certification job. The browser Speed Test fetches its own finance WASM asset on
 demand, separate from the Worker CompiledWasm binding. Production bundle
@@ -74,7 +83,7 @@ these paths; strict CI tests must execute the compiled modules. Synthetic
 probes are not a substitute for live-input parity or staging restore tests.
 
 Inspect `[rust-shadow]` structured Worker logs for the fixed crate/check name,
-match status, duration and fixed code. No balance, token, URL, input or output
+match status, duration and fixed code. No balance, token, URL, hash, input or output
 is logged. `getRustShadowSummary()` provides non-sensitive isolate-local
 counters to server-side callers; it is not a public monitoring endpoint and
 counters reset when the isolate restarts.

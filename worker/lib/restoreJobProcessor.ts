@@ -1,8 +1,9 @@
+import { shadowRestoreRow, shadowRestoreSelection, shadowRestoreSize } from './rustShadowDiagnostics';
 import { ensureBankStatementMatchSchema } from '../routes/bankStatementMatches';
 import { ensureBillReceiptOperations } from './billReceiptAtomic';
-import { assertAtomicRestoreSize, restoreAtomicReplacement, restoreTableColumns, validateRestoreSelection, validatedRestoreRow } from './restoreAtomicReplacement';
-import { assertStagedRestoreSize, restoreStagedReplacement } from './restoreStagedReplacement';
-import { RECEIPT_RESTORE_GROUP } from './restoreReceiptGroup';
+import { assertAtomicRestoreSize, restoreAtomicReplacement, restoreTableColumns, MAX_ROWS, MAX_BYTES, SECURITY_SENSITIVE_TABLES, validateRestoreSelection, validatedRestoreRow } from './restoreAtomicReplacement';
+import { assertStagedRestoreSize, STAGED_MAX_ROWS, STAGED_MAX_BYTES, restoreStagedReplacement } from './restoreStagedReplacement';
+import { RECEIPT_HISTORY_TABLES, RECEIPT_RESTORE_GROUP } from './restoreReceiptGroup';
 import { hashCanonicalPayload } from './idempotency';
 import { afterBusinessMutation } from './delete-coord';
 import { recordBackupRunHistory } from './backupRunHistory';
@@ -223,17 +224,32 @@ export async function processRestoreTask(
       const { ALLOWED_RESTORE_TABLES, ACCOUNT_SCRUB_TABLES, readPreRestoreBackupEvidence } = await import('../routes/backups');
       const order = job.table_order || [];
       const staged = job.restore_mode === 'staged';
-      validateRestoreSelection(job.id, order, tables, ALLOWED_RESTORE_TABLES);
+      try { validateRestoreSelection(job.id, order, tables, ALLOWED_RESTORE_TABLES); }
+      catch (error) {
+        shadowRestoreSelection(env, job.id, order, tables, ALLOWED_RESTORE_TABLES, SECURITY_SENSITIVE_TABLES, RECEIPT_RESTORE_GROUP, RECEIPT_HISTORY_TABLES, error);
+        throw error;
+      }
+      shadowRestoreSelection(env, job.id, order, tables, ALLOWED_RESTORE_TABLES, SECURITY_SENSITIVE_TABLES, RECEIPT_RESTORE_GROUP, RECEIPT_HISTORY_TABLES, null);
       if (order.some(table => ACCOUNT_SCRUB_TABLES.has(table))) throw new Error('RESTORE_SAFETY_SNAPSHOT_INVALID');
-      if (staged) assertStagedRestoreSize(order, tables);
-      else {
-        assertAtomicRestoreSize(order, tables);
+      try {
+        if (staged) assertStagedRestoreSize(order, tables);
+        else assertAtomicRestoreSize(order, tables);
+      } catch (error) {
+        if (error instanceof Error && error.message === 'RESTORE_TOO_LARGE') shadowRestoreSize(env, order, tables, staged ? STAGED_MAX_ROWS : MAX_ROWS, staged ? STAGED_MAX_BYTES : MAX_BYTES, false);
+        throw error;
+      }
+      shadowRestoreSize(env, order, tables, staged ? STAGED_MAX_ROWS : MAX_ROWS, staged ? STAGED_MAX_BYTES : MAX_BYTES, true);
+      if (!staged) {
         // Validate row shape against the current schema before setting the
         // durable commit fence. The replacement repeats this inside its own
         // bounded execution path and transaction guards remain authoritative.
         for (const table of order) {
           const columns = await restoreTableColumns(db, table);
-          for (const row of tables[table] as unknown[]) validatedRestoreRow(row, columns);
+          for (const row of tables[table] as unknown[]) {
+            try { validatedRestoreRow(row, columns); }
+            catch (error) { shadowRestoreRow(env, row, columns, false); throw error; }
+            shadowRestoreRow(env, row, columns, true);
+          }
         }
       }
       const expected = staged ? null : await readPreRestoreBackupEvidence(env, job.safety_key || '', job.safety_sha256 || '');
@@ -265,7 +281,7 @@ export async function processRestoreTask(
       commitJob = commitResult.data;
       task.job = commitJob;
       const result = staged
-        ? await restoreStagedReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { absent })
+        ? await restoreStagedReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { absent, shadowEnv: env })
         : await restoreAtomicReplacement(db, job.id, job.table_order || [], tables, ALLOWED_RESTORE_TABLES, { ...expected!, absent });
       await finishCommittedJob(env, actor, task, result.rows);
     } catch (error: unknown) {

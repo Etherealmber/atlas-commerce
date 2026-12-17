@@ -1,10 +1,10 @@
 import { actor } from "rivetkit";
 import { db } from "rivetkit/db";
+import { validQrCreateInput, qrTerminalCode, qrStatusEligibility, qrHasReservation, qrOtherDevice, qrCanReview, qrConsumeDeviceMismatch } from "./auth-qr-contract.js";
 
 const TABLE = "atlas_auth_qr_sessions";
 const TERMINAL = new Set(["consumed", "denied", "expired"]);
 const TOKEN_RE = /^(?:[a-f0-9]{48}|[a-f0-9]{64})$/;
-const MAX_TTL_MS = 15 * 60 * 1000;
 const EXCHANGE_RESERVATION_GRACE_MS = 30 * 1000;
 const RETAIN_AFTER_EXPIRY_MS = 60 * 60 * 1000;
 
@@ -39,8 +39,7 @@ function publicSession(row) {
 }
 
 function hasExchangeReservation(row, now) {
-  return row?.exchange_reserved_at !== null && row?.exchange_reserved_at !== undefined &&
-    now <= Number(row.expires_at) + EXCHANGE_RESERVATION_GRACE_MS;
+  return qrHasReservation(row?.exchange_reserved_at, row?.expires_at, now);
 }
 
 async function readSession(tx, token, now) {
@@ -56,10 +55,8 @@ async function readSession(tx, token, now) {
 }
 
 function terminalResult(row) {
-  if (row.status === "expired") return { ok: false, code: "EXPIRED", data: publicSession(row) };
-  if (row.status === "denied") return { ok: false, code: "DENIED", data: publicSession(row) };
-  if (row.status === "consumed") return { ok: false, code: "USED", data: publicSession(row) };
-  return null;
+  const code = qrTerminalCode(row.status);
+  return code ? { ok: false, code, data: publicSession(row) } : null;
 }
 
 async function readByRequestId(tx, requestId, now) {
@@ -137,19 +134,7 @@ export const authQrActions = {
     const requestId = input?.request_id == null ? null : input.request_id;
     const expiresAt = Number(input?.expires_at);
     const now = validNow(input?.now);
-    if (
-      !validToken(token) ||
-      !validText(username, 64, true) ||
-      !validText(role, 32, true) ||
-      !validText(createdBy, 128) ||
-      (requestId !== null && !validText(requestId, 128)) ||
-      !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + MAX_TTL_MS
-    ) return { ok: false, code: "INVALID_INPUT" };
-    if (createdBy === "pc-login" && (username || role || requestId)) return { ok: false, code: "INVALID_INPUT" };
-    if (createdBy === "desktop-v3" && (!requestId || username || role)) return { ok: false, code: "INVALID_INPUT" };
-    if (createdBy !== "pc-login" && createdBy !== "desktop-v3" && (!username || !role || requestId)) {
-      return { ok: false, code: "INVALID_INPUT" };
-    }
+    if (!validQrCreateInput(input, now)) return { ok: false, code: "INVALID_INPUT" };
 
     return c.db.transaction(async (tx) => {
       if (requestId !== null) {
@@ -222,8 +207,8 @@ export const authQrActions = {
       if (!row) return { ok: false, code: "NOT_FOUND" };
       const terminal = terminalResult(row);
       if (terminal) return terminal;
-      if (row.status !== "pending" && row.status !== "claimed") return { ok: false, code: "USED", data: publicSession(row) };
-      if (row.status === "claimed" && row.claim_fingerprint && row.claim_fingerprint !== fingerprint) {
+      if (qrStatusEligibility("claim", row.status)) return { ok: false, code: "USED", data: publicSession(row) };
+      if (qrOtherDevice(row.status, row.claim_fingerprint, fingerprint)) {
         return { ok: false, code: "OTHER_DEVICE", data: publicSession(row) };
       }
       await tx.execute(
@@ -259,8 +244,8 @@ export const authQrActions = {
       if (!row) return { ok: false, code: "NOT_FOUND" };
       const terminal = terminalResult(row);
       if (terminal) return terminal;
-      if (row.status !== "pending" && row.status !== "claimed") return { ok: false, code: "USED", data: publicSession(row) };
-      if (row.status === "claimed" && row.claim_fingerprint && row.claim_fingerprint !== fingerprint) {
+      if (qrStatusEligibility("bind", row.status)) return { ok: false, code: "USED", data: publicSession(row) };
+      if (qrOtherDevice(row.status, row.claim_fingerprint, fingerprint)) {
         return { ok: false, code: "OTHER_DEVICE", data: publicSession(row) };
       }
       const status = confirm ? "approved" : "claimed";
@@ -292,8 +277,8 @@ export const authQrActions = {
       if (!row) return { ok: false, code: "NOT_FOUND" };
       const terminal = terminalResult(row);
       if (terminal) return terminal;
-      if (row.created_by !== username && role !== "owner" && role !== "admin") return { ok: false, code: "FORBIDDEN" };
-      if (row.status !== "claimed") return { ok: false, code: "NOT_CLAIMED", data: publicSession(row) };
+      if (!qrCanReview(row.created_by, username, role)) return { ok: false, code: "FORBIDDEN" };
+      if (qrStatusEligibility("approve", row.status)) return { ok: false, code: "NOT_CLAIMED", data: publicSession(row) };
       await tx.execute(`UPDATE ${TABLE} SET status = 'approved' WHERE token = ? AND status = 'claimed' AND expires_at > ?`, token, now);
       const updated = await readSession(tx, token, now);
       return updated?.status === "approved" ? { ok: true, data: publicSession(updated) } : { ok: false, code: "EXPIRED" };
@@ -311,7 +296,7 @@ export const authQrActions = {
       if (!row) return { ok: false, code: "NOT_FOUND" };
       const terminal = terminalResult(row);
       if (terminal) return terminal;
-      if (row.created_by !== username && role !== "owner" && role !== "admin") return { ok: false, code: "FORBIDDEN" };
+      if (!qrCanReview(row.created_by, username, role)) return { ok: false, code: "FORBIDDEN" };
       if (row.exchange_reserved_at !== null && row.exchange_reserved_at !== undefined) return { ok: false, code: "USED" };
       await tx.execute(`UPDATE ${TABLE} SET status = 'denied' WHERE token = ? AND status IN ('pending', 'claimed', 'approved')`, token);
       const updated = await readSession(tx, token, now);
@@ -331,8 +316,8 @@ export const authQrActions = {
       if (terminal) return terminal;
       if (row.exchange_reserved_at !== null && row.exchange_reserved_at !== undefined) return { ok: false, code: "USED" };
       if (row.created_by === "desktop-v3") return { ok: false, code: "DESKTOP_EXCHANGE_REQUIRED" };
-      if (row.status !== "approved") return { ok: false, code: "WAIT", data: publicSession(row) };
-      if (row.created_by !== "pc-login" && row.claim_fingerprint && row.claim_fingerprint !== fingerprint) {
+      if (qrStatusEligibility("consume", row.status)) return { ok: false, code: "WAIT", data: publicSession(row) };
+      if (qrConsumeDeviceMismatch(row.created_by, row.claim_fingerprint, fingerprint)) {
         return { ok: false, code: "DEVICE_MISMATCH", data: publicSession(row) };
       }
       if (!row.username) return { ok: false, code: "NO_USER", data: publicSession(row) };

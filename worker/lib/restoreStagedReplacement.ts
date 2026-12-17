@@ -1,3 +1,4 @@
+import { shadowStagedLimit, shadowStagedSurrogates, type RustShadowEnv } from './rustShadowDiagnostics';
 import { hashCanonicalPayload } from './idempotency';
 import { restoreAbsentTableAssertions } from './restoreSnapshotGuard';
 import {
@@ -47,7 +48,7 @@ export async function ensureStagedRestoreTables(db: D1Database): Promise<void> {
 
 type Run = { table: string; keys: string[]; from: number; to: number };
 
-function planStage(order: string[], tables: Record<string, unknown>, columns: Map<string, Set<string>>) {
+function planStage(order: string[], tables: Record<string, unknown>, columns: Map<string, Set<string>>, shadowEnv?: RustShadowEnv) {
   const runs: Run[] = [];
   const staged = new Map<string, string[]>();
   for (const table of order) {
@@ -56,15 +57,20 @@ function planStage(order: string[], tables: Record<string, unknown>, columns: Ma
     let current: Run | null = null;
     (tables[table] as unknown[]).forEach((row, seq) => {
       const { keys, values } = validatedRestoreRow(row, cols);
-      if (values.some(v => typeof v === 'string' && LONE_SURROGATE.test(v))) throw new Error('RESTORE_INVALID_TABLE');
+      const validStrings = !values.some(v => typeof v === 'string' && LONE_SURROGATE.test(v));
+      shadowStagedSurrogates(shadowEnv, values, validStrings);
+      if (!validStrings) throw new Error('RESTORE_INVALID_TABLE');
       const json = JSON.stringify(values);
-      if (new TextEncoder().encode(json).length > MAX_ROW_BYTES) throw new Error('RESTORE_TOO_LARGE');
+      const bytes = new TextEncoder().encode(json).length;
+      shadowStagedLimit(shadowEnv, bytes, MAX_ROW_BYTES, bytes <= MAX_ROW_BYTES);
+      if (bytes > MAX_ROW_BYTES) throw new Error('RESTORE_TOO_LARGE');
       vals.push(json);
       if (current && current.keys.join(',') === keys.join(',')) current.to = seq;
       else { current = { table, keys, from: seq, to: seq }; runs.push(current); }
     });
     staged.set(table, vals);
   }
+  shadowStagedLimit(shadowEnv, runs.length, MAX_RUNS, runs.length <= MAX_RUNS);
   if (runs.length > MAX_RUNS) throw new Error('RESTORE_TOO_LARGE');
   return { runs, staged };
 }
@@ -81,7 +87,7 @@ export async function cleanupRestoreStage(db: D1Database, jobId: string): Promis
 
 export async function restoreStagedReplacement(
   db: D1Database, jobId: string, order: string[], tables: Record<string, unknown>, allowed: ReadonlySet<string>,
-  options: { absent?: string[]; limits?: StagedLimits } = {},
+  options: { absent?: string[]; limits?: StagedLimits; shadowEnv?: RustShadowEnv } = {},
 ): Promise<{ rows: number; alreadyApplied: boolean }> {
   const limits = options.limits || DEFAULT_LIMITS;
   const receipt = validateRestoreSelection(jobId, order, tables, allowed);
@@ -110,7 +116,7 @@ export async function restoreStagedReplacement(
   const liveRows = counts.reduce((n, r: any) => n + Number(r?.results?.[0]?.n || 0), 0);
   if (liveRows > limits.rows) throw new Error('RESTORE_TOO_LARGE');
 
-  const { runs, staged } = planStage(order, tables, columns);
+  const { runs, staged } = planStage(order, tables, columns, options.shadowEnv);
   // Staging rows are job-scoped and unreadable by live code. Only one restore
   // runs at a time, so rows for another job are abandoned scratch data.
   await db.batch([

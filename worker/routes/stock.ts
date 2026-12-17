@@ -1,5 +1,6 @@
 const _localSchemaOnce = new Set<string>();
 
+import { shadowInventoryMovement } from '../lib/rustShadowDiagnostics';
 import { scopedKey } from '../lib/dataScope';
 import type { AtlasApp } from './types';
 import { withInventoryActors } from '../lib/inventory-actors';
@@ -348,12 +349,16 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
           let delta = 0;
           let newLocQty = prevLocQty;
           let movementType = 'adjustment';
+          let shadowQuantity = 0;
+          let shadowObserved = 0;
           const noteText = String(body.note || '').trim().slice(0, 200);
           let reason = noteText;
 
           if (kind === 'receive') {
             const qDelta = Number(body.quantity_delta);
+            shadowQuantity = qDelta;
             if (!Number.isFinite(qDelta) || qDelta <= 0) {
+              shadowInventoryMovement(c.env, { previous: prevLocQty, revision: currentRev, allowNegative, kind: 0, quantity: qDelta, observed: 0 }, { status: 1 });
               return {
                 status: 400,
                 persist: false,
@@ -366,7 +371,9 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
             reason = reason || `Réception hors-ligne (${locRow.name})`;
           } else if (kind === 'issue') {
             const qDelta = Number(body.quantity_delta);
+            shadowQuantity = qDelta;
             if (!Number.isFinite(qDelta) || qDelta <= 0) {
+              shadowInventoryMovement(c.env, { previous: prevLocQty, revision: currentRev, allowNegative, kind: 1, quantity: qDelta, observed: 0 }, { status: 1 });
               return {
                 status: 400,
                 persist: false,
@@ -374,6 +381,7 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
               };
             }
             if (!allowNegative && prevLocQty - qDelta < -1e-9) {
+              shadowInventoryMovement(c.env, { previous: prevLocQty, revision: currentRev, allowNegative, kind: 1, quantity: qDelta, observed: 0 }, { status: 2 });
               return {
                 status: 400,
                 persist: false,
@@ -390,7 +398,9 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
             reason = reason || `Sortie hors-ligne (${locRow.name})`;
           } else {
             const counted = Number(body.counted_quantity);
+            shadowQuantity = counted;
             if (!Number.isFinite(counted) || counted < 0) {
+              shadowInventoryMovement(c.env, { previous: prevLocQty, revision: currentRev, allowNegative, kind: 2, quantity: counted, observed: 0 }, { status: 1 });
               return {
                 status: 400,
                 persist: false,
@@ -407,7 +417,9 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
                 body: { success: false, code: 'QTY_INVALID', error: 'observed_revision entier requis.' },
               };
             }
+            shadowObserved = obsRev;
             if (obsRev !== currentRev) {
+              shadowInventoryMovement(c.env, { previous: prevLocQty, revision: currentRev, allowNegative, kind: 2, quantity: counted, observed: obsRev }, { status: 3 });
               return {
                 status: 409,
                 persist: false,
@@ -431,6 +443,8 @@ export function registerStockReadRoutes(app: AtlasApp, deps?: StockRoutesDeps): 
             movementType = 'cycle-count';
             reason = reason || `Comptage hors-ligne ${prevLocQty}→${counted} (${locRow.name})`;
           }
+
+          shadowInventoryMovement(c.env, { previous: prevLocQty, revision: currentRev, allowNegative, kind: kind === 'receive' ? 0 : kind === 'issue' ? 1 : 2, quantity: shadowQuantity, observed: shadowObserved }, { status: 0, delta, quantity: newLocQty });
 
           const newProductTotal = allowNegative
             ? currentPlacementSum + delta

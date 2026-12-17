@@ -1,3 +1,4 @@
+import { shadowAbsentTableSentinel, shadowBackupCompatibility, shadowBackupEvidenceShape, shadowBackupEnvelope, shadowBackupDigest, shadowBackupRestoreOrder, shadowRestoreTableFilter, shadowRawSnapshotScrub, shadowScrubAction, type RustShadowEnv } from '../lib/rustShadowDiagnostics';
 import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
 import { notifyScheduledBackupFailure } from '../lib/backupFailureNotification';
 import { fitsAtomicRestoreSize, MAX_ROWS as ATOMIC_MAX_ROWS, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
@@ -500,10 +501,12 @@ async function recordDeletedAccountTombstone(db: D1Database | undefined, usernam
   if ((result as { success: boolean }).success === false) throw new Error('Account tombstone write failed');
 }
 
-function scrubAccountFromBackupPayload(
+export function scrubAccountFromBackupPayload(
   payload: any,
   usernames: string | string[],
+  shadowEnv?: RustShadowEnv,
 ): { payload: any; changed: boolean } {
+  shadowRawSnapshotScrub(shadowEnv, payload, usernames, (copy, names) => scrubAccountFromBackupPayload(copy, names));
   const targets = new Set(
     (Array.isArray(usernames) ? usernames : [usernames])
       .map((u) => String(u || '').trim().toLowerCase())
@@ -519,7 +522,10 @@ function scrubAccountFromBackupPayload(
       if (!Array.isArray(rows) || !rows.length) continue;
       if (tableName === 'employees') {
         payload.tables[tableName] = rows.map((row: any) => {
-          if (!row || typeof row !== 'object' || !targets.has(String(row.user_username || '').trim().toLowerCase())) return row;
+          if (!row || typeof row !== 'object') return row;
+          const matched = targets.has(String(row.user_username || '').trim().toLowerCase());
+          shadowScrubAction(shadowEnv, 1, matched, false, matched ? 2 : 0);
+          if (!matched) return row;
           changed = true;
           return { ...row, user_username: '', ...(Object.hasOwn(row, 'badge_code') ? { badge_code: '' } : {}) };
         });
@@ -528,11 +534,14 @@ function scrubAccountFromBackupPayload(
       const filtered = rows.filter((row: any) => {
         if (!row || typeof row !== 'object') return true;
         const uname = String(row.username || row.requested_by || '').trim().toLowerCase();
-        if (uname && targets.has(uname)) return false;
+        const userMatch = !!uname && targets.has(uname);
+        if (userMatch) { shadowScrubAction(shadowEnv, tableName === 'audit_log' ? 2 : 0, true, false, 1); return false; }
         if (tableName === 'audit_log') {
           const ent = String(row.entity || '').trim().toLowerCase();
-          if (ent && targets.has(ent)) return false;
-        }
+          const entityMatch = !!ent && targets.has(ent);
+          shadowScrubAction(shadowEnv, 2, false, entityMatch, entityMatch ? 1 : 0);
+          if (entityMatch) return false;
+        } else shadowScrubAction(shadowEnv, 0, false, false, 0);
         return true;
       });
       if (filtered.length !== rows.length) {
@@ -607,12 +616,12 @@ export async function purgeDeletedAccountFromBackups(
         let next: any;
         if (chunkTable) {
           if (!Array.isArray(dec.rows)) throw new Error('Backup chunk invalid');
-          const { payload, changed } = scrubAccountFromBackupPayload({ tables: { [chunkTable]: dec.rows } }, clean);
+          const { payload, changed } = scrubAccountFromBackupPayload({ tables: { [chunkTable]: dec.rows } }, clean, env);
           if (!changed) return;
           const rows = payload.tables[chunkTable];
           next = { ...dec, rows, hash: await sha256TextHex(JSON.stringify(rows)) };
         } else {
-          const { payload, changed } = scrubAccountFromBackupPayload(dec, clean);
+          const { payload, changed } = scrubAccountFromBackupPayload(dec, clean, env);
           if (!changed) return;
           next = payload;
         }
@@ -952,7 +961,7 @@ async function runDailyBackupUncoordinated(
       let finalRows: any[] = rows ?? [];
       // Apply deleted-account tombstones before hashing or storing
       if (tombstones.length && ACCOUNT_SCRUB_TABLES.has(t) && finalRows.length) {
-        const scrubbed = scrubAccountFromBackupPayload({ tables: { [t]: finalRows } }, tombstones);
+        const scrubbed = scrubAccountFromBackupPayload({ tables: { [t]: finalRows } }, tombstones, env);
         finalRows = scrubbed.payload.tables[t];
       }
 
@@ -1196,12 +1205,18 @@ export async function createPreRestoreBackupEvidence(env: any, username: string,
     if (!object) throw new Error();
     const bytes = await object.arrayBuffer();
     const header = new Uint8Array(bytes);
-    if (header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32)) throw new Error();
+    const validHeader = !(header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32));
+    shadowBackupEnvelope(env, header, validHeader);
+    if (!validHeader) throw new Error();
     const payload = await decryptBackupBytes(env, bytes);
-    if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || !result.snapshot_sha256 || await sha256TextHex(JSON.stringify(payload)) !== result.snapshot_sha256) throw new Error();
+    if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || !result.snapshot_sha256) throw new Error();
+    const computedSha256 = await sha256TextHex(JSON.stringify(payload));
+    shadowBackupDigest(env, computedSha256, result.snapshot_sha256);
+    if (computedSha256 !== result.snapshot_sha256) throw new Error();
     const capturedTables = Object.keys(payload.tables).filter(name => Array.isArray(payload.tables[name]));
-    if (capturedTables.length !== Object.keys(payload.d1_schema).length || capturedTables.some(name => typeof payload.d1_schema[name] !== 'string' || !payload.d1_schema[name])) throw new Error();
     const typedNames = capturedTables.filter(name => !ACCOUNT_SCRUB_TABLES.has(name) && !SECURITY_SENSITIVE_TABLES.has(name));
+    shadowBackupEvidenceShape(env, capturedTables, payload.d1_schema, payload.tables, typedNames, payload.d1_typed);
+    if (capturedTables.length !== Object.keys(payload.d1_schema).length || capturedTables.some(name => typeof payload.d1_schema[name] !== 'string' || !payload.d1_schema[name])) throw new Error();
     if (!payload.d1_typed || typeof payload.d1_typed !== 'object' || Array.isArray(payload.d1_typed) || Object.keys(payload.d1_typed).length !== typedNames.length || typedNames.some(name => !Array.isArray(payload.d1_typed[name]?.columns) || !Array.isArray(payload.d1_typed[name]?.rows) || payload.d1_typed[name].rows.length !== payload.tables[name].length)) throw new Error();
     return { key, sha256: result.snapshot_sha256 };
   } catch {
@@ -1223,7 +1238,9 @@ export async function readPreRestoreBackupEvidence(env: any, key: string, sha256
     if (!obj) throw new Error();
     const bytes = await obj.arrayBuffer();
     const header = new Uint8Array(bytes);
-    if (header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32)) throw new Error();
+    const validHeader = !(header.length <= 16 || header[0] !== 0x41 || header[1] !== 0x42 || header[2] !== 0x4b || (header[3] !== 0x31 && header[3] !== 0x32));
+    shadowBackupEnvelope(env, header, validHeader);
+    if (!validHeader) throw new Error();
     const payload = await decryptBackupBytes(env, bytes);
     if (!payload || payload.app !== 'atlas-commerce' || !payload.d1_typed || typeof payload.d1_typed !== 'object' || Array.isArray(payload.d1_typed) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || await sha256TextHex(JSON.stringify(payload)) !== sha256) throw new Error();
     return { typed: payload.d1_typed, schema: payload.d1_schema };
@@ -2281,6 +2298,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           payload.version === 2 ||
           payload.version === 1 ||
           (payload.exported_at && typeof payload.tables === 'object');
+        shadowBackupCompatibility(env, payload, Boolean(isAtlas));
         if (!isAtlas) {
           await setManagedRestoreJob({
             id: jobId, status: 'failed', message: 'Fichier non compatible (pas une sauvegarde Atlas)',
@@ -2291,7 +2309,7 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
         }
         const tombstones = await loadDeletedAccountTombstones(env.DB);
         if (tombstones.length) {
-          scrubAccountFromBackupPayload(payload, tombstones);
+          scrubAccountFromBackupPayload(payload, tombstones, env);
         }
   
         const preferred = [
@@ -2318,7 +2336,9 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           for (const t of Object.keys(payload.tables)) {
             if (!ALLOWED_RESTORE_TABLES.has(t) || Array.isArray(payload.tables[t])) continue;
             const value = payload.tables[t];
-            if (!value || typeof value !== 'object' || Object.keys(value).length !== 1 || value.error !== 'table_missing_or_skip') throw new Error('RESTORE_INVALID_TABLE');
+            const validSentinel = !!value && typeof value === 'object' && Object.keys(value).length === 1 && value.error === 'table_missing_or_skip';
+            shadowAbsentTableSentinel(env, value, validSentinel);
+            if (!validSentinel) throw new Error('RESTORE_INVALID_TABLE');
             unavailableTables.push(t);
           }
           // An older or partial payload may omit known tables entirely. Treat
@@ -2339,10 +2359,12 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
           ? allNames.filter(t => SECURITY_SENSITIVE_TABLES.has(t) || ACCOUNT_SCRUB_TABLES.has(t))
           : [];
         const selectedNames = allNames.filter(t => !preservedTables.includes(t));
+        shadowRestoreTableFilter(env, payload.tables || {}, ALLOWED_RESTORE_TABLES, scope === 'business_preserving_security', SECURITY_SENSITIVE_TABLES, ACCOUNT_SCRUB_TABLES, selectedNames, preservedTables);
         const absentBusinessTables = unavailableTables.filter(t => !SECURITY_SENSITIVE_TABLES.has(t) && !ACCOUNT_SCRUB_TABLES.has(t));
         const tableOrder: string[] = [];
         for (const t of preferred) if (selectedNames.includes(t)) tableOrder.push(t);
         for (const t of selectedNames) if (!tableOrder.includes(t)) tableOrder.push(t);
+        shadowBackupRestoreOrder(env, selectedNames, preferred, tableOrder);
   
         if (!tableOrder.length) {
           await setManagedRestoreJob({

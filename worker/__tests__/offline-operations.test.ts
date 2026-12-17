@@ -2,7 +2,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { Hono } from 'hono';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { registerStockReadRoutes } from '../routes/stock';
 import { registerInventoryOpsRoutes, adjustLocationStock } from '../routes/inventoryOps';
 import { registerAtlasV209Routes } from '../routes/atlas-v209';
@@ -184,6 +184,33 @@ function serializeConcurrentCasBatches(db: D1Database, expectedArrivals: number)
 }
 
 describe('Android & Web offline inventory contract + server idempotency', () => {
+  it('samples actual receive, issue, count and conflict without changing the authoritative stock responses', async () => {
+    const { app, env, sqlite } = setupTestApp('stock');
+    const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const enabled = { ...env, RUST_SHADOW_ENABLED: 'true', RUST_SHADOW_SAMPLE_RATE: '1' };
+    const operations = [
+      { kind: 'receive', quantity_delta: 3 },
+      { kind: 'issue', quantity_delta: 2 },
+      { kind: 'count', counted_quantity: 6, observed_revision: 2 },
+      { kind: 'count', counted_quantity: 8, observed_revision: 0 },
+    ];
+    try {
+      for (const [index, operation] of operations.entries()) {
+        const key = `11111111-1111-4111-8111-11111111111${index}`;
+        const response = await app.fetch(new Request('http://test.local/api/inventory/offline-operations', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+          body: JSON.stringify({ ...operation, operation_id: key, product_id: 10, location_id: 1, note: 'private-payload-marker' }),
+        }), enabled as any);
+        expect(response.status).toBe(index === 3 ? 409 : 200);
+      }
+      expect((sqlite.prepare('SELECT quantity FROM stock_location_qty WHERE product_id = 10 AND location_id = 1').get() as any).quantity).toBe(6);
+      const checks = log.mock.calls.filter(call => call[0] === '[rust-shadow]' && (call[1] as any).check === 'live_movement_v1');
+      expect(checks).toHaveLength(4);
+      for (const call of checks) expect((call[1] as any).code).toMatch(process.env.ATLAS_REQUIRE_WASM === '1' ? /^MATCH$/ : /^(MATCH|CANDIDATE_ERROR)$/);
+      expect(JSON.stringify(checks)).not.toContain('private-payload-marker');
+    } finally { log.mockRestore(); sqlite.close(); }
+  });
+
   it('canonicalizes JSON keys and normalized numbers deterministically', () => {
     expect(canonicalJson({ b: 12.0, a: -0, nested: { z: 1, a: 2 } })).toBe(
       canonicalJson({ nested: { a: 2, z: 1 }, a: 0, b: 12 }),

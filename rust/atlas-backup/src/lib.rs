@@ -353,3 +353,239 @@ pub extern "C" fn backup_shadow_probe_v1() -> u32 {
 mod phase3_shadow_tests {
     #[test] fn synthetic_manifest_checksum_and_fk_probe() { assert_eq!(super::backup_shadow_probe_v1(), 7); }
 }
+
+/// Compares already-computed SHA-256 words; neither hashes nor authenticates
+/// snapshots. WebCrypto remains the authoritative digest implementation.
+#[no_mangle]
+pub extern "C" fn backup_digest_equal_shadow_v1(
+    a0: u32, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32, a6: u32, a7: u32,
+    b0: u32, b1: u32, b2: u32, b3: u32, b4: u32, b5: u32, b6: u32, b7: u32,
+) -> u32 {
+    let a = [a0,a1,a2,a3,a4,a5,a6,a7];
+    let b = [b0,b1,b2,b3,b4,b5,b6,b7];
+    u32::from(a == b)
+}
+
+#[cfg(test)]
+mod live_digest_shadow_tests {
+    use super::*;
+    #[test] fn detects_one_word_mismatch() {
+        assert_eq!(backup_digest_equal_shadow_v1(1,2,3,4,5,6,7,8, 1,2,3,4,5,6,7,8), 1);
+        assert_eq!(backup_digest_equal_shadow_v1(1,2,3,4,5,6,7,8, 1,2,3,4,5,6,7,9), 0);
+    }
+}
+
+/// Compare Worker restore-order keys. Preferred tables come first in preferred
+/// list order; all other selected tables retain their snapshot enumeration order.
+/// Keys are provided by the host, not derived from untrusted FK declarations.
+#[no_mangle]
+pub extern "C" fn backup_restore_order_before_v1(a_preferred: u32, a_index: u32, b_preferred: u32, b_index: u32) -> u32 {
+    u32::from((a_preferred, a_index) < (b_preferred, b_index))
+}
+
+#[cfg(test)]
+mod live_order_shadow_tests {
+    use super::backup_restore_order_before_v1 as before;
+    #[test]
+    fn preferred_rank_then_snapshot_order() {
+        assert_eq!(before(2, 5, 3, 0), 1);
+        assert_eq!(before(u32::MAX, 1, 2, 7), 0);
+        assert_eq!(before(u32::MAX, 1, u32::MAX, 7), 1);
+        assert_eq!(before(2, 1, 2, 1), 0);
+    }
+}
+
+/// The managed restore's initial Atlas compatibility predicate. Input flags are
+/// computed by the host according to JavaScript types/truthiness; this is not
+/// snapshot/table/row validation and must never authorize a restore.
+#[no_mangle]
+pub extern "C" fn backup_compatibility_shadow_v1(app: u32, legacy_version: u32, exported: u32, tables_object: u32) -> u32 {
+    u32::from(app == 1 || legacy_version == 1 || (exported == 1 && tables_object == 1))
+}
+
+#[cfg(test)]
+mod live_compatibility_shadow_tests {
+    use super::backup_compatibility_shadow_v1 as check;
+    #[test]
+    fn compatibility_alternatives() {
+        assert_eq!(check(1, 0, 0, 0), 1);
+        assert_eq!(check(0, 1, 0, 0), 1);
+        assert_eq!(check(0, 0, 1, 1), 1);
+        assert_eq!(check(0, 0, 1, 0), 0);
+        assert_eq!(check(0, 0, 0, 1), 0);
+    }
+}
+
+/// Worker restore-row primitives; live column membership and forbidden names
+/// are passed as flags by the host using the authoritative schema.
+#[no_mangle]
+pub extern "C" fn backup_row_ident_char_shadow_v1(code: u32, first: u32) -> u32 {
+    u32::from(matches!(code, 65..=90 | 97..=122 | 95) || (first == 0 && matches!(code, 48..=57)))
+}
+#[no_mangle]
+pub extern "C" fn backup_row_value_shadow_v1(kind: u32, number: f64) -> u32 {
+    u32::from(kind == 0 || kind == 1 || (kind == 2 && number.is_finite()))
+}
+#[no_mangle]
+pub extern "C" fn backup_row_shape_shadow_v1(object: u32, keys: u32, keys_valid: u32, values_valid: u32) -> u32 {
+    u32::from(object == 1 && (1..=100).contains(&keys) && keys_valid == 1 && values_valid == 1)
+}
+#[cfg(test)]
+mod live_row_shape_tests {
+    use super::*;
+    #[test]
+    fn identifiers_values_and_bounds() {
+        assert_eq!(backup_row_ident_char_shadow_v1(49, 1), 0);
+        assert_eq!(backup_row_ident_char_shadow_v1(49, 0), 1);
+        assert_eq!(backup_row_ident_char_shadow_v1(233, 0), 0);
+        assert_eq!(backup_row_value_shadow_v1(2, f64::INFINITY), 0);
+        assert_eq!(backup_row_value_shadow_v1(1, f64::NAN), 1);
+        assert_eq!(backup_row_shape_shadow_v1(1, 100, 1, 1), 1);
+        assert_eq!(backup_row_shape_shadow_v1(1, 101, 1, 1), 0);
+        assert_eq!(backup_row_shape_shadow_v1(1, 1, 0, 1), 0);
+    }
+}
+
+/// Pure result of the Worker's managed restore selection checks. Schema,
+/// allowlist, security and receipt flags come from trusted host state.
+#[no_mangle]
+pub extern "C" fn backup_selection_shadow_v1(job: u32, nonempty: u32, unique: u32, identifiers: u32, allowed: u32, arrays: u32, security: u32, touched: u32, complete: u32, history: u32) -> u32 {
+    if job == 0 || nonempty == 0 || unique == 0 || identifiers == 0 || allowed == 0 { return 1; }
+    if arrays == 0 { return 2; }
+    if security != 0 { return 3; }
+    if touched != 0 && complete == 0 && history != 0 { return 4; }
+    0
+}
+#[cfg(test)]
+mod live_selection_tests {
+    use super::backup_selection_shadow_v1 as check;
+    #[test] fn error_precedence() {
+        assert_eq!(check(1,1,1,1,1,1,0,0,0,0), 0);
+        assert_eq!(check(1,1,0,1,1,0,1,1,0,1), 1);
+        assert_eq!(check(1,1,1,1,1,0,1,1,0,1), 2);
+        assert_eq!(check(1,1,1,1,1,1,1,1,0,1), 3);
+        assert_eq!(check(1,1,1,1,1,1,0,1,0,1), 4);
+        assert_eq!(check(1,1,1,1,1,1,0,1,1,1), 0);
+    }
+}
+
+/// Worker restore-size comparison; host computes JSON UTF-8 byte length.
+#[no_mangle]
+pub extern "C" fn backup_size_shadow_v1(rows: f64, bytes: f64, max_rows: f64, max_bytes: f64) -> u32 {
+    u32::from(!(rows > max_rows || bytes > max_bytes))
+}
+#[cfg(test)]
+mod live_restore_size_tests {
+    use super::backup_size_shadow_v1 as check;
+    #[test] fn boundaries() {
+        assert_eq!(check(5000.0, 8388608.0, 5000.0, 8388608.0), 1);
+        assert_eq!(check(5001.0, 1.0, 5000.0, 8388608.0), 0);
+        assert_eq!(check(1.0, 8388609.0, 5000.0, 8388608.0), 0);
+    }
+}
+
+/// Pre-restore evidence structural checks after WebCrypto verification. Counts
+/// and per-entry validity are supplied by the host; no names or rows are used.
+#[no_mangle]
+pub extern "C" fn backup_evidence_shape_shadow_v1(captured: u32, schema: u32, schema_entries_ok: u32, typed_object: u32, typed_count: u32, expected_typed: u32, typed_entries_ok: u32) -> u32 {
+    if captured != schema || schema_entries_ok != 1 { return 1; }
+    if typed_object != 1 || typed_count != expected_typed || typed_entries_ok != 1 { return 2; }
+    0
+}
+#[cfg(test)]
+mod live_evidence_shape_tests {
+    use super::backup_evidence_shape_shadow_v1 as check;
+    #[test] fn error_precedence() {
+        assert_eq!(check(2,2,1,1,1,1,1), 0);
+        assert_eq!(check(2,1,1,0,0,1,0), 1);
+        assert_eq!(check(2,2,0,1,1,1,1), 1);
+        assert_eq!(check(2,2,1,0,0,1,0), 2);
+        assert_eq!(check(2,2,1,1,1,1,0), 2);
+    }
+}
+
+/// Classify UTF-16 units for staged restore's lone-surrogate rule.
+#[no_mangle]
+pub extern "C" fn backup_surrogate_unit_shadow_v1(unit: u32) -> u32 {
+    if (0xd800..=0xdbff).contains(&unit) { 1 } else if (0xdc00..=0xdfff).contains(&unit) { 2 } else { 0 }
+}
+/// Staged row byte cap and run-count cap. Input size is serialized by host.
+#[no_mangle]
+pub extern "C" fn backup_stage_limit_shadow_v1(value: f64, limit: f64) -> u32 { u32::from(!(value > limit)) }
+#[cfg(test)]
+mod staged_shadow_tests {
+    use super::*;
+    #[test] fn boundaries() {
+        assert_eq!(backup_surrogate_unit_shadow_v1(0xd800), 1);
+        assert_eq!(backup_surrogate_unit_shadow_v1(0xdfff), 2);
+        assert_eq!(backup_surrogate_unit_shadow_v1(0x61), 0);
+        assert_eq!(backup_stage_limit_shadow_v1(400.0, 400.0), 1);
+        assert_eq!(backup_stage_limit_shadow_v1(401.0, 400.0), 0);
+    }
+}
+
+/// Partial-scope missing-table sentinel; host supplies JS type/key facts.
+#[no_mangle]
+pub extern "C" fn backup_absent_sentinel_shadow_v1(is_object: u32, key_count: u32, marker: u32) -> u32 {
+    u32::from(is_object == 1 && key_count == 1 && marker == 1)
+}
+#[cfg(test)]
+mod absent_sentinel_tests {
+    use super::backup_absent_sentinel_shadow_v1 as check;
+    #[test] fn exact_sentinel() {
+        assert_eq!(check(1,1,1), 1);
+        assert_eq!(check(1,2,1), 0);
+        assert_eq!(check(0,1,1), 0);
+        assert_eq!(check(1,1,0), 0);
+    }
+}
+
+/// Classify one table in the Worker's restore-selection filter. Host provides
+/// allowlist, identifier, array and security facts; no table names enter WASM.
+/// 0 ignored, 1 selected, 2 preserved by partial-scope policy.
+#[no_mangle]
+pub extern "C" fn backup_table_filter_shadow_v1(allowed: u32, identifier: u32, array: u32, partial: u32, sensitive: u32) -> u32 {
+    if allowed != 1 || identifier != 1 || array != 1 { return 0; }
+    if partial == 1 && sensitive == 1 { 2 } else { 1 }
+}
+#[cfg(test)]
+mod table_filter_shadow_tests {
+    use super::backup_table_filter_shadow_v1 as check;
+    #[test] fn selection() {
+        assert_eq!(check(1,1,1,0,1),1);
+        assert_eq!(check(1,1,1,1,1),2);
+        assert_eq!(check(1,1,1,1,0),1);
+        assert_eq!(check(0,1,1,1,1),0);
+        assert_eq!(check(1,1,0,0,0),0);
+    }
+}
+
+/// Backup encrypted envelope prefix only; no decryption or authentication.
+#[no_mangle]
+pub extern "C" fn backup_envelope_shadow_v1(length: f64, a: u32, b: u32, k: u32, version: u32) -> u32 {
+    u32::from(length > 16.0 && a == 0x41 && b == 0x42 && k == 0x4b && (version == 0x31 || version == 0x32))
+}
+#[cfg(test)]
+mod backup_envelope_shadow_tests {
+    use super::backup_envelope_shadow_v1 as check;
+    #[test] fn magic_and_length() {
+        assert_eq!(check(17.0,65,66,75,49),1); assert_eq!(check(17.0,65,66,75,50),1);
+        assert_eq!(check(16.0,65,66,75,49),0); assert_eq!(check(17.0,65,66,75,51),0);
+    }
+}
+
+/// Snapshot scrub action on host-normalized matches: keep, remove, or clear
+/// employee identity. Does not normalize names, inspect payloads, or write.
+#[no_mangle]
+pub extern "C" fn backup_scrub_action_shadow_v1(kind: u32, user_match: u32, entity_match: u32) -> u32 {
+    if kind == 1 { return if user_match == 1 { 2 } else { 0 }; }
+    if user_match == 1 || (kind == 2 && entity_match == 1) { 1 } else { 0 }
+}
+#[cfg(test)]
+mod scrub_action_shadow_tests {
+    use super::backup_scrub_action_shadow_v1 as check;
+    #[test] fn actions() { assert_eq!(check(1,1,0),2); assert_eq!(check(1,0,1),0); assert_eq!(check(2,0,1),1); assert_eq!(check(0,0,1),0); assert_eq!(check(0,1,0),1); }
+}
+
+mod scrub_shadow;
+pub use scrub_shadow::scrub_snapshot_json;

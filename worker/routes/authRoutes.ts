@@ -1,3 +1,4 @@
+import { shadowQrPredicates } from '../lib/rustShadowDiagnostics';
 import type { AtlasApp } from './types';
 import { otpCopy } from '../lib/otpCopy';
 import { addColumnIfMissing } from '../lib/schema';
@@ -951,6 +952,9 @@ app.post('/api/auth/qr/session/:token/claim', async (c) => {
     return authQrActorError(c, code, code === 'EXPIRED' ? 'QR expiré — regénérez-le sur l’ordinateur' : undefined);
   }
   const row = claimed.data;
+  // Compare only pure predicates over the returned observation, not the actor's
+  // preceding conditional write or replay guarantees.
+  shadowQrPredicates(c.env, { reserved: undefined, expiry: row.expires_at, now: Date.now(), status: row.status, stored: row.claim_fingerprint, incoming: fingerprint, creator: row.created_by, username: row.username, role: row.role });
   return c.json({
     success: true,
     data: {

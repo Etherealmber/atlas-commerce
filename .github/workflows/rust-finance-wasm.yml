@@ -13,6 +13,9 @@ on:
       - 'wrangler.jsonc'
       - 'scripts/build-finance-wasm.mjs'
       - 'scripts/build-upstash-wasm.mjs'
+      - 'scripts/build-shadow-wasm.mjs'
+      - 'scripts/resolve-cargo.mjs'
+      - 'scripts/resolve-cargo.test.mjs'
       - '.github/workflows/rust-finance-wasm.yml'
   push:
     branches: [main]
@@ -27,6 +30,9 @@ on:
       - 'wrangler.jsonc'
       - 'scripts/build-finance-wasm.mjs'
       - 'scripts/build-upstash-wasm.mjs'
+      - 'scripts/build-shadow-wasm.mjs'
+      - 'scripts/resolve-cargo.mjs'
+      - 'scripts/resolve-cargo.test.mjs'
       - '.github/workflows/rust-finance-wasm.yml'
   workflow_dispatch:
     inputs:
@@ -104,12 +110,14 @@ jobs:
           fi
 
       - name: Build and verify Phase 3 shadow WASM modules
-        run: node scripts/build-shadow-wasm.mjs --strict
+        run: |
+          node --test scripts/resolve-cargo.test.mjs
+          node scripts/build-shadow-wasm.mjs --strict
 
       - name: Strict compiled-WASM <-> TypeScript parity & benchmark tests
         run: |
           npm run test:finance-wasm
-          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts worker/__tests__/rust-phase3-wasm.test.ts src/__tests__/finance-speed-wasm.test.ts
+          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-shadow-inventory-live.test.ts worker/__tests__/rust-shadow-auth-backup-live.test.ts worker/__tests__/rust-shadow-backup-evidence.test.ts worker/__tests__/desktop-device-proof.test.ts worker/__tests__/offline-operations.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts worker/__tests__/rust-phase3-wasm.test.ts src/__tests__/finance-speed-wasm.test.ts
 
       - name: Rust Auth Core (atlas-auth-core) unit, contract-vector tests & example build
         run: |

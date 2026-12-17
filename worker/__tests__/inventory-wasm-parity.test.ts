@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { shadowInventoryMovement } from '../lib/rustShadowDiagnostics';
 
 // This mirror covers the numerical branch in stock.ts, not JS input coercion,
 // route responses, or persistence. It is not a production integration test.
@@ -46,6 +47,20 @@ describe('inventory WASM numerical parity', () => {
         expect(exp.inventory_delta(...args)).toBe(expected.delta);
         expect(exp.inventory_quantity(...args)).toBe(expected.next);
       }
+      const [previous, revision, negative, kind, quantity, observed] = args;
+      const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+      try {
+        shadowInventoryMovement({ RUST_SHADOW_ENABLED: 'true', RUST_SHADOW_SAMPLE_RATE: '1' },
+          { previous, revision, allowNegative: Boolean(negative), kind: kind as 0 | 1 | 2, quantity, observed },
+          { status: expected.status as 0 | 1 | 2 | 3, delta: expected.delta, quantity: expected.next },
+          input => {
+            const a: Move = [input.previous, input.revision, Number(input.allowNegative), input.kind, input.quantity, input.observed];
+            const status = exp.inventory_status(...a) as 0 | 1 | 2 | 3;
+            return status === 0 ? { status, delta: exp.inventory_delta(...a), quantity: exp.inventory_quantity(...a) } : { status };
+          });
+        expect(log).toHaveBeenCalledWith('[rust-shadow]', expect.objectContaining({ check: 'live_movement_v1', code: 'MATCH' }));
+      } finally { log.mockRestore(); }
+
     }
   });
 });
