@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { cargoEnvironment, resolveCargo } from './resolve-cargo.mjs';
 const root = process.cwd();
 const outDir = resolve(root, 'worker/wasm');
 const crates = ['atlas_inventory', 'atlas_backup', 'atlas_auth'];
@@ -10,7 +11,8 @@ const required = process.argv.includes('--strict');
 mkdirSync(outDir, { recursive: true });
 for (const name of crates) rmSync(resolve(outDir, `${name}.wasm`), { force: true });
 try {
-  execFileSync('cargo', ['build', '--manifest-path', 'rust/Cargo.toml', '--locked', '--release', '--target', 'wasm32-unknown-unknown', '-p', 'atlas-inventory', '-p', 'atlas-backup', '-p', 'atlas-auth'], { cwd: root, stdio: 'inherit' });
+  const cargo = resolveCargo();
+  execFileSync(cargo, ['build', '--manifest-path', 'rust/Cargo.toml', '--locked', '--release', '--target', 'wasm32-unknown-unknown', '-p', 'atlas-inventory', '-p', 'atlas-backup', '-p', 'atlas-auth'], { cwd: root, stdio: 'inherit', env: cargoEnvironment(cargo) });
   const target = process.env.CARGO_TARGET_DIR ? resolve(root, process.env.CARGO_TARGET_DIR) : resolve(root, 'rust/target');
   for (const name of crates) {
     const source = resolve(target, 'wasm32-unknown-unknown/release', `${name}.wasm`);
