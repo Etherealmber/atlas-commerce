@@ -132,8 +132,11 @@ export function restoreBatchFailure(error: unknown): Error {
 /** Preserve a safe database diagnostic returned in a D1 batch result. */
 export function assertRestoreBatchSucceeded(results: unknown, expectedCount: number): void {
   if (!Array.isArray(results) || results.length !== expectedCount) throw new Error('RESTORE_BATCH_FAILED');
-  const failed = results.find((result) => result && typeof result === 'object' && (result as { success?: unknown }).success === false);
-  if (failed) throw restoreBatchFailure(failed);
+  for (const result of results) {
+    if (!result || typeof result !== 'object' || (result as { success?: unknown }).success !== true) {
+      throw restoreBatchFailure(result);
+    }
+  }
 }
 
 /** A bounded replacement of every selected table in one D1 transaction. */

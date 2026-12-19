@@ -6,7 +6,7 @@ import { processClaimedRestoreJob } from '../lib/restoreJobProcessor';
 import { createMemoryRestoreCoordinator } from './fixtures/memory-restore-coordinator';
 
 // node:sqlite stand-in for D1: a batch is one transaction, as in D1.
-function dbFor(sqlite: DatabaseSync, hooks: { failBatch?: (sqls: string[]) => boolean } = {}) {
+function dbFor(sqlite: DatabaseSync, hooks: { failBatch?: (sqls: string[]) => boolean; failAfter?: (sql: string) => boolean } = {}) {
   const stmt = (sql: string) => ({ sql, args: [] as any[], bind(...args: any[]) { this.args = args; return this; },
     async first() { return sqlite.prepare(sql).get(...this.args) ?? null; },
     async all() { return { success: true, results: sqlite.prepare(sql).all(...this.args) }; },
@@ -19,7 +19,10 @@ function dbFor(sqlite: DatabaseSync, hooks: { failBatch?: (sqls: string[]) => bo
       sqlite.exec('BEGIN');
       try {
         const results = [];
-        for (const s of stmts) results.push(/^\s*(SELECT|PRAGMA table)/i.test(s.sql) ? await s.all() : await s.run());
+        for (const s of stmts) {
+          results.push(/^\s*(SELECT|PRAGMA table)/i.test(s.sql) ? await s.all() : await s.run());
+          if (hooks.failAfter?.(s.sql)) throw new Error('synthetic D1 statement limit with private detail');
+        }
         sqlite.exec('COMMIT'); return results;
       } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
     },
@@ -170,4 +173,59 @@ it('accepts an empty table absent from an old snapshot, but rejects a concurrent
   expect(sqlite.prepare('SELECT * FROM invoices').all()).toEqual([{ id: 9, client_id: 1 }]);
   expect(sqlite.prepare("SELECT count(*) AS n FROM restore_atomic_commits WHERE job_id='racing-new'").get()).toMatchObject({ n: 0 });
   sqlite.close();
+});
+
+
+it('rolls back a staged publication when a simulated batch limit interrupts after deletion', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys=ON;' + schema + `INSERT INTO clients(id,name) VALUES(1,'live'); INSERT INTO invoices VALUES(1,1);`);
+  const db = dbFor(sqlite, { failAfter: sql => sql === 'DELETE FROM "clients"' });
+  await expect(restoreStagedReplacement(db, 'limited', ['clients', 'invoices'], {
+    clients: [{ id: 2, name: 'archive' }], invoices: [{ id: 2, client_id: 2 }],
+  }, allowed)).rejects.toThrow(/^RESTORE_BATCH_FAILED$/);
+  expect(sqlite.prepare('SELECT id,name FROM clients').all()).toEqual([{ id: 1, name: 'live' }]);
+  expect(sqlite.prepare('SELECT * FROM invoices').all()).toEqual([{ id: 1, client_id: 1 }]);
+  for (const t of ['restore_atomic_commits', 'restore_stage_rows', 'restore_preimage_rows', 'restore_preimage_tables'])
+    expect(sqlite.prepare(`SELECT count(*) AS n FROM ${t}`).get()).toMatchObject({ n: 0 });
+});
+
+it('rejects a selected-table DDL change between staging and publication', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id,name) VALUES(1,'live');`);
+  let changed = false;
+  const db = dbFor(sqlite, { failBatch: sqls => {
+    if (!changed && sqls.some(sql => sql.includes('INSERT INTO restore_atomic_commits'))) {
+      sqlite.exec('ALTER TABLE clients ADD COLUMN new_field TEXT'); changed = true;
+    }
+    return false;
+  } });
+  await expect(restoreStagedReplacement(db, 'drift', ['clients'], { clients: [{ id: 2, name: 'archive' }] }, allowed)).rejects.toThrow(/^RESTORE_BATCH_FAILED$/);
+  expect(sqlite.prepare('SELECT id,name FROM clients').all()).toEqual([{ id: 1, name: 'live' }]);
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_atomic_commits').get()).toMatchObject({ n: 0 });
+});
+
+it('accepts 400 staged key-shape runs and rejects 401 before staging rows', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id,name) VALUES(1,'live');`);
+  const db = dbFor(sqlite);
+  const rows = Array.from({ length: 401 }, (_, i) => i % 2 ? { id: i + 1, name: `row-${i}`, tier: 'x' } : { id: i + 1, name: `row-${i}` });
+  await expect(restoreStagedReplacement(db, 'too-many-runs', ['clients'], { clients: rows }, allowed)).rejects.toThrow(/^RESTORE_TOO_LARGE$/);
+  expect(sqlite.prepare('SELECT id,name FROM clients').all()).toEqual([{ id: 1, name: 'live' }]);
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_stage_rows').get()).toMatchObject({ n: 0 });
+  expect(await restoreStagedReplacement(db, 'limit-runs', ['clients'], { clients: rows.slice(0, 400) }, allowed)).toEqual({ rows: 400, alreadyApplied: false });
+  expect(sqlite.prepare('SELECT count(*) AS n FROM clients').get()).toMatchObject({ n: 400 });
+});
+
+it('rejects a delete trigger added after staging without applying its side effects', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(schema + `CREATE TABLE unrelated(id INTEGER PRIMARY KEY); INSERT INTO unrelated VALUES(1); INSERT INTO clients(id,name) VALUES(1,'live');`);
+  let changed = false;
+  const db = dbFor(sqlite, { failBatch: sqls => {
+    if (!changed && sqls.some(sql => sql.includes('INSERT INTO restore_atomic_commits'))) {
+      sqlite.exec('CREATE TRIGGER unexpected_delete AFTER DELETE ON clients BEGIN DELETE FROM unrelated; END'); changed = true;
+    }
+    return false;
+  } });
+  await expect(restoreStagedReplacement(db, 'trigger-drift', ['clients'], { clients: [{ id: 2, name: 'archive' }] }, allowed)).rejects.toThrow(/^RESTORE_BATCH_FAILED$/);
+  expect(sqlite.prepare('SELECT id,name FROM clients').all()).toEqual([{ id: 1, name: 'live' }]);
+  expect(sqlite.prepare('SELECT * FROM unrelated').all()).toEqual([{ id: 1 }]);
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_atomic_commits').get()).toMatchObject({ n: 0 });
 });

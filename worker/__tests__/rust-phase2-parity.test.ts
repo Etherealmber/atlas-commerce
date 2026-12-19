@@ -84,6 +84,9 @@ describe.skipIf(!hasCargo && !required)('Rust phase 2 native parity', () => {
       ['real', '1e-3'], ['real', '1e'], ['real', '+1'], ['real', 'NaN'],
       ['text', '610062'], ['blob', '00FF'], ['blob', 'aa'], ['blob', '0'],
       ['null', null], ['null', ''], ['unknown', ''],
+      ['integer', ''], ['integer', '-0'], ['integer', '+1'], ['integer', '１２'],
+      ['real', '1.'], ['real', '-.5'], ['real', '1E+9'], ['real', '1e-'], ['real', 'Infinity'],
+      ['text', ''], ['text', 'F09F9880'], ['text', '0A0'], ['blob', '00ff'],
     ];
     for (const [kind, value] of cases) {
       const actual = driver('typed_contract', [kind, value === null ? 'none' : 'some', value ?? '']);

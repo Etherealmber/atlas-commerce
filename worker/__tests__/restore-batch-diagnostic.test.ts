@@ -19,4 +19,8 @@ it('maps structured D1 batch diagnostics to fixed restore codes without exposing
   ], 2)).toThrow('RESTORE_BATCH_FAILED');
   expect(() => assertRestoreBatchSucceeded([{ success: false }], 1)).toThrow('RESTORE_BATCH_FAILED');
   expect(() => assertRestoreBatchSucceeded([], 1)).toThrow('RESTORE_BATCH_FAILED');
+  for (const malformed of [null, {}, { success: 'true' }, 'ok']) {
+    expect(() => assertRestoreBatchSucceeded([malformed], 1)).toThrow('RESTORE_BATCH_FAILED');
+  }
+  expect(() => assertRestoreBatchSucceeded([{ success: true }], 1)).not.toThrow();
 });
