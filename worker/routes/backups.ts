@@ -350,7 +350,11 @@ export async function decryptBackupBytes(env: any, data: ArrayBuffer | Uint8Arra
       key,
       new Uint8Array(b64decode(String(parsed.ct))),
     );
-    return JSON.parse(new TextDecoder().decode(plain));
+    // Legacy JSON envelopes carried raw JSON; newer exporters can wrap the
+    // same gzip payload as ABK2. Inspect only after authenticated decryption.
+    const bytes = new Uint8Array(plain);
+    const raw = bytes[0] === 0x1f && bytes[1] === 0x8b ? await gunzipBytes(bytes) : bytes;
+    return JSON.parse(new TextDecoder().decode(raw));
   } catch {
     return null;
   }
@@ -1403,24 +1407,24 @@ export async function executeCronBackup(
   let purge = { deleted: 0 };
   try {
     purge = await purgeExpiredBackups(env);
-  } catch (e: any) {
-    console.error('cron_purge_err', String(e));
+  } catch {
+    console.error('cron_purge_err');
   }
   let dbPurge = { purgedRows: 0 };
   if (!backupSkipped || force) {
     try {
       dbPurge = await purgeExpiredDbBackupsState(env.DB);
-    } catch (e: any) {
-      console.error('cron_db_purge_err', String(e));
+    } catch {
+      console.error('cron_db_purge_err');
     }
   }
   // Journal purge is paused until archive reconciliation and recovery verification.
   let logsPurge = { api: 0, audit: 0 };
   if (env.DB && (!backupSkipped || force)) {
-    try { logsPurge = await purgeOldLogs(env.DB); } catch (e: any) { console.error('cron_logs_purge_err', String(e)); }
+    try { logsPurge = await purgeOldLogs(env.DB); } catch { console.error('cron_logs_purge_err'); }
   }
   const skipReason: BackupSkipReason = opts.skipBackup ? 'cooldown' : backup.skipped ? 'unchanged' : null;
-  console.log('cron_backup_ok', JSON.stringify({ skipped: backupSkipped, changed_tables: backup.changed_tables ?? 0, purge, dbPurge, logsPurge }));
+  console.log('cron_backup_ok', { skipped: backupSkipped, changed_tables: Number.isSafeInteger(backup.changed_tables) ? backup.changed_tables : 0 });
   return {
     success: true,
     skipped: backupSkipped,
@@ -2524,8 +2528,8 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   const purgeAgentSafe = async (env: any) => {
     try {
       return await purgeAgentConversationsOlderThan(env, 30);
-    } catch (e: any) {
-      console.error('cron_agent_purge_err', String(e));
+    } catch {
+      console.error('cron_agent_purge_err');
       return { deleted: 0 };
     }
   };

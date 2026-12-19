@@ -27,6 +27,14 @@ describe('Phase 3 compiled Rust synthetic contract probes', () => {
     };
     for (const text of ['{}', '[true,false,null,-1.2e+3]', '{"a":{"b":2}}', '{"𝄞":1}']) expect(parser(text), text).toBe(1);
     for (const text of ['', '[1,]', '01', '1.', '{"a":1,"a":2}', '{"a":1,"\\u0061":2}', '{"x":{"y":1,"y":2}}', '"\\q"', `[${Array(100).fill('0').join(',')}]`, '[[[[[[[[[0]]]]]]]]]']) expect(parser(text), text).toBe(0);
+    // This is the strict auth diagnostic parser, not the Worker JSON parser:
+    // duplicate keys intentionally differ, and canonicalization is host-side.
+    expect(parser('{"k":1,"k":2}')).toBe(0);
+    expect(JSON.parse('{"k":1,"k":2}')).toEqual({ k: 2 });
+    for (const text of ['{"n":9007199254740993,"d":1.2345678901234567e-99}', '{"\\u0000":"é😀","10":1,"2":2}', '[0,-0,1e+21,5e-324]']) {
+      expect(parser(text)).toBe(1);
+      expect(() => JSON.parse(text)).not.toThrow();
+    }
     const inv = () => Number((inventory.inventory_status as Function)(10, 3, 0, 0, 2.5, 0) === 0 && (inventory.inventory_quantity as Function)(10, 3, 0, 0, 2.5, 0) === 12.5)
       | (Number((inventory.inventory_status as Function)(1, 3, 0, 1, 2, 0) === 2) << 1)
       | (Number((inventory.inventory_status as Function)(4, 9, 0, 2, 5, 8) === 3) << 2);

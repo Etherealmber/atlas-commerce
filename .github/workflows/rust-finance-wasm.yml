@@ -107,7 +107,7 @@ jobs:
       - name: Compiled WASM and native parity suites
         run: |
           npm run test:finance-wasm
-          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-shadow-inventory-live.test.ts worker/__tests__/rust-shadow-auth-backup-live.test.ts worker/__tests__/rust-shadow-backup-evidence.test.ts worker/__tests__/desktop-device-proof.test.ts worker/__tests__/offline-operations.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts worker/__tests__/rust-phase3-wasm.test.ts worker/__tests__/upstash-rust-wasm.test.ts worker/__tests__/desktop-v3-rust-contract.test.ts src/__tests__/finance-speed-wasm.test.ts
+          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-shadow-inventory-live.test.ts worker/__tests__/rust-shadow-auth-backup-live.test.ts worker/__tests__/rust-shadow-backup-evidence.test.ts worker/__tests__/desktop-device-proof.test.ts worker/__tests__/offline-operations.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts worker/__tests__/backup-historical-parity.test.ts worker/__tests__/rust-phase3-wasm.test.ts worker/__tests__/upstash-rust-wasm.test.ts worker/__tests__/desktop-v3-rust-contract.test.ts src/__tests__/finance-speed-wasm.test.ts
       - name: Verify workspace lockfile and checksum WASM modules
         run: |
           git diff --exit-code -- rust/Cargo.lock

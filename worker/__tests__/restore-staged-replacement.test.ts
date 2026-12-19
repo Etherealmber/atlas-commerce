@@ -229,3 +229,43 @@ it('rejects a delete trigger added after staging without applying its side effec
   expect(sqlite.prepare('SELECT * FROM unrelated').all()).toEqual([{ id: 1 }]);
   expect(sqlite.prepare('SELECT count(*) AS n FROM restore_atomic_commits').get()).toMatchObject({ n: 0 });
 });
+
+it('reports an uncertain commit if the publication response and marker read are both lost', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id,name) VALUES(1,'live');`);
+  const real = dbFor(sqlite); let markerReads = 0;
+  const db = {
+    ...real,
+    prepare(sql: string) {
+      const stmt = real.prepare(sql);
+      if (sql.startsWith('SELECT payload_hash FROM restore_atomic_commits')) {
+        const original = stmt.first.bind(stmt);
+        stmt.first = async () => { if (++markerReads > 1) throw new Error('synthetic marker read outage'); return original(); };
+      }
+      return stmt;
+    },
+    async batch(stmts: any[]) {
+      const result = await real.batch(stmts);
+      if (stmts.some((stmt: any) => stmt.sql.includes('INSERT INTO restore_atomic_commits'))) throw new Error('synthetic lost response');
+      return result;
+    },
+  };
+  await expect(restoreStagedReplacement(db, 'uncertain', ['clients'], { clients: [{ id: 2, name: 'restored' }] }, allowed)).rejects.toThrow(/^RESTORE_COMMIT_UNCERTAIN$/);
+  expect(sqlite.prepare('SELECT id,name FROM clients').all()).toEqual([{ id: 2, name: 'restored' }]);
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_atomic_commits').get()).toMatchObject({ n: 1 });
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_preimage_rows').get()).toMatchObject({ n: 1 });
+  expect(sqlite.prepare('SELECT count(*) AS n FROM restore_stage_rows').get()).toMatchObject({ n: 1 });
+  sqlite.close();
+});
+
+it('enforces the staged per-row UTF-8 byte limit independently of aggregate limits', async () => {
+  const sqlite = new DatabaseSync(':memory:'); sqlite.exec(schema + `INSERT INTO clients(id,name) VALUES(1,'live');`);
+  const db = dbFor(sqlite);
+  // Staging serializes values as [id,name], including JSON punctuation.
+  const maxText = 512 * 1024 - new TextEncoder().encode(JSON.stringify([1, ''])).length;
+  const limits = { rows: 2, bytes: 2 * 1024 * 1024 };
+  await expect(restoreStagedReplacement(db, 'row-too-large', ['clients'], { clients: [{ id: 1, name: 'x'.repeat(maxText + 1) }] }, allowed, { limits })).rejects.toThrow('RESTORE_TOO_LARGE');
+  expect(sqlite.prepare('SELECT name FROM clients').get()).toMatchObject({ name: 'live' });
+  expect(await restoreStagedReplacement(db, 'row-limit', ['clients'], { clients: [{ id: 1, name: 'x'.repeat(maxText) }] }, allowed, { limits })).toEqual({ rows: 1, alreadyApplied: false });
+  expect(sqlite.prepare('SELECT length(name) AS n FROM clients').get()).toMatchObject({ n: maxText });
+  sqlite.close();
+});

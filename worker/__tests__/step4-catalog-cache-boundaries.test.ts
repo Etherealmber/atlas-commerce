@@ -115,3 +115,34 @@ it('keeps role scrubbing and invalidates local product data after a failed provi
   expect((await a.request(scope, path, 'user')).body.data[0]).not.toHaveProperty('price');
   expect(provider.calls.some(c => c[0] === 'EVAL' && c[3] === `${scope}|cache:gen`)).toBe(true);
 });
+
+it('models separate isolate generation memos: stale until refresh, but every response is scrubbed', async () => {
+  vi.useFakeTimers();
+  try {
+    redis();
+    // Independent module instances model separate isolate-local state, not distinct data scopes.
+    vi.resetModules();
+    const firstCache = await import('../lib/cache'); const firstScope = await import('../lib/dataScope');
+    vi.resetModules();
+    const secondCache = await import('../lib/cache'); const secondScope = await import('../lib/dataScope');
+    const { scrubProductForRole } = await import('../lib/inventory-policy');
+    const scope = `demo:isolates-${crypto.randomUUID()}`; const key = 'products:synthetic';
+    await firstScope.runInDataScope(scope, async () => {
+      const gen = await firstCache.getCacheGen(undefined, env);
+      await firstCache.doCachePut(undefined, key, [{ id: 1, price: 42, name: 'old' }], 180, gen, env);
+    });
+    const readSecond = () => secondScope.runInDataScope(scope, () => secondCache.doCacheGet<any[]>(undefined, key, 180, env));
+    expect(scrubProductForRole((await readSecond())![0], 'stock')).not.toHaveProperty('price');
+    await firstScope.runInDataScope(scope, async () => {
+      await firstCache.bumpCacheGen(undefined, env);
+      const gen = await firstCache.getCacheGen(undefined, env);
+      await firstCache.doCachePut(undefined, key, [{ id: 1, price: 77, name: 'new' }], 180, gen, env);
+    });
+    const stale = (await readSecond())![0];
+    expect(stale.name).toBe('old'); expect(scrubProductForRole(stale, 'user')).not.toHaveProperty('price');
+    vi.advanceTimersByTime(120_001);
+    const converged = (await readSecond())![0];
+    expect(converged).toMatchObject({ name: 'new', price: 77 });
+    expect(scrubProductForRole(converged, 'stock')).not.toHaveProperty('price');
+  } finally { vi.useRealTimers(); }
+});
