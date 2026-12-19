@@ -43,7 +43,24 @@ impl<'a> Parser<'a> {
             116 => { if self.s.get(self.p..self.p+4)? != u("true") { return None; } self.p += 4; Some(V::Bool(true)) },
             102 => { if self.s.get(self.p..self.p+5)? != u("false") { return None; } self.p += 5; Some(V::Bool(false)) },
             110 => { if self.s.get(self.p..self.p+4)? != u("null") { return None; } self.p += 4; Some(V::Null) },
-            45|48..=57 => { let start = self.p; while self.p < self.s.len() && matches!(self.ch(), 45|43|46|48..=57|69|101) { self.p += 1; } let n = self.s[start..self.p].to_vec(); if String::from_utf16_lossy(&n).parse::<f64>().is_err() { return None; } Some(V::Num(n)) },
+            45|48..=57 => {
+                // JSON number grammar, not Rust's more permissive f64 grammar.
+                let start = self.p; self.take(45);
+                if !self.take(48) {
+                    if !matches!(self.ch(), 49..=57) { return None; }
+                    self.p += 1; while matches!(self.ch(), 48..=57) { self.p += 1; }
+                }
+                if self.take(46) {
+                    if !matches!(self.ch(), 48..=57) { return None; }
+                    while matches!(self.ch(), 48..=57) { self.p += 1; }
+                }
+                if matches!(self.ch(), 69|101) {
+                    self.p += 1; if matches!(self.ch(), 43|45) { self.p += 1; }
+                    if !matches!(self.ch(), 48..=57) { return None; }
+                    while matches!(self.ch(), 48..=57) { self.p += 1; }
+                }
+                Some(V::Num(self.s[start..self.p].to_vec()))
+            },
             _ => None,
         }
     }
@@ -121,6 +138,16 @@ pub unsafe extern "C" fn backup_scrub_free_v1(ptr: *mut u16, len: u32) { if ptr.
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn json_number_grammar_matches_worker_parse() {
+        for number in ["01", "-01", "1.", "1e", "1e+", "--1"] {
+            let input = u(&format!(r#"{{"payload":{},"usernames":[]}}"#, number));
+            assert!(scrub_snapshot_json(&input).is_none(), "accepted {number}");
+        }
+        for number in ["0", "-0", "1.0", "1e+2", "1E-2"] {
+            let input = u(&format!(r#"{{"payload":{},"usernames":[]}}"#, number));
+            assert!(scrub_snapshot_json(&input).is_some(), "rejected {number}");
+        }
+    }
     #[test] fn redact_and_keep() {
         let input = u(r#"{"payload":{"tables":{"employees":[{"user_username":" ALICE ","badge_code":"x"}],"app_users":[{"username":"alice"},{"username":"bob"}]},"r2_object_keys":["agent-chats/alice/x","other"]},"usernames":["alice"]}"#);
         let result = scrub_snapshot_json(&input).expect("valid JSON"); let mut p=Parser{s:&result,p:0}; let output=p.value(0).unwrap();

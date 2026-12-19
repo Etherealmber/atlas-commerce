@@ -139,6 +139,37 @@ export function assertRestoreBatchSucceeded(results: unknown, expectedCount: num
   }
 }
 
+/** Only complete, exactly representable rows are eligible. Values must already
+ * match authenticated typed safety evidence; the live match is then asserted
+ * again in the publication transaction. Unsupported values use replacement. */
+function matchesTypedEvidence(order: string[], tables: Record<string, unknown>, typed: Record<string, TypedRestoreTable>): boolean {
+  const encoder = new TextEncoder();
+  for (const table of order) {
+    const evidence = typed[table];
+    if (!evidence || !Array.isArray(evidence.columns) || !Array.isArray(evidence.rows)) return false;
+    const payload = tables[table] as unknown[];
+    if (payload.length !== evidence.rows.length) return false;
+    const converted: string[] = [];
+    for (const row of payload) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+      const object = row as Record<string, unknown>;
+      if (Object.keys(object).length !== evidence.columns.length || evidence.columns.some(c => !Object.hasOwn(object, c))) return false;
+      const cells: [string, string | null][] = [];
+      for (const column of evidence.columns) {
+        const v = object[column];
+        if (v === null) cells.push(['null', null]);
+        else if (typeof v === 'number' && Number.isSafeInteger(v) && !Object.is(v, -0)) cells.push(['integer', String(v)]);
+        else if (typeof v === 'string' && !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(v)) {
+          cells.push(['text', Array.from(encoder.encode(v), b => b.toString(16).padStart(2, '0')).join('').toUpperCase()]);
+        } else return false;
+      }
+      converted.push(JSON.stringify(cells));
+    }
+    if (JSON.stringify(converted.sort()) !== JSON.stringify(evidence.rows.map(row => JSON.stringify(row)).sort())) return false;
+  }
+  return true;
+}
+
 /** A bounded replacement of every selected table in one D1 transaction. */
 export async function restoreAtomicReplacement(db: D1Database, jobId: string, order: string[], tables: Record<string, unknown>, allowed: ReadonlySet<string>, expected?: { tables: Record<string, unknown>; schema: Record<string, string> } | { typed: Record<string, TypedRestoreTable>; schema: Record<string, string>; absent?: string[] }): Promise<{ rows: number; alreadyApplied: boolean }> {
   const { touchedReceiptGroup, completeReceiptGroup } = validateRestoreSelection(jobId, order, tables, allowed);
@@ -152,6 +183,7 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
   try {
     await db.prepare(`CREATE TABLE IF NOT EXISTS restore_atomic_commits (job_id TEXT PRIMARY KEY, payload_hash TEXT NOT NULL)`).run();
     await db.prepare(`CREATE TABLE IF NOT EXISTS restore_atomic_assertions (marker TEXT PRIMARY KEY, ok INTEGER NOT NULL CHECK(ok=1))`).run();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS restore_atomic_noops (job_id TEXT PRIMARY KEY)`).run();
     existing = await db.prepare(`SELECT payload_hash FROM restore_atomic_commits WHERE job_id = ?`).bind(jobId).first() as typeof existing;
   } catch { throw new Error('RESTORE_COMMIT_UNCERTAIN'); }
   if (existing) {
@@ -172,12 +204,23 @@ export async function restoreAtomicReplacement(db: D1Database, jobId: string, or
     // receipt commits between initial validation and the transaction.
     stmts.push(restorePartialReceiptGuard(db, jobId));
   }
-  for (let i = order.length - 1; i >= 0; i--) stmts.push(db.prepare(`DELETE FROM ${order[i]}`));
-  for (const table of order) {
-    const cols = await restoreTableColumns(db, table);
-    for (const row of tables[table] as unknown[]) {
-      const { keys, values } = validatedRestoreRow(row, cols);
-      stmts.push(db.prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...values));
+  const noChange = rows > 0 && !!expected && 'typed' in expected && matchesTypedEvidence(order, tables, expected.typed);
+  if (noChange) {
+    for (const table of order) {
+      const cols = await restoreTableColumns(db, table);
+      for (const row of tables[table] as unknown[]) validatedRestoreRow(row, cols);
+    }
+    // Commit this marker atomically with the live typed/schema assertions. No
+    // selected business table is written on this path, including on retries.
+    stmts.push(db.prepare(`INSERT INTO restore_atomic_noops(job_id) VALUES (?)`).bind(jobId));
+  } else {
+    for (let i = order.length - 1; i >= 0; i--) stmts.push(db.prepare(`DELETE FROM ${order[i]}`));
+    for (const table of order) {
+      const cols = await restoreTableColumns(db, table);
+      for (const row of tables[table] as unknown[]) {
+        const { keys, values } = validatedRestoreRow(row, cols);
+        stmts.push(db.prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).bind(...values));
+      }
     }
   }
   stmts.push(...restoreTailStatements(db, jobId, order, { touchedReceiptGroup, completeReceiptGroup }));
