@@ -3650,6 +3650,7 @@ export default function Settings() {
                 if (entered === null) return; // cancel
                 fileToken = String(entered || '').trim();
               } catch { /* */ }
+              setRestoreJob({ status: 'running', progress: 0, message: 'Lecture du fichier…' });
               setOpStartedAt(Date.now());
               setRestoreBusy(true);
               setRestoreMsg('Lecture du fichier…');
