@@ -1,4 +1,4 @@
-import { shadowAbsentTableSentinel, shadowBackupCompatibility, shadowBackupEvidenceShape, shadowBackupEnvelope, shadowBackupDigest, shadowRawBackupDigest, shadowBackupRestoreOrder, shadowRestoreTableFilter, shadowRawSnapshotScrub, shadowScrubAction, type RustShadowEnv } from '../lib/rustShadowDiagnostics';
+import { shadowAbsentTableSentinel, shadowBackupCompatibility, shadowBackupEvidenceShape, shadowBackupEnvelope, shadowBackupDigest, shadowRawBackupDigest, guardedBackupDigest, shadowBackupRestoreOrder, shadowRestoreTableFilter, shadowRawSnapshotScrub, shadowScrubAction, type RustShadowEnv } from '../lib/rustShadowDiagnostics';
 import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
 import { notifyScheduledBackupFailure } from '../lib/backupFailureNotification';
 import { fitsAtomicRestoreSize, MAX_ROWS as ATOMIC_MAX_ROWS, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
@@ -1218,7 +1218,11 @@ export async function createPreRestoreBackupEvidence(env: any, username: string,
     const computedSha256 = await sha256TextHex(serializedPayload);
     shadowBackupDigest(env, computedSha256, result.snapshot_sha256);
     if (typeof result.snapshot_sha256 === 'string') shadowRawBackupDigest(env, serializedPayload, result.snapshot_sha256, computedSha256 === result.snapshot_sha256);
-    if (computedSha256 !== result.snapshot_sha256) throw new Error();
+    const workerDigestMatches = computedSha256 === result.snapshot_sha256;
+    const verifiedDigest = payload.version === 2 && typeof result.snapshot_sha256 === 'string'
+      ? guardedBackupDigest(env, serializedPayload, result.snapshot_sha256, workerDigestMatches)
+      : workerDigestMatches;
+    if (!verifiedDigest) throw new Error();
     const capturedTables = Object.keys(payload.tables).filter(name => Array.isArray(payload.tables[name]));
     const typedNames = capturedTables.filter(name => !ACCOUNT_SCRUB_TABLES.has(name) && !SECURITY_SENSITIVE_TABLES.has(name));
     shadowBackupEvidenceShape(env, capturedTables, payload.d1_schema, payload.tables, typedNames, payload.d1_typed);
