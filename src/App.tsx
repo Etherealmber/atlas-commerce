@@ -959,16 +959,19 @@ function DesktopShell() {
   useEffect(() => {
     let cancelled = false;
     let lastLoadAt = 0;
+    let loading = false;
     const load = (force = false) => {
       const now = Date.now();
-      if (!force && now - lastLoadAt < 15_000) return;
+      if (loading || (!force && now - lastLoadAt < 15_000)) return;
+      loading = true;
       lastLoadAt = now;
       api
         .getNavBadges()
         .then((r: any) => {
           if (!cancelled && r?.data) setBadges({ ...EMPTY_BADGES, ...r.data });
         })
-        .catch(() => { /* keep last */ });
+        .catch(() => { /* keep last */ })
+        .finally(() => { loading = false; });
     };
     load(true);
     const t = window.setInterval(() => {

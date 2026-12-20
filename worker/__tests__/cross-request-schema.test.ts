@@ -83,3 +83,19 @@ it('reports the active phase and bounded age without clearing or overlapping a s
     expect(other).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
+
+it('bounds background migration waiters without overlapping the owner and recovers after completion', async () => {
+  vi.useFakeTimers();
+  try {
+    const { runAutoSqlMigrationsForRequest } = await import('../lib/autoMigrations');
+    const database = db();
+    let release!: () => void;
+    const owner = schemaOnceForDb(database, 'auto_sql_migrations_0013_0020', () => new Promise<void>(resolve => { release = resolve; }));
+    const work = runAutoSqlMigrationsForRequest(database, undefined, 200);
+    const rejected = expect(work).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE', waiterLimitMs: 200 });
+    await vi.advanceTimersByTimeAsync(200);
+    await rejected;
+    release(); await owner;
+    await expect(runAutoSqlMigrationsForRequest(database, undefined, 200)).resolves.toBeUndefined();
+  } finally { vi.useRealTimers(); }
+});

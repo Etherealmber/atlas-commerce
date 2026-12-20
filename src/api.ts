@@ -107,7 +107,8 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   const isIdempotentGet = method === 'GET' || method === 'HEAD';
   // A migration owner can outlive several bounded waiter windows; allow a few
   // schema-only cooldown retries without increasing generic GET retry volume.
-  const maxAttempts = isIdempotentGet ? 6 : 1;
+  const backgroundPoll = method === 'GET' && (path.split('?')[0] === '/api/nav-badges' || path.split('?')[0] === '/api/admin/backups/restore-status');
+  const maxAttempts = backgroundPoll ? 1 : isIdempotentGet ? 6 : 1;
   const maxSchemaBusyRetries = 3;
   const maxTransientGetRetries = 2;
   let schemaBusyRetries = 0;
@@ -331,7 +332,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     }
     // Report this specific exhausted initialization error, without URL, query,
     // request body or other potentially sensitive request data. Never retry writes.
-    if (res.status === 503 && data.code === 'SERVICE_UNAVAILABLE' &&
+    if (!backgroundPoll && res.status === 503 && data.code === 'SERVICE_UNAVAILABLE' &&
         (data.details?.reason === 'SCHEMA_INITIALIZING' || data.error === 'Initialisation en cours. Réessayez dans quelques instants.')) {
       // These values are allowlisted: never include paths, query strings, SQL,
       // database errors or arbitrary server-supplied text in issue diagnostics.
@@ -816,7 +817,7 @@ export const api = {
   backupHistory: () => request<{ data: BackupRunHistoryRow[]; truncated: boolean; limit: number }>('/api/admin/backup-history', { cache: 'no-store', silent: true }),
   backupList: () => request<{ data: { key: string; size?: number; uploaded?: string | null }[]; total: number; limit: number; truncated: boolean; complete: boolean }>('/api/admin/backups'),
   backupRestoreStatus: (id?: string) =>
-    request<{ data: any }>(`/api/admin/backups/restore-status${id ? `?id=${encodeURIComponent(id)}` : ''}`),
+    request<{ data: any }>(`/api/admin/backups/restore-status${id ? `?id=${encodeURIComponent(id)}` : ''}`, { silent: true }),
   backupRestore: (body: { key?: string; payload?: any; abk_base64?: string }, backupToken?: string) =>
     request<{ data: any; message?: string }>('/api/admin/backups/restore', {
       method: 'POST',
@@ -840,7 +841,7 @@ export const api = {
         actions_pending: number;
         quotes_open: number;
       };
-    }>('/api/nav-badges'),
+    }>('/api/nav-badges', { silent: true }),
   getSettings: (fresh = false) => request<{ data: any }>('/api/settings', fresh ? { cache: 'no-store' } : undefined),
   updateSettings: (body: any) => request('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
 

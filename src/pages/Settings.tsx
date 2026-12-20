@@ -3556,8 +3556,10 @@ export default function Settings() {
                 setAtlasLoading(5);
                 let pollTimer: any = null;
                 let stopped = false;
+                let polling = false;
                 const poll = async (jid?: string) => {
-                  if (stopped) return;
+                  if (stopped || polling) return;
+                  polling = true;
                   try {
                     const st = await api.backupRestoreStatus(jid);
                     const job = st?.data;
@@ -3579,7 +3581,7 @@ export default function Settings() {
                         return;
                       }
                     }
-                  } catch { /* keep polling */ }
+                  } catch { /* keep polling */ } finally { polling = false; }
                 };
                 try {
                   const body = { key: selectedBackupKey, ...restoreScopeOption(restoreBusinessOnly) };
@@ -3687,8 +3689,10 @@ export default function Settings() {
                 setAtlasLoading(5);
                 let pollTimer: any = null;
                 let stopped = false;
+                let polling = false;
                 const poll = async (jid?: string) => {
-                  if (stopped) return;
+                  if (stopped || polling) return;
+                  polling = true;
                   try {
                     const st = await api.backupRestoreStatus(jid);
                     const job = st?.data;
@@ -3708,7 +3712,7 @@ export default function Settings() {
                         else { reportBackupDiagnostic('restore', job.error); toast(describeRestoreFailure(job), 'error'); }
                       }
                     }
-                  } catch { /* */ }
+                  } catch { /* */ } finally { polling = false; }
                 };
                 const r = await api.backupRestore(body, fileToken || undefined);
                 const jid = r?.data?.job_id;

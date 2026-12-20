@@ -76,7 +76,7 @@ import { recordApiJournal } from './lib/journalSink';
 import { canMutateBusiness, normalizeRole } from './lib/rbac';
 import { apiFail, apiOk } from './lib/api-response';
 import { toClientError } from './lib/errors';
-import { SchemaBusyError, SCHEMA_WAITER_LIMIT_MS } from './lib/schema';
+import { SchemaBusyError } from './lib/schema';
 import { repairProductSearchIndex } from './lib/reliability';
 import { androidReleaseRouter, serveAppUpdatesAsset } from './routes/androidRelease';
 import { desktopReleaseRouter } from './routes/desktopRelease';
@@ -631,7 +631,10 @@ app.use('/api/*', async (c, next) => {
     const migrationDb = (resolveRootDb((c.env as any).DB) || (c.env as any).DB) as D1Database | undefined;
     let executionContext: { waitUntil(promise: Promise<unknown>): void } | undefined;
     try { executionContext = c.executionCtx; } catch { /* absent in some tests */ }
-    await runAutoSqlMigrationsForRequest(migrationDb, executionContext);
+    // These background reads should not queue for ten seconds behind a rebuild.
+    // They still fail closed; the handler and authorization are never bypassed.
+    const backgroundRead = c.req.method === 'GET' && (path === '/api/nav-badges' || path === '/api/admin/backups/restore-status');
+    await runAutoSqlMigrationsForRequest(migrationDb, executionContext, backgroundRead ? 200 : undefined);
   }
   await next();
 });
@@ -1243,7 +1246,7 @@ app.onError(async (err, c) => {
   }
   if (err instanceof SchemaBusyError) {
     c.header('Retry-After', '3');
-    return apiFail(c, err.message, 'SERVICE_UNAVAILABLE', { reason: 'SCHEMA_INITIALIZING', migration: err.migration, phase: err.phase, age: err.age, waiterLimitMs: SCHEMA_WAITER_LIMIT_MS });
+    return apiFail(c, err.message, 'SERVICE_UNAVAILABLE', { reason: 'SCHEMA_INITIALIZING', migration: err.migration, phase: err.phase, age: err.age, waiterLimitMs: err.waiterLimitMs });
   }
   // Authentication errors may contain request secrets; never log their raw exceptions.
   try { if (!errPath.startsWith('/api/reports/') && !errPath.startsWith('/api/auth/') && !errPath.startsWith(EMBEDDED_CHALLENGE_PATH) && !errPath.startsWith(V3_WEBVIEW_CHALLENGE_PATH) && !errPath.startsWith(V3_BROWSER_CHALLENGE_PATH)) console.error('[onError]', c.get('requestId') || '-', c.req.method, errPath, String((err as any)?.stack || err || '').slice(0, 500)); } catch { /* */ }
