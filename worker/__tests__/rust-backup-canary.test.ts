@@ -6,6 +6,7 @@ import { decryptBackupBytes } from '../routes/backups';
 
 // Strictly opt-in: this test requires the real CI-built Rust module. The
 // runner has disposable in-memory bindings and an outbound network deny rule.
+// The guard setting is deliberately absent: this exercises its enabled default.
 it.skipIf(process.env.ATLAS_ISOLATED_CANARY !== '1')('runs the guarded Worker against isolated D1/R2', async () => {
   const wasm = readFileSync('worker/wasm/atlas_backup.wasm');
   const plugin: Plugin = { name: 'canary-wasm-glob', setup(builder) {
@@ -31,7 +32,7 @@ it.skipIf(process.env.ATLAS_ISOLATED_CANARY !== '1')('runs the guarded Worker ag
   const mf = new Miniflare(convertV4MiniflareOptions({
     modules: [{ type: 'ESModule', path: 'canary.mjs', contents: bundle.outputFiles[0].text }, { type: 'CompiledWasm', path: 'canary-backup.wasm', contents: wasm }],
     compatibilityDate: '2026-01-01', compatibilityFlags: ['nodejs_compat'], outboundService: async () => { outbound++; return new Response('denied', { status: 403 }); },
-    d1Databases: ['DB'], r2Buckets: ['IMAGES'], bindings: { BACKUP_ENCRYPTION_KEY: 'isolated-synthetic-test-key', RIVET_TOKEN: 'synthetic-test-only', RUST_BACKUP_GUARDED_ENABLED: 'true' },
+    d1Databases: ['DB'], r2Buckets: ['IMAGES'], bindings: { BACKUP_ENCRYPTION_KEY: 'isolated-synthetic-test-key', RIVET_TOKEN: 'synthetic-test-only' },
   }));
   try {
     const db = await mf.getD1Database('DB'), r2 = await mf.getR2Bucket('IMAGES');

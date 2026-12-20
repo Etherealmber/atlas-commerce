@@ -20,9 +20,9 @@ describe('backup evidence live digest shadow', () => {
       expect(JSON.stringify(logs)).not.toContain('private');
     } finally { log.mockRestore(); }
   });
-  it('guards v2 safety evidence without changing success, failure, or legacy fallback', async () => {
+  it('guards v2 safety evidence by default without changing success, failure, or legacy fallback', async () => {
     const snapshot = { version: 2, app: 'atlas-commerce', tables: { invoices: [{ id: 1, customer: 'private-customer' }] }, d1_schema: { invoices: 'CREATE TABLE invoices(id INTEGER, customer TEXT)' }, d1_typed: { invoices: { columns: ['id', 'customer'], rows: [[['integer', '1'], ['text', '61']]] } } };
-    const env: any = { BACKUP_ENCRYPTION_KEY: 'only-for-test', RUST_BACKUP_GUARDED_ENABLED: 'true' };
+    const env: any = { BACKUP_ENCRYPTION_KEY: 'only-for-test' };
     const log = vi.spyOn(console, 'info').mockImplementation(() => {});
     try {
       for (const version of [2, 1]) {

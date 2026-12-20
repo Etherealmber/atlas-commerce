@@ -212,7 +212,7 @@ export function shadowRawBackupDigest(env: RustShadowEnv | undefined, raw: strin
   } catch { /* Diagnostics do not change restore behavior. */ }
 }
 
-/** Default-off safety-snapshot guard. The Worker has already computed the full
+/** Default-on safety-snapshot guard. The Worker has already computed the full
  * WebCrypto reference; use Rust only on exact agreement. Unsupported inputs,
  * mismatches, allocation/load errors and logging errors all return the Worker
  * result. This does not implement FK ordering or legacy evidence acceptance. */
@@ -222,7 +222,7 @@ export function guardedBackupDigest(
 ): boolean {
   let code: 'MATCH' | 'MISMATCH' | 'FALLBACK';
   try {
-    if (env?.RUST_BACKUP_GUARDED_ENABLED !== 'true') return workerResult;
+    if (env?.RUST_BACKUP_GUARDED_ENABLED === 'false' || env?.RUST_BACKUP_GUARDED_ENABLED === '0') return workerResult;
     const result = candidate(raw, claimed);
     if (result !== 0 && result !== 1) code = 'FALLBACK';
     else if (Boolean(result) !== workerResult) code = 'MISMATCH';
