@@ -589,3 +589,6 @@ mod scrub_action_shadow_tests {
 
 mod scrub_shadow;
 pub use scrub_shadow::scrub_snapshot_json;
+
+mod canonical_digest;
+pub use canonical_digest::{canonical_json_digest, canonicalize_json};

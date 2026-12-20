@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq)]
-enum V { Null, Bool(bool), Num(Vec<u16>), Str(Vec<u16>), Arr(Vec<V>), Obj(Vec<(Vec<u16>, V)>) }
+pub(crate) enum V { Null, Bool(bool), Num(Vec<u16>), Str(Vec<u16>), Arr(Vec<V>), Obj(Vec<(Vec<u16>, V)>) }
 fn u(s: &str) -> Vec<u16> { s.encode_utf16().collect() }
 impl V {
     fn get(&self, name: &str) -> Option<&V> { match self { V::Obj(v) => v.iter().find(|(k,_)| *k == u(name)).map(|(_,v)| v), _ => None } }
@@ -17,11 +17,11 @@ impl V {
     fn set(&mut self, key: &str, value: V) { if let V::Obj(v) = self { if let Some((_, x)) = v.iter_mut().find(|(k,_)| *k == u(key)) { *x = value; } else { v.push((u(key), value)); } } }
     fn is_object(&self) -> bool { matches!(self, V::Obj(_) | V::Arr(_)) }
 }
-struct Parser<'a> { s: &'a [u16], p: usize }
+pub(crate) struct Parser<'a> { pub(crate) s: &'a [u16], pub(crate) p: usize }
 impl<'a> Parser<'a> {
     fn ch(&self) -> u16 { self.s.get(self.p).copied().unwrap_or(0) }
     fn take(&mut self, c: u16) -> bool { if self.p < self.s.len() && self.ch() == c { self.p += 1; true } else { false } }
-    fn ws(&mut self) { while matches!(self.ch(), 32 | 9 | 10 | 13) && self.p < self.s.len() { self.p += 1; } }
+    pub(crate) fn ws(&mut self) { while matches!(self.ch(), 32 | 9 | 10 | 13) && self.p < self.s.len() { self.p += 1; } }
     fn string(&mut self) -> Option<Vec<u16>> {
         if !self.take(34) { return None; }
         let mut out = Vec::new();
@@ -34,7 +34,7 @@ impl<'a> Parser<'a> {
             } }, _ => out.push(c),
         } } None
     }
-    fn value(&mut self, depth: usize) -> Option<V> {
+    pub(crate) fn value(&mut self, depth: usize) -> Option<V> {
         if depth > 128 { return None; } self.ws();
         match self.ch() {
             34 => Some(V::Str(self.string()?)),

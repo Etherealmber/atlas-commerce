@@ -1,4 +1,4 @@
-import { shadowAbsentTableSentinel, shadowBackupCompatibility, shadowBackupEvidenceShape, shadowBackupEnvelope, shadowBackupDigest, shadowBackupRestoreOrder, shadowRestoreTableFilter, shadowRawSnapshotScrub, shadowScrubAction, type RustShadowEnv } from '../lib/rustShadowDiagnostics';
+import { shadowAbsentTableSentinel, shadowBackupCompatibility, shadowBackupEvidenceShape, shadowBackupEnvelope, shadowBackupDigest, shadowRawBackupDigest, shadowBackupRestoreOrder, shadowRestoreTableFilter, shadowRawSnapshotScrub, shadowScrubAction, type RustShadowEnv } from '../lib/rustShadowDiagnostics';
 import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
 import { notifyScheduledBackupFailure } from '../lib/backupFailureNotification';
 import { fitsAtomicRestoreSize, MAX_ROWS as ATOMIC_MAX_ROWS, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
@@ -1214,8 +1214,10 @@ export async function createPreRestoreBackupEvidence(env: any, username: string,
     if (!validHeader) throw new Error();
     const payload = await decryptBackupBytes(env, bytes);
     if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || !result.snapshot_sha256) throw new Error();
-    const computedSha256 = await sha256TextHex(JSON.stringify(payload));
+    const serializedPayload = JSON.stringify(payload);
+    const computedSha256 = await sha256TextHex(serializedPayload);
     shadowBackupDigest(env, computedSha256, result.snapshot_sha256);
+    if (typeof result.snapshot_sha256 === 'string') shadowRawBackupDigest(env, serializedPayload, result.snapshot_sha256, computedSha256 === result.snapshot_sha256);
     if (computedSha256 !== result.snapshot_sha256) throw new Error();
     const capturedTables = Object.keys(payload.tables).filter(name => Array.isArray(payload.tables[name]));
     const typedNames = capturedTables.filter(name => !ACCOUNT_SCRUB_TABLES.has(name) && !SECURITY_SENSITIVE_TABLES.has(name));

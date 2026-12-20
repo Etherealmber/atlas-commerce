@@ -179,6 +179,35 @@ export function shadowBackupDigest(env: RustShadowEnv | undefined, actual: strin
   } catch { /* Never alter backup evidence or restore operations. */ }
 }
 
+/** Raw snapshot comparison, sampled and fail-soft. Rust independently parses,
+ * serializes and hashes; Worker remains authoritative. No snapshot or digest is
+ * logged. A fresh WASM instance is wiped in full after each sampled check. */
+export function shadowRawBackupDigest(env: RustShadowEnv | undefined, raw: string, claimed: string, expected: boolean): void {
+  try {
+    compare(env, 'atlas-backup', 'raw_snapshot_digest_v1', () => {
+      if (raw.length > 1_000_000 || claimed.length !== 64) throw new Error('unsupported');
+      const instance = new WebAssembly.Instance(phase3Module('atlas-backup'), {});
+      const e = instance.exports, memory = e.memory, alloc = e.backup_scrub_alloc_v1;
+      const free = e.backup_scrub_free_v1, verify = e.backup_canonical_digest_verify_v1;
+      if (!(memory instanceof WebAssembly.Memory) || typeof alloc !== 'function' || typeof free !== 'function' || typeof verify !== 'function') throw new Error('unavailable');
+      let ptr = 0, hashPtr = 0;
+      try {
+        ptr = Number(alloc(raw.length)); hashPtr = Number(alloc(claimed.length));
+        if (!ptr || !hashPtr) throw new Error('unavailable');
+        const input = new Uint16Array(memory.buffer, ptr, raw.length), digest = new Uint16Array(memory.buffer, hashPtr, claimed.length);
+        for (let i = 0; i < raw.length; i++) input[i] = raw.charCodeAt(i);
+        for (let i = 0; i < claimed.length; i++) digest[i] = claimed.charCodeAt(i);
+        const result = Number(verify(ptr, raw.length, hashPtr, claimed.length));
+        if (result !== 0 && result !== 1) throw new Error('unsupported');
+        return Boolean(result) === expected;
+      } finally {
+        try { if (ptr) free(ptr, raw.length); if (hashPtr) free(hashPtr, claimed.length); } catch { /* Wipe below. */ }
+        new Uint8Array(memory.buffer).fill(0);
+      }
+    });
+  } catch { /* Diagnostics do not change restore behavior. */ }
+}
+
 /** Shadow the managed restore's preferred-order algorithm only. Table names
  * remain in TypeScript; WASM receives numeric ranks and snapshot indices. This
  * does not validate the selection, FK graph, row data, or restore safety. */

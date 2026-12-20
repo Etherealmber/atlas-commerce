@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { shadowPhase3Probes, shadowAuthTime, shadowBackupDigest, shadowBackupRestoreOrder, shadowBackupCompatibility, shadowSessionPolicy, shadowDpopJti, shadowRestoreRow, shadowRestoreSelection, shadowQrExchangeBranch, shadowDpopField, shadowSessionBindings, shadowRestoreSize, shadowChallengeRequest, shadowBackupEvidenceShape, shadowDpopHeader, shadowStagedSurrogates, shadowStagedLimit, shadowQrCreateInput, shadowAbsentTableSentinel, shadowQrTerminal, shadowRestoreTableFilter, shadowQrStatusEligibility, shadowBackupEnvelope, shadowDpopClaimKeys, shadowQrPredicates, shadowScrubAction, shadowStrictJsonBudget } from '../lib/rustShadowDiagnostics';
 
@@ -35,6 +36,32 @@ describe('Phase 3 compiled Rust synthetic contract probes', () => {
       expect(parser(text)).toBe(1);
       expect(() => JSON.parse(text)).not.toThrow();
     }
+    // Raw JSON is parsed and reserialized in Rust, then independently hashed.
+    // Worker JSON.parse/JSON.stringify and Node's SHA-256 are the reference.
+    const verifyDigest = (raw: string, hash: string) => {
+      const mem = backup.memory as WebAssembly.Memory;
+      const alloc = backup.backup_scrub_alloc_v1 as Function, free = backup.backup_scrub_free_v1 as Function;
+      const ptr = Number(alloc(raw.length)), hp = Number(alloc(hash.length));
+      try {
+        const data = new Uint16Array(mem.buffer, ptr, raw.length), digest = new Uint16Array(mem.buffer, hp, hash.length);
+        for (let i = 0; i < raw.length; i++) data[i] = raw.charCodeAt(i);
+        for (let i = 0; i < hash.length; i++) digest[i] = hash.charCodeAt(i);
+        return Number((backup.backup_canonical_digest_verify_v1 as Function)(ptr, raw.length, hp, hash.length));
+      } finally { free(ptr, raw.length); free(hp, hash.length); }
+    };
+    for (const raw of [
+      '[]', '{"z":0,"10":1,"2":2,"01":3,"z":4}',
+      '["é😀","\\ud800","\\n",1.2300e-7,-0,1e21,0.000001]',
+      '{"n":9007199254740993,"d":1.2345678901234567e-99}',
+      '[5e-324,1e-7,1e20,1e21]', JSON.stringify({ long: 'é😀'.repeat(500) }),
+    ]) {
+      const canonical = JSON.stringify(JSON.parse(raw));
+      const hash = createHash('sha256').update(canonical).digest('hex');
+      expect(verifyDigest(raw, hash), raw).toBe(1);
+      expect(verifyDigest(raw, '0'.repeat(64)), raw).toBe(0);
+      expect(verifyDigest(raw, hash.toUpperCase()), raw).toBe(0);
+    }
+    expect(verifyDigest('[1,]', '0'.repeat(64))).toBe(2);
     const inv = () => Number((inventory.inventory_status as Function)(10, 3, 0, 0, 2.5, 0) === 0 && (inventory.inventory_quantity as Function)(10, 3, 0, 0, 2.5, 0) === 12.5)
       | (Number((inventory.inventory_status as Function)(1, 3, 0, 1, 2, 0) === 2) << 1)
       | (Number((inventory.inventory_status as Function)(4, 9, 0, 2, 5, 8) === 3) << 2);
