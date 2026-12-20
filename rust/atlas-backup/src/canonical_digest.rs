@@ -129,6 +129,26 @@ mod tests {
         ] { assert_eq!(canonicalize_json(&u(raw)).as_deref(), Some(expected)); }
         for invalid in ["01", "1.", "[1,]", "{\"a\":}"] { assert_eq!(canonicalize_json(&u(invalid)), None); }
     }
+    // JSON.parse rounds decimal input to binary64; JSON.stringify prints the
+    // shortest round-tripping decimal. This is not financial decimal rounding.
+    #[test] fn decimal_rounding_boundaries() {
+        for (input, expected) in [
+            ("1.00000000000000011102230246251565404236316680908203125", "1"),
+            ("1.00000000000000011102230246251565404236316680908203126", "1.0000000000000002"),
+            ("1.00000000000000033306690738754696212708950042724609375", "1.0000000000000004"),
+            ("-1.00000000000000011102230246251565404236316680908203125", "-1"),
+            ("1.23456789012345625", "1.2345678901234562"),
+            ("1.23456789012345675", "1.2345678901234567"),
+            ("2.675", "2.675"), ("1.005", "1.005"),
+            ("9007199254740993", "9007199254740992"),
+            ("9007199254740995", "9007199254740996"),
+            ("1000000000000000128", "1000000000000000100"),
+            ("-0.000", "0"), ("1.23000", "1.23"),
+            ("0.0000001", "1e-7"), ("0.0000010", "0.000001"),
+            ("2.2250738585072012e-308", "2.2250738585072014e-308"),
+            ("2.4703282292062327e-324", "0"),
+        ] { assert_eq!(canonicalize_json(&u(input)).as_deref(), Some(expected), "input {input}"); }
+    }
     #[test] fn digest_vectors() {
         let abc = sha256(b"abc");
         assert_eq!(abc.iter().map(|x| format!("{x:02x}")).collect::<String>(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");

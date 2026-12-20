@@ -61,6 +61,26 @@ describe('Phase 3 compiled Rust synthetic contract probes', () => {
       expect(verifyDigest(raw, '0'.repeat(64)), raw).toBe(0);
       expect(verifyDigest(raw, hash.toUpperCase()), raw).toBe(0);
     }
+    // Binary64 midpoint parsing (ties-to-even), adjacent values, and shortest
+    // JSON rendering. These are not the UI's financial rounding rules.
+    const decimals: [string, string][] = [
+      ['1.00000000000000011102230246251565404236316680908203125', '1'],
+      ['1.00000000000000011102230246251565404236316680908203126', '1.0000000000000002'],
+      ['1.00000000000000033306690738754696212708950042724609375', '1.0000000000000004'],
+      ['-1.00000000000000011102230246251565404236316680908203125', '-1'],
+      ['1.23456789012345625', '1.2345678901234562'],
+      ['1.23456789012345675', '1.2345678901234567'],
+      ['2.675', '2.675'], ['1.005', '1.005'],
+      ['9007199254740993', '9007199254740992'], ['9007199254740995', '9007199254740996'],
+      ['1000000000000000128', '1000000000000000100'],
+      ['-0.000', '0'], ['1.23000', '1.23'], ['0.0000001', '1e-7'], ['0.0000010', '0.000001'],
+      ['2.2250738585072012e-308', '2.2250738585072014e-308'], ['2.4703282292062327e-324', '0'],
+    ];
+    for (const [raw, expected] of decimals) {
+      expect(JSON.stringify(JSON.parse(raw)), raw).toBe(expected);
+      const hash = createHash('sha256').update(expected).digest('hex');
+      expect(verifyDigest(raw, hash), raw).toBe(1);
+    }
     expect(verifyDigest('[1,]', '0'.repeat(64))).toBe(2);
     const inv = () => Number((inventory.inventory_status as Function)(10, 3, 0, 0, 2.5, 0) === 0 && (inventory.inventory_quantity as Function)(10, 3, 0, 0, 2.5, 0) === 12.5)
       | (Number((inventory.inventory_status as Function)(1, 3, 0, 1, 2, 0) === 2) << 1)
