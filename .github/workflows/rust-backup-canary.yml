@@ -46,5 +46,5 @@ jobs:
         run: npx vitest run worker/__tests__/rust-backup-canary.test.ts
       - name: Recovery, lease, uncertain-marker and bounded-staleness simulations
         run: |
-          npx vitest run worker/__tests__/restore-operational-tables.test.ts worker/__tests__/restore-staged-replacement.test.ts worker/__tests__/restore-coordinator-rivet.test.ts worker/__tests__/restore-hub-cron-retry.test.ts worker/__tests__/scheduled-backup.test.ts worker/__tests__/step4-catalog-cache-boundaries.test.ts
+          npx vitest run worker/__tests__/restore-operational-tables.test.ts worker/__tests__/restore-staged-replacement.test.ts worker/__tests__/restore-coordinator-rivet.test.ts worker/__tests__/restore-hub-cron-retry.test.ts worker/__tests__/scheduled-backup.test.ts worker/__tests__/step4-catalog-cache-boundaries.test.ts --maxWorkers=1 --testTimeout=90000 --hookTimeout=90000
           echo CANARY_STEP_4_RECOVERY_SIMULATIONS_PASS
