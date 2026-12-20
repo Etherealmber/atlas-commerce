@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'rust/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'migrations/**'
+      - 'scripts/**'
       - 'rust-toolchain.toml'
       - 'shared/financeCore.ts'
       - 'worker/**'
@@ -11,16 +15,15 @@ on:
       - 'vite.config.ts'
       - 'vitest.config.ts'
       - 'wrangler.jsonc'
-      - 'scripts/build-finance-wasm.mjs'
-      - 'scripts/build-upstash-wasm.mjs'
-      - 'scripts/build-shadow-wasm.mjs'
-      - 'scripts/resolve-cargo.mjs'
-      - 'scripts/resolve-cargo.test.mjs'
       - '.github/workflows/rust-finance-wasm.yml'
   push:
     branches: [main]
     paths:
       - 'rust/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'migrations/**'
+      - 'scripts/**'
       - 'rust-toolchain.toml'
       - 'shared/financeCore.ts'
       - 'worker/**'
@@ -28,11 +31,6 @@ on:
       - 'vite.config.ts'
       - 'vitest.config.ts'
       - 'wrangler.jsonc'
-      - 'scripts/build-finance-wasm.mjs'
-      - 'scripts/build-upstash-wasm.mjs'
-      - 'scripts/build-shadow-wasm.mjs'
-      - 'scripts/resolve-cargo.mjs'
-      - 'scripts/resolve-cargo.test.mjs'
       - '.github/workflows/rust-finance-wasm.yml'
   workflow_dispatch:
     inputs:
@@ -47,111 +45,160 @@ permissions:
 
 concurrency:
   group: rust-finance-wasm-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-verify:
-    name: Rust Build, WASM ABI v2, Parity, Build & Workerd Certification
+  native-parity:
+    name: Native Rust workspace tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Rust 1.82.0 and WASM target
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.82.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust
+          key: native-${{ hashFiles('rust/Cargo.lock', '.github/workflows/rust-finance-wasm.yml') }}
+      - run: cargo test --manifest-path rust/Cargo.toml --workspace --locked
+      - run: git diff --exit-code -- rust/Cargo.lock
+
+  wasm-strict:
+    name: Strict WASM and cross-runtime parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       ATLAS_REQUIRE_WASM: '1'
       ATLAS_REQUIRE_AUTH_CORE_CONTRACT: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
-
-      - name: Install pinned Rust toolchain (1.82.0 + wasm32-unknown-unknown)
+      - name: Install Rust 1.82.0 and WASM target
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.82.0
           targets: wasm32-unknown-unknown
-
-      - name: Cache Cargo registry and Rust target directory
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             rust
             rust/atlas-auth-core
             rust/atlas-upstash-core
-
+          key: wasm32-unknown-unknown-${{ hashFiles('rust/Cargo.lock', '.github/workflows/rust-finance-wasm.yml') }}
       - run: npm ci
-
-      - name: Rust workspace tests and WASM compilation
-        run: |
-          cargo test --manifest-path rust/Cargo.toml --workspace --locked
-          cargo build --manifest-path rust/Cargo.toml --workspace --target wasm32-unknown-unknown --release --locked
-
-      - name: Rust unit + finance WASM build
-        run: |
-          set +e
-          npm run build:finance-wasm > /tmp/finance-wasm-build.log 2>&1
-          status=$?
-          cat /tmp/finance-wasm-build.log
-          if [ "$status" -ne 0 ]; then
-            summary="$(tail -n 25 /tmp/finance-wasm-build.log | tr '\r\n' '  ' | tr -s ' ' | cut -c1-5000)"
-            echo "::error title=Finance WASM build diagnostic::$summary"
-            exit "$status"
-          fi
-
-      - name: Rust unit + Upstash WASM build and ABI verification
-        run: |
-          set +e
-          npm run build:upstash-wasm > /tmp/upstash-wasm-build.log 2>&1
-          status=$?
-          cat /tmp/upstash-wasm-build.log
-          if [ "$status" -ne 0 ]; then
-            summary="$(tail -n 25 /tmp/upstash-wasm-build.log | tr '\r\n' '  ' | tr -s ' ' | cut -c1-5000)"
-            echo "::error title=Upstash WASM build diagnostic::$summary"
-            exit "$status"
-          fi
-
-      - name: Build and verify Phase 3 shadow WASM modules
+      - name: Locked WASM workspace build
+        run: cargo build --manifest-path rust/Cargo.toml --workspace --target wasm32-unknown-unknown --release --locked
+      - name: Build strict finance, Upstash and shadow modules
         run: |
           node --test scripts/resolve-cargo.test.mjs
+          npm run build:finance-wasm
+          npm run build:upstash-wasm
           node scripts/build-shadow-wasm.mjs --strict
-
-      - name: Strict compiled-WASM <-> TypeScript parity & benchmark tests
-        run: |
-          npm run test:finance-wasm
-          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-shadow-inventory-live.test.ts worker/__tests__/rust-shadow-auth-backup-live.test.ts worker/__tests__/rust-shadow-backup-evidence.test.ts worker/__tests__/desktop-device-proof.test.ts worker/__tests__/offline-operations.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts worker/__tests__/rust-phase3-wasm.test.ts src/__tests__/finance-speed-wasm.test.ts
-
-      - name: Rust Auth Core (atlas-auth-core) unit, contract-vector tests & example build
+      - name: Native authentication contract and example
         run: |
           cargo test --manifest-path rust/atlas-auth-core/Cargo.toml --all-targets
           cargo build --manifest-path rust/atlas-auth-core/Cargo.toml --example contract_driver
+      - name: Compiled WASM and native parity suites
+        run: |
+          npm run test:finance-wasm
+          npx vitest run worker/__tests__/inventory-wasm-parity.test.ts worker/__tests__/rust-shadow-inventory-live.test.ts worker/__tests__/rust-shadow-auth-backup-live.test.ts worker/__tests__/rust-shadow-backup-evidence.test.ts worker/__tests__/desktop-device-proof.test.ts worker/__tests__/offline-operations.test.ts worker/__tests__/rust-phase2-parity.test.ts worker/__tests__/backup-recovery-rust-parity.test.ts worker/__tests__/backup-historical-parity.test.ts worker/__tests__/rust-phase3-wasm.test.ts worker/__tests__/upstash-rust-wasm.test.ts worker/__tests__/desktop-v3-rust-contract.test.ts src/__tests__/finance-speed-wasm.test.ts
+      - name: Verify workspace lockfile and checksum WASM modules
+        run: |
+          git diff --exit-code -- rust/Cargo.lock
+          sha256sum worker/wasm/atlas_finance_core.wasm worker/wasm/atlas_upstash_core.wasm worker/wasm/atlas_inventory.wasm worker/wasm/atlas_backup.wasm worker/wasm/atlas_auth.wasm > worker/wasm/SHA256SUMS.txt
+      - name: Upload verified WASM modules
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: atlas-parity-wasm
+          path: |
+            worker/wasm/*.wasm
+            worker/wasm/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: TypeScript check (Worker + Frontend — 0 errors required)
-        run: npx tsc --noEmit
+  worker-gates:
+    name: Worker and frontend checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Rust 1.82.0 and WASM target for native contract tests
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.82.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            rust
+            rust/atlas-auth-core
+          key: worker-native-${{ hashFiles('rust/Cargo.lock', '.github/workflows/rust-finance-wasm.yml') }}
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npx vitest run
+      - run: npm run lint
+      - run: node scripts/css-check.mjs
+      - run: git diff --check
+      - name: Optional local OSV scan
+        continue-on-error: true
+        run: |
+          if command -v osv-scanner >/dev/null 2>&1; then
+            osv-scanner scan source --recursive .
+          else
+            echo 'osv-scanner is not installed; the separate OSV workflow remains authoritative.'
+          fi
 
-      - name: Lint correctness check (oxlint — 0 errors required)
-        run: npm run lint -- --quiet
-
-      - name: CSS & UI invariants check
-        run: node scripts/css-check.mjs
-
-      - name: Production Vite + Cloudflare Workers build & verify bundled .wasm
+  bundle-verify:
+    name: Verify production bundle without deploying
+    needs: [native-parity, wasm-strict, worker-gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ATLAS_REQUIRE_WASM: '1'
+      ATLAS_REQUIRE_AUTH_CORE_CONTRACT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Rust 1.82.0 and WASM target
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.82.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            rust
+            rust/atlas-upstash-core
+          key: wasm32-unknown-unknown-${{ hashFiles('rust/Cargo.lock', '.github/workflows/rust-finance-wasm.yml') }}
+      - run: npm ci
+      - name: Build and verify Worker bundle
         run: |
           npm run build
           test -f dist/company_stock/wrangler.json
-
-      - name: Full Worker, Frontend & Cloudflare workerd runtime integration suite
+          git diff --exit-code -- rust/Cargo.lock
+      - name: Full strict suite against the built Worker
         run: npx vitest run
-
-      - name: Wrangler dry-run verification (no deployment)
+      - name: Wrangler dry-run (no deployment)
         run: npx wrangler deploy --config dist/company_stock/wrangler.json --dry-run --outdir /tmp/wrangler-bundle-check
-
-      - name: Generate CycloneDX SBOM & SHA-256 checksums for verified artifact
+      - name: Generate SBOM and checksums
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         run: |
           npm sbom --sbom-format cyclonedx > dist/sbom.cdx.json
           sha256sum worker/wasm/atlas_finance_core.wasm worker/wasm/atlas_upstash_core.wasm dist/company_stock/index.js dist/company_stock/wrangler.json dist/client/index.html dist/sbom.cdx.json dist/company_stock/assets/*atlas_finance_core*.wasm dist/company_stock/assets/*atlas_upstash_core*.wasm > dist/SHA256SUMS.txt
-          cat dist/SHA256SUMS.txt
-
-      - name: Upload verified build + WASM artifact
+      - name: Upload verified build bundle
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -160,13 +207,15 @@ jobs:
             dist/
             worker/wasm/atlas_finance_core.wasm
             worker/wasm/atlas_upstash_core.wasm
-          retention-days: 14
+          if-no-files-found: error
+          retention-days: 7
 
   deploy-production:
     name: Manual Production Deploy (Exact Verified Artifact)
-    needs: build-and-verify
+    needs: bundle-verify
     if: github.event_name == 'workflow_dispatch' && inputs.confirm_deploy == 'DEPLOY'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     environment: production

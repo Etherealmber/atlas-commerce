@@ -149,6 +149,8 @@ export interface Env {
   FINANCE_ENGINE_MODE?: string;
   RUST_SHADOW_ENABLED?: string;
   RUST_SHADOW_SAMPLE_RATE?: string;
+  /** Default-on: compare Rust safety-snapshot digest with Worker; set false or 0 to disable. */
+  RUST_BACKUP_GUARDED_ENABLED?: string;
   /** Enable v2 phone approval in addition to discovery; use only after client/staging validation. */
   DESKTOP_NATIVE_V2_PHONE_APPROVAL?: string;
   /** Desktop v3 production auth gates — keep disabled until full protocol & clients are ready. */

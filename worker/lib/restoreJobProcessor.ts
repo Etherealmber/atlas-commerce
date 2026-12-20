@@ -119,7 +119,16 @@ async function finishCommittedJob(
     } catch { /* exported copy exists; D1 copy is harmless */ }
   }
   const count = Array.isArray(job.table_order) ? job.table_order.length : 0;
-  const message = job.restore_scope === 'business_preserving_security'
+  // Old and staged jobs can predate the marker table. A failed lookup is not
+  // interpreted as no-op; the caller preserves commit-uncertain retry behavior.
+  let noChange = false;
+  if (job.restore_mode !== 'staged' && env.DB) {
+    const exists = await env.DB.prepare("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='restore_atomic_noops'").first();
+    if (exists) noChange = !!await env.DB.prepare('SELECT job_id FROM restore_atomic_noops WHERE job_id = ?').bind(job.id).first();
+  }
+  const message = noChange
+    ? 'Aucune donnée métier modifiée — choisissez un autre point de restauration si nécessaire.'
+    : job.restore_scope === 'business_preserving_security'
     ? `Terminé — restauration partielle : ${count} tables, ${rows} lignes ; tables de sécurité et d’audit préservées ; ${(job.unavailable_tables || []).length} tables absentes du snapshot`
     : `Terminé — ${count} tables, ${rows} lignes${job.restore_mode === 'staged' ? ' (restauration par étapes, publication atomique)' : ''}`;
   await finishRestore(actor, task, {

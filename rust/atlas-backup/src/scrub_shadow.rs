@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq)]
-enum V { Null, Bool(bool), Num(Vec<u16>), Str(Vec<u16>), Arr(Vec<V>), Obj(Vec<(Vec<u16>, V)>) }
+pub(crate) enum V { Null, Bool(bool), Num(Vec<u16>), Str(Vec<u16>), Arr(Vec<V>), Obj(Vec<(Vec<u16>, V)>) }
 fn u(s: &str) -> Vec<u16> { s.encode_utf16().collect() }
 impl V {
     fn get(&self, name: &str) -> Option<&V> { match self { V::Obj(v) => v.iter().find(|(k,_)| *k == u(name)).map(|(_,v)| v), _ => None } }
@@ -17,11 +17,11 @@ impl V {
     fn set(&mut self, key: &str, value: V) { if let V::Obj(v) = self { if let Some((_, x)) = v.iter_mut().find(|(k,_)| *k == u(key)) { *x = value; } else { v.push((u(key), value)); } } }
     fn is_object(&self) -> bool { matches!(self, V::Obj(_) | V::Arr(_)) }
 }
-struct Parser<'a> { s: &'a [u16], p: usize }
+pub(crate) struct Parser<'a> { pub(crate) s: &'a [u16], pub(crate) p: usize }
 impl<'a> Parser<'a> {
     fn ch(&self) -> u16 { self.s.get(self.p).copied().unwrap_or(0) }
     fn take(&mut self, c: u16) -> bool { if self.p < self.s.len() && self.ch() == c { self.p += 1; true } else { false } }
-    fn ws(&mut self) { while matches!(self.ch(), 32 | 9 | 10 | 13) && self.p < self.s.len() { self.p += 1; } }
+    pub(crate) fn ws(&mut self) { while matches!(self.ch(), 32 | 9 | 10 | 13) && self.p < self.s.len() { self.p += 1; } }
     fn string(&mut self) -> Option<Vec<u16>> {
         if !self.take(34) { return None; }
         let mut out = Vec::new();
@@ -34,7 +34,7 @@ impl<'a> Parser<'a> {
             } }, _ => out.push(c),
         } } None
     }
-    fn value(&mut self, depth: usize) -> Option<V> {
+    pub(crate) fn value(&mut self, depth: usize) -> Option<V> {
         if depth > 128 { return None; } self.ws();
         match self.ch() {
             34 => Some(V::Str(self.string()?)),
@@ -43,7 +43,24 @@ impl<'a> Parser<'a> {
             116 => { if self.s.get(self.p..self.p+4)? != u("true") { return None; } self.p += 4; Some(V::Bool(true)) },
             102 => { if self.s.get(self.p..self.p+5)? != u("false") { return None; } self.p += 5; Some(V::Bool(false)) },
             110 => { if self.s.get(self.p..self.p+4)? != u("null") { return None; } self.p += 4; Some(V::Null) },
-            45|48..=57 => { let start = self.p; while self.p < self.s.len() && matches!(self.ch(), 45|43|46|48..=57|69|101) { self.p += 1; } let n = self.s[start..self.p].to_vec(); if String::from_utf16_lossy(&n).parse::<f64>().is_err() { return None; } Some(V::Num(n)) },
+            45|48..=57 => {
+                // JSON number grammar, not Rust's more permissive f64 grammar.
+                let start = self.p; self.take(45);
+                if !self.take(48) {
+                    if !matches!(self.ch(), 49..=57) { return None; }
+                    self.p += 1; while matches!(self.ch(), 48..=57) { self.p += 1; }
+                }
+                if self.take(46) {
+                    if !matches!(self.ch(), 48..=57) { return None; }
+                    while matches!(self.ch(), 48..=57) { self.p += 1; }
+                }
+                if matches!(self.ch(), 69|101) {
+                    self.p += 1; if matches!(self.ch(), 43|45) { self.p += 1; }
+                    if !matches!(self.ch(), 48..=57) { return None; }
+                    while matches!(self.ch(), 48..=57) { self.p += 1; }
+                }
+                Some(V::Num(self.s[start..self.p].to_vec()))
+            },
             _ => None,
         }
     }
@@ -121,6 +138,16 @@ pub unsafe extern "C" fn backup_scrub_free_v1(ptr: *mut u16, len: u32) { if ptr.
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn json_number_grammar_matches_worker_parse() {
+        for number in ["01", "-01", "1.", "1e", "1e+", "--1"] {
+            let input = u(&format!(r#"{{"payload":{},"usernames":[]}}"#, number));
+            assert!(scrub_snapshot_json(&input).is_none(), "accepted {number}");
+        }
+        for number in ["0", "-0", "1.0", "1e+2", "1E-2"] {
+            let input = u(&format!(r#"{{"payload":{},"usernames":[]}}"#, number));
+            assert!(scrub_snapshot_json(&input).is_some(), "rejected {number}");
+        }
+    }
     #[test] fn redact_and_keep() {
         let input = u(r#"{"payload":{"tables":{"employees":[{"user_username":" ALICE ","badge_code":"x"}],"app_users":[{"username":"alice"},{"username":"bob"}]},"r2_object_keys":["agent-chats/alice/x","other"]},"usernames":["alice"]}"#);
         let result = scrub_snapshot_json(&input).expect("valid JSON"); let mut p=Parser{s:&result,p:0}; let output=p.value(0).unwrap();

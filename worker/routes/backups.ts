@@ -1,4 +1,4 @@
-import { shadowAbsentTableSentinel, shadowBackupCompatibility, shadowBackupEvidenceShape, shadowBackupEnvelope, shadowBackupDigest, shadowBackupRestoreOrder, shadowRestoreTableFilter, shadowRawSnapshotScrub, shadowScrubAction, type RustShadowEnv } from '../lib/rustShadowDiagnostics';
+import { shadowAbsentTableSentinel, shadowBackupCompatibility, shadowBackupEvidenceShape, shadowBackupEnvelope, shadowBackupDigest, shadowRawBackupDigest, guardedBackupDigest, shadowBackupRestoreOrder, shadowRestoreTableFilter, shadowRawSnapshotScrub, shadowScrubAction, type RustShadowEnv } from '../lib/rustShadowDiagnostics';
 import { acquireBackupPublicationGate, ensureBackupPublicationGate, releaseBackupPublicationGate } from '../lib/backupPublicationGate';
 import { notifyScheduledBackupFailure } from '../lib/backupFailureNotification';
 import { fitsAtomicRestoreSize, MAX_ROWS as ATOMIC_MAX_ROWS, SECURITY_SENSITIVE_TABLES } from '../lib/restoreAtomicReplacement';
@@ -350,7 +350,11 @@ export async function decryptBackupBytes(env: any, data: ArrayBuffer | Uint8Arra
       key,
       new Uint8Array(b64decode(String(parsed.ct))),
     );
-    return JSON.parse(new TextDecoder().decode(plain));
+    // Legacy JSON envelopes carried raw JSON; newer exporters can wrap the
+    // same gzip payload as ABK2. Inspect only after authenticated decryption.
+    const bytes = new Uint8Array(plain);
+    const raw = bytes[0] === 0x1f && bytes[1] === 0x8b ? await gunzipBytes(bytes) : bytes;
+    return JSON.parse(new TextDecoder().decode(raw));
   } catch {
     return null;
   }
@@ -1210,9 +1214,15 @@ export async function createPreRestoreBackupEvidence(env: any, username: string,
     if (!validHeader) throw new Error();
     const payload = await decryptBackupBytes(env, bytes);
     if (!payload || payload.app !== 'atlas-commerce' || !payload.tables || typeof payload.tables !== 'object' || Array.isArray(payload.tables) || !payload.d1_schema || typeof payload.d1_schema !== 'object' || Array.isArray(payload.d1_schema) || !result.snapshot_sha256) throw new Error();
-    const computedSha256 = await sha256TextHex(JSON.stringify(payload));
+    const serializedPayload = JSON.stringify(payload);
+    const computedSha256 = await sha256TextHex(serializedPayload);
     shadowBackupDigest(env, computedSha256, result.snapshot_sha256);
-    if (computedSha256 !== result.snapshot_sha256) throw new Error();
+    if (typeof result.snapshot_sha256 === 'string') shadowRawBackupDigest(env, serializedPayload, result.snapshot_sha256, computedSha256 === result.snapshot_sha256);
+    const workerDigestMatches = computedSha256 === result.snapshot_sha256;
+    const verifiedDigest = payload.version === 2 && typeof result.snapshot_sha256 === 'string'
+      ? guardedBackupDigest(env, serializedPayload, result.snapshot_sha256, workerDigestMatches)
+      : workerDigestMatches;
+    if (!verifiedDigest) throw new Error();
     const capturedTables = Object.keys(payload.tables).filter(name => Array.isArray(payload.tables[name]));
     const typedNames = capturedTables.filter(name => !ACCOUNT_SCRUB_TABLES.has(name) && !SECURITY_SENSITIVE_TABLES.has(name));
     shadowBackupEvidenceShape(env, capturedTables, payload.d1_schema, payload.tables, typedNames, payload.d1_typed);
@@ -1403,24 +1413,24 @@ export async function executeCronBackup(
   let purge = { deleted: 0 };
   try {
     purge = await purgeExpiredBackups(env);
-  } catch (e: any) {
-    console.error('cron_purge_err', String(e));
+  } catch {
+    console.error('cron_purge_err');
   }
   let dbPurge = { purgedRows: 0 };
   if (!backupSkipped || force) {
     try {
       dbPurge = await purgeExpiredDbBackupsState(env.DB);
-    } catch (e: any) {
-      console.error('cron_db_purge_err', String(e));
+    } catch {
+      console.error('cron_db_purge_err');
     }
   }
   // Journal purge is paused until archive reconciliation and recovery verification.
   let logsPurge = { api: 0, audit: 0 };
   if (env.DB && (!backupSkipped || force)) {
-    try { logsPurge = await purgeOldLogs(env.DB); } catch (e: any) { console.error('cron_logs_purge_err', String(e)); }
+    try { logsPurge = await purgeOldLogs(env.DB); } catch { console.error('cron_logs_purge_err'); }
   }
   const skipReason: BackupSkipReason = opts.skipBackup ? 'cooldown' : backup.skipped ? 'unchanged' : null;
-  console.log('cron_backup_ok', JSON.stringify({ skipped: backupSkipped, changed_tables: backup.changed_tables ?? 0, purge, dbPurge, logsPurge }));
+  console.log('cron_backup_ok', { skipped: backupSkipped, changed_tables: Number.isSafeInteger(backup.changed_tables) ? backup.changed_tables : 0 });
   return {
     success: true,
     skipped: backupSkipped,
@@ -2524,8 +2534,8 @@ export function registerBackupRoutes(app: Hono<any>, deps: BackupRouteDeps): voi
   const purgeAgentSafe = async (env: any) => {
     try {
       return await purgeAgentConversationsOlderThan(env, 30);
-    } catch (e: any) {
-      console.error('cron_agent_purge_err', String(e));
+    } catch {
+      console.error('cron_agent_purge_err');
       return { deleted: 0 };
     }
   };

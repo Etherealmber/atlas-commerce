@@ -1,0 +1,50 @@
+name: Isolated Rust backup canary
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'rust/atlas-backup/**'
+      - 'rust/Cargo.lock'
+      - 'worker/lib/restore*'
+      - 'worker/lib/rustShadowDiagnostics.ts'
+      - 'worker/routes/backups.ts'
+      - 'worker/routes/productsScan.ts'
+      - 'worker/__tests__/rust-backup-canary.test.ts'
+      - 'worker/__tests__/fixtures/restore*'
+      - '.github/workflows/rust-backup-canary.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-backup-canary-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  isolated-canary:
+    name: Disposable workerd D1/R2 guarded canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Rust and WASM target
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.82.0
+          targets: wasm32-unknown-unknown
+      - run: npm ci
+      - name: Build actual Rust shadow modules
+        run: node scripts/build-shadow-wasm.mjs --strict
+      - name: Isolated backup, restore, cron and role-cache canary
+        env:
+          ATLAS_ISOLATED_CANARY: '1'
+        run: npx vitest run worker/__tests__/rust-backup-canary.test.ts
+      - name: Recovery, lease, uncertain-marker and bounded-staleness simulations
+        run: |
+          npx vitest run worker/__tests__/restore-operational-tables.test.ts worker/__tests__/restore-staged-replacement.test.ts worker/__tests__/restore-coordinator-rivet.test.ts worker/__tests__/restore-hub-cron-retry.test.ts worker/__tests__/scheduled-backup.test.ts worker/__tests__/step4-catalog-cache-boundaries.test.ts --maxWorkers=1 --testTimeout=90000 --hookTimeout=90000
+          echo CANARY_STEP_4_RECOVERY_SIMULATIONS_PASS

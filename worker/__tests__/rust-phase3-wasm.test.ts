@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { shadowPhase3Probes, shadowAuthTime, shadowBackupDigest, shadowBackupRestoreOrder, shadowBackupCompatibility, shadowSessionPolicy, shadowDpopJti, shadowRestoreRow, shadowRestoreSelection, shadowQrExchangeBranch, shadowDpopField, shadowSessionBindings, shadowRestoreSize, shadowChallengeRequest, shadowBackupEvidenceShape, shadowDpopHeader, shadowStagedSurrogates, shadowStagedLimit, shadowQrCreateInput, shadowAbsentTableSentinel, shadowQrTerminal, shadowRestoreTableFilter, shadowQrStatusEligibility, shadowBackupEnvelope, shadowDpopClaimKeys, shadowQrPredicates, shadowScrubAction, shadowStrictJsonBudget } from '../lib/rustShadowDiagnostics';
 
@@ -27,6 +28,60 @@ describe('Phase 3 compiled Rust synthetic contract probes', () => {
     };
     for (const text of ['{}', '[true,false,null,-1.2e+3]', '{"a":{"b":2}}', '{"𝄞":1}']) expect(parser(text), text).toBe(1);
     for (const text of ['', '[1,]', '01', '1.', '{"a":1,"a":2}', '{"a":1,"\\u0061":2}', '{"x":{"y":1,"y":2}}', '"\\q"', `[${Array(100).fill('0').join(',')}]`, '[[[[[[[[[0]]]]]]]]]']) expect(parser(text), text).toBe(0);
+    // This is the strict auth diagnostic parser, not the Worker JSON parser:
+    // duplicate keys intentionally differ, and canonicalization is host-side.
+    expect(parser('{"k":1,"k":2}')).toBe(0);
+    expect(JSON.parse('{"k":1,"k":2}')).toEqual({ k: 2 });
+    for (const text of ['{"n":9007199254740993,"d":1.2345678901234567e-99}', '{"\\u0000":"é😀","10":1,"2":2}', '[0,-0,1e+21,5e-324]']) {
+      expect(parser(text)).toBe(1);
+      expect(() => JSON.parse(text)).not.toThrow();
+    }
+    // Raw JSON is parsed and reserialized in Rust, then independently hashed.
+    // Worker JSON.parse/JSON.stringify and Node's SHA-256 are the reference.
+    const verifyDigest = (raw: string, hash: string) => {
+      const mem = backup.memory as WebAssembly.Memory;
+      const alloc = backup.backup_scrub_alloc_v1 as Function, free = backup.backup_scrub_free_v1 as Function;
+      const ptr = Number(alloc(raw.length)), hp = Number(alloc(hash.length));
+      try {
+        const data = new Uint16Array(mem.buffer, ptr, raw.length), digest = new Uint16Array(mem.buffer, hp, hash.length);
+        for (let i = 0; i < raw.length; i++) data[i] = raw.charCodeAt(i);
+        for (let i = 0; i < hash.length; i++) digest[i] = hash.charCodeAt(i);
+        return Number((backup.backup_canonical_digest_verify_v1 as Function)(ptr, raw.length, hp, hash.length));
+      } finally { free(ptr, raw.length); free(hp, hash.length); }
+    };
+    for (const raw of [
+      '[]', '{"z":0,"10":1,"2":2,"01":3,"z":4}',
+      '["é😀","\\ud800","\\n",1.2300e-7,-0,1e21,0.000001]',
+      '{"n":9007199254740993,"d":1.2345678901234567e-99}',
+      '[5e-324,1e-7,1e20,1e21]', JSON.stringify({ long: 'é😀'.repeat(500) }),
+    ]) {
+      const canonical = JSON.stringify(JSON.parse(raw));
+      const hash = createHash('sha256').update(canonical).digest('hex');
+      expect(verifyDigest(raw, hash), raw).toBe(1);
+      expect(verifyDigest(raw, '0'.repeat(64)), raw).toBe(0);
+      expect(verifyDigest(raw, hash.toUpperCase()), raw).toBe(0);
+    }
+    // Binary64 midpoint parsing (ties-to-even), adjacent values, and shortest
+    // JSON rendering. These are not the UI's financial rounding rules.
+    const decimals: [string, string][] = [
+      ['1.00000000000000011102230246251565404236316680908203125', '1'],
+      ['1.00000000000000011102230246251565404236316680908203126', '1.0000000000000002'],
+      ['1.00000000000000033306690738754696212708950042724609375', '1.0000000000000004'],
+      ['-1.00000000000000011102230246251565404236316680908203125', '-1'],
+      ['1.23456789012345625', '1.2345678901234562'],
+      ['1.23456789012345675', '1.2345678901234567'],
+      ['2.675', '2.675'], ['1.005', '1.005'],
+      ['9007199254740993', '9007199254740992'], ['9007199254740995', '9007199254740996'],
+      ['1000000000000000128', '1000000000000000100'],
+      ['-0.000', '0'], ['1.23000', '1.23'], ['0.0000001', '1e-7'], ['0.0000010', '0.000001'],
+      ['2.2250738585072012e-308', '2.2250738585072014e-308'], ['2.4703282292062327e-324', '0'],
+    ];
+    for (const [raw, expected] of decimals) {
+      expect(JSON.stringify(JSON.parse(raw)), raw).toBe(expected);
+      const hash = createHash('sha256').update(expected).digest('hex');
+      expect(verifyDigest(raw, hash), raw).toBe(1);
+    }
+    expect(verifyDigest('[1,]', '0'.repeat(64))).toBe(2);
     const inv = () => Number((inventory.inventory_status as Function)(10, 3, 0, 0, 2.5, 0) === 0 && (inventory.inventory_quantity as Function)(10, 3, 0, 0, 2.5, 0) === 12.5)
       | (Number((inventory.inventory_status as Function)(1, 3, 0, 1, 2, 0) === 2) << 1)
       | (Number((inventory.inventory_status as Function)(4, 9, 0, 2, 5, 8) === 3) << 2);

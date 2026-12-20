@@ -1,3 +1,4 @@
+import { restoreElapsedSeconds } from '../lib/restoreProgress';
 import '../styles/settings-experience.css';
 import { reportBackupDiagnostic } from '../lib/backupDiagnostics';
 import { describeRestoreFailure } from '../lib/restoreFeedback';
@@ -290,6 +291,14 @@ export default function Settings() {
   const backupHistoryGeneration = useRef(0);
   const reportedBackupCronFailure = useRef<string | null>(null);
   const [opStartedAt, setOpStartedAt] = useState<number>(0);
+  const [restoreClock, setRestoreClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!restoreBusy) return;
+    setOpStartedAt(current => current || Date.now());
+    setRestoreClock(Date.now());
+    const timer = window.setInterval(() => setRestoreClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [restoreBusy]);
   // secretaire never stays on admin tab
   const [isOwner, setIsOwner] = useState(false);
   const [adminUsers, setAdminUsers] = useState<any[]>([]);
@@ -3641,6 +3650,8 @@ export default function Settings() {
                 if (entered === null) return; // cancel
                 fileToken = String(entered || '').trim();
               } catch { /* */ }
+              setRestoreJob({ status: 'running', progress: 0, message: 'Lecture du fichier…' });
+              setOpStartedAt(Date.now());
               setRestoreBusy(true);
               setRestoreMsg('Lecture du fichier…');
               try {
@@ -3766,29 +3777,10 @@ export default function Settings() {
                 </p>
               )}
               {!backupBusy && (() => {
-                const pct = Math.min(100, Math.max(0, Number(restoreJob?.progress) || 0));
-                const eta = (opStartedAt && pct > 8
-                    ? Math.max(1, Math.round(((Date.now() - opStartedAt) / 1000) / (pct / 100) - (Date.now() - opStartedAt) / 1000))
-                    : null);
-                return (
-                  <>
-                    <div style={{
-                      height: 12, borderRadius: 99, background: 'var(--ac-line, #e2e8f0)', overflow: 'hidden', margin: '16px 0 8px',
-                    }}>
-                      <div style={{
-                        height: '100%', width: `${pct}%`,
-                        background: 'linear-gradient(90deg, #0f1b2d, #3b82f6)',
-                        transition: 'width 0.45s ease',
-                      }} />
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 600 }}>
-                      <span>{Math.round(pct)}%</span>
-                      <span style={{ color: 'var(--muted)', fontWeight: 500 }}>
-                        {pct >= 100 ? 'Terminé' : eta != null ? `≈ ${eta}s restantes` : 'Calcul…'}
-                      </span>
-                    </div>
-                  </>
-                );
+                const elapsed = restoreElapsedSeconds(restoreJob?.started_at, opStartedAt, restoreClock);
+                return <p style={{ fontSize: 13, color: 'var(--muted)', margin: '16px 0 8px' }}>
+                  {elapsed === null ? 'Durée indisponible' : `Temps écoulé : ${elapsed} s`}
+                </p>;
               })()}
               <p style={{ fontSize: 12, color: 'var(--muted)', margin: '14px 0 0' }}>
                 {backupBusy
