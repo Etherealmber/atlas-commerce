@@ -23,6 +23,9 @@ it('opens the R2 archive without fetching either legacy D1 journal or waiting fo
   vi.spyOn(api, 'getJournalMode').mockResolvedValue({ data: { mode: 'r2' } });
   const audit = vi.spyOn(api, 'getAuditLog'); const legacyApi = vi.spyOn(api, 'getApiLog');
   const archive = vi.spyOn(api, 'listJournalArchiveEntries').mockResolvedValue({ data: [{ key: 'audit-1', row: { action: 'product.create', entity: 'products', entity_id: '42', detail: 'Marbre ajouté', username: 'alice' }, unreadable: false }], meta: { mode: 'buffered', next_cursor: null } });
+  // Resolve the lazy module before rendering so Suspense and its data effects
+  // complete within the same act scope as the mount.
+  await import('../components/audit/ApiLogPanel');
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/settings?tab=audit'] }, createElement(Settings))));
   await vi.waitFor(() => expect(host.textContent).toContain('Journal des appels API et audit'));
   expect(host.querySelector('.ac-journal-archive')?.tagName).toBe('DIV');
@@ -88,6 +91,8 @@ it('shows API and audit rows directly from R2, with search and pending transfer 
   await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; setter.call(search, '203.0.113.1'); search.dispatchEvent(new Event('input', { bubbles: true })); });
   expect(host.textContent).toContain('product.create');
   const details = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Détails')!;
+  expect(details.querySelector('svg')).not.toBeNull();
+  expect(details.closest('.row-actions')).not.toBeNull();
   await act(async () => details.click());
   expect(document.body.querySelector('[aria-label="Détails de l’événement audit"]')?.textContent).toContain('product.create');
   await act(async () => { kind.value = 'api'; kind.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -135,4 +140,27 @@ it('uses the old audit and API dashboards with Supabase mode, without fetching t
   expect(host.querySelector('[aria-label="Types d’action"]')).not.toBeNull();
   expect(host.textContent).toContain('/api/products');
   expect((host.querySelector('[aria-label="Export CSV"]') as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('defers a hidden R2 archive and does not overlap slow automatic refreshes', async () => {
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, 'visibilityState', 'get');
+  try {
+    visibility.mockReturnValue('hidden');
+    let finish!: (value: any) => void;
+    const archive = vi.spyOn(api, 'listJournalArchiveEntries').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    vi.spyOn(api, 'getJournalBufferStatus').mockResolvedValue({ data: { pending_at_least: 0, has_more: false, backend: 'rivet', scheduled_drain: 'every-15-minutes' } });
+    const ApiLogPanel = (await import('../components/audit/ApiLogPanel')).default;
+    await act(async () => root.render(createElement(ApiLogPanel, { range: '24h', forceR2: true })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(240_000); });
+    expect(archive).not.toHaveBeenCalled();
+    visibility.mockReturnValue('visible');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(archive).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(360_000); document.dispatchEvent(new Event('visibilitychange')); });
+    expect(archive).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ data: [], meta: { mode: 'buffered', next_cursor: null } }); });
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(archive).toHaveBeenCalledTimes(2);
+  } finally { visibility.mockRestore(); vi.useRealTimers(); }
 });

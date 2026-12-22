@@ -1,3 +1,5 @@
+import { FileText as TriageFileText } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Check, SlidersHorizontal, X } from 'lucide-react';
 import { getBase } from '../api';
@@ -70,6 +72,6 @@ export default function PhoneReportBundle({ onClose }: { onClose: () => void }) 
     <div className="ph-bundle-body"><p>Choisissez une période et les rubriques à consulter.</p><h3>Période</h3><div className="ph-bundle-chips" role="group" aria-label="Période du rapport">{periods.map(([key, label]) => <button type="button" className="theme-toggle" key={key} aria-pressed={period === key} onClick={() => setPeriod(key)}>{period === key && <Check size={16} aria-hidden="true" />}{label}</button>)}</div>
     {period === 'custom' ? <><div className="ph-bundle-dates"><label>Du<DatePicker max={today} value={from} onChange={setFrom} /></label><label>Au<DatePicker min={from} max={today} value={to} onChange={setTo} /></label></div>{!valid && <p className="ph-bundle-error" role="alert">Vérifiez les dates : début avant fin, et aucune date future.</p>}</> : <p>Période calculée par le serveur dans son fuseau financier.</p>}
     <h3>Rubriques</h3><div className="ph-bundle-chips" role="group" aria-label="Rubriques du rapport">{sections.map(([key, label]) => <button type="button" className="theme-toggle" key={key} aria-pressed={selected.includes(key)} onClick={() => setSelected(old => old.includes(key) ? old.filter(s => s !== key) : [...old, key])}>{selected.includes(key) && <Check size={16} aria-hidden="true" />}{label}</button>)}</div><p>Les rubriques sélectionnées s’ouvrent dans Atlas.</p></div>
-    <div className="ph-bundle-actions"><button type="button" className="theme-toggle ph-bundle-cancel" onClick={onClose}>Annuler</button><button type="button" className="theme-toggle ph-bundle-prepare" disabled={!valid || !selected.length} onClick={() => setReady({ period, from, to, sections: selected })}>Préparer</button></div>
+    <div className="ph-bundle-actions"><button type="button" className="theme-toggle ph-bundle-cancel" onClick={onClose}><SweepX size={14} aria-hidden="true" />Annuler</button><button type="button" className="theme-toggle ph-bundle-prepare" disabled={!valid || !selected.length} onClick={() => setReady({ period, from, to, sections: selected })}><TriageFileText size={14} aria-hidden="true" />Préparer</button></div>
   </div></PhoneDialog>;
 }

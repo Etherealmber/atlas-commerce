@@ -1,3 +1,4 @@
+import { Check as TriageCheck } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../api';
 import { reportCrash } from '../../lib/crashReporter';
@@ -76,5 +77,5 @@ export default function AgentStorageProbe() {
     } catch { setExistingResult('Vérification indisponible. Aucun changement effectué.'); }
     finally { setBusy(false); }
   };
-  return <section><h2>Diagnostic du stockage Agent</h2><p>Teste la clé et une lecture Supabase sans écrire de conversation ni activer le stockage.</p><button type="button" disabled={busy} onClick={() => void run()}>{busy ? 'Vérification…' : 'Vérifier la connexion Agent'}</button><button type="button" disabled={busy} onClick={() => void checkExisting()}>Vérifier une conversation existante</button>{mode && <p role="status">{mode}</p>}{result && <p role="status">{result}</p>}{existingResult && <p role="status">{existingResult}</p>}{reportNote && <p role="status">{reportNote}</p>}</section>;
+  return <section><h2>Diagnostic du stockage Agent</h2><p>Teste la clé et une lecture Supabase sans écrire de conversation ni activer le stockage.</p><button type="button" disabled={busy} onClick={() => void run()}><TriageCheck size={14} aria-hidden="true" />{busy ? 'Vérification…' : 'Vérifier la connexion Agent'}</button><button type="button" disabled={busy} onClick={() => void checkExisting()}><TriageCheck size={14} aria-hidden="true" />Vérifier une conversation existante</button>{mode && <p role="status">{mode}</p>}{result && <p role="status">{result}</p>}{existingResult && <p role="status">{existingResult}</p>}{reportNote && <p role="status">{reportNote}</p>}</section>;
 }

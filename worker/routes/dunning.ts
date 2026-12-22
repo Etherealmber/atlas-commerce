@@ -1,6 +1,6 @@
 import type { Hono } from 'hono';
 import { round2 } from '../lib/financeCore';
-import { schemaOnceForDb } from '../lib/schema';
+import { hasAppliedD1Migration, schemaOnceForDb } from '../lib/schema';
 
 interface DunningRouteDeps {
   requireEmployeeAdmin: (c: any) => Promise<Response | null>;
@@ -21,6 +21,7 @@ const DEFAULT_WA_TEMPLATE =
 
 export async function ensureDunningSchema(db: D1Database): Promise<void> {
   await schemaOnceForDb(db, 'dunning_schema_v18', async () => {
+    if (await hasAppliedD1Migration(db, '0018_dunning.sql')) return;
     await db
       .prepare(
         `CREATE TABLE IF NOT EXISTS dunning_settings (

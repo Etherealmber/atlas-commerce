@@ -293,7 +293,7 @@ html[data-theme="dark"] body .database-health__alert span { color: var(--provide
 .database-status__actions h3 { margin: 0; color: #21434a; font-size: 13px; font-weight: 750; }
 .database-status__actions p { margin: 5px 0 0; color: #63777c; font-size: 11px; line-height: 1.5; }
 .database-status__action-buttons { display: flex; flex-wrap: wrap; gap: 7px; }
-.database-status__action-buttons button { padding: 8px 10px; border: 1px solid var(--db-health-line); border-radius: 9px; background: #fff; color: #315158; font-size: 10px; font-weight: 700; }
+.database-status__action-buttons button { display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--db-health-line); border-radius: 9px; background: #fff; color: #315158; font-size: 10px; font-weight: 700; }
 .database-status__note { margin: 0; color: #78898e; font-size: 10px; line-height: 1.5; }
 html[data-theme="dark"] body .database-status {
   --db-health-ink: #e4e4e7;

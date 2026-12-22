@@ -1,5 +1,8 @@
+import { Check as TriageCheck } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { Ban, CheckCircle2, CreditCard, Pencil, Plus, Printer, RotateCcw, Truck } from 'lucide-react';
 import { openDeliveryNote, reserveDeliveryNoteTab } from '../lib/deliveryNote';
 import { TimedUndoDelete } from '../components/ui';
@@ -555,46 +558,21 @@ export default function QuickSale() {
                               <CheckCircle2 size={14} aria-hidden="true" />
                               <span>Tout payer</span>
                             </button>
-                            <button
-                              type="button"
-                              className="secondary"
-                              onClick={() => openPartialPay(inv)}
-                            >
-                              <CreditCard size={14} aria-hidden="true" />
-                              <span>Paiement</span>
-                            </button>
                           </>
                         )}
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => window.open(`${BASE}/api/invoices/${inv.id}/print?token=${encodeURIComponent(token)}`, '_blank', 'noopener,noreferrer')}
-                        >
-                          <Printer size={14} aria-hidden="true" />
-                          <span>Imprimer</span>
-                        </button>
-                        {inv.status !== 'cancelled' && inv.status !== 'remboursement' && (
-                          <button
-                            type="button"
-                            className="secondary"
-                            title="Bon de livraison (PDF)"
-                            aria-label={`Bon de livraison du ticket ${inv.number}`}
-                            onClick={() => { openDeliveryNote(inv.id).then((r) => toast(r.message, 'success')).catch((e: any) => toast(e?.message || 'Bon de livraison impossible', 'error')); }}
-                          >
-                            <Truck size={14} aria-hidden="true" />
-                            <span>BL</span>
-                          </button>
-                        )}
-                        {inv.status !== 'cancelled' && (
-                          <button
-                            type="button"
-                            className="secondary"
-                            onClick={() => void cancelTicket(inv.id)}
-                          >
-                            <Ban size={14} aria-hidden="true" />
-                            <span>Annuler</span>
-                          </button>
-                        )}
+                        <RowActionsMenu label={`Plus d’actions pour ${inv.number}`} actions={[
+                          ...(inv.status !== 'cancelled' && remainingOf(inv) > 0.001 ? [{
+                            key: 'payment', label: 'Paiement partiel', icon: <CreditCard size={15} />, onSelect: () => openPartialPay(inv),
+                          }] : []),
+                          { key: 'print', label: 'Imprimer', icon: <Printer size={15} />, onSelect: () => { window.open(`${BASE}/api/invoices/${inv.id}/print?token=${encodeURIComponent(token)}`, '_blank', 'noopener,noreferrer'); } },
+                          ...(inv.status !== 'cancelled' && inv.status !== 'remboursement' ? [{
+                            key: 'delivery', label: 'Bon de livraison (PDF)', icon: <Truck size={15} />,
+                            onSelect: () => { openDeliveryNote(inv.id).then((r) => toast(r.message, 'success')).catch((e: any) => toast(e?.message || 'Bon de livraison impossible', 'error')); },
+                          }] : []),
+                          ...(inv.status !== 'cancelled' ? [{
+                            key: 'cancel', label: 'Annuler le ticket', icon: <Ban size={15} />, tone: 'danger' as const, onSelect: () => { void cancelTicket(inv.id); },
+                          }] : []),
+                        ]} />
                         <TimedUndoDelete iconOnly width="34px"
                           deleteLabel="Supprimer"
                           undoLabel="Annuler"
@@ -925,10 +903,10 @@ export default function QuickSale() {
 
             <ModalFormError message={modalError} />
             <div className="form-actions">
-              <button type="button" onClick={() => void submitSettle()} disabled={settleSaving}>
+              <button type="button" onClick={() => void submitSettle()} disabled={settleSaving}><TriageCheck size={14} aria-hidden="true" />
                 {settleSaving ? '…' : settleMode === 'full' ? 'Valider le règlement intégral' : 'Enregistrer ce paiement'}
               </button>
-              <button type="button" className="secondary" onClick={() => setPayTarget(null)} disabled={settleSaving}>
+              <button type="button" className="secondary" onClick={() => setPayTarget(null)} disabled={settleSaving}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
             </div>

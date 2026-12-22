@@ -31,7 +31,7 @@ Atlas Commerce est un ERP/POS conçu pour les commerces, grossistes et entrepôt
 | Mobile | PWA installable, scan de codes-barres, catalogue mis en cache et file de mouvements hors ligne |
 | Sécurité | Rôles, OTP, sessions, audit et options WebAuthn désactivées par défaut |
 
-Les opérations stock saisies hors ligne restent **en attente** jusqu'à l'accusé de réception du serveur. La reprise est ordonnée et idempotente ; les conflits de révision et les erreurs terminales sont présentés pour résolution au lieu d'être rejoués silencieusement. Le contrat et les limites sont décrits dans [`docs/offline-operations.md`](docs/offline-operations.md).
+Les opérations stock saisies hors ligne restent **en attente** jusqu'à l'accusé de réception du serveur. La reprise est ordonnée et idempotente ; les conflits de révision et les erreurs terminales sont présentés pour résolution au lieu d'être rejoués silencieusement. Le contrat et les limites sont décrits dans [`docs/offline-operations.md`](docs/offline-operations.md). Au démarrage, les pages protégées restent fermées tant que la session et les rôles ne sont pas vérifiés ; en cas de déconnexion, une nouvelle tentative est proposée et lancée automatiquement au retour du réseau.
 
 ## Captures
 
@@ -48,6 +48,7 @@ Captures de l'interface de démonstration avec données fictives :
 - **API** : Cloudflare Workers, Hono et D1 (SQLite).
 - **Fichiers** : Cloudflare R2 ; le Worker sert aussi les mises à jour Android configurées.
 - **Cache et coordination** : KV pour les usages opérationnels directs ; certains services optionnels utilisent Upstash ou Rivet lorsqu'ils sont configurés.
+- **Mesures de requête** : sur certains GET instrumentés, `Server-Timing` peut inclure `dbQueryMs` et `rivetMs` pour les appels D1 et Rivet observés. La couverture est partielle et les durées cumulées peuvent se chevaucher ; elles ne s'additionnent donc pas nécessairement à la durée totale. Les mesures non observées sont omises. La liste non filtrée des emplacements contourne la barrière de migration et indique `autoMigration;desc="bypassed"` sans durée.
 - **Android natif** : dépôt séparé, [Etherealmber/atlas-commerce-android](https://github.com/Etherealmber/atlas-commerce-android).
 
 ## Développement local

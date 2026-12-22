@@ -1,3 +1,5 @@
+import { Check as TriageCheck } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -134,7 +136,7 @@ export default function PasswordConfirm({
             onClick={onCancel}
             disabled={loading}
             style={{ minHeight: 40, borderRadius: 10, padding: '8px 14px' }}
-          >
+          ><SweepX size={14} aria-hidden="true" />
             Annuler
           </button>
           <button
@@ -142,7 +144,7 @@ export default function PasswordConfirm({
             className="danger"
             disabled={loading}
             style={{ minHeight: 40, borderRadius: 10, padding: '8px 16px' }}
-          >
+          ><TriageCheck size={14} aria-hidden="true" />
             {loading ? '…' : confirmLabel}
           </button>
         </form>

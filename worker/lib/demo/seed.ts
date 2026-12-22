@@ -8,6 +8,7 @@
 import { ensureEmployeeTables } from '../../routes/employees';
 import { ensureMetricSnapshots } from '../../routes/metrics';
 import { ensureInvoiceRefundColumns } from '../ledgerHelpers';
+import { DemoD1 } from './demoD1';
 
 type Stmt = { sql: string; params: unknown[] };
 
@@ -615,6 +616,9 @@ async function runBatches(db: D1Database, stmts: Stmt[], size = 120): Promise<vo
 }
 
 export async function seedDemoData(db: D1Database, now = Date.now()): Promise<void> {
+  // Fixture insertion is permitted only through the isolated demo transport,
+  // never the production D1 binding (even if configuration is mistaken).
+  if (!(db instanceof DemoD1)) throw new Error('DEMO_SEED_REQUIRES_SANDBOX');
   // Credit notes (WR) need the refund columns the app adds lazily.
   await ensureInvoiceRefundColumns(db);
   const model = buildDemoModel(now);

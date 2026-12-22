@@ -1,6 +1,6 @@
 import { useEffect, useRef, type FC, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 
 /**
  * v0.9.3 — confirmation courte (ex. « Se déconnecter ? »).
@@ -60,10 +60,10 @@ export const ConfirmDialog: FC<{
         </div>
         <div className="ac-lang-foot ac-confirm-foot">
           <button ref={cancelRef} type="button" className="ac-confirm-cancel" onClick={onCancel}>
-            {cancelLabel}
+            <X size={14} aria-hidden="true" />{cancelLabel}
           </button>
           <button type="button" className="ac-confirm-ok" onClick={onConfirm}>
-            {confirmLabel}
+            <Check size={14} aria-hidden="true" />{confirmLabel}
           </button>
         </div>
       </div>

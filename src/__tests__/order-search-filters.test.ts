@@ -40,16 +40,17 @@ it('keeps the invoice refresh and creation actions in the requested order, inclu
   expect(header.querySelector('h1')?.classList.contains('sr-only')).toBe(true);
   expect(header.querySelector('.dock-page-actions')).not.toBeNull();
   const buttons=[...header.querySelectorAll('button')];
-  expect(buttons.map(b=>b.getAttribute('aria-label') || b.textContent?.trim())).toEqual(['Actualiser','Bons de livraison','Remboursement (WR)','Créer une facture']);
+  expect(buttons.map(b=>b.getAttribute('aria-label') || b.textContent?.trim())).toEqual(['Actualiser','Bons de livraison','Créer une facture','Plus d’actions des factures']);
   expect(header.textContent).not.toContain('Exporter les créances');
   expect(header.textContent).not.toContain('Télécharger le CSV');
-  await act(async () => buttons[3].click());
+  await act(async () => buttons[2].click());
   expect(document.body.textContent).toContain('Nouvelle facture de vente');
 });
 
 it('opens refund independently after its position is swapped', async () => {
   await act(async () => root.render(createElement(MemoryRouter,{initialEntries:['/invoices']},createElement(Invoices))));
-  const refund=[...host.querySelectorAll<HTMLButtonElement>('.page-header button')].find(b=>b.textContent?.includes('Remboursement'))!;
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions des factures"]')!.click());
+  const refund=[...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b=>b.textContent?.includes('Remboursement'))!;
   await act(async () => refund.click());
   expect(document.body.textContent).toContain('Remboursement / avoir (code WR)');
 });

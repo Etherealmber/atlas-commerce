@@ -1,3 +1,5 @@
+import { Check as TriageCheck, X as TriageX } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 /**
  * CSS-based toast / confirm / prompt — replaces window.alert, confirm, prompt.
  * Always portaled to document.body with high z-index so they sit above page modals.
@@ -263,7 +265,7 @@ export function AppDialogsProvider({ children }: { children: ReactNode }) {
                           confirmState.resolve(false);
                           setConfirmState(null);
                         }}
-                      >
+                      ><TriageX size={14} aria-hidden="true" />
                         {confirmState.cancelLabel || 'Annuler'}
                       </button>
                     )}
@@ -275,7 +277,7 @@ export function AppDialogsProvider({ children }: { children: ReactNode }) {
                         confirmState.resolve(true);
                         setConfirmState(null);
                       }}
-                    >
+                    ><TriageCheck size={14} aria-hidden="true" />
                       {confirmState.confirmLabel || 'OK'}
                     </button>
                   </div>
@@ -326,7 +328,7 @@ export function AppDialogsProvider({ children }: { children: ReactNode }) {
                         promptState.resolve(null);
                         setPromptState(null);
                       }}
-                    >
+                    ><SweepX size={14} aria-hidden="true" />
                       Annuler
                     </button>
                     <button
@@ -335,7 +337,7 @@ export function AppDialogsProvider({ children }: { children: ReactNode }) {
                         promptState.resolve(promptValue.trim() || null);
                         setPromptState(null);
                       }}
-                    >
+                    ><TriageCheck size={14} aria-hidden="true" />
                       {promptState.confirmLabel}
                     </button>
                   </div>

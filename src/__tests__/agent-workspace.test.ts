@@ -852,8 +852,11 @@ it('retries a failed image turn with the same in-memory image rather than a text
   await act(async () => picker.dispatchEvent(new Event('change', { bubbles: true })));
   await click('.atlas-agent-welcome-cards button');
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)); });
-  const retry = host.querySelector<HTMLButtonElement>('.atlas-agent-msg-actions--assistant [title="Réessayer"]');
-  expect(retry).not.toBeNull();
+  const more = host.querySelector<HTMLButtonElement>('.atlas-agent-msg-actions--assistant [aria-label="Plus d’actions sur la réponse"]');
+  expect(more).not.toBeNull();
+  await act(async () => more!.click());
+  const retry = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Réessayer');
+  expect(retry).toBeDefined();
   await act(async () => retry!.click());
   expect(chat).toHaveBeenCalledTimes(2);
   expect(chat.mock.calls[1]?.[1]?.images).toEqual(['data:image/png;base64,aGVsbG8=']);
@@ -908,7 +911,8 @@ it('keeps reply-to-reply excerpts compact and jumps to the exact quoted message 
   expect(original.textContent).toContain('Premier message');
   expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
   // Removing the cited message leaves an unavailable reference, not a jump to another message.
-  await act(async () => original.querySelector<HTMLButtonElement>('button[title="Retirer"]')!.click());
+  await act(async () => original.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions sur la réponse"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Retirer')!.click());
   expect(host.querySelector<HTMLButtonElement>('.atlas-agent-msg.user .atlas-agent-reply-quote')!.disabled).toBe(true);
 });
 
@@ -964,10 +968,14 @@ it('ignores stale speech responses and stops playback when its message is remove
     expect(audio).toHaveBeenCalledTimes(1);
     expect(play).toHaveBeenCalledTimes(1);
     const rows = host.querySelectorAll<HTMLElement>('.atlas-agent-msg.assistant');
-    await act(async () => rows[0].querySelector<HTMLButtonElement>('[title="Retirer"]')!.click());
+    const removeResponse = async (row: HTMLElement) => {
+      await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions sur la réponse"]')!.click());
+      await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Retirer')!.click());
+    };
+    await removeResponse(rows[0]);
     expect(host.querySelector('[aria-label="Arrêter la lecture"]')).not.toBeNull();
     expect(pause).not.toHaveBeenCalled();
-    await act(async () => host.querySelector<HTMLElement>('.atlas-agent-msg.assistant')!.querySelector<HTMLButtonElement>('[title="Retirer"]')!.click());
+    await removeResponse(host.querySelector<HTMLElement>('.atlas-agent-msg.assistant')!);
     expect(pause).toHaveBeenCalledTimes(1);
   } finally { vi.unstubAllGlobals(); }
 });

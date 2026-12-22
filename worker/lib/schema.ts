@@ -108,12 +108,30 @@ function knownColumnsFor(db: unknown): Map<string, Set<string>> | null {
   return m;
 }
 
+// Migration history is authoritative only for versions actually recorded by
+// Wrangler. Cache positive observations per root binding, never negative ones.
+const _appliedMigrations = new WeakMap<object, Set<string>>();
+export async function hasAppliedD1Migration(db: D1Database, name: string): Promise<boolean> {
+  const root = resolveRootDb(db);
+  if (!root || typeof (db as any).prepare !== 'function') return false;
+  if (_appliedMigrations.get(root)?.has(name)) return true;
+  try {
+    const table = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations'").first();
+    if (!table) return false;
+    const result = await db.prepare('SELECT name FROM d1_migrations').all<{ name: string }>();
+    const applied = new Set((result.results || []).map(row => String(row.name)));
+    _appliedMigrations.set(root, applied);
+    return applied.has(name);
+  } catch { return false; }
+}
+
 /** Forget cached schema knowledge (after a restore / table rebuild). */
 export function resetSchemaCaches(db?: unknown): void {
   const root = db ? resolveRootDb(db) : null;
   if (root) {
     _knownColumns.delete(root);
     _knownTables.delete(root);
+    _appliedMigrations.delete(root);
   }
 }
 

@@ -1,3 +1,5 @@
+import { Check as TriageCheck } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import TopPageActions from '../components/TopPageActions';
 import {
   CheckCircle2,
@@ -600,24 +602,24 @@ export default function Actions() {
                     <div className="ac-erp-actions-row">
                       {approveNeeded && (
                         <button type="button" onClick={() => openApprove(a)}>
-                          Approuver le produit
+                          <PackagePlus size={15} aria-hidden="true" /> Approuver le produit
                         </button>
                       )}
                       {stockNeeded && (
                         <button type="button" onClick={() => openStockApprove(a)}>
-                          {meta.cycle_batch ? 'Appliquer inventaire' : 'Approuver le stock'}
+                          <Package size={15} aria-hidden="true" /> {meta.cycle_batch ? 'Appliquer inventaire' : 'Approuver le stock'}
                         </button>
                       )}
                       {needsInvoiceApproval(a) && (
                         <button type="button" disabled={busy} onClick={() => submitInvoiceApprove(a)}>
-                          Marquer payé
+                          <CheckCircle2 size={15} aria-hidden="true" /> Marquer payé
                         </button>
                       )}
                       <button type="button" className="secondary" onClick={() => complete(a.id)}>
-                        Marquer traité
+                        <ClipboardCheck size={15} aria-hidden="true" /> Marquer traité
                       </button>
                       <button type="button" className="danger" disabled={busy} onClick={() => rejectAction(a)}>
-                        Refuser
+                        <XCircle size={15} aria-hidden="true" /> Refuser
                       </button>
                     </div>
                   ) : a.status === 'cancelled' ? (
@@ -761,10 +763,10 @@ export default function Actions() {
             )}
             {err ? <ModalFormError message={err} /> : null}
             <div className="modal-actions">
-              <button type="button" className="secondary" disabled={busy} onClick={() => { setErr(''); setApprove(null); }}>
+              <button type="button" className="secondary" disabled={busy} onClick={() => { setErr(''); setApprove(null); }}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
-              <button type="button" disabled={busy} onClick={submitApprove}>
+              <button type="button" disabled={busy} onClick={submitApprove}><TriageCheck size={14} aria-hidden="true" />
                 {busy ? 'Création…' : 'Créer et approuver'}
               </button>
             </div>
@@ -807,10 +809,10 @@ export default function Actions() {
             )}
             {err ? <ModalFormError message={err} /> : null}
             <div className="modal-actions">
-              <button type="button" className="secondary" disabled={busy} onClick={() => { setErr(''); setStockApprove(null); }}>
+              <button type="button" className="secondary" disabled={busy} onClick={() => { setErr(''); setStockApprove(null); }}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
-              <button type="button" disabled={busy} onClick={submitStockApprove}>
+              <button type="button" disabled={busy} onClick={submitStockApprove}><TriageCheck size={14} aria-hidden="true" />
                 {busy ? 'Application…' : parseMeta(stockApprove).cycle_batch ? 'Appliquer inventaire' : 'Appliquer le stock'}
               </button>
             </div>

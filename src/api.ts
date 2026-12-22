@@ -85,7 +85,11 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   const token = getToken();
   const requestBase = getApiBase();
   let requestToken = token;
+  const assertNotAborted = () => {
+    if (options?.signal?.aborted) throw new DOMException('Request aborted', 'AbortError');
+  };
   const assertRequestIdentity = () => {
+    assertNotAborted();
     if (getToken() !== requestToken || getApiBase() !== requestBase) {
       throw Object.assign(new Error('La session a changé ou le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
     }
@@ -118,11 +122,14 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     try {
       assertRequestIdentity();
       res = await fetch(`${requestBase}${path}`, { ...options, headers });
+      assertRequestIdentity();
       if (res.status === 409 && token && ((await res.clone().json().catch(() => ({}))) as { code?: string })?.code === 'ROLE_CHANGED') {
+        assertRequestIdentity();
         // Concurrent requests may already have refreshed this token. The base
         // must still match before any refresh or replay sends credentials.
         if (getApiBase() !== requestBase) throw Object.assign(new Error('Le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
-        const refreshed = await refreshSessionRole(token, fp);
+        const refreshed = await refreshSessionRole(token, fp, options?.signal ?? undefined);
+        assertNotAborted();
         if (refreshed === 'updated') {
           // A delayed response must never be retried under a different account.
           const nextToken = getRefreshedTokenFor(token);
@@ -131,6 +138,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
           requestToken = nextToken;
           assertRequestIdentity();
           res = await fetch(`${requestBase}${path}`, { ...options, headers });
+          assertRequestIdentity();
         } else if (refreshed === 'invalid' && getToken() === token) {
           clearToken();
           if (!window.location.pathname.includes('/login')) window.location.href = '/login?reason=UNAUTHORIZED';

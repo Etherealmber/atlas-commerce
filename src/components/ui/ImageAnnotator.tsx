@@ -1,5 +1,9 @@
+import { Save as TriageSave } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import { useEffect, useRef, useState, type FC } from 'react';
 import { createPortal } from 'react-dom';
+import { Circle, Palette, RotateCcw, Undo2 } from 'lucide-react';
+import { RowActionsMenu } from './RowActionsMenu';
 import './ImageAnnotator.css';
 
 type Tool = 'pen' | 'text';
@@ -170,17 +174,12 @@ const ImageAnnotator: FC<ImageAnnotatorProps> = ({ src, name, onSave, onClose })
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden><path d="M4 7V4h16v3M9 20h6M12 4v16" /></svg>
             Texte
           </button>
-          <span className="ia-sep" aria-hidden />
-          {SWATCHES.map((c) => (
-            <button key={c} type="button" className={`ia-swatch${color === c ? ' on' : ''}`} style={{ '--sw': c } as any} aria-label={`Couleur ${c}`} onClick={() => setColor(c)} />
-          ))}
-          <span className="ia-sep" aria-hidden />
-          <button type="button" className={size === 2 ? 'on' : undefined} onClick={() => setSize(2)} title="Trait fin">S</button>
-          <button type="button" className={size === 4 ? 'on' : undefined} onClick={() => setSize(4)} title="Trait moyen">M</button>
-          <button type="button" className={size === 8 ? 'on' : undefined} onClick={() => setSize(8)} title="Trait épais">L</button>
-          <span className="ia-spacer" />
-          <button type="button" onClick={undo} disabled={history.current.length === 0} title="Annuler le dernier trait">Annuler</button>
-          <button type="button" onClick={reset} title="Réinitialiser l’image">Réinitialiser</button>
+          <button type="button" onClick={undo} disabled={history.current.length === 0} title="Annuler le dernier trait"><Undo2 size={15} aria-hidden="true" /><span>Annuler</span></button>
+          <RowActionsMenu label="Plus d’outils d’annotation" actions={[
+            ...SWATCHES.map(c => ({ key: `color-${c}`, label: `Couleur ${c}`, icon: <Palette size={15} color={c} />, checked: color === c, onSelect: () => setColor(c) })),
+            ...([{ value: 2, label: 'Trait fin' }, { value: 4, label: 'Trait moyen' }, { value: 8, label: 'Trait épais' }] as const).map(option => ({ key: `size-${option.value}`, label: option.label, icon: <Circle size={15} />, checked: size === option.value, onSelect: () => setSize(option.value) })),
+            { key: 'reset', label: 'Réinitialiser l’image', icon: <RotateCcw size={15} />, onSelect: reset },
+          ]} />
         </div>
         <div className="ia-canvas-wrap" ref={wrapRef}>
           <canvas
@@ -207,8 +206,8 @@ const ImageAnnotator: FC<ImageAnnotatorProps> = ({ src, name, onSave, onClose })
         </div>
         <div className="ia-foot">
           <span className="ia-hint">{tool === 'pen' ? 'Dessinez directement sur l’image.' : 'Cliquez sur l’image pour placer une note texte.'}</span>
-          <button type="button" className="btn secondary" onClick={onClose}>Annuler</button>
-          <button type="button" className="btn" disabled={!dirty} onClick={save}>Enregistrer l’image annotée</button>
+          <button type="button" className="btn secondary" onClick={onClose}><SweepX size={14} aria-hidden="true" />Annuler</button>
+          <button type="button" className="btn" disabled={!dirty} onClick={save}><TriageSave size={14} aria-hidden="true" />Enregistrer l’image annotée</button>
         </div>
       </div>
     </div>,

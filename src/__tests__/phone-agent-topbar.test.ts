@@ -122,8 +122,12 @@ it('shows working Android-style shortcuts and sends suggested prompts', async ()
   const chat = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Aucun article' } } as any);
   await act(async () => root.render(createElement(PhoneAgentMobile as ComponentType<{ onTheme: typeof onTheme; onNavigate: typeof onNavigate }>, { onTheme, onNavigate })));
   const button = (text: string) => [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === text)!;
-  await act(async () => button('Thème sombre').click()); expect(onTheme).toHaveBeenCalledWith('dark');
-  await act(async () => button('Scanner').click()); expect(onNavigate).toHaveBeenCalledWith('/m/scan');
+  const quick = async (label: string) => {
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions rapides"]')!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === label)!.click());
+  };
+  await quick('Thème sombre'); expect(onTheme).toHaveBeenCalledWith('dark');
+  await quick('Scanner'); expect(onNavigate).toHaveBeenCalledWith('/m/scan');
   await act(async () => button('Quels articles sont en rupture ou à réapprovisionner ?').click());
   expect(chat).toHaveBeenCalledWith('Quels articles sont en rupture ou à réapprovisionner ?', expect.objectContaining({ task: 'mobile_field' }));
   expect(host.textContent).toContain('Aucun article'); expect(host.textContent).not.toContain('Thème sombre');
@@ -179,11 +183,15 @@ it('refreshes real context endpoints and displays actual quota or failure', asyn
   await act(async () => root.render(createElement(PhoneAgentMobile)));
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Actualiser le contexte"]')!.click());
   expect(host.textContent).toContain('Contexte actualisé');
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quota IA"]')!.click());
+  const openQuota = async () => {
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions Atlas Agent"]')!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Quota IA')!.click());
+  };
+  await openQuota();
   expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('12 / 100');
   await act(async () => document.body.querySelector<HTMLButtonElement>('[role="dialog"] button')!.click());
   quota.mockRejectedValue(new Error('offline'));
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quota IA"]')!.click());
+  await openQuota();
   expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Quota indisponible');
 });
 
@@ -229,7 +237,8 @@ it('shows native-style quick actions in a new conversation without a dock toggle
   await act(async () => root.render(createElement(PhoneAgentMobile as ComponentType<{ onNavigate: typeof onNavigate }>, { onNavigate })));
   expect(host.querySelector('[aria-label="Raccourcis Atlas Agent"]')).toBeNull();
   expect(host.querySelector('[aria-label="Actions rapides"]')?.textContent).toContain('Mon activité');
-  await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Demander un produit')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions rapides"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === 'Demander un produit')!.click());
   expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('produit');
   expect(create).not.toHaveBeenCalled();
   await act(async () => [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === 'Annuler')!.click());
@@ -748,4 +757,18 @@ it('does not accept an in-flight answer if the account changes away and back bef
   expect(host.textContent).not.toContain('Late private answer');
   expect(host.textContent).toContain('ancienne conversation est masquée');
   expect(Object.values(localStorage).join(' ')).not.toContain('Late private answer');
+});
+
+it('keeps three contextual suggestions direct and sends an overflow suggestion', async () => {
+  localStorage.setItem('stock_role', 'admin');
+  vi.spyOn(api, 'getAgentPolicy').mockResolvedValue({ data: { blocked: false, isAdmin: true, dailyUsed: 0, dailyLimit: 0, weeklyUsed: 0, weeklyLimit: 0 } } as any);
+  vi.spyOn(api, 'assistNextActions').mockResolvedValue({ data: { items: [1, 2, 3, 4].map(i => ({ title: `Suggestion ${i}`, detail: `Détail ${i}` })) } } as any);
+  const chat = vi.spyOn(api, 'assistChat').mockResolvedValue({ data: { reply: 'Reçu' } } as any);
+  await act(async () => root.render(createElement(PhoneAgentMobile)));
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Actualiser le contexte"]')!.click());
+  const group = host.querySelector<HTMLElement>('[aria-label="Suggestions actualisées"]')!;
+  expect([...group.querySelectorAll<HTMLButtonElement>(':scope > button')].map(b => b.textContent)).toEqual(['Suggestion 1', 'Suggestion 2', 'Suggestion 3', '']);
+  await act(async () => group.querySelector<HTMLButtonElement>('[aria-label="Plus de suggestions actualisées"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === 'Suggestion 4')!.click());
+  expect(chat).toHaveBeenCalledWith('Suggestion 4 : Détail 4', expect.objectContaining({ task: 'mobile_field' }));
 });

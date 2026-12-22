@@ -80,7 +80,8 @@ describe('Detail page TopPageActions, Danger Zone, and ProductHistory layout', (
     expect(topActions).toBeTruthy();
     const topText = topActions?.textContent || '';
     expect(topText).toContain('Imprimer');
-    expect(topText).toContain('Créer un remboursement');
+    await act(async () => topActions!.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions du ticket"]')!.click());
+    expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Créer un remboursement');
     expect(topText).not.toContain('PDF');
     expect(topText).not.toContain('Ticket thermique');
     expect(topText).not.toContain('Annuler (stock)');
@@ -107,7 +108,10 @@ describe('Detail page TopPageActions, Danger Zone, and ProductHistory layout', (
     vi.spyOn(api, 'getInvoicePayments').mockResolvedValue({ data: [] } as any);
     vi.spyOn(api, 'getProducts').mockResolvedValue({ data: [] } as any);
     vi.spyOn(api, 'getReceipts').mockResolvedValue({ data: [] } as any);
-    vi.spyOn(api, 'ublClearance').mockResolvedValue({ data: { status: 'draft' } } as any);
+    vi.spyOn(api, 'ublClearance').mockResolvedValue({ data: { status: 'ready' } } as any);
+    vi.spyOn(api, 'getDgiClearance').mockResolvedValue({ data: { status: 'rejected', has_xml: true } } as any);
+    const simulate = vi.spyOn(api, 'ublSetStatus').mockResolvedValue({ message: 'Simulé' } as any);
+    localStorage.setItem('stock_role', 'owner');
 
     await act(async () => {
       root.render(
@@ -130,12 +134,24 @@ describe('Detail page TopPageActions, Danger Zone, and ProductHistory layout', (
     expect(topActions).toBeTruthy();
     const topText = topActions?.textContent || '';
     expect(topText).toContain('Imprimer');
-    expect(topText).toContain('Export UBL XML');
+    await act(async () => topActions!.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions de la facture"]')!.click());
+    expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Export UBL XML');
     expect(topText).toContain('Modifier lignes & promo');
     expect(topText).not.toContain('PDF');
     expect(topText).not.toContain('Imprimer ticket');
     expect(topText).not.toContain('Télécharger ticket');
     expect(topText).not.toContain('Ticket 80mm');
+    await act(async () => topActions!.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions de la facture"]')!.click());
+    const ublMenu = host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions UBL"]')!;
+    expect(ublMenu).not.toBeNull();
+    await act(async () => ublMenu.click());
+    expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Simuler soumis');
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Simuler soumis')!.click());
+    expect(simulate).toHaveBeenCalledWith(12, { status: 'submitted', note: 'Simulation locale (pas DGI)' });
+    const dgiMenu = host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions DGI"]')!;
+    expect(dgiMenu).not.toBeNull();
+    await act(async () => dgiMenu.click());
+    expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Télécharger XML archivé');
 
     const dz = host.querySelector('.ac-danger-zone');
     expect(dz).toBeTruthy();
@@ -206,7 +222,8 @@ describe('Detail page TopPageActions, Danger Zone, and ProductHistory layout', (
       );
     });
     const topActions = await waitForNode('.top-page-actions');
-    const refundBtn = Array.from(topActions!.querySelectorAll('button')).find((b) => b.textContent?.includes('Créer un remboursement'));
+    await act(async () => topActions!.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions du ticket"]')!.click());
+    const refundBtn = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((b) => b.textContent?.includes('Créer un remboursement')) as HTMLButtonElement | undefined;
     expect(refundBtn).toBeTruthy();
     await act(async () => refundBtn!.click());
 

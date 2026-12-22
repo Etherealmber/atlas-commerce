@@ -24,6 +24,18 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 async function render() { await act(async () => root.render(createElement(MemoryRouter, { children: createElement(PhoneBalance) }))); }
 
 describe('mobile admin balance', () => {
+  it('opens a withdrawal from the French overflow without hiding the primary actions', async () => {
+    await render();
+    const rail = host.querySelector('[aria-label="Nouvelle écriture"]')!;
+    expect([...rail.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Dépense', 'Recette', 'Apport', '']);
+    await click(rail.querySelector('[aria-label="Plus d’écritures"]')!);
+    const withdrawal = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Prélèvement')!;
+    await click(withdrawal);
+    expect(document.body.textContent).toContain('Nouvelle écriture — Prélèvement');
+    const kind = document.querySelector('.pb-form [name="kind"]');
+    expect(kind).not.toBeNull();
+    expect(Reflect.get(kind!, 'value')).toBe('owner_draw');
+  });
   it('shows server monthly totals, loads statement pages and shows accounts and reports', async () => {
     await render();
     expect(host.textContent).toContain('175,00 MAD');

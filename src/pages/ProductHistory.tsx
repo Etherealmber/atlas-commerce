@@ -1,3 +1,4 @@
+import { ArrowLeft as TriageArrowLeft, ArrowRight as TriageArrowRight } from 'lucide-react';
 import { dualStockLabel } from '../lib/dualUnit';
 import { phoneStockIsLow, phoneStockQuantity } from '../mobile/phoneStock';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
@@ -15,6 +16,7 @@ import NumberField from '../components/NumberField';
 import './product-history.css';
 import Select from '../components/ui/Select';
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 
 const PH_EDIT_STEPS: readonly WizardStepDef[] = [
   { id: 'identity', label: 'Identité', hint: 'Nom, catégorie, références et description catalogue.' },
@@ -323,8 +325,9 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
     {!mobile && <TopPageActions>
       {product && canSell() && Number(product.track_inventory) !== 0 && <button type="button" className="secondary product-history-action-stock" aria-label="Ajuster le stock" onClick={openAdjustModal}><SlidersHorizontal size={14} aria-hidden="true" /><span className="tpa-label">Ajuster le stock</span></button>}
       {product && canSell() && <button type="button" className="secondary product-history-action-edit" aria-label="Modifier les détails" onClick={openEditModal}><Pencil size={14} aria-hidden="true" /><span className="tpa-label">Modifier les détails</span></button>}
-      {product && canSell() && <button type="button" className="secondary product-history-action-label" aria-label="Étiquette" onClick={() => setLabelOpen(true)}><Tags size={14} aria-hidden="true" /><span className="tpa-label">Étiquette</span></button>}
+      {product && canSell() && Number(product.track_inventory) === 0 && <button type="button" className="secondary product-history-action-label" aria-label="Étiquette" onClick={() => setLabelOpen(true)}><Tags size={14} aria-hidden="true" /><span className="tpa-label">Étiquette</span></button>}
       <button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={15} aria-hidden="true" /><span className="tpa-label">Actualiser</span></button>
+      {product && canSell() && Number(product.track_inventory) !== 0 && <RowActionsMenu label="Plus d’actions sur le produit" actions={[{ key: 'label', label: 'Étiquette', icon: <Tags size={14} aria-hidden="true" />, onSelect: () => setLabelOpen(true) }]} />}
     </TopPageActions>}
     {productError && <div className="product-history-card" role="alert">{productError} {valid && <button type="button" onClick={() => void load()}>Réessayer</button>}</div>}
     {!product && !productError && <ProductHeroSkeleton withActions={!mobile && canSell()} />}
@@ -339,18 +342,18 @@ export default function ProductHistory({ mobile = false, onProductUpdated }: Pro
     </section>}
     <section className={`product-history-card product-history-movements${loading && rows.length ? ' is-refreshing' : ''}`} aria-busy={loading || undefined}><div className="product-history-section-head"><History size={20} /><h2>Historique des mouvements</h2>{!loading && !error && <span className="product-history-tag">{rows.length}{hasMore ? '+' : ''}</span>}{mobile && <button type="button" className="secondary product-history-refresh" aria-label="Actualiser l’historique" title="Actualiser l’historique" disabled={loading} onClick={() => void refreshMovements()}><RefreshCw size={19} /></button>}</div>
       {(page > 0 || hasMore) && <nav className="product-history-pagination product-history-pagination--top" aria-label="Pagination des mouvements">
-        <button type="button" className="secondary" disabled={loading || loadingMore || page === 0} onClick={() => void goToPage(page - 1)}>Précédent</button>
+        <button type="button" className="secondary" disabled={loading || loadingMore || page === 0} onClick={() => void goToPage(page - 1)}><TriageArrowLeft size={14} aria-hidden="true" />Précédent</button>
         <span aria-live="polite">Page {page + 1}</span>
-        <button type="button" className="secondary" disabled={loading || loadingMore || !hasMore} onClick={() => void goToPage(page + 1)}>Suivant</button>
+        <button type="button" className="secondary" disabled={loading || loadingMore || !hasMore} onClick={() => void goToPage(page + 1)}><TriageArrowRight size={14} aria-hidden="true" />Suivant</button>
       </nav>}
       {loading && !rows.length && <MovementSkeleton rows={mobile ? 3 : 4} />}
       {error && <p role="alert">{error} <button type="button" onClick={() => void refreshMovements()}>Réessayer</button></p>}
       {!loading && !error && rows.length === 0 && <p>Aucun mouvement enregistré pour ce produit.</p>}
       {rows.map((m, index) => <div className="product-history-movement" key={m.id ?? `${m.created_at}-${index}`}><div><strong>{types[String(m.type || '').toLowerCase()] || m.type || 'Mouvement'}</strong><time>{String(m.created_at || '—').replace('T', ' ').slice(0, 16)}</time></div><p>Qté {quantity(m.quantity)} · {quantity(m.previous_quantity)} → {quantity(m.new_quantity)}</p>{(m.reason || m.reference) && <p>{m.reason && <span>{m.reason}</span>}{m.reason && m.reference && ' · '}{m.reference && <bdi dir="ltr" translate="no">{m.reference}</bdi>}</p>}<small><span>Créé par</span> {hasActor(m.created_by) ? <bdi translate="no">{actor(m.created_by, 'Auteur inconnu')}</bdi> : <span>Auteur inconnu</span>}{m.approved_by && <> · Approuvé par {m.approved_by}</>}</small></div>)}
       {(page > 0 || hasMore) && <nav className="product-history-pagination" aria-label="Pagination des mouvements">
-        <button type="button" className="secondary" disabled={loading || loadingMore || page === 0} onClick={() => void goToPage(page - 1)}>Précédent</button>
+        <button type="button" className="secondary" disabled={loading || loadingMore || page === 0} onClick={() => void goToPage(page - 1)}><TriageArrowLeft size={14} aria-hidden="true" />Précédent</button>
         <span aria-live="polite">Page {page + 1}</span>
-        <button type="button" className="secondary" disabled={loading || loadingMore || !hasMore} onClick={() => void goToPage(page + 1)}>Suivant</button>
+        <button type="button" className="secondary" disabled={loading || loadingMore || !hasMore} onClick={() => void goToPage(page + 1)}><TriageArrowRight size={14} aria-hidden="true" />Suivant</button>
       </nav>}
     </section>
     {!mobile && canSell() && product && (

@@ -1,3 +1,4 @@
+import { measureRivetCall } from './requestTimings';
 import { createClient } from 'rivetkit/client';
 import type { Env } from '../env';
 import { journalRpc, JournalConfigurationError, JournalServiceError, supabaseJournalConfig } from './journalSupabase';
@@ -66,7 +67,7 @@ export async function enqueueRivetJournal(env: Env, item: RivetJournalItem, crea
   const actor = journalActor(env, PRODUCTION_JOURNAL_ACTOR_KEY, createRivetClient);
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const accepted = await bounded(actor.enqueueBatch({ items: [item] }), 2_500, 'RIVET_JOURNAL_TIMEOUT');
+      const accepted = await measureRivetCall(() => bounded(actor.enqueueBatch({ items: [item] }), 2_500, 'RIVET_JOURNAL_TIMEOUT'));
       if (accepted.accepted !== true || accepted.accepted_count !== 1) throw new Error('RIVET_JOURNAL_REJECTED');
       return;
     } catch (error) {
@@ -78,7 +79,7 @@ export async function enqueueRivetJournal(env: Env, item: RivetJournalItem, crea
 
 export async function getRivetJournalStatus(env: Env, key: readonly string[] = PRODUCTION_JOURNAL_ACTOR_KEY, createRivetClient: RivetJournalClientFactory = defaultRivetClientFactory) {
   const actor = journalActor(env, key, createRivetClient);
-  const status = await bounded(actor.status(), 4_000, 'RIVET_JOURNAL_TIMEOUT');
+  const status = await measureRivetCall(() => bounded(actor.status(), 4_000, 'RIVET_JOURNAL_TIMEOUT'));
   if (!Number.isSafeInteger(status.pending_count) || status.pending_count < 0) throw new Error('RIVET_JOURNAL_INVALID_STATUS');
   const reason = String(status.last_failure?.reason || '');
   const lastFailure = FAILURE_REASONS.has(reason)

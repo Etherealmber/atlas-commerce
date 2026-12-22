@@ -1,4 +1,8 @@
+import { ArrowRight as FollowArrowRight, Wallet as FollowWallet } from 'lucide-react';
+import { Check as TriageCheck, Eye as TriageEye, Pencil as TriagePencil } from 'lucide-react';
+import { ArrowRight as SweepArrowRight, Check as SweepCheck, X as SweepX } from 'lucide-react';
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { AlertTriangle, BarChart3, CheckCircle2, FileText, Info, Printer, ShieldCheck, ShieldOff, UserCheck, UserMinus, UserPlus, Wallet } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
@@ -646,19 +650,6 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
         <FileText size={14} aria-hidden="true" />
         <span>Fiche</span>
       </button>
-      <button
-        type="button"
-        className="secondary"
-        title="Situation RH (rapport)"
-        onClick={() =>
-          openReport('/api/reports/employee-situation', {
-            employee_id: String(e.id),
-          })
-        }
-      >
-        <BarChart3 size={14} aria-hidden="true" />
-        <span>Situation</span>
-      </button>
       {Number(e.active) !== 0 && (
         <>
           <button type="button" className="secondary" onClick={() => openPay(e)}>
@@ -676,25 +667,22 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
           </button>
         </>
       )}
-      {Number(e.active) !== 0 ? (
-        <button type="button" className="secondary" onClick={() => openResign(e)}>
-          <UserMinus size={14} aria-hidden="true" />
-          <span>Démissionner</span>
+      {Number(e.active) === 0 && <>
+        <button type="button" className="secondary" onClick={() => reactivate(e)}>
+          <UserCheck size={14} aria-hidden="true" />
+          <span>Réactiver</span>
         </button>
-      ) : (
-        <>
-          <button type="button" className="secondary" onClick={() => reactivate(e)}>
-            <UserCheck size={14} aria-hidden="true" />
-            <span>Réactiver</span>
-          </button>
-          {deleteArmId === e.id ? (
-            <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
-              onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
-          ) : (
-            <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
-          )}
-        </>
-      )}
+        {deleteArmId === e.id ? (
+          <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
+            onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
+        ) : (
+          <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
+        )}
+      </>}
+      <RowActionsMenu label={`Plus d’actions pour ${e.name || [e.first_name, e.last_name].filter(Boolean).join(' ') || 'cet employé'}`} actions={[
+        { key: 'situation', label: 'Situation RH', icon: <BarChart3 size={15} />, onSelect: () => openReport('/api/reports/employee-situation', { employee_id: String(e.id) }) },
+        ...(Number(e.active) !== 0 ? [{ key: 'resign', label: 'Démissionner', icon: <UserMinus size={15} />, tone: 'danger' as const, onSelect: () => openResign(e) }] : []),
+      ]} />
     </div>
   );
 
@@ -818,7 +806,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
           {pagedList.map((e) => <article className="ph-employee-card" key={e.id}>
             <div className="ph-employee-head"><div className="ph-employee-avatar" aria-hidden="true">{empName(e).split(/\s+/).filter(Boolean).slice(0, 2).map((part: string) => part[0]?.toUpperCase()).join('')}</div><div className="ph-employee-name"><h3>{empName(e)}</h3><span>{e.role_title || 'Poste non renseigné'} · {e.emp_number || 'N° non renseigné'}</span></div><span className="ph-employee-status">{Number(e.active) === 0 ? 'Inactif' : 'Actif'}</span></div>
             <dl className="ph-employee-info"><div><dt>Salaire</dt><dd>{fmt(Number(e.pay_amount || 0))}</dd></div><div><dt>Cycle</dt><dd>{cycleLabel(e)}</dd></div><div><dt>Dernier paiement</dt><dd>{e.last_paid_at ? String(e.last_paid_at).slice(0, 10) : 'Jamais'}</dd></div><div><dt>Prochaine échéance</dt><dd>{e.next_due || '—'}{e.pay_overdue ? ' · à payer' : ''}</dd></div>{e.phone && <div><dt>Téléphone</dt><dd>{e.phone}</dd></div>}{e.national_id && <div><dt>Pièce ID</dt><dd>{e.national_id}</dd></div>}</dl>
-            <div className="ph-employee-links"><button type="button" className="secondary" onClick={() => openEdit(e)}>Modifier</button><button type="button" className="secondary" onClick={() => void openDetail(e)}>Détails &amp; historique</button>{!!e.has_id_doc && <button type="button" className="secondary" onClick={() => void downloadId(e.id)}>Voir pièce</button>}</div>
+            <div className="ph-employee-links"><button type="button" className="secondary" onClick={() => openEdit(e)}><TriagePencil size={14} aria-hidden="true" />Modifier</button><button type="button" className="secondary" onClick={() => void openDetail(e)}><TriageEye size={14} aria-hidden="true" />Détails &amp; historique</button>{!!e.has_id_doc && <button type="button" className="secondary" onClick={() => void downloadId(e.id)}><TriageEye size={14} aria-hidden="true" />Voir pièce</button>}</div>
             <details className="ph-employee-more"><summary>Actions de la fiche</summary>{employeeActions(e)}</details>
           </article>)}
         </section>
@@ -1455,7 +1443,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
               s’il reste de la marge sous ce plafond.
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
-              <button type="button" className="secondary" onClick={() => setPlafondWarn(null)}>
+              <button type="button" className="secondary" onClick={() => setPlafondWarn(null)}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
               <button
@@ -1471,7 +1459,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   setPlafondWarn(null);
                   if (hardLeft > 0) openAdvanceForm(e, { forceHalfCap: true });
                 }}
-              >
+              ><SweepArrowRight size={14} aria-hidden="true" />
                 Continuer
               </button>
             </div>
@@ -1494,10 +1482,10 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
               cycle, et selon la tranche semaine). Confirmer pour ouvrir l’acompte.
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
-              <button type="button" className="secondary" onClick={() => setAdvanceWarn(null)}>
+              <button type="button" className="secondary" onClick={() => setAdvanceWarn(null)}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
-              <button type="button" onClick={() => openAdvanceForm(advanceWarn)}>
+              <button type="button" onClick={() => openAdvanceForm(advanceWarn)}><TriageCheck size={14} aria-hidden="true" />
                 OK, continuer
               </button>
             </div>
@@ -1571,10 +1559,10 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
               />
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
-              <button type="button" className="secondary" onClick={() => setAdvanceTarget(null)}>
+              <button type="button" className="secondary" onClick={() => setAdvanceTarget(null)}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
-              <button type="button" disabled={advanceBusy} onClick={() => void confirmAdvance()}>
+              <button type="button" disabled={advanceBusy} onClick={() => void confirmAdvance()}><FollowWallet size={14} aria-hidden="true" />
                 {advanceBusy ? '…' : 'Verser l’acompte'}
               </button>
             </div>
@@ -1624,10 +1612,10 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
               <input value={payNote} onChange={(e) => setPayNote(e.target.value)} />
             </div>
             <div className="form-actions">
-              <button type="button" className="success" onClick={confirmPay} disabled={payBusy}>
+              <button type="button" className="success" onClick={confirmPay} disabled={payBusy}><TriageCheck size={14} aria-hidden="true" />
                 {payBusy ? '…' : `Confirmer · ${fmt(payAmount)}`}
               </button>
-              <button type="button" className="secondary" onClick={() => setPayTarget(null)}>
+              <button type="button" className="secondary" onClick={() => setPayTarget(null)}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
             </div>
@@ -1758,10 +1746,10 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   setReviewOpen(false);
                   flash('Champs mis à jour — vérifiez avant d’enregistrer');
                 }}
-              >
+              ><TriageCheck size={14} aria-hidden="true" />
                 Appliquer à la fiche
               </button>
-              <button type="button" className="secondary" onClick={() => setReviewOpen(false)}>
+              <button type="button" className="secondary" onClick={() => setReviewOpen(false)}><FollowArrowRight size={14} aria-hidden="true" />
                 Ignorer
               </button>
             </div>
@@ -1794,10 +1782,10 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   setPwOpen(false);
                   setPendingDelete(null);
                 }}
-              >
+              ><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
-              <button type="button" onClick={() => void confirmSensitive()}>
+              <button type="button" onClick={() => void confirmSensitive()}><SweepCheck size={14} aria-hidden="true" />
                 Confirmer
               </button>
             </div>

@@ -1,3 +1,4 @@
+import { Check as TriageCheck, X as TriageX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { parsePhoneApproval, type PhoneApprovalContext } from '../lib/desktopPhoneApproval';
 import '../styles/login-auth.css';
@@ -110,8 +111,8 @@ export default function DesktopChallengePilot() {
       <div ref={widget} style={{ maxWidth: '100%', overflowX: 'auto', minHeight: 70 }} />
       <label><input type="checkbox" checked={compared} disabled={busy} onChange={e => setCompared(e.target.checked)} /> Le même code apparaît sur mon desktop.</label>
       <div className="login-qr-actions">
-        <button type="button" disabled={!compared || !token || busy} onClick={() => void decide('approve')}>Confirmer la vérification</button>
-        <button type="button" disabled={busy} onClick={() => void decide('deny')}>Refuser</button>
+        <button type="button" disabled={!compared || !token || busy} onClick={() => void decide('approve')}><TriageCheck size={14} aria-hidden="true" />Confirmer la vérification</button>
+        <button type="button" disabled={busy} onClick={() => void decide('deny')}><TriageX size={14} aria-hidden="true" />Refuser</button>
       </div>
     </>}
     <p>Cette page ne demande aucun mot de passe ni code OTP et ne crée pas de session.</p>

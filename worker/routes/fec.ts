@@ -1,7 +1,7 @@
 import type { Hono } from 'hono';
 import { round2 } from '../lib/financeCore';
 import { buildZip } from '../lib/zip';
-import { schemaOnceForDb } from '../lib/schema';
+import { hasAppliedD1Migration, schemaOnceForDb } from '../lib/schema';
 
 interface FecRouteDeps {
   requireOwner: (c: any) => { ok: true; username: string; role?: string } | { ok: false; response: Response };
@@ -33,6 +33,7 @@ const DEFAULT_ACCOUNTS: { account_key: string; code: string; label: string }[] =
 
 export async function ensureAccountingAccountsSchema(db: D1Database): Promise<void> {
   await schemaOnceForDb(db, 'fec_accounts_schema_v17', async () => {
+    if (await hasAppliedD1Migration(db, '0017_fec_chart_of_accounts.sql')) return;
     await db
       .prepare(
         `CREATE TABLE IF NOT EXISTS accounting_accounts (

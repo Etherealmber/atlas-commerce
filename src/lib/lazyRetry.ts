@@ -3,6 +3,8 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 type ReloadStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 const CHUNK_RELOAD_KEY = 'atlas-chunk-reload';
+const CHUNK_RELOAD_COUNT_KEY = 'atlas-chunk-reload-count';
+const CHUNK_RELOAD_SESSION_LIMIT = 2;
 export const CHUNK_RELOAD_COOLDOWN_MS = 60_000;
 export const CHUNK_RELOAD_FALLBACK_MS = 5_000;
 
@@ -13,9 +15,12 @@ export function shouldReloadAfterChunkFailure(
   now = Date.now(),
 ): boolean {
   try {
+    const count = Number(storage.getItem(CHUNK_RELOAD_COUNT_KEY)) || 0;
+    if (count >= CHUNK_RELOAD_SESSION_LIMIT) return false;
     const previous = Number(storage.getItem(CHUNK_RELOAD_KEY));
     if (Number.isFinite(previous) && previous > 0 && now - previous < CHUNK_RELOAD_COOLDOWN_MS) return false;
     storage.setItem(CHUNK_RELOAD_KEY, String(now));
+    storage.setItem(CHUNK_RELOAD_COUNT_KEY, String(count + 1));
     return true;
   } catch {
     // Storage can be unavailable in private mode or a restricted WebView.
@@ -31,6 +36,8 @@ export function withChunkReload<T>(
   reload?: () => void,
 ): Promise<T> {
   return Promise.resolve().then(load).catch(error => {
+    const message = String(error?.message || error || '');
+    if (!/loading chunk|dynamically imported module|importing a module script|failed to fetch module/i.test(message) && error?.name !== 'ChunkLoadError') throw error;
     try {
       const currentStorage = storage || (typeof window !== 'undefined' ? window.sessionStorage : undefined);
       if (currentStorage && shouldReloadAfterChunkFailure(currentStorage)) {

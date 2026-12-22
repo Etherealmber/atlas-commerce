@@ -1,3 +1,6 @@
+import { Fingerprint as FollowFingerprint, KeyRound as FollowKeyRound, LogIn as FollowLogIn, RefreshCw as FollowRefreshCw, UserRound as FollowUserRound } from 'lucide-react';
+import { ArrowLeft as TriageArrowLeft, ArrowRight as TriageArrowRight } from 'lucide-react';
+import { RefreshCw as SweepRefreshCw } from 'lucide-react';
 import { LANGS, setLang, useLang } from '../i18n/core';
 import { useState, useEffect, useRef } from 'react';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
@@ -295,7 +298,7 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
                 type="button"
                 className="atlas-login-passkey-link"
                 onClick={() => window.dispatchEvent(new CustomEvent('atlas-login-passkey'))}
-              >
+              ><FollowKeyRound size={14} aria-hidden="true" />
                 Ou se connecter avec une passkey
               </button>
             ) : null}
@@ -344,7 +347,7 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
             <p className="atlas-login-qr-hint">
               Acceptez sur le téléphone pour <strong>{who || '…'}</strong>
             </p>
-            <button type="button" className="atlas-login-passkey-link" onClick={() => void refresh()}>
+            <button type="button" className="atlas-login-passkey-link" onClick={() => void refresh()}><FollowRefreshCw size={14} aria-hidden="true" />
               Ce n’est pas moi — recommencer
             </button>
           </motion.div>
@@ -367,7 +370,7 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
             <p className="atlas-login-qr-hint">
               L’autorisation a été refusée sur le téléphone.
             </p>
-            <button type="button" className="atlas-login-qr-retry" onClick={() => void refresh()}>
+            <button type="button" className="atlas-login-qr-retry" onClick={() => void refresh()}><SweepRefreshCw size={14} aria-hidden="true" />
               Réessayer
             </button>
           </motion.div>
@@ -1058,9 +1061,9 @@ export default function Login() {
           {chooseAfterDemo ? (
             <div className="atlas-login-form atlas-login-auth7-form">
               <p>Choisissez un compte pour vous connecter ou utilisez un autre compte.</p>
-              {demoConfig?.enabled && <button type="button" className="atlas-login-submit" onClick={() => { setUsername('test'); setPassword('test'); setUsernameConfirmed(true); setChooseAfterDemo(false); setError(''); setInfo(''); }}>Recommencer la démo</button>}
-              {savedLoginAccounts.map(account => <button type="button" className="atlas-login-submit" key={account.username} onClick={() => { setUsername(account.username); setUsernameConfirmed(true); setChooseAfterDemo(false); setError(''); }}>{account.display_name || account.username}</button>)}
-              <button type="button" className="atlas-login-submit" onClick={() => { setUsername(''); setChooseAfterDemo(false); setError(''); }}>Utiliser un autre compte</button>
+              {demoConfig?.enabled && <button type="button" className="atlas-login-submit" onClick={() => { setUsername('test'); setPassword('test'); setUsernameConfirmed(true); setChooseAfterDemo(false); setError(''); setInfo(''); }}><FollowRefreshCw size={14} aria-hidden="true" />Recommencer la démo</button>}
+              {savedLoginAccounts.map(account => <button type="button" className="atlas-login-submit" key={account.username} onClick={() => { setUsername(account.username); setUsernameConfirmed(true); setChooseAfterDemo(false); setError(''); }}><FollowUserRound size={14} aria-hidden="true" />{account.display_name || account.username}</button>)}
+              <button type="button" className="atlas-login-submit" onClick={() => { setUsername(''); setChooseAfterDemo(false); setError(''); }}><FollowUserRound size={14} aria-hidden="true" />Utiliser un autre compte</button>
             </div>
           ) : offerBioSetup ? (
             <div className="atlas-login-form atlas-login-auth7-form atlas-login-swap">
@@ -1068,14 +1071,14 @@ export default function Login() {
                 Choisissez une méthode rapide pour les prochaines connexions. Le mot de passe reste disponible.
               </p>
               {bioAvailable && (
-                <button type="button" className="atlas-login-submit" disabled={loading} onClick={() => setupWebAuthn('platform')}>
+                <button type="button" className="atlas-login-submit" disabled={loading} onClick={() => setupWebAuthn('platform')}><FollowFingerprint size={14} aria-hidden="true" />
                   {loading ? 'Configuration…' : 'Biométrie (Face ID / Touch ID / Windows Hello)'}
                 </button>
               )}
-              <button type="button" className="atlas-login-secondary" disabled={loading} onClick={() => setupWebAuthn('cross-platform')}>
+              <button type="button" className="atlas-login-secondary" disabled={loading} onClick={() => setupWebAuthn('cross-platform')}><FollowKeyRound size={14} aria-hidden="true" />
                 {loading ? 'Configuration…' : 'Clé de sécurité (YubiKey, etc.)'}
               </button>
-              <button type="button" className="atlas-login-ghost" disabled={loading} onClick={skipBioSetup}>
+              <button type="button" className="atlas-login-ghost" disabled={loading} onClick={skipBioSetup}><TriageArrowRight size={14} aria-hidden="true" />
                 Continuer avec le mot de passe uniquement
               </button>
             </div>
@@ -1218,7 +1221,7 @@ export default function Login() {
                   disabled={loading}
                 />
               </div>
-              <button type="submit" className="atlas-login-submit" disabled={loading}>
+              <button type="submit" className="atlas-login-submit" disabled={loading}><FollowLogIn size={14} aria-hidden="true" />
                 {loading ? 'Un instant…' : 'Entrer dans Atlas'}
               </button>
               <button
@@ -1232,7 +1235,7 @@ export default function Login() {
                   setInfo('');
                   // fallback otp cleared
                 }}
-              >
+              ><TriageArrowLeft size={14} aria-hidden="true" />
                 ← Retour
               </button>
             </form>

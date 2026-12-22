@@ -1,3 +1,6 @@
+import { Activity as FollowActivity, Download as FollowDownload, Lock as FollowLock, Play as FollowPlay, QrCode as FollowQrCode, Unlock as FollowUnlock } from 'lucide-react';
+import { CalendarDays as TriageCalendarDays, Download as TriageDownload, Eye as TriageEye, Plus as TriagePlus, RefreshCw as TriageRefreshCw, Save as TriageSave } from 'lucide-react';
+import { FileSpreadsheet as SweepFileSpreadsheet, Save as SweepSave, X as SweepX } from 'lucide-react';
 import { restoreElapsedSeconds } from '../lib/restoreProgress';
 import '../styles/settings-experience.css';
 import { reportBackupDiagnostic } from '../lib/backupDiagnostics';
@@ -27,6 +30,7 @@ import {
   Languages,
   Layers,
   ListFilter,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Search,
@@ -386,23 +390,40 @@ export default function Settings() {
   useEffect(() => {
     if (activeTab !== 'audit' || journalMode !== 'supabase') return;
     let alive = true;
-    const refresh = () => { void api.getJournalBufferStatus().then(r => { if (alive) { setJournalQueue(r.data); setJournalQueueError(false); } }).catch(() => { if (alive) setJournalQueueError(true); }); };
-    refresh(); const timer = window.setInterval(refresh, 120_000);
-    return () => { alive = false; window.clearInterval(timer); };
+    let pending = false;
+    let lastAttempt = 0;
+    const refresh = () => {
+      if (!alive || document.visibilityState !== 'visible' || pending || Date.now() - lastAttempt < 120_000) return;
+      pending = true;
+      lastAttempt = Date.now();
+      void api.getJournalBufferStatus().then(r => { if (alive) { setJournalQueue(r.data); setJournalQueueError(false); } }).catch(() => { if (alive) setJournalQueueError(true); }).finally(() => { pending = false; });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 120_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [activeTab, journalMode]);
   useEffect(() => {
     if (activeTab !== 'audit' || !canViewJournal) return;
     let alive = true;
+    let started = false;
     setJournalMode('pending');
-    api.getJournalMode().then((result) => {
-      if (alive) setJournalMode(result.data?.mode === 'r2' ? 'r2' : result.data?.mode === 'legacy' ? 'legacy' : result.data?.mode === 'supabase' ? 'supabase' : 'error');
-    }).catch(() => { if (alive) setJournalMode('error'); });
-    return () => { alive = false; };
+    const startWhenVisible = () => {
+      if (!alive || started || document.visibilityState !== 'visible') return;
+      started = true;
+      api.getJournalMode().then((result) => {
+        if (alive) setJournalMode(result.data?.mode === 'r2' ? 'r2' : result.data?.mode === 'legacy' ? 'legacy' : result.data?.mode === 'supabase' ? 'supabase' : 'error');
+      }).catch(() => { if (alive) setJournalMode('error'); });
+    };
+    startWhenVisible();
+    document.addEventListener('visibilitychange', startWhenVisible);
+    return () => { alive = false; document.removeEventListener('visibilitychange', startWhenVisible); };
   }, [activeTab, canViewJournal, journalModeRetry]);
 
   const auditQueryLoaded = useRef('');
   const auditLastAttempt = useRef(0);
   const auditGeneration = useRef(0);
+  const auditPending = useRef(0);
   useEffect(() => {
     if ((journalMode === 'legacy' || journalMode === 'supabase') && activeTab === 'audit' && (canAccessAdminSettings() || isOwner) && (auditQueryLoaded.current !== `${auditRange}:${auditAction}` || (auditCursorStack.length === 1 && Date.now() - auditLastAttempt.current >= (journalMode === 'supabase' ? 120_000 : 300_000)))) {
       auditQueryLoaded.current = `${auditRange}:${auditAction}`;
@@ -416,7 +437,7 @@ export default function Settings() {
   useEffect(() => {
     if ((journalMode !== 'legacy' && journalMode !== 'supabase') || activeTab !== 'audit' || !(canAccessAdminSettings() || isOwner)) return;
     const refreshIfStale = () => {
-      if (document.visibilityState === 'visible' && auditCursorStack.length === 1 && Date.now() - auditLastAttempt.current >= (journalMode === 'supabase' ? 120_000 : 300_000)) {
+      if (document.visibilityState === 'visible' && !auditPending.current && auditCursorStack.length === 1 && Date.now() - auditLastAttempt.current >= (journalMode === 'supabase' ? 120_000 : 300_000)) {
         void loadAuditPage(null, auditQ, true);
       }
     };
@@ -656,6 +677,7 @@ export default function Settings() {
   const loadAuditPage = async (cursor: string | null = null, q = auditQ, reset = false) => {
     if (journalMode !== 'legacy' && journalMode !== 'supabase') return;
     const generation = ++auditGeneration.current;
+    auditPending.current++;
     auditLastAttempt.current = Date.now();
     setAuditLoading(true);
     setAuditError('');
@@ -683,6 +705,7 @@ export default function Settings() {
       setAuditStats(null);
       setAuditError(error?.code === 'JOURNAL_SUPABASE_UNAVAILABLE' ? error.message : 'Impossible de charger le journal. Réessayez plus tard.');
     } finally {
+      auditPending.current--;
       if (generation === auditGeneration.current) setAuditLoading(false);
     }
   };
@@ -1410,11 +1433,11 @@ export default function Settings() {
             </div>
             <div className="ac-settings-passkey-actions">
               {isWebAuthnAvailable() && (
-                <button type="button" className="secondary" style={{ padding: '6px 12px', fontSize: 13 }} disabled={passkeyAdding || passkeysLoading} onClick={() => addPasskey()}>
+                <button type="button" className="secondary" style={{ padding: '6px 12px', fontSize: 13 }} disabled={passkeyAdding || passkeysLoading} onClick={() => addPasskey()}><TriageSave size={14} aria-hidden="true" />
                   {passkeyAdding ? 'Enregistrement…' : '+ Ajouter une passkey'}
                 </button>
               )}
-              <button type="button" className="secondary" style={{ padding: '6px 12px', fontSize: 13 }} disabled={passkeysLoading} onClick={() => loadPasskeys()}>
+              <button type="button" className="secondary" style={{ padding: '6px 12px', fontSize: 13 }} disabled={passkeysLoading} onClick={() => loadPasskeys()}><TriageRefreshCw size={14} aria-hidden="true" />
                 {passkeysLoading ? 'Chargement…' : 'Actualiser'}
               </button>
             </div>
@@ -1454,7 +1477,7 @@ export default function Settings() {
                       <td style={{ padding: '8px 4px', color: 'var(--muted)' }}>{k.username || '—'}</td>
                       <td style={{ padding: '8px 4px', color: 'var(--muted)' }}>{(k.created_at || '').slice(0, 16).replace('T', ' ')}</td>
                       <td className="row-actions-cell" style={{ padding: '8px 4px' }}>
-                        <button type="button" className="secondary" onClick={() => renamePasskey(k.id, k.label || '')}>Renommer</button>
+                        <button type="button" className="secondary" onClick={() => renamePasskey(k.id, k.label || '')}><Pencil size={14} aria-hidden="true" /><span>Renommer</span></button>
                         <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => void deletePasskey(k.id, k.label || '')} />
                       </td>
                     </tr>
@@ -2330,7 +2353,7 @@ export default function Settings() {
                       setDunningSaving(false);
                     }
                   }}
-                >
+                ><TriageSave size={14} aria-hidden="true" />
                   {dunningSaving ? 'Enregistrement…' : 'Enregistrer les relances'}
                 </button>
                 <button
@@ -2344,7 +2367,7 @@ export default function Settings() {
                       flash(e?.message || 'Erreur lors de l’exécution', 'error');
                     }
                   }}
-                >
+                ><TriageCalendarDays size={14} aria-hidden="true" />
                   Exécuter maintenant
                 </button>
               </div>
@@ -2802,7 +2825,7 @@ export default function Settings() {
             />
             {catalogDialogError && <p role="alert">{catalogDialogError}</p>}
             <div className="catalog-dialog-actions">
-            <button type="button" className="secondary" disabled={catSaving} onClick={closeCategoryDialog}>Annuler</button>
+            <button type="button" className="secondary" disabled={catSaving} onClick={closeCategoryDialog}><SweepX size={14} aria-hidden="true" />Annuler</button>
             <button
               type="button"
               disabled={catSaving}
@@ -2829,7 +2852,7 @@ export default function Settings() {
                 } catch (e: any) { setCatalogDialogError(e.message || 'Enregistrement impossible.'); }
                 finally { setCatSaving(false); }
               }}
-            >
+            ><TriageSave size={14} aria-hidden="true" />
               {catSaving ? '…' : editingCat ? 'Enregistrer' : '+ Ajouter'}
             </button>
             </div>
@@ -2858,7 +2881,7 @@ export default function Settings() {
                             setCatDesc(cat.description || '');
                           }}
                         >
-                          Modifier
+                          <Pencil size={14} aria-hidden="true" /><span>Modifier</span>
                         </button>
                       ) : null}
                       <TimedUndoDelete iconOnly width="34px"
@@ -2896,7 +2919,7 @@ export default function Settings() {
             <CatalogNames kind="unit" value={unitNames} onChange={setUnitNames} disabled={catSaving} />
             {catalogDialogError && <p role="alert">{catalogDialogError}</p>}
             <div className="catalog-dialog-actions">
-            <button type="button" className="secondary" disabled={catSaving} onClick={closeUnitDialog}>Annuler</button>
+            <button type="button" className="secondary" disabled={catSaving} onClick={closeUnitDialog}><SweepX size={14} aria-hidden="true" />Annuler</button>
             <button type="button" disabled={catSaving} onClick={async () => {
               const name = unitNames.fr.trim() || unitNames.en.trim() || unitNames.ar.trim();
               if (!name) { setCatalogDialogError('Nom obligatoire.'); return; }
@@ -2919,7 +2942,7 @@ export default function Settings() {
                 } catch { toast('Enregistré, mais actualisation des unités impossible. Actualisez la page.', 'error'); }
               } catch (e: any) { setCatalogDialogError(e.message || 'Enregistrement impossible.'); }
               finally { setCatSaving(false); }
-            }}>{editingUnit ? 'Enregistrer' : '+ Ajouter unité'}</button>
+            }}><TriageSave size={14} aria-hidden="true" />{editingUnit ? 'Enregistrer' : '+ Ajouter unité'}</button>
             </div>
           </div></SettingsUserDialog>}
           <div className="table-wrap">
@@ -2932,7 +2955,7 @@ export default function Settings() {
                     <td className="row-actions-cell">
                       {u.id ? (
                           <button type="button" className="secondary" data-visual-review="unit-edit"
-                            onClick={() => { setEditingUnit(u); setUnitNames({ fr: u.name_fr || (u.name_en || u.name_ar ? '' : u.name || ''), en: u.name_en || '', ar: u.name_ar || '' }); setUnitDialogOpen(true); }}>Modifier</button>
+                            onClick={() => { setEditingUnit(u); setUnitNames({ fr: u.name_fr || (u.name_en || u.name_ar ? '' : u.name || ''), en: u.name_en || '', ar: u.name_ar || '' }); setUnitDialogOpen(true); }}><Pencil size={14} aria-hidden="true" /><span>Modifier</span></button>
                       ) : null}
                           <TimedUndoDelete iconOnly width="34px"
                             deleteLabel="Supprimer"
@@ -3024,8 +3047,8 @@ export default function Settings() {
             </div>
             {journalView === 'all' && <nav className="journal-quick-nav" aria-label={translateText('Accès aux journaux')}>
               <span>{translateText('Deux journaux séparés · période sélectionnée')}</span>
-              <button type="button" className="secondary" onClick={() => document.getElementById('journal-audit')?.scrollIntoView()}>{translateText('Voir l’historique')}</button>
-              <button type="button" className="secondary" onClick={() => document.getElementById('journal-api')?.scrollIntoView()}>{translateText('Voir les appels API')}</button>
+              <button type="button" className="secondary" onClick={() => document.getElementById('journal-audit')?.scrollIntoView()}><TriageEye size={14} aria-hidden="true" />{translateText('Voir l’historique')}</button>
+              <button type="button" className="secondary" onClick={() => document.getElementById('journal-api')?.scrollIntoView()}><TriageEye size={14} aria-hidden="true" />{translateText('Voir les appels API')}</button>
             </nav>}
             {journalView !== 'api' && <section id="journal-audit" className="ac-panel ac-audit-table-panel" aria-label="Événements du journal">
             <h3>Historique détaillé</h3>
@@ -3463,7 +3486,7 @@ export default function Settings() {
               } finally {
                 setBackupBusy(false);
               }
-            }}>Sauvegarder maintenant</button>
+            }}><TriageCalendarDays size={14} aria-hidden="true" />Sauvegarder maintenant</button>
             <button type="button" className="secondary" disabled={restoreBusy || backupBusy} onClick={async () => {
               try {
                 const r = await api.backupStatus();
@@ -3475,10 +3498,10 @@ export default function Settings() {
               } catch (e: any) {
                 toast(e?.message || 'Statut indisponible', 'error');
               }
-            }}>Statut</button>
+            }}><FollowActivity size={14} aria-hidden="true" />Statut</button>
             <button type="button" className="secondary" disabled={restoreBusy || backupBusy} title="Actualiser la liste déroulante" onClick={async () => {
               await loadBackupList(false);
-            }}>↻ Actualiser</button>
+            }}><TriageRefreshCw size={14} aria-hidden="true" />↻ Actualiser</button>
           </div>
           </section>
 
@@ -3915,7 +3938,7 @@ export default function Settings() {
               </div>
             </div>
             {newUserError && <p role="alert">{newUserError}</p>}
-            <div className="modal-actions"><button type="button" className="secondary" onClick={closeUserCreate}>Annuler</button><button type="submit">Créer l&apos;utilisateur</button></div>
+            <div className="modal-actions"><button type="button" className="secondary" onClick={closeUserCreate}><SweepX size={14} aria-hidden="true" />Annuler</button><button type="submit"><TriagePlus size={14} aria-hidden="true" />Créer l&apos;utilisateur</button></div>
             </form></SettingsUserDialog>}
 
             {editingUser && !pwOpen && (
@@ -3961,8 +3984,8 @@ export default function Settings() {
                       await reloadAdmin();
                     });
                     setPwOpen(true);
-                  }}>Enregistrer</button>
-                  <button type="button" className="secondary" onClick={() => setEditingUser(null)}>Annuler</button>
+                  }}><SweepSave size={14} aria-hidden="true" />Enregistrer</button>
+                  <button type="button" className="secondary" onClick={() => setEditingUser(null)}><SweepX size={14} aria-hidden="true" />Annuler</button>
                 </div>
               </SettingsUserDialog>
             )}
@@ -3992,7 +4015,7 @@ export default function Settings() {
                     <td className="row-actions-cell">
                       <button type="button" className="secondary"
                         onClick={() => setEditingUser({ ...u, password: '' })}>
-                        Modifier
+                        <Pencil size={14} aria-hidden="true" /><span>Modifier</span>
                       </button>
                       <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => deleteUser(u.id, u.username)} />
                     </td>
@@ -4084,7 +4107,7 @@ export default function Settings() {
                     setSaveMsg('');
                   }
                 }}
-              >
+              ><FollowDownload size={14} aria-hidden="true" />
                 JSON
               </button>
               <button
@@ -4103,7 +4126,7 @@ export default function Settings() {
                     setSaveMsg('');
                   }
                 }}
-              >
+              ><SweepFileSpreadsheet size={14} aria-hidden="true" />
                 CSV
               </button>
             </div>
@@ -4137,7 +4160,7 @@ export default function Settings() {
                     flash(e?.message || 'Échec', 'error');
                   }
                 }}
-              >
+              ><FollowActivity size={14} aria-hidden="true" />
                 Statut intégrité
               </button>
               <button
@@ -4156,7 +4179,7 @@ export default function Settings() {
                     flash(e?.message || 'Échec régression', 'error');
                   }
                 }}
-              >
+              ><FollowPlay size={14} aria-hidden="true" />
                 Lancer régression E2E
               </button>
             </div>
@@ -4193,7 +4216,7 @@ export default function Settings() {
                     toast(e?.message || 'Échec export', 'error');
                   }
                 }}
-              >
+              ><TriageDownload size={14} aria-hidden="true" />
                 Exporter les paramètres (JSON)
               </button>
               <button
@@ -4203,7 +4226,7 @@ export default function Settings() {
                   setActiveTab('audit');
                   try { setSearchParams({ tab: 'audit' }, { replace: true, state: location.state }); } catch { /* */ }
                 }}
-              >
+              ><TriageEye size={14} aria-hidden="true" />
                 Voir le journal d’audit
               </button>
               <button
@@ -4221,7 +4244,7 @@ export default function Settings() {
                   });
                   setPwOpen(true);
                 }}
-              >
+              ><FollowLock size={14} aria-hidden="true" />
                 Action protégée (mot de passe)
               </button>
             </div>
@@ -4401,8 +4424,8 @@ function PeriodLockPanel() {
       </div>
       {canEditPeriod ? (
         <div style={{ display: 'flex', gap: 8 }}>
-          <button type="button" onClick={() => save(false)}>Enregistrer la clôture</button>
-          <button type="button" className="secondary" onClick={() => save(true)}>Rouvrir</button>
+          <button type="button" onClick={() => save(false)}><TriageSave size={14} aria-hidden="true" />Enregistrer la clôture</button>
+          <button type="button" className="secondary" onClick={() => save(true)}><FollowUnlock size={14} aria-hidden="true" />Rouvrir</button>
         </div>
       ) : (
         <p style={{ fontSize: 13, color: 'var(--muted)' }}>Lecture seule — contactez le propriétaire.</p>
@@ -4465,10 +4488,10 @@ function DocPreviewPanel() {
               Le QR de vérification est fictif. Voulez-vous ajouter un exemple de QR « situation client » sur cet aperçu ?
             </p>
             <div className="modal-actions" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="secondary" onClick={() => { setAskReceipt(false); openPreview('receipt', '0'); }}>
+              <button type="button" className="secondary" onClick={() => { setAskReceipt(false); openPreview('receipt', '0'); }}><FollowQrCode size={14} aria-hidden="true" />
                 Sans QR situation
               </button>
-              <button type="button" className="primary" onClick={() => { setAskReceipt(false); openPreview('receipt', '1'); }}>
+              <button type="button" className="primary" onClick={() => { setAskReceipt(false); openPreview('receipt', '1'); }}><FollowQrCode size={14} aria-hidden="true" />
                 Avec QR situation
               </button>
             </div>

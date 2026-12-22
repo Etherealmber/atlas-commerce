@@ -1,6 +1,9 @@
+import { FileText as FollowFileText } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
-import { ArrowRight, Ban, FilePlus2, Pencil } from 'lucide-react';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
+import { ArrowRight, Ban, FileDown, FilePlus2, Mail, Pencil, Save, X } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import './quote-actions.css';
@@ -424,12 +427,9 @@ export default function Quotes() {
                           <span>Facturer</span>
                         </button>
                       )}
-                      {q.status !== 'cancelled' && (
-                        <button type="button" className="danger" onClick={() => cancelQuote(q.id)} disabled={saving}>
-                          <Ban size={14} aria-hidden="true" />
-                          <span>Annuler</span>
-                        </button>
-                      )}
+                      {q.status !== 'cancelled' && <RowActionsMenu label={`Plus d’actions pour ${q.number}`} actions={[
+                        { key: 'cancel', label: 'Annuler le devis', icon: <Ban size={15} />, tone: 'danger', disabled: saving, onSelect: () => cancelQuote(q.id) },
+                      ]} />}
                       <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
@@ -639,13 +639,13 @@ export default function Quotes() {
               Choisissez le document cible. Le stock sera déduit dans les deux cas. Pour une vente rapide, les prix unitaires du devis sont conservés et la TVA est supprimée.
             </p>
             <div className="form-actions" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
-              <button type="button" disabled={saving} onClick={() => convertTo(convertId, 'invoice')}>
+              <button type="button" disabled={saving} onClick={() => convertTo(convertId, 'invoice')}><FollowFileText size={14} aria-hidden="true" />
                 → Facture de vente (FA)
               </button>
-              <button type="button" className="secondary" disabled={saving} onClick={() => convertTo(convertId, 'quick_sale')}>
+              <button type="button" className="secondary" disabled={saving} onClick={() => convertTo(convertId, 'quick_sale')}><FollowFileText size={14} aria-hidden="true" />
                 → Vente rapide (VR)
               </button>
-              <button type="button" className="ghost" disabled={saving} onClick={() => setConvertId(null)}>
+              <button type="button" className="ghost" disabled={saving} onClick={() => setConvertId(null)}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
             </div>
@@ -657,6 +657,9 @@ export default function Quotes() {
         <FloatingPortal><div className="modal-overlay" onClick={() => !saving && resetForm()}>
           <div
             className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Détails du devis"
             style={{ maxWidth: 920, width: '96vw', maxHeight: '92vh', overflow: 'auto' }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -813,24 +816,24 @@ export default function Quotes() {
             <div className="form-actions" style={{ flexWrap: 'wrap' }}>
               {!editLocked && (
                 <button type="button" onClick={saveEdit} disabled={saving}>
-                  {saving ? 'Enregistrement…' : 'Enregistrer les modifications'}
+                  <Save size={14} aria-hidden="true" /><span>{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</span>
                 </button>
               )}
-              <button type="button" className="secondary" onClick={() => printDoc(detailQuote.id)}>PDF</button>
-              <button type="button" className="secondary" onClick={() => sendQuoteEmail(detailQuote)}>E-mail</button>
-              {!editLocked && detailQuote.status !== 'cancelled' && (
-                <button type="button" onClick={() => { const id = detailQuote.id; resetForm(); setConvertId(id); }}>
-                  → Facturer
-                </button>
-              )}
+              {editLocked && <button type="button" className="secondary" onClick={() => printDoc(detailQuote.id)}><FileDown size={14} aria-hidden="true" /><span>PDF</span></button>}
+              {editLocked && <button type="button" className="secondary" onClick={() => sendQuoteEmail(detailQuote)}><Mail size={14} aria-hidden="true" /><span>E-mail</span></button>}
               {!editLocked && (
                 <button type="button" className="danger" onClick={() => cancelQuote(detailQuote.id)} disabled={saving}>
-                  Annuler le devis
+                  <Ban size={14} aria-hidden="true" /><span>Annuler le devis</span>
                 </button>
               )}
               <button type="button" className="secondary" onClick={() => resetForm()} disabled={saving}>
-                Fermer
+                <X size={14} aria-hidden="true" /><span>Fermer</span>
               </button>
+              {!editLocked && <RowActionsMenu label="Plus d’actions sur le devis" actions={[
+                { key: 'pdf', label: 'PDF', icon: <FileDown size={15} />, onSelect: () => printDoc(detailQuote.id) },
+                { key: 'email', label: 'E-mail', icon: <Mail size={15} />, onSelect: () => sendQuoteEmail(detailQuote) },
+                ...(detailQuote.status !== 'cancelled' ? [{ key: 'convert', label: 'Facturer', icon: <ArrowRight size={15} />, onSelect: () => { const id = detailQuote.id; resetForm(); setConvertId(id); } }] : []),
+              ]} />}
             </div>
           </div>
         </div></FloatingPortal>

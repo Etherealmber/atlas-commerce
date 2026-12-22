@@ -443,7 +443,7 @@ describe('Rivet demo actor sandbox', () => {
     const rivet = makeRivetHarness();
     const fp = (await sha256Hex('atlas-demo-fingerprint|fp:same-device')).slice(0, 32);
     const hub = rivet.actorFor(`demo:${fp}`);
-    const env = { JWT_SECRET: 'demo-test', RIVET_TOKEN: 'test-token' } as any;
+    const env = { JWT_SECRET: 'demo-test', RIVET_TOKEN: 'test-token', SEED_DEMO: 'true' } as any;
     const login = () => handleDemoRequest(
       new Request('https://localhost/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Atlas-Client': 'android' }, body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'same-device' }) }),
       env,
@@ -703,7 +703,7 @@ it('restarts the same device after idle expiry while enforcing both daily networ
   const hub = rivet.actorFor(`demo:${fp}`);
   await hub.seedMeta({ started_at: now - DEMO_IDLE_MS - 1, expires_at: now - 1, gen: 1, seeded: true });
   const req = new Request('https://example.com/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip }, body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'abc', client: 'android' }) });
-  const env = { JWT_SECRET: 'demo-test', RIVET_TOKEN: 'test-token' } as any;
+  const env = { JWT_SECRET: 'demo-test', RIVET_TOKEN: 'test-token', SEED_DEMO: 'true' } as any;
   const response = await handleDemoRequest(req, env, {} as any, async () => Response.json({ success: true, token: 'inner' }), async () => ({ ok: true }), undefined, rivet.createClientFactory);
   expect(response?.status).toBe(200);
   expect(rivet.actors.has(`demo-login-ip:${ipKey}`)).toBe(true);
@@ -846,4 +846,21 @@ describe('authenticated demo entry', () => {
     expect(verify).toHaveBeenCalledTimes(1);
     expect(app).not.toHaveBeenCalled();
   });
+});
+
+it('does not seed a new production demo sandbox unless explicitly enabled', async () => {
+  const rivet = makeRivetHarness();
+  const fp = (await sha256Hex('atlas-demo-fingerprint|fp:seed-disabled')).slice(0, 32);
+  const env = { ENVIRONMENT: 'production', JWT_SECRET: 'demo-test', RIVET_TOKEN: 'test-token' } as any;
+  const request = new Request('https://localhost/api/auth/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'seed-disabled' }),
+  });
+  const dispatch = vi.fn();
+  const result = await handleDemoRequest(request, env, {} as any, dispatch, async () => ({ ok: true }), undefined, rivet.createClientFactory);
+  expect(result?.status).toBe(503);
+  expect(await result?.json()).toMatchObject({ code: 'DEMO_DISABLED' });
+  expect(dispatch).not.toHaveBeenCalled();
+  const meta = await rivet.actorFor(`demo:${fp}`).meta();
+  expect(meta.seeded).toBe(false);
 });

@@ -1,3 +1,5 @@
+import { Check as TriageCheck } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import { prepareDocumentVisionInput } from '../lib/documentVisionInput';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
@@ -488,8 +490,10 @@ export default function Bills() {
               onConfirm={() => openDelete()}
             />
           )}
-          <button className="secondary" title="PDF Dettes" onClick={() => openReport('/api/reports/payables')}><FileDown size={16} aria-hidden="true" /><span className="tpa-label">PDF Dettes</span></button>
           <button title="Nouvelle facture d'achat" onClick={() => { setModalError(''); setShowModal(true); }}><Plus size={16} aria-hidden="true" /><span className="tpa-label">Nouvelle facture d&apos;achat</span></button>
+          <RowActionsMenu label="Plus d’actions des achats" actions={[
+            { key: 'payables', label: 'PDF des dettes', icon: <FileDown size={15} />, onSelect: () => openReport('/api/reports/payables') },
+          ]} />
         </TopPageActions>
       </div>
 
@@ -1048,10 +1052,10 @@ export default function Bills() {
 
             <ModalFormError message={modalError} />
             <div className="form-actions">
-              <button type="button" onClick={submitPay} disabled={saving}>
+              <button type="button" onClick={submitPay} disabled={saving}><TriageCheck size={14} aria-hidden="true" />
                 {saving ? '…' : payMode === 'full' ? 'Valider le règlement intégral' : 'Enregistrer ce paiement'}
               </button>
-              <button type="button" className="secondary" onClick={() => { setModalError(''); setPayTarget(null); }} disabled={saving}>Annuler</button>
+              <button type="button" className="secondary" onClick={() => { setModalError(''); setPayTarget(null); }} disabled={saving}><SweepX size={14} aria-hidden="true" />Annuler</button>
             </div>
           </div>
         </div></FloatingPortal>
@@ -1103,11 +1107,11 @@ export default function Bills() {
             </table>
             <ModalFormError message={modalError} />
             <div className="form-actions" style={{ marginTop: 16 }}>
-              <button type="button" disabled={receiveBusy || receiveNeedsReview} onClick={() => void submitReceive()}>
+              <button type="button" disabled={receiveBusy || receiveNeedsReview} onClick={() => void submitReceive()}><TriageCheck size={14} aria-hidden="true" />
                 {receiveBusy ? 'Enregistrement…' : 'Valider la réception'}
               </button>
-              {receiveNeedsReview && <button type="button" className="secondary" disabled={receiveBusy} onClick={() => void submitReceive(true)}>Vérifier avec le même identifiant</button>}
-              <button type="button" className="secondary" disabled={receiveBusy} onClick={() => { receiveOpenGeneration.current++; pendingReceipt.current = null; setReceiveNeedsReview(false); setModalError(''); setReceiveBill(null); }}>Fermer</button>
+              {receiveNeedsReview && <button type="button" className="secondary" disabled={receiveBusy} onClick={() => void submitReceive(true)}><TriageCheck size={14} aria-hidden="true" />Vérifier avec le même identifiant</button>}
+              <button type="button" className="secondary" disabled={receiveBusy} onClick={() => { receiveOpenGeneration.current++; pendingReceipt.current = null; setReceiveNeedsReview(false); setModalError(''); setReceiveBill(null); }}><SweepX size={14} aria-hidden="true" />Fermer</button>
             </div>
           </div>
         </div></FloatingPortal>

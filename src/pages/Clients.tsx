@@ -1,3 +1,6 @@
+import { Mail as FollowMail } from 'lucide-react';
+import { Eye as TriageEye } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import TopPageActions from '../components/TopPageActions';
 import { BarChart3, FileText, UserPlus } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
@@ -550,10 +553,10 @@ export default function Clients() {
                     setMailChoice(null);
                     if (email) window.location.href = `mailto:${email}`;
                   }}
-                >
+                ><FollowMail size={14} aria-hidden="true" />
                   Ouvrir le client mail
                 </button>
-                <button type="button" className="secondary" onClick={() => setMailChoice(null)}>
+                <button type="button" className="secondary" onClick={() => setMailChoice(null)}><SweepX size={14} aria-hidden="true" />
                   Annuler
                 </button>
               </div>
@@ -581,7 +584,7 @@ export default function Clients() {
                     });
                     setSitChoice(null);
                   }}
-                >
+                ><TriageEye size={14} aria-hidden="true" />
                   Synthèse
                 </button>
                 <button
@@ -596,10 +599,10 @@ export default function Clients() {
                     });
                     setSitChoice(null);
                   }}
-                >
+                ><TriageEye size={14} aria-hidden="true" />
                   Détail complet (produits)
                 </button>
-                <button type="button" className="secondary" onClick={() => setSitChoice(null)}>
+                <button type="button" className="secondary" onClick={() => setSitChoice(null)}><SweepX size={14} aria-hidden="true" />
                   Annuler
                 </button>
               </div>

@@ -113,6 +113,8 @@ export interface Env {
   MAIL_BODY_ENCRYPTION_KEY?: string;
   RESEND_FROM?: string;
   ENVIRONMENT: string;
+  APP_ENV?: string;
+  SEED_DEMO?: string;
   EMAIL: {
     send: (msg: {
       to: string;

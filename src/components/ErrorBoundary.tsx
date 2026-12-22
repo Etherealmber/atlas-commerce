@@ -1,3 +1,5 @@
+import { House as TriageHouse } from 'lucide-react';
+import { RefreshCw as SweepRefreshCw } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { reportCrash } from '../lib/crashReporter';
 
@@ -130,7 +132,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 fontWeight: 700,
                 cursor: 'pointer',
               }}
-            >
+            ><SweepRefreshCw size={14} aria-hidden="true" />
               Actualiser
             </button>
             <button
@@ -145,7 +147,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 fontWeight: 600,
                 cursor: 'pointer',
               }}
-            >
+            ><TriageHouse size={14} aria-hidden="true" />
               Accueil
             </button>
           </div>

@@ -1,3 +1,4 @@
+import { Check as TriageCheck, X as TriageX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { api } from '../api';
@@ -206,10 +207,10 @@ export default function LoginQr() {
 
         {status === 'confirm' ? (
           <div className="login-qr-actions">
-            <button type="button" className="login-qr-btn login-qr-btn--ok" disabled={busy} onClick={() => void onAccept()}>
+            <button type="button" className="login-qr-btn login-qr-btn--ok" disabled={busy} onClick={() => void onAccept()}><TriageCheck size={14} aria-hidden="true" />
               {busy ? '…' : 'Accepter'}
             </button>
-            <button type="button" className="login-qr-btn login-qr-btn--no" disabled={busy} onClick={() => void onRefuse()}>
+            <button type="button" className="login-qr-btn login-qr-btn--no" disabled={busy} onClick={() => void onRefuse()}><TriageX size={14} aria-hidden="true" />
               Refuser
             </button>
           </div>

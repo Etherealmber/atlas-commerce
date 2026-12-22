@@ -34,6 +34,13 @@
   animation: prompt-bar-pop 180ms var(--pb-ease-out) both;
 }
 
+.prompt-bar__advanced-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+}
+
 .prompt-bar__menu[data-kind='model'] {
   right: auto;
   width: 200px;

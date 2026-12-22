@@ -1,5 +1,8 @@
+import { Pencil as TriagePencil, Save as TriageSave } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { Ban, Pencil, Printer, RotateCcw, Truck } from 'lucide-react';
 import { openDeliveryNote } from '../lib/deliveryNote';
 import { useEffect, useRef, useState } from 'react';
@@ -324,20 +327,6 @@ export default function QuickSaleDetail() {
               <span className="tpa-label">Bon de livraison</span>
             </button>
           )}
-          {!cancelled && !editingInfo && (
-            <button
-              type="button"
-              className="secondary"
-              title="Modifier le client et les infos"
-              onClick={() => {
-                setEditingInfo(true);
-                requestAnimationFrame(() => infoCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
-              }}
-            >
-              <Pencil size={16} aria-hidden="true" />
-              <span className="tpa-label">Modifier infos</span>
-            </button>
-          )}
           {canEditLines && !editingLines && (
             <button
               type="button"
@@ -351,12 +340,15 @@ export default function QuickSaleDetail() {
               <span className="tpa-label">Modifier lignes</span>
             </button>
           )}
-          {!cancelled && ticket.status !== 'remboursement' && (
-            <button type="button" className="secondary" title="Créer un remboursement" onClick={goRefund}>
-              <RotateCcw size={16} aria-hidden="true" />
-              <span className="tpa-label">Créer un remboursement</span>
-            </button>
-          )}
+          <RowActionsMenu label="Plus d’actions du ticket" actions={[
+            ...(!cancelled && !editingInfo ? [{
+              key: 'edit-info', label: 'Modifier les informations', icon: <Pencil size={15} />,
+              onSelect: () => { setEditingInfo(true); requestAnimationFrame(() => infoCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })); },
+            }] : []),
+            ...(!cancelled && ticket.status !== 'remboursement' ? [{
+              key: 'refund', label: 'Créer un remboursement', icon: <RotateCcw size={15} />, onSelect: goRefund,
+            }] : []),
+          ]} />
         </TopPageActions>
       </div>
 
@@ -368,14 +360,14 @@ export default function QuickSaleDetail() {
             <h3 style={{ fontSize: 15, margin: 0 }}>Client &amp; infos</h3>
             {!cancelled && !editingInfo ? (
               <button type="button" className="secondary" style={{ fontSize: 12 }} onClick={() => setEditingInfo(true)}>
-                Modifier
+                <TriagePencil size={14} aria-hidden="true" /> Modifier
               </button>
             ) : editingInfo ? (
               <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" onClick={() => void saveInfo()} disabled={savingInfo}>
+                <button type="button" onClick={() => void saveInfo()} disabled={savingInfo}><TriageSave size={14} aria-hidden="true" />
                   {savingInfo ? '…' : 'Enregistrer'}
                 </button>
-                <button type="button" className="secondary" onClick={() => setEditingInfo(false)} disabled={savingInfo}>
+                <button type="button" className="secondary" onClick={() => setEditingInfo(false)} disabled={savingInfo}><SweepX size={14} aria-hidden="true" />
                   Annuler
                 </button>
               </div>
@@ -551,10 +543,10 @@ export default function QuickSaleDetail() {
               <textarea rows={2} value={notesEdit} onChange={(e) => setNotesEdit(e.target.value)} />
             </div>
             <div className="form-actions">
-              <button type="button" onClick={() => void saveLines()} disabled={savingLines}>
+              <button type="button" onClick={() => void saveLines()} disabled={savingLines}><TriageSave size={14} aria-hidden="true" />
                 {savingLines ? 'Enregistrement…' : 'Enregistrer les lignes'}
               </button>
-              <button type="button" className="secondary" onClick={() => setEditingLines(false)} disabled={savingLines}>
+              <button type="button" className="secondary" onClick={() => setEditingLines(false)} disabled={savingLines}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
             </div>

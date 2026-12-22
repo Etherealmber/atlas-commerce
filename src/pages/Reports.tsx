@@ -1,3 +1,4 @@
+import { Check as TriageCheck } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { DateRangePicker } from '../components/DatePicker';
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import PageSkeleton from '../components/PageSkeleton';
 import { openReport } from '../lib/reports';
 import { api } from '../api';
@@ -181,21 +183,15 @@ export default function Reports() {
           </button>
           <button
             type="button"
-            className="secondary"
-            title="Employés & paie"
-            onClick={() => openHtmlReport('/api/reports/employees')}
-          >
-            <Layers size={16} aria-hidden="true" />
-            <span className="tpa-label">Paie PDF</span>
-          </button>
-          <button
-            type="button"
             title="Pack rapports"
             onClick={() => openHtmlReport('/api/reports/combined')}
           >
             <PackageCheck size={16} aria-hidden="true" />
             <span className="tpa-label">Pack rapports</span>
           </button>
+          <RowActionsMenu label="Plus d’actions de rapport" actions={[
+            { key: 'payroll', label: 'Employés et paie PDF', icon: <Layers size={15} />, onSelect: () => openHtmlReport('/api/reports/employees') },
+          ]} />
         </TopPageActions>
       </div>
 
@@ -646,7 +642,7 @@ export default function Reports() {
                       setFecBusy(false);
                     }
                   }}
-                >
+                ><TriageCheck size={14} aria-hidden="true" />
                   {fecBusy ? 'Vérification…' : 'Vérifier l’équilibre (aperçu)'}
                 </button>
                 <button

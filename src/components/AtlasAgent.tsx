@@ -1,3 +1,6 @@
+import { MessageSquare as FollowMessageSquare } from 'lucide-react';
+import { X as TriageX } from 'lucide-react';
+import { Check as SweepCheck, RefreshCw as SweepRefreshCw, X as SweepX } from 'lucide-react';
 import { useAgentPreferences } from '../lib/useAgentPreferences';
 import { exportProgress, exportReasoning, type ProgressEntry, type SavedProgress } from '../lib/agentExportActivity';
 import AgentPageScrollbar from './agent/AgentPageScrollbar';
@@ -30,6 +33,7 @@ import { createPortal } from 'react-dom';
 import { AgentMarkdown } from './agent/AgentMarkdown';
 import { AgentClarification, clarificationText, isStreamingClarification, parseClarification } from './agent/AgentClarification';
 import ImageAnnotator from './ui/ImageAnnotator';
+import { RowActionsMenu } from './ui/RowActionsMenu';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { getApiBase } from '../config';
@@ -1817,11 +1821,11 @@ export default function AtlasAgent() {
           <label className="atlas-agent-history-search"><Search size={15} aria-hidden="true" /><input aria-label="Rechercher dans les conversations" placeholder="Rechercher…" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} /></label>
           <div className="atlas-agent-history-caption">Conversations récentes</div>
           {historyLoading && <p className="atlas-agent-history-error" role="status" aria-busy="true"><span className="atlas-agent-history-spinner" aria-hidden="true" /> Chargement de l’historique…</p>}
-          {historyError && <p className="atlas-agent-history-error" role="status">L’historique des conversations est indisponible. <button type="button" onClick={() => setHistoryRetry(n => n + 1)}>Réessayer</button></p>}
+          {historyError && <p className="atlas-agent-history-error" role="status">L’historique des conversations est indisponible. <button type="button" onClick={() => setHistoryRetry(n => n + 1)}><SweepRefreshCw size={14} aria-hidden="true" />Réessayer</button></p>}
           {historyPending && <p className="atlas-agent-history-error" role="status">Certains titres se chargent à l’ouverture.</p>}
           {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
           <div className="atlas-agent-workspace-threads">
-            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}><span dir="auto" data-no-i18n>{thread.title}</span></button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+            {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-sidebar-thread${thread.id === threadId ? ' is-current' : ''}`} aria-current={thread.id === threadId ? 'page' : undefined} onClick={() => switchThread(thread.id)}><FollowMessageSquare size={14} aria-hidden="true" /><span dir="auto" data-no-i18n>{thread.title}</span></button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
           </div>
         </nav>}
         <div className="atlas-agent-main">
@@ -1837,7 +1841,7 @@ export default function AtlasAgent() {
               <div className="atlas-agent-history-caption">Conversations récentes</div>
               {deleteError && <p className="atlas-agent-history-error" role="alert">{deleteError}</p>}
               <div className="atlas-agent-history-list">
-                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><span dir="auto" data-no-i18n>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
+                {visibleThreads.length ? visibleThreads.map((thread) => <div className="atlas-agent-thread-row" key={thread.id}><button type="button" disabled={busy || loadingThread || !!deletingThread} className={`atlas-agent-history-choice${thread.id === threadId ? ' is-current' : ''}`} onClick={() => switchThread(thread.id)}><FollowMessageSquare size={14} aria-hidden="true" /><span dir="auto" data-no-i18n>{thread.title}</span>{thread.id === threadId && <span aria-label="Conversation actuelle">•</span>}</button><button type="button" className="atlas-agent-thread-delete" aria-label={`Supprimer ${thread.title}`} title="Supprimer la conversation" disabled={busy || loadingThread || !!deletingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => setDeleteCandidate({ ...thread, sameSession: captureBoundSession() })}><Trash2 size={15} /></button></div>) : <p>Aucune conversation trouvée.</p>}
               </div>
               <button type="button" className="atlas-agent-history-new" disabled={busy || loadingThread || syncStatus === 'pending' || syncStatus === 'saving'} onClick={() => switchThread(newThreadId())}><Plus size={15} /> Nouvelle conversation</button>
             </div>}
@@ -1846,28 +1850,14 @@ export default function AtlasAgent() {
           <div className="atlas-agent-head-actions">
 <button type="button" className="atlas-agent-iconbtn" aria-label={expanded ? 'Réduire le panneau' : 'Agrandir le panneau'} aria-pressed={expanded} title={expanded ? 'Réduire' : 'Agrandir'} onClick={() => setExpanded((value) => !value)}>{expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
 <button type="button" className="atlas-agent-iconbtn atlas-agent-new" disabled={busy} aria-label="Nouvelle conversation" title="Nouvelle conversation" onClick={() => switchThread(newThreadId())}><Plus size={18} /></button>
-<button
-              type="button"
-              className={`atlas-agent-iconbtn${showExtras ? ' on' : ''}`}
-              title={showExtras ? 'Masquer les raccourcis' : 'Afficher les raccourcis'}
-              aria-pressed={showExtras}
-              aria-label={showExtras ? 'Masquer les raccourcis' : 'Afficher les raccourcis'}
-              onClick={() => {
-                setShowExtras((v) => {
-                  const next = !v;
-                  try { localStorage.setItem('atlas_agent_show_extras', next ? '1' : '0'); } catch { /* */ }
-                  return next;
-                });
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden>
-                {showExtras ? (
-                  <><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="2.6" /></>
-                ) : (
-                  <><path d="M3 3l18 18" /><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.8 8.6 2 12 2 12s3.6 7 10 7c1.5 0 2.9-.4 4.1-1" /></>
-                )}
-              </svg>
-            </button>
+<RowActionsMenu label="Plus d’actions de l’agent" actions={[{
+              key: 'extras', label: showExtras ? 'Masquer les raccourcis' : 'Afficher les raccourcis', icon: <Eye size={16} />, checked: showExtras,
+              onSelect: () => setShowExtras((value) => {
+                const next = !value;
+                try { localStorage.setItem('atlas_agent_show_extras', next ? '1' : '0'); } catch { /* */ }
+                return next;
+              }),
+            }]} />
             <button type="button" className="atlas-agent-close" aria-label="Fermer" title="Fermer" onClick={() => {
           setOpen(false);
           try {
@@ -1893,16 +1883,16 @@ export default function AtlasAgent() {
           {syncStatus === 'conflict' && <button type="button" className="secondary" disabled={busy} onClick={saveConflictAsNew}>Enregistrer une copie</button>}
         </div>}
 
-        {msgs.some(m => m.partial) && <div className="atlas-agent-sync-status" role="alert">Réponse partielle non confirmée, conservée seulement dans cette fenêtre. Copiez-la avant de fermer ou d’abandonner ; une action peut déjà avoir été lancée. <button type="button" className="secondary" onClick={() => setMsgs(current => current.filter(m => !m.partial))}>Abandonner la réponse partielle</button></div>}
+        {msgs.some(m => m.partial) && <div className="atlas-agent-sync-status" role="alert">Réponse partielle non confirmée, conservée seulement dans cette fenêtre. Copiez-la avant de fermer ou d’abandonner ; une action peut déjà avoir été lancée. <button type="button" className="secondary" onClick={() => setMsgs(current => current.filter(m => !m.partial))}><TriageX size={14} aria-hidden="true" />Abandonner la réponse partielle</button></div>}
 
         {pendingAction && (
           <div className="atlas-agent-confirm-card" role="status">
             <p>{pendingAction.label}</p>
             <div className="atlas-agent-confirm-actions">
-              <button type="button" className="secondary" onClick={() => setPendingAction(null)}>
+              <button type="button" className="secondary" onClick={() => setPendingAction(null)}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
-              <button type="button" onClick={() => void applyAction(pendingAction, true)}>
+              <button type="button" onClick={() => void applyAction(pendingAction, true)}><SweepCheck size={14} aria-hidden="true" />
                 Confirmer
               </button>
             </div>
@@ -2017,17 +2007,6 @@ export default function AtlasAgent() {
                   >
                     <IconCopy />
                   </button>
-                  {m.prompt && !m.partial ? (
-                    <button
-                      type="button"
-                      className="atlas-agent-msg-act"
-                      title="Réessayer"
-                      disabled={busy}
-                      onClick={() => void send(m.prompt!, true, i)}
-                    >
-                      <IconRetry />
-                    </button>
-                  ) : null}
                   <button
                     type="button"
                     className="atlas-agent-msg-act"
@@ -2040,14 +2019,10 @@ export default function AtlasAgent() {
                     <IconSpeech active={speaking?.at === speechKey(m)} />
                   </button>
                   <button type="button" className="atlas-agent-msg-act" aria-label="Répondre à ce message" title="Répondre" disabled={busy} onClick={() => beginReply(m)}><Reply size={14} /></button>
-                  <button
-                    type="button"
-                    className="atlas-agent-msg-act"
-                    title="Retirer"
-                    onClick={() => setMsgs((list) => list.filter((_, j) => j !== i))}
-                  >
-                    ×
-                  </button>
+                  <RowActionsMenu label="Plus d’actions sur la réponse" actions={[
+                    ...(m.prompt && !m.partial ? [{ key: 'retry', label: 'Réessayer', icon: <IconRetry />, disabled: busy, onSelect: () => void send(m.prompt!, true, i) }] : []),
+                    { key: 'remove', label: 'Retirer', icon: <Trash2 size={14} />, onSelect: () => setMsgs((list) => list.filter((_, j) => j !== i)) },
+                  ]} />
                   {m.variants && m.variants.length > 1 ? (
                     <div className="atlas-agent-variant-nav" aria-label="Versions de la réponse">
                       <button
@@ -2191,62 +2166,29 @@ export default function AtlasAgent() {
         {showExtras && !isPhoneShell && (
         <div className="atlas-agent-nav atlas-agent-nav--readable">
           <span className="lbl">Aller à</span>
-          <button type="button" className="secondary" onClick={() => go('/', 'Tableau de bord')}>Tableau de bord</button>
-          <button type="button" className="secondary" onClick={() => go('/products', 'Produits')}>Produits</button>
-          <button type="button" className="secondary" onClick={() => go('/actions', 'Boîte d’actions')}>Actions</button>
-          {!stockOnly && canOfficeWork() && (
-            <button type="button" className="secondary" onClick={() => go('/quotes', 'Devis')}>Devis</button>
-          )}
-          {!stockOnly && canSell() && (
-            <button type="button" className="secondary" onClick={() => go('/quick-sale', 'Vente rapide')}>Vente</button>
-          )}
-          {!stockOnly && canOfficeWork() && (
-            <button type="button" className="secondary" onClick={() => go('/invoices', 'Factures')}>Factures</button>
-          )}
+          <button type="button" className="secondary" onClick={() => go('/', 'Tableau de bord')}><ListChecks size={14} aria-hidden="true" />Tableau de bord</button>
+          <button type="button" className="secondary" onClick={() => go('/products', 'Produits')}><PackageSearch size={14} aria-hidden="true" />Produits</button>
+          <button type="button" className="secondary" onClick={() => go('/actions', 'Boîte d’actions')}><ListChecks size={14} aria-hidden="true" />Actions</button>
+          <RowActionsMenu label="Plus de destinations" actions={[
+            ...(!stockOnly && canOfficeWork() ? [{ key: 'quotes', label: 'Devis', icon: <FileText size={14} />, onSelect: () => go('/quotes', 'Devis') }] : []),
+            ...(!stockOnly && canSell() ? [{ key: 'sale', label: 'Vente', icon: <ArrowUpRight size={14} />, onSelect: () => go('/quick-sale', 'Vente rapide') }] : []),
+            ...(!stockOnly && canOfficeWork() ? [{ key: 'invoices', label: 'Factures', icon: <FileText size={14} />, onSelect: () => go('/invoices', 'Factures') }] : []),
+          ]} />
         </div>
         )}
 
         {showExtras && (
         <div className="atlas-agent-suggest atlas-agent-suggest--readable">
-          {!isPhoneShell && (
-          <button type="button" disabled={busy} onClick={() => void send(`Que faire sur la page ${page.title} ?`)}>
-            Que faire ici ?
-          </button>
-          )}
-          {!isPhoneShell && (
-          <button type="button" disabled={busy} onClick={() => void send('Que faire ensuite ?')}>
-            Que faire ensuite ?
-          </button>
-          )}
-          <button type="button" disabled={busy} onClick={() => void send('Résumé stock bas')}>
-            Stock bas
-          </button>
-          <button type="button" disabled={busy} onClick={() => void send('Combien d’actions en attente ?')}>
-            Actions en attente
-          </button>
-          {!isPhoneShell && !stockOnly && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void send('Prépare le pack de clôture du jour (impayés, stock bas, devis, actions)')}
-            >
-              Pack clôture
-            </button>
-          )}
-          {!isPhoneShell && page.path.startsWith('/actions') && (
-            <button type="button" disabled={busy} onClick={() => void send('Explique les actions en attente et quoi valider en premier')}>
-              Expliquer actions
-            </button>
-          )}
-          {!isPhoneShell && !stockOnly && canOfficeWork() && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void send('Propose des lignes de devis à partir des produits les plus vendus')}
-            >
-              Lignes devis
-            </button>
-          )}
+          {!isPhoneShell && <button type="button" disabled={busy} onClick={() => void send(`Que faire sur la page ${page.title} ?`)}><ListChecks size={14} aria-hidden="true" />Que faire ici ?</button>}
+          {!isPhoneShell && <button type="button" disabled={busy} onClick={() => void send('Que faire ensuite ?')}><ArrowUpRight size={14} aria-hidden="true" />Que faire ensuite ?</button>}
+          <button type="button" disabled={busy} onClick={() => void send('Résumé stock bas')}><PackageSearch size={14} aria-hidden="true" />Stock bas</button>
+          {isPhoneShell ? <button type="button" disabled={busy} onClick={() => void send('Combien d’actions en attente ?')}><ListChecks size={14} aria-hidden="true" />Actions en attente</button> : <RowActionsMenu label="Plus de suggestions" actions={[
+            { key: 'pending', label: 'Actions en attente', icon: <ListChecks size={14} />, disabled: busy, onSelect: () => void send('Combien d’actions en attente ?') },
+            ...(!stockOnly ? [{ key: 'closing', label: 'Pack clôture', icon: <FileText size={14} />, disabled: busy, onSelect: () => void send('Prépare le pack de clôture du jour (impayés, stock bas, devis, actions)') }] : []),
+            ...(page.path.startsWith('/actions') ? [{ key: 'explain', label: 'Expliquer actions', icon: <ListChecks size={14} />, disabled: busy, onSelect: () => void send('Explique les actions en attente et quoi valider en premier') }] : []),
+            ...(!stockOnly && canOfficeWork() ? [{ key: 'quote-lines', label: 'Lignes devis', icon: <FileText size={14} />, disabled: busy, onSelect: () => void send('Propose des lignes de devis à partir des produits les plus vendus') }] : []),
+          ]} />}
+
         </div>
         )}
 

@@ -1,3 +1,4 @@
+import { RefreshCw as SweepRefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Printer, Truck, X } from 'lucide-react';
 import { api } from '../api';
@@ -44,9 +45,9 @@ export default function DeliveryNotesPanel() {
     {open && <FloatingPortal><div className="modal-overlay" onClick={() => setOpen(false)}>
       <div ref={dialog} tabIndex={-1} className="modal delivery-notes-list" role="dialog" aria-modal="true" aria-labelledby="delivery-notes-title" onClick={e => e.stopPropagation()}>
         <div className="delivery-notes-heading"><div><h2 id="delivery-notes-title">Bons de livraison</h2><p>Pour créer un bon, ouvrez une facture ou un ticket et choisissez « Bon de livraison ». Vous pouvez ensuite imprimer ou enregistrer en PDF.</p></div><button type="button" className="secondary" aria-label="Fermer" onClick={() => setOpen(false)}><X size={18} /></button></div>
-        <button type="button" className="secondary" onClick={() => void load()} disabled={loading}>Actualiser</button>
+        <button type="button" className="secondary" onClick={() => void load()} disabled={loading}><SweepRefreshCw size={14} aria-hidden="true" />Actualiser</button>
         {loading && <p role="status">Chargement…</p>}
-        {error && <p role="alert">{error} <button type="button" className="secondary" onClick={() => void load()}>Réessayer</button></p>}
+        {error && <p role="alert">{error} <button type="button" className="secondary" onClick={() => void load()}><SweepRefreshCw size={14} aria-hidden="true" />Réessayer</button></p>}
         {!loading && !error && (notes.length === 0 ? <p>Aucun bon de livraison créé.</p> : <>
           <p className="delivery-notes-limit">Les 100 derniers bons sont affichés.</p>
           <div className="delivery-notes-rows">{notes.map(note => <div className="delivery-note-row" key={note.id}>

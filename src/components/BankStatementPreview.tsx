@@ -1,3 +1,5 @@
+import { Check as FollowCheck } from 'lucide-react';
+import { Check as SweepCheck, X as SweepX } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getToken } from '../auth';
 import { api, getBase } from '../api';
@@ -102,9 +104,9 @@ export default function BankStatementPreview({ expenses, currency }: { expenses:
             return <tr key={index}><td>{row.date}</td><td>{row.description}</td><td>{(row.cents / 100).toFixed(2)} {currency}</td><td>
               {saved ? <><span>{saved.stale ? 'Association à vérifier (écriture modifiée ou supprimée)' : 'Associé'} : #{saved.expense_id}</span>{' '}<button type="button" className="secondary" disabled={busy} onClick={() => remove(saved.id)}>Retirer l’association</button></> : candidates.length ? candidates.map(candidate => <div key={candidate.id}>
                 <span>#{candidate.id} {candidate.description}</span>{' '}
-                {matches && <button type="button" className="secondary" disabled={busy || !!selection} onClick={() => setSelection({ index, expenseId: candidate.id, operationId: crypto.randomUUID() })}>Choisir #{candidate.id}</button>}
+                {matches && <button type="button" className="secondary" disabled={busy || !!selection} onClick={() => setSelection({ index, expenseId: candidate.id, operationId: crypto.randomUUID() })}><FollowCheck size={14} aria-hidden="true" />Choisir #{candidate.id}</button>}
               </div>) : 'Aucune candidate chargée'}
-              {selection?.index === index && <div><p>Confirmer l’association avec l’écriture #{selection.expenseId} ?</p><button type="button" disabled={busy} onClick={confirm}>Confirmer</button>{' '}<button type="button" className="secondary" disabled={busy} onClick={() => setSelection(null)}>Annuler</button></div>}
+              {selection?.index === index && <div><p>Confirmer l’association avec l’écriture #{selection.expenseId} ?</p><button type="button" disabled={busy} onClick={confirm}><SweepCheck size={14} aria-hidden="true" />Confirmer</button>{' '}<button type="button" className="secondary" disabled={busy} onClick={() => setSelection(null)}><SweepX size={14} aria-hidden="true" />Annuler</button></div>}
             </td></tr>;
           })}
         </tbody></table>

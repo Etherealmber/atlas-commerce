@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { buildInvoicePdf } from '../pdf';
 import { buildUblInvoiceXml, invoiceToUblInput, validateUblInvoice } from '../ubl';
 import { isDgiLiveConfigured, selectDgiAdapter, type DgiClearanceStatus } from '../lib/dgiAdapter';
-import { schemaOnceForDb } from '../lib/schema';
+import { hasAppliedD1Migration, schemaOnceForDb } from '../lib/schema';
 
 interface DgiRouteDeps {
   requireBizMutator: (c: any) => { ok: true; username: string; role?: string } | { ok: false; response: Response };
@@ -16,6 +16,7 @@ interface DgiRouteDeps {
 
 export async function ensureDgiSchema(db: D1Database): Promise<void> {
   await schemaOnceForDb(db, 'dgi_schema_v19', async () => {
+    if (await hasAppliedD1Migration(db, '0019_dgi_clearance.sql')) return;
     await db
       .prepare(
         `CREATE TABLE IF NOT EXISTS dgi_clearance (

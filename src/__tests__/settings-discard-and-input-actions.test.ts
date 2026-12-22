@@ -57,7 +57,7 @@ describe('buttons beside fields + save bar', () => {
       const src = read(p);
       expect(src).toContain('<div className="ac-otp-row">');
       expect(src).not.toContain('className="btn ghost"');
-      expect(src).toContain('className="btn secondary" onClick={() => setOtp(null)}>Annuler');
+      expect(src).toMatch(/className="btn secondary" onClick=\{\(\) => setOtp\(null\)\}><X size=\{14\} aria-hidden="true" \/>\s*Annuler/);
     }
     expect(css).toMatch(/html\[data-theme="dark"\] body \.ac-otp-row[^{]*> input \{[^}]*background: #1c1c1f !important/);
   });

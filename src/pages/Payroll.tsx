@@ -1,8 +1,11 @@
+import { Save as TriageSave } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { MonthPicker } from '../components/DatePicker';
 import {
   CheckCircle2,
   Download,
+  Eye,
   FileSpreadsheet,
   FileText,
   Lock,
@@ -510,7 +513,7 @@ export default function Payroll() {
                         className="secondary"
                         onClick={() => void selectRun(Number(r.id))}
                       >
-                        Ouvrir
+                        <Eye size={14} aria-hidden="true" /><span>Ouvrir</span>
                       </button>
                     </div>
                   </td>
@@ -629,10 +632,10 @@ export default function Payroll() {
                   type="button"
                   className="secondary"
                   onClick={() => setEditingLine(null)}
-                >
+                ><SweepX size={14} aria-hidden="true" />
                   Annuler
                 </button>
-                <button type="submit" disabled={busy}>
+                <button type="submit" disabled={busy}><TriageSave size={14} aria-hidden="true" />
                   {busy ? 'Recalcul…' : 'Enregistrer & recalculer'}
                 </button>
               </div>

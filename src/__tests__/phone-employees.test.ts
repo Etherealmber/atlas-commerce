@@ -43,3 +43,28 @@ it('opens the existing payment confirmation without submitting a payment', async
   expect(document.body.querySelector('.modal-overlay')?.textContent).toContain('Marquer payé');
   expect(pay).not.toHaveBeenCalled();
 });
+
+it('keeps primary employee actions visible and exposes secondary actions in the menu', async () => {
+  await act(async () => root.render(createElement(Employees)));
+  const actions = host.querySelector('table tbody .row-actions')!;
+  expect(actions.textContent).toContain('Fiche');
+  expect(actions.textContent).toContain('Marquer payé');
+  expect(actions.textContent).toContain('Acompte');
+  await act(async () => actions.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour Samira Test"]')!.click());
+  const menu = document.body.querySelector('[role="menu"]')!;
+  expect(menu.textContent).toContain('Situation RH');
+  expect(menu.textContent).toContain('Démissionner');
+  await act(async () => [...menu.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Démissionner'))!.click());
+  expect(document.body.querySelector('.modal-overlay')?.textContent).toContain('Démission');
+});
+
+it('retains the timed delete for inactive employees alongside reactivation', async () => {
+  vi.mocked(api.getEmployees).mockResolvedValue({ data: [{ id: 12, first_name: 'Samira', last_name: 'Test', active: 0 }] } as any);
+  await act(async () => root.render(createElement(Employees)));
+  const actions = host.querySelector('table tbody .row-actions')!;
+  expect(actions.textContent).toContain('Réactiver');
+  expect(actions.querySelector('[data-atlas-delete="1"]')).toBeTruthy();
+  await act(async () => actions.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour Samira Test"]')!.click());
+  expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Situation RH');
+  expect(document.body.querySelector('[role="menu"]')?.textContent).not.toContain('Démissionner');
+});

@@ -1,6 +1,8 @@
+import { Plus as FollowPlus } from 'lucide-react';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
-import { Ban, FileCode2, Pencil, Printer, RotateCcw, Truck } from 'lucide-react';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
+import { Ban, CheckCircle2, FileCode2, FileDown, Mail, MessageCircle, Pause, Pencil, Play, Printer, RotateCcw, Save, Send, Truck, X } from 'lucide-react';
 import { openDeliveryNote } from '../lib/deliveryNote';
 import { useEffect, useRef, useState } from 'react';
 import DatePicker from '../components/DatePicker';
@@ -265,6 +267,24 @@ export default function InvoiceDetail() {
     }
   };
 
+  const downloadDgiArchive = async () => {
+    try {
+      const tkn = getToken();
+      const res = await fetch(`${BASE}${api.dgiArchiveUrl(invoice.id, 'xml')}`, {
+        headers: tkn ? { Authorization: `Bearer ${tkn}` } : {},
+      });
+      if (!res.ok) throw new Error('Archive XML indisponible');
+      const blob = await res.blob();
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = u;
+      a.download = `dgi-archive-${invoice.number || invoice.id}.xml`;
+      a.click();
+      URL.revokeObjectURL(u);
+    } catch (e: any) {
+      toast(e?.message || 'Téléchargement archive impossible', 'error');
+    }
+  };
   const due = remainingBalance(invoice.total, invoice.amount_paid);
 
   return (
@@ -292,17 +312,6 @@ export default function InvoiceDetail() {
               <span className="tpa-label">Bon de livraison</span>
             </button>
           )}
-          {invoice.status !== 'quote' && invoice.status !== 'devis' && (
-            <button
-              type="button"
-              className="secondary"
-              title="Export UBL XML"
-              onClick={() => window.open(`${BASE}/api/invoices/${invoice.id}/ubl?token=${encodeURIComponent(getToken() || '')}`, '_blank', 'noopener,noreferrer')}
-            >
-              <FileCode2 size={16} aria-hidden="true" />
-              <span className="tpa-label">Export UBL XML</span>
-            </button>
-          )}
           {canEditLines && !editingLines && (
             <button
               type="button"
@@ -316,12 +325,15 @@ export default function InvoiceDetail() {
               <span className="tpa-label">Modifier lignes &amp; promo</span>
             </button>
           )}
-          {invoice.status !== 'cancelled' && invoice.status !== 'remboursement' && invoice.status !== 'quote' && invoice.status !== 'devis' && (
-            <button type="button" className="secondary" title="Créer un remboursement" onClick={() => setShowRefund(true)}>
-              <RotateCcw size={16} aria-hidden="true" />
-              <span className="tpa-label">Créer un remboursement</span>
-            </button>
-          )}
+          <RowActionsMenu label="Plus d’actions de la facture" actions={[
+            ...(invoice.status !== 'quote' && invoice.status !== 'devis' ? [{
+              key: 'ubl', label: 'Export UBL XML', icon: <FileCode2 size={15} />,
+              onSelect: () => { window.open(`${BASE}/api/invoices/${invoice.id}/ubl?token=${encodeURIComponent(getToken() || '')}`, '_blank', 'noopener,noreferrer'); },
+            }] : []),
+            ...(invoice.status !== 'cancelled' && invoice.status !== 'remboursement' && invoice.status !== 'quote' && invoice.status !== 'devis' ? [{
+              key: 'refund', label: 'Créer un remboursement', icon: <RotateCcw size={15} />, onSelect: () => setShowRefund(true),
+            }] : []),
+          ]} />
         </TopPageActions>
       </div>
 
@@ -344,10 +356,10 @@ export default function InvoiceDetail() {
           ) : (
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" onClick={saveClient} disabled={savingClient}>
-                {savingClient ? '…' : 'Enregistrer'}
+                <Save size={14} aria-hidden="true" /> {savingClient ? '…' : 'Enregistrer'}
               </button>
               <button type="button" className="secondary" onClick={() => setEditingClient(false)}>
-                Annuler
+                <X size={14} aria-hidden="true" /> Annuler
               </button>
             </div>
           )}
@@ -543,7 +555,7 @@ export default function InvoiceDetail() {
                   { product_name: '', quantity: 1, list_price: 0, unit_price: 0, tax_rate: 20, product_query: '' },
                 ])
               }
-            >
+            ><FollowPlus size={14} aria-hidden="true" />
               + Ligne
             </button>
             <div className="form-row">
@@ -702,7 +714,7 @@ export default function InvoiceDetail() {
                   }
                 }}
               >
-                {dunningInfo.paused ? 'Reprendre relances' : 'Mettre en pause'}
+                {dunningInfo.paused ? <Play size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />} {dunningInfo.paused ? 'Reprendre relances' : 'Mettre en pause'}
               </button>
               <button
                 type="button"
@@ -722,7 +734,7 @@ export default function InvoiceDetail() {
                   }
                 }}
               >
-                Envoyer relance e-mail
+                <Mail size={14} aria-hidden="true" /> Envoyer relance e-mail
               </button>
               {dunningInfo.whatsapp_url && (
                 <button
@@ -739,7 +751,7 @@ export default function InvoiceDetail() {
                     }
                   }}
                 >
-                  Relancer via WhatsApp
+                  <MessageCircle size={14} aria-hidden="true" /> Relancer via WhatsApp
                 </button>
               )}
             </div>
@@ -848,7 +860,7 @@ export default function InvoiceDetail() {
                 }
               }}
             >
-              {dgiBusy ? '…' : 'Préparer UBL'}
+              <FileCode2 size={14} aria-hidden="true" /><span>{dgiBusy ? '…' : 'Préparer UBL'}</span>
             </button>
             <button
               type="button"
@@ -872,7 +884,7 @@ export default function InvoiceDetail() {
                 }
               }}
             >
-              Soumettre à la DGI
+              <Send size={14} aria-hidden="true" /><span>Soumettre à la DGI</span>
             </button>
             {(dgiState?.status === 'rejected' || dgiState?.status === 'retrying') && (
               <button
@@ -893,34 +905,17 @@ export default function InvoiceDetail() {
                   }
                 }}
               >
-                Réessayer
+                <RotateCcw size={14} aria-hidden="true" /><span>Réessayer</span>
               </button>
             )}
             {canOfficeWork() && (dgiState?.has_xml || dgiState?.r2_xml_key) && (
-              <button
-                type="button"
-                className="secondary"
-                onClick={async () => {
-                  try {
-                    const tkn = getToken();
-                    const res = await fetch(`${BASE}${api.dgiArchiveUrl(invoice.id, 'xml')}`, {
-                      headers: tkn ? { Authorization: `Bearer ${tkn}` } : {},
-                    });
-                    if (!res.ok) throw new Error('Archive XML indisponible');
-                    const blob = await res.blob();
-                    const u = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = u;
-                    a.download = `dgi-archive-${invoice.number || invoice.id}.xml`;
-                    a.click();
-                    URL.revokeObjectURL(u);
-                  } catch (e: any) {
-                    toast(e?.message || 'Téléchargement archive impossible', 'error');
-                  }
-                }}
-              >
-                Télécharger XML archivé
-              </button>
+              dgiState?.status === 'rejected' || dgiState?.status === 'retrying' ? (
+                <RowActionsMenu label="Plus d’actions DGI" actions={[{ key: 'archive', label: 'Télécharger XML archivé', icon: <FileDown size={15} />, onSelect: () => void downloadDgiArchive() }]} />
+              ) : (
+                <button type="button" className="secondary" onClick={() => void downloadDgiArchive()}>
+                  <FileDown size={14} aria-hidden="true" /><span>Télécharger XML archivé</span>
+                </button>
+              )
             )}
           </div>
           {Array.isArray(dgiState?.events) && dgiState.events.length > 0 && (
@@ -986,7 +981,7 @@ export default function InvoiceDetail() {
                 }
               }}
             >
-              {ublBusy ? '…' : 'Préparer UBL'}
+              <FileCode2 size={14} aria-hidden="true" /><span>{ublBusy ? '…' : 'Préparer UBL'}</span>
             </button>
             <button
               type="button"
@@ -1011,48 +1006,7 @@ export default function InvoiceDetail() {
                 }
               }}
             >
-              Télécharger snapshot
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={ublBusy || clearance?.status !== 'ready'}
-              title="Simulation locale uniquement"
-              onClick={async () => {
-                setUblBusy(true);
-                try {
-                  const r = await api.ublSetStatus(invoice.id, { status: 'submitted', note: 'Simulation locale (pas DGI)' });
-                  toast(r.message || 'Marqué soumis (local)', 'success');
-                  const c = await api.ublClearance(invoice.id);
-                  setClearance(c.data);
-                } catch (e: any) {
-                  toast(e?.message || 'Statut impossible', 'error');
-                } finally {
-                  setUblBusy(false);
-                }
-              }}
-            >
-              Simuler soumis
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={ublBusy || !['submitted', 'ready'].includes(clearance?.status)}
-              onClick={async () => {
-                setUblBusy(true);
-                try {
-                  const r = await api.ublSetStatus(invoice.id, { status: 'accepted', external_ref: 'LOCAL-TEST' });
-                  toast(r.message || 'Accepté (local)', 'success');
-                  const c = await api.ublClearance(invoice.id);
-                  setClearance(c.data);
-                } catch (e: any) {
-                  toast(e?.message || 'Statut impossible', 'error');
-                } finally {
-                  setUblBusy(false);
-                }
-              }}
-            >
-              Simuler accepté
+              <FileDown size={14} aria-hidden="true" /><span>Télécharger snapshot</span>
             </button>
             <button
               type="button"
@@ -1072,8 +1026,36 @@ export default function InvoiceDetail() {
                 }
               }}
             >
-              Simuler rejeté
+              <Ban size={14} aria-hidden="true" /><span>Simuler rejeté</span>
             </button>
+            <RowActionsMenu label="Plus d’actions UBL" actions={[
+              { key: 'submitted', label: 'Simuler soumis', icon: <Send size={15} />, disabled: ublBusy || clearance?.status !== 'ready', onSelect: async () => {
+                setUblBusy(true);
+                try {
+                  const r = await api.ublSetStatus(invoice.id, { status: 'submitted', note: 'Simulation locale (pas DGI)' });
+                  toast(r.message || 'Marqué soumis (local)', 'success');
+                  const c = await api.ublClearance(invoice.id);
+                  setClearance(c.data);
+                } catch (e: any) {
+                  toast(e?.message || 'Statut impossible', 'error');
+                } finally {
+                  setUblBusy(false);
+                }
+              } },
+              { key: 'accepted', label: 'Simuler accepté', icon: <CheckCircle2 size={15} />, disabled: ublBusy || !['submitted', 'ready'].includes(clearance?.status), onSelect: async () => {
+                setUblBusy(true);
+                try {
+                  const r = await api.ublSetStatus(invoice.id, { status: 'accepted', external_ref: 'LOCAL-TEST' });
+                  toast(r.message || 'Accepté (local)', 'success');
+                  const c = await api.ublClearance(invoice.id);
+                  setClearance(c.data);
+                } catch (e: any) {
+                  toast(e?.message || 'Statut impossible', 'error');
+                } finally {
+                  setUblBusy(false);
+                }
+              } },
+            ]} />
           </div>
         </div>
           </div>

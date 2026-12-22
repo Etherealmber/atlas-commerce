@@ -281,6 +281,9 @@ html body .ac-row-menu:not(#ra-g):not(#ra-h):not(#ra-i) {
   z-index: 13000 !important;
   min-width: 220px;
   max-width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 6px !important;
   border-radius: 14px !important;
   background: #ffffff !important;

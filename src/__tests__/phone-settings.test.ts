@@ -92,7 +92,8 @@ it('shares the mobile link using the browser share sheet', async () => {
   Object.defineProperty(navigator, 'share', { configurable: true, value: share });
   try {
     await act(async () => root.render(createElement(MemoryRouter, { children: createElement(PhoneSettings, { theme: 'system', onTheme: vi.fn(), animations: true, onAnimations: vi.fn(), compact: false, onCompact: vi.fn(), scale: 'md', onScale: vi.fn(), startTab: '/m', onStartTab: vi.fn() }) })));
-    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Partager Atlas Commerce'))!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions de l’application"]')!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === 'Partager Atlas Commerce')!.click());
     expect(share).toHaveBeenCalledWith({ title: 'Atlas Commerce', url: `${window.location.origin}/m` });
   } finally { Reflect.deleteProperty(navigator, 'share'); }
 });

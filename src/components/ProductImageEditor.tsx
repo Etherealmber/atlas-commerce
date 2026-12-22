@@ -1,5 +1,9 @@
+import { Save as TriageSave, Trash2 as TriageTrash2 } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Crop, Focus, RotateCcw, RotateCw, Star, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
+import { RowActionsMenu } from './ui/RowActionsMenu';
 import { api } from '../api';
 
 type Img = { id: number; url: string; is_primary?: number; alt_text?: string };
@@ -557,22 +561,13 @@ export function ImageWorkbench({
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10, justifyContent: 'center', alignItems: 'center' }}>
-        <button type="button" className="secondary" disabled={busy || !dataSrc || zoom <= 1} onClick={() => setZoom((z) => Math.max(1, Math.round((z - 0.5) * 10) / 10))} title="Zoom arrière">
-          −
-        </button>
+        <button type="button" className="secondary" disabled={busy || !dataSrc || zoom <= 1} onClick={() => setZoom((z) => Math.max(1, Math.round((z - 0.5) * 10) / 10))} aria-label="Zoom arrière" title="Zoom arrière"><ZoomOut size={15} aria-hidden="true" /></button>
         <span style={{ fontSize: 12, minWidth: 44, textAlign: 'center', color: 'var(--muted, #a1a1aa)' }}>{Math.round(zoom * 100)}%</span>
-        <button type="button" className="secondary" disabled={busy || !dataSrc || zoom >= 4} onClick={() => setZoom((z) => Math.min(4, Math.round((z + 0.5) * 10) / 10))} title="Zoom avant">
-          +
-        </button>
-        <button type="button" className="secondary" disabled={busy || !dataSrc || zoom === 1} onClick={() => setZoom(1)}>
-          1:1
-        </button>
-        <button
-          type="button"
-          className="secondary"
-          disabled={busy || !dataSrc}
-          title="Revenir à la photo d'origine (annule recadrage/rotation)"
-          onClick={() => {
+        <button type="button" className="secondary" disabled={busy || !dataSrc || zoom >= 4} onClick={() => setZoom((z) => Math.min(4, Math.round((z + 0.5) * 10) / 10))} aria-label="Zoom avant" title="Zoom avant"><ZoomIn size={15} aria-hidden="true" /></button>
+        <button type="button" disabled={busy || !dataSrc || !crop} onClick={() => void applyCrop()} style={{ fontWeight: 600 }}><Crop size={15} aria-hidden="true" /><span>{busy ? '…' : 'Appliquer le recadrage'}</span></button>
+        <RowActionsMenu label="Plus d’actions sur la photo" actions={[
+          { key: 'actual-size', label: 'Taille réelle (1:1)', icon: <Focus size={15} />, disabled: busy || !dataSrc || zoom === 1, onSelect: () => setZoom(1) },
+          { key: 'original', label: 'Revenir à la photo d’origine', icon: <Undo2 size={15} />, disabled: busy || !dataSrc, onSelect: () => {
             setCrop(null);
             setZoom(1);
             setDataSrc(safeImgUrl(originalSrc.current));
@@ -589,42 +584,16 @@ export function ImageWorkbench({
               })();
             }
             onChange(originalSrc.current);
-          }}
-        >
-          ↩ Original
-        </button>
-        <button type="button" className="secondary" disabled={busy || !dataSrc} onClick={() => void applyRotate(-1)}>
-          ↺ 90°
-        </button>
-        <button type="button" className="secondary" disabled={busy || !dataSrc} onClick={() => void applyRotate(1)}>
-          ↻ 90°
-        </button>
-        <button
-          type="button"
-          disabled={busy || !dataSrc || !crop}
-          onClick={() => void applyCrop()}
-          style={{ fontWeight: 600 }}
-        >
-          {busy ? '…' : 'Appliquer le recadrage'}
-        </button>
-        <button
-          type="button"
-          className="secondary"
-          disabled={busy || !nat.w}
-          onClick={() => {
+          } },
+          { key: 'left', label: 'Tourner de 90° à gauche', icon: <RotateCcw size={15} />, disabled: busy || !dataSrc, onSelect: () => void applyRotate(-1) },
+          { key: 'right', label: 'Tourner de 90° à droite', icon: <RotateCw size={15} />, disabled: busy || !dataSrc, onSelect: () => void applyRotate(1) },
+          { key: 'frame', label: 'Réinitialiser le cadre', icon: <Crop size={15} />, disabled: busy || !nat.w, onSelect: () => {
             if (!nat.w) return;
             const cw = Math.round(nat.w * 0.8);
             const ch = Math.round(nat.h * 0.8);
-            setCrop({
-              x: Math.round((nat.w - cw) / 2),
-              y: Math.round((nat.h - ch) / 2),
-              w: cw,
-              h: ch,
-            });
-          }}
-        >
-          Réinitialiser cadre
-        </button>
+            setCrop({ x: Math.round((nat.w - cw) / 2), y: Math.round((nat.h - ch) / 2), w: cw, h: ch });
+          } },
+        ]} />
       </div>
       {err && <p style={{ fontSize: 12, color: 'var(--bad, #c44)', margin: '8px 0 0' }}>{err}</p>}
       <p style={{ fontSize: 11, color: 'var(--muted)', margin: '8px 0 0' }}>
@@ -793,16 +762,17 @@ export default function ProductImageEditor({ productId }: { productId: number })
                 disabled={busy || !!img.is_primary}
                 onClick={() => setPrimary(img)}
               >
-                {img.is_primary ? '★ Principale' : 'Définir'}
+                <Star size={14} aria-hidden="true" /> {img.is_primary ? 'Principale' : 'Définir'}
               </button>
               <button
                 type="button"
                 className="danger"
                 style={{ padding: '3px 6px', fontSize: 10 }}
                 disabled={busy}
+                aria-label="Supprimer la photo"
                 onClick={() => void remove(img)}
               >
-                ×
+                <Trash2 size={14} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -845,19 +815,22 @@ export default function ProductImageEditor({ productId }: { productId: number })
         <div className="modal-overlay" onClick={() => !busy && setEdit(null)}>
           <div
             className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Modifier la photo"
             style={{ maxWidth: 'min(560px, calc(100vw - 32px))' }}
             onClick={(e) => e.stopPropagation()}
           >
             <h3 style={{ marginTop: 0 }}>Modifier la photo — outil de recadrage</h3>
             <ImageWorkbench src={editSrc} onChange={setEditSrc} />
             <div className="modal-actions" style={{ marginTop: 12 }}>
-              <button type="button" className="secondary" disabled={busy} onClick={() => setEdit(null)}>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setEdit(null)}><SweepX size={14} aria-hidden="true" />
                 Fermer
               </button>
-              <button type="button" className="danger" disabled={busy} onClick={() => void remove(edit)}>
+              <button type="button" className="danger" disabled={busy} onClick={() => void remove(edit)}><TriageTrash2 size={14} aria-hidden="true" />
                 Supprimer
               </button>
-              <button type="button" disabled={busy} onClick={() => void saveEdit()}>
+              <button type="button" disabled={busy} onClick={() => void saveEdit()}><TriageSave size={14} aria-hidden="true" />
                 {busy ? 'Enregistrement…' : 'Enregistrer'}
               </button>
             </div>

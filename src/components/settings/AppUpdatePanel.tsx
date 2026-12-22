@@ -1,3 +1,5 @@
+import { Copy as TriageCopy, Save as TriageSave, Send as TriageSend } from 'lucide-react';
+import { RefreshCw as SweepRefreshCw, X as SweepX } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getToken } from '../../auth';
 import { getApiBase } from '../../config';
@@ -325,8 +327,8 @@ export default function AppUpdatePanel() {
         )}
         {state && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-            <button type="button" className="secondary" onClick={() => void copy(state.json.url)}>Copier URL latest.json</button>
-            <button type="button" className="secondary" onClick={() => void copy(state.apk.url)}>Copier URL latest.apk</button>
+            <button type="button" className="secondary" onClick={() => void copy(state.json.url)}><TriageCopy size={14} aria-hidden="true" />Copier URL latest.json</button>
+            <button type="button" className="secondary" onClick={() => void copy(state.apk.url)}><TriageCopy size={14} aria-hidden="true" />Copier URL latest.apk</button>
             <a href={state.json.url} target="_blank" rel="noreferrer" style={{ alignSelf: 'center', fontSize: 13, color: 'var(--muted, #64748b)' }}>Ouvrir latest.json</a>
           </div>
         )}
@@ -459,10 +461,10 @@ export default function AppUpdatePanel() {
           </div>
         )}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => void saveJson()} disabled={savingJson}>
+          <button type="button" onClick={() => void saveJson()} disabled={savingJson}><TriageSave size={14} aria-hidden="true" />
             {savingJson ? 'Enregistrement…' : 'Enregistrer latest.json'}
           </button>
-          <button type="button" className="secondary" onClick={() => void load()} disabled={loading}>
+          <button type="button" className="secondary" onClick={() => void load()} disabled={loading}><SweepRefreshCw size={14} aria-hidden="true" />
             Recharger
           </button>
           {dirty && <span style={{ fontSize: 12, color: 'var(--ac-warn, #d97706)' }}>Modifications non enregistrées</span>}
@@ -487,7 +489,7 @@ export default function AppUpdatePanel() {
           }}
         />
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}>
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}><TriageSend size={14} aria-hidden="true" />
             {uploading ? `Envoi… ${uploadPct}%` : 'Choisir un fichier .apk'}
           </button>
           {uploading && (
@@ -495,7 +497,7 @@ export default function AppUpdatePanel() {
               type="button"
               className="secondary"
               onClick={() => { xhrRef.current?.abort(); setUploading(false); }}
-            >
+            ><SweepX size={14} aria-hidden="true" />
               Annuler
             </button>
           )}

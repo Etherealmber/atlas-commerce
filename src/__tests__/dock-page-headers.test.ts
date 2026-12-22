@@ -95,3 +95,17 @@ it('opens quote details from its number', async () => {
   expect(detail).toHaveBeenCalledWith(17);
   expect(document.body.textContent).toContain('Modifier le devis DV-17');
 });
+
+it('keeps the treasury creation actions available through a three-action header and overflow', async () => {
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/balance'] }, createElement(Balance))));
+  const header = host.querySelector('.top-page-actions')!;
+  expect(header.querySelectorAll(':scope > button')).toHaveLength(4);
+  expect(header.querySelector('[title="Recette"]')).toBeTruthy();
+  expect(header.querySelector('[title="Dépense"]')).toBeTruthy();
+  await act(async () => header.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions de trésorerie"]')!.click());
+  const menu = document.body.querySelector('[role="menu"]')!;
+  expect(menu.textContent).toContain('Apport');
+  expect(menu.textContent).toContain('Prélèvement');
+  await act(async () => [...menu.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Apport')!.click());
+  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Apport propriétaire');
+});

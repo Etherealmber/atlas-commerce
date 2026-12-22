@@ -27,6 +27,10 @@ it('renders completed and empty report sections without waiting for a slow repor
   vi.spyOn(api, 'getCogsReport').mockResolvedValue({ data: { lines: [] } } as any);
   vi.spyOn(api, 'getPeriodLock').mockResolvedValue({ data: {} } as any);
   await act(async () => { render(Reports); });
+  const actions = host.querySelector('.top-page-actions')!;
+  expect(actions.querySelectorAll(':scope > button')).toHaveLength(4); // three direct actions and overflow
+  await act(async () => actions.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions de rapport"]')!.click());
+  expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Employés et paie PDF');
   expect(host.textContent).toContain('Aucune créance ouverte.');
   expect(host.textContent).toContain('Aucun produit sous le seuil.');
   expect(host.querySelector('[aria-label="Chargement du rapport"]')).toBeTruthy();
@@ -75,6 +79,10 @@ it('shows the receipt QR state accessibly and omits the redundant PDF button', a
   await act(async () => { render(Receipts); });
   const toggle = host.querySelector<HTMLButtonElement>('.receipt-situation-toggle');
   expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+  const rowActions = host.querySelector('.row-actions')!;
+  expect(rowActions.querySelector('[aria-label="Reçu détail"]')).toBeTruthy();
+  await act(async () => rowActions.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour REC-1"]')!.click());
+  expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Ticket minimal');
   expect(toggle?.classList.contains('is-off')).toBe(true);
   expect(toggle?.textContent).toContain('désactivée');
   expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'PDF')).toBe(false);

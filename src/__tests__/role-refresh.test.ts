@@ -62,3 +62,37 @@ it('does not retry a D1 quota error or a server-requested cooldown', async () =>
     expect(mock).toHaveBeenCalledTimes(1);
   }
 });
+
+it('does not publish a role refresh after all consumers abort', async () => {
+  let finish!: (value: Response) => void;
+  const aborter = new AbortController();
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+  const pending = refreshSessionRole('old-token', 'device', aborter.signal);
+  aborter.abort();
+  expect(await pending).toBe('switched');
+  finish(response({ success: true, data: { username: 'alice', role: 'user', token: 'new-token' } }));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(getToken()).toBe('old-token'); expect(getRole()).toBe('admin');
+});
+
+it('permits an unaborted subscriber to complete a shared role refresh', async () => {
+  let finish!: (value: Response) => void;
+  const aborter = new AbortController();
+  const mock = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', mock);
+  const canceled = refreshSessionRole('old-token', 'device', aborter.signal);
+  const live = refreshSessionRole('old-token', 'device');
+  aborter.abort(); expect(await canceled).toBe('switched');
+  finish(response({ success: true, data: { username: 'alice', role: 'user', token: 'new-token' } }));
+  expect(await live).toBe('updated'); expect(mock).toHaveBeenCalledTimes(1); expect(getToken()).toBe('new-token');
+});
+
+it('rejects a refresh superseded by switching away and back to the same token', async () => {
+  let finish!: (value: Response) => void;
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+  const pending = refreshSessionRole('old-token', 'device');
+  setToken('other', undefined, 'bob', 'stock');
+  setToken('old-token', undefined, 'alice', 'admin');
+  finish(response({ success: true, data: { username: 'alice', role: 'user', token: 'new-token' } }));
+  expect(await pending).toBe('switched'); expect(getToken()).toBe('old-token');
+});

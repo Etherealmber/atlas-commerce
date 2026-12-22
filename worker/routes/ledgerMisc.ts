@@ -560,15 +560,20 @@ app.get('/api/alerts', async (c) => {
   if (!gate.ok) return c.json({ success: false, error: gate.error }, gate.status as any);
   const db = c.env.DB;
   await ensureProductRequestsTable(db);
-  await db.prepare(`CREATE TABLE IF NOT EXISTS stock_lots (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    product_id INTEGER NOT NULL,
-    lot TEXT NOT NULL DEFAULT '',
-    expiry TEXT DEFAULT '',
-    quantity REAL NOT NULL DEFAULT 0,
-    warehouse_id INTEGER,
-    created_at TEXT DEFAULT (datetime('now'))
-  )`).run();
+  // Legacy databases may predate stock-lot migrations. Do not issue the same
+  // DDL on every alert poll; successful compatibility initialization is scoped
+  // to the database binding and is retried on failure.
+  await schemaOnceForDb(db, 'alerts_stock_lots_schema_v1', async () => {
+    await db.prepare(`CREATE TABLE IF NOT EXISTS stock_lots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL,
+      lot TEXT NOT NULL DEFAULT '',
+      expiry TEXT DEFAULT '',
+      quantity REAL NOT NULL DEFAULT 0,
+      warehouse_id INTEGER,
+      created_at TEXT DEFAULT (datetime('now'))
+    )`).run();
+  });
   const alerts: any[] = [];
   const today = new Date().toISOString().slice(0, 10);
   try {

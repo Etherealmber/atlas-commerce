@@ -61,7 +61,9 @@ it('offers list and grid, preserves actions, and opens product history from a ca
   expect(host.querySelector('.ac-products-filters [aria-label="Affichage en grille"]')).toBeNull();
   expect(host.querySelector('[aria-label="Ajuster le stock de Marbre"] svg')).not.toBeNull();
   expect(host.querySelector('[aria-label="Modifier Marbre"] svg')).not.toBeNull();
-  expect(host.querySelector('[aria-label="Étiquette de Marbre"] svg')).not.toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour Marbre"]')!.click());
+  expect(document.body.querySelector('[role="menuitem"]')?.textContent).toContain('Étiquette');
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   const gridDelete = host.querySelector<HTMLElement>('[aria-label="Supprimer Marbre"]')!;
   expect(gridDelete.querySelector('svg')).not.toBeNull();
   await act(async () => gridDelete.click()); expect(gridDelete.getAttribute('aria-label')).toContain('Annuler la suppression');

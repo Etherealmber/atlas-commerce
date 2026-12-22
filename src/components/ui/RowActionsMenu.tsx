@@ -9,6 +9,8 @@ export type RowAction = {
   onSelect: () => void;
   tone?: 'default' | 'danger';
   disabled?: boolean;
+  /** Expose a selectable option without losing its checked state in overflow. */
+  checked?: boolean;
 };
 
 /**
@@ -16,9 +18,9 @@ export type RowAction = {
  * actions (so the table never needs a horizontal scrollbar, even with the
  * sidebar open) and lists the rest in a small popover.
  *
- * Rendered in a portal with fixed positioning, so the table's scroll
- * container can't clip it. Escape / outside click / scroll close it; arrow
- * keys move between items.
+ * Rendered in a fixed-position portal, inside the nearest dialog when there
+ * is one so modal focus traps include its items. Escape / outside click /
+ * scroll close it; arrow keys move between items.
  */
 export function RowActionsMenu({ actions, label = 'Plus d’actions' }: { actions: RowAction[]; label?: string }) {
   const [open, setOpen] = useState(false);
@@ -31,12 +33,13 @@ export function RowActionsMenu({ actions, label = 'Plus d’actions' }: { action
   const place = useCallback(() => {
     const b = btnRef.current?.getBoundingClientRect();
     if (!b) return;
-    const menuH = menuRef.current?.offsetHeight || visible.length * 38 + 12;
+    const menuH = Math.min(menuRef.current?.offsetHeight || visible.length * 38 + 12, Math.max(0, window.innerHeight - 16));
     const menuW = menuRef.current?.offsetWidth || 220;
-    const up = b.bottom + menuH + 8 > window.innerHeight && b.top > menuH + 8;
+    const up = b.bottom + menuH + 8 > window.innerHeight && b.top > window.innerHeight - b.bottom;
     const rtl = document.documentElement.dir === 'rtl';
     const left = rtl ? Math.max(8, b.left) : Math.max(8, Math.min(window.innerWidth - menuW - 8, b.right - menuW));
-    setPos({ top: up ? b.top - menuH - 6 : b.bottom + 6, left, up });
+    const desiredTop = up ? b.top - menuH - 6 : b.bottom + 6;
+    setPos({ top: Math.max(8, Math.min(window.innerHeight - menuH - 8, desiredTop)), left, up });
   }, [visible.length]);
 
   useLayoutEffect(() => {
@@ -55,20 +58,32 @@ export function RowActionsMenu({ actions, label = 'Plus d’actions' }: { action
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        // A surrounding dialog may also close on Escape. Consume the first
+        // Escape in capture phase so it dismisses only this nested menu.
+        e.stopImmediatePropagation();
         close();
         btnRef.current?.focus();
+      } else if (e.key === 'Tab' && menuRef.current?.contains(document.activeElement)) {
+        // Continue normal tab order from the trigger rather than leaving focus
+        // inside a menu that is about to disappear.
+        btnRef.current?.focus();
+        close();
       }
     };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      close();
+    };
     document.addEventListener('pointerdown', onDown, true);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', close, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', close);
     // Focus the first item for keyboard users.
     requestAnimationFrame(() => menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus());
     return () => {
       document.removeEventListener('pointerdown', onDown, true);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', close, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', close);
     };
   }, [open]);
@@ -113,7 +128,8 @@ export function RowActionsMenu({ actions, label = 'Plus d’actions' }: { action
             <button
               key={a.key}
               type="button"
-              role="menuitem"
+              role={a.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={a.checked}
               className={`ac-row-menu-item${a.tone === 'danger' ? ' is-danger' : ''}`}
               disabled={a.disabled}
               onClick={() => {
@@ -126,7 +142,7 @@ export function RowActionsMenu({ actions, label = 'Plus d’actions' }: { action
             </button>
           ))}
         </div>,
-        document.body,
+        btnRef.current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"], dialog') || document.body,
       )}
     </>
   );

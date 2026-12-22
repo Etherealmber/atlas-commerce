@@ -1,0 +1,3946 @@
+{
+  "description": "Triage of the original 247-candidate heuristic snapshot. Original line numbers predate edits. Static filtering describes group size, not proven icon styling. Reinspection warnings require manual verification; custom elements, repetition and branches are not reliably resolved by the probe.",
+  "counts": {
+    "false_positive": 198,
+    "intentional_exception": 2,
+    "converted": 22,
+    "already_compliant": 25
+  },
+  "candidates": [
+    {
+      "source_at_inventory": "src/App.tsx:1012",
+      "static_count": 2,
+      "container": "className={`layout${sidebarCollapsed ? ' sidebar-collapsed' : ''}${mobileNavOpen ? ' mobile-nav-open' : ''}${isFocusRout",
+      "controls": "button@1017 button@1040",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/App.tsx:1311",
+      "static_count": 2,
+      "container": "className=\"ac-topbar-left\"",
+      "controls": "button@1312 button@1327",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1312,
+            "status": "icon_present",
+            "label": "<svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" strokeWidth=\"2\" aria-hidden> <path d=\"M4 7h16M4 "
+          },
+          {
+            "line": 1327,
+            "status": "manual_review",
+            "label": "{titleForPath(location.pathname).replace(/ · Atlas$/, '')}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/App.tsx:1382",
+      "static_count": 6,
+      "container": "className=\"ac-notif-panel\" role=\"dialog\" aria-label=\"Notifications\"",
+      "controls": "button@1394 button@1406 button@1418 button@1430 button@1442 button@1462",
+      "category": "intentional_exception",
+      "reason": "Notifications are a list of alert destinations, not a shared action rail."
+    },
+    {
+      "source_at_inventory": "src/components/AccountSecurityPanel.tsx:119",
+      "static_count": 2,
+      "container": "className=\"ac-account-security__row\"",
+      "controls": "button@124 button@127",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/components/AccountSecurityPanel.tsx:147",
+      "static_count": 2,
+      "container": "className=\"ac-otp-row\"",
+      "controls": "button@156 button@159",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/components/AgentSecurityPanel.tsx:308",
+      "static_count": 2,
+      "container": "className=\"ac-otp-row\"",
+      "controls": "button@310 button@311",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/components/AppDialogs.tsx:257",
+      "static_count": 2,
+      "container": "className=\"dialog-actions\"",
+      "controls": "button@259 button@270",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 260,
+            "status": "added_X",
+            "label": "{confirmState.cancelLabel || 'Annuler'}"
+          },
+          {
+            "line": 271,
+            "status": "added_Check",
+            "label": "{confirmState.confirmLabel || 'OK'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/AppDialogs.tsx:321",
+      "static_count": 2,
+      "container": "className=\"dialog-actions\"",
+      "controls": "button@322 button@332",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 323,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 333,
+            "status": "added_Check",
+            "label": "{promptState.confirmLabel}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:1787",
+      "static_count": 2,
+      "container": "className=\"atlas-agent-mascot-hint\" role=\"status\"",
+      "controls": "button@1788 button@1789",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1790,
+            "status": "icon_present",
+            "label": "{mascotHint}"
+          },
+          {
+            "line": 1791,
+            "status": "icon_present",
+            "label": "×"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:1814",
+      "static_count": 2,
+      "container": "className=\"atlas-agent-workspace-sidebar\" aria-label=\"Conversations Atlas Agent\"",
+      "controls": "button@1816 button@1820",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:1824",
+      "static_count": 2,
+      "container": "className=\"atlas-agent-thread-row\" key={thread.id}",
+      "controls": "button@1824 button@1824",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1826,
+            "status": "manual_review",
+            "label": "<span dir=\"auto\" data-no-i18n>{thread.title}</span>"
+          },
+          {
+            "line": 1826,
+            "status": "icon_present",
+            "label": "<Trash2 size={15} />"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:1840",
+      "static_count": 2,
+      "container": "className=\"atlas-agent-thread-row\" key={thread.id}",
+      "controls": "button@1840 button@1840",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1842,
+            "status": "manual_review",
+            "label": "<span dir=\"auto\" data-no-i18n>{thread.title}</span>{thread.id === threadId && <span aria-label=\"Conversation actuelle\">•</span>}"
+          },
+          {
+            "line": 1842,
+            "status": "icon_present",
+            "label": "<Trash2 size={15} />"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:1846",
+      "static_count": 4,
+      "container": "className=\"atlas-agent-head-actions\"",
+      "controls": "button@1847 button@1848 button@1849 button@1871",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:1890",
+      "static_count": 2,
+      "container": "className=\"atlas-agent-sync-status\" role=\"status\"",
+      "controls": "button@1892 button@1893",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1884,
+            "status": "added_X",
+            "label": "Abandonner la réponse partielle"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:1901",
+      "static_count": 2,
+      "container": "className=\"atlas-agent-confirm-actions\"",
+      "controls": "button@1902 button@1905",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:1984",
+      "static_count": 3,
+      "container": "className=\"atlas-agent-msg-actions atlas-agent-msg-actions--user\"",
+      "controls": "button@1985 button@1996 button@1997",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1973,
+            "status": "icon_present",
+            "label": "<IconCopy />"
+          },
+          {
+            "line": 1984,
+            "status": "icon_present",
+            "label": "<Reply size={14} />"
+          },
+          {
+            "line": 1985,
+            "status": "icon_present",
+            "label": "×"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:2008",
+      "static_count": 5,
+      "container": "className=\"atlas-agent-msg-actions atlas-agent-msg-actions--assistant\"",
+      "controls": "button@2009 button@2021 button@2031 button@2042 button@2043",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:2052",
+      "static_count": 2,
+      "container": "className=\"atlas-agent-variant-nav\" aria-label=\"Versions de la réponse\"",
+      "controls": "button@2053 button@2074",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 2026,
+            "status": "icon_present",
+            "label": "‹"
+          },
+          {
+            "line": 2047,
+            "status": "icon_present",
+            "label": "›"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:2192",
+      "static_count": 6,
+      "container": "className=\"atlas-agent-nav atlas-agent-nav--readable\"",
+      "controls": "button@2194 button@2195 button@2196 button@2198 button@2201 button@2204",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:2210",
+      "static_count": 7,
+      "container": "className=\"atlas-agent-suggest atlas-agent-suggest--readable\"",
+      "controls": "button@2212 button@2217 button@2221 button@2224 button@2228 button@2237 button@2242",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/components/AtlasAgent.tsx:2356",
+      "static_count": 4,
+      "container": "className=\"atlas-agent-effort-options\"",
+      "controls": "button@2357 button@2361 button@2362 button@2363",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/components/BankStatementPreview.tsx:107",
+      "static_count": 2,
+      "container": "",
+      "controls": "button@107 button@107",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 106,
+            "status": "manual_review",
+            "label": "Choisir #{candidate.id}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/ConfirmDialog.tsx:61",
+      "static_count": 2,
+      "container": "className=\"ac-lang-foot ac-confirm-foot\"",
+      "controls": "button@62 button@65",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 62,
+            "status": "icon_present",
+            "label": "{cancelLabel}"
+          },
+          {
+            "line": 65,
+            "status": "icon_present",
+            "label": "{confirmLabel}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/CookieConsent.tsx:114",
+      "static_count": 5,
+      "container": "className=\"cookie-consent-actions\"",
+      "controls": "button@117 button@120 button@123 button@129 button@132",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/components/DatePicker.tsx:218",
+      "static_count": 3,
+      "container": "className=\"ac-dp-head\"",
+      "controls": "button@219 button@220 button@223",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/DatePicker.tsx:262",
+      "static_count": 2,
+      "container": "className=\"ac-dp-head\"",
+      "controls": "button@263 button@265",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/DatePicker.tsx:362",
+      "static_count": 3,
+      "container": "className=\"ac-dp-head\"",
+      "controls": "button@363 button@364 button@367",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/DatePicker.tsx:477",
+      "static_count": 2,
+      "container": "className=\"ac-dp-foot\"",
+      "controls": "button@478 button@479",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 479,
+            "status": "added_CalendarDays",
+            "label": "Aujourd’hui"
+          },
+          {
+            "line": 480,
+            "status": "added_X",
+            "label": "Effacer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/DatePicker.tsx:604",
+      "static_count": 2,
+      "container": "className=\"ac-dp-foot\"",
+      "controls": "button@605 button@606",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 606,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 607,
+            "status": "added_CalendarDays",
+            "label": "Aujourd’hui"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/DbMigrationPanel.tsx:106",
+      "static_count": 6,
+      "container": "className=\"db-mig-actions\"",
+      "controls": "button@107 button@111 button@116 button@120 button@124 RowActionsMenu@127",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/components/DeliveryNotesPanel.tsx:45",
+      "static_count": 2,
+      "container": "ref={dialog} tabIndex={-1} className=\"modal delivery-notes-list\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"delive",
+      "controls": "button@47 button@49",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/ErrorBoundary.tsx:120",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}",
+      "controls": "button@121 button@136",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 122,
+            "status": "icon_present",
+            "label": "<SweepRefreshCw size={14} aria-hidden=\"true\" />Actualiser"
+          },
+          {
+            "line": 137,
+            "status": "added_House",
+            "label": "Accueil"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/GuidedOnboarding.tsx:333",
+      "static_count": 2,
+      "container": "className=\"ac-onboard-nav\"",
+      "controls": "button@335 button@339",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/IntegrationsPanel.tsx:155",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}",
+      "controls": "button@162 button@165",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 163,
+            "status": "added_Plus",
+            "label": "Créer une clé"
+          },
+          {
+            "line": 166,
+            "status": "icon_present",
+            "label": "<SweepRefreshCw size={14} aria-hidden=\"true\" />Actualiser"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/PasswordConfirm.tsx:130",
+      "static_count": 2,
+      "container": "onSubmit={submit} style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}",
+      "controls": "button@131 button@140",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 132,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 141,
+            "status": "added_Check",
+            "label": "{loading ? '…' : confirmLabel}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/PayrollSettingsDialog.tsx:110",
+      "static_count": 2,
+      "container": "className=\"modal-actions\"",
+      "controls": "button@111 button@114",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/components/ProductImageEditor.tsx:559",
+      "static_count": 8,
+      "container": "style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10, justifyContent: 'center', alignItems: 'center' }}",
+      "controls": "button@560 button@564 button@567 button@570 button@596 button@599 button@602 button@610",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/components/ProductImageEditor.tsx:788",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', fontSize: 10 }}",
+      "controls": "button@789 button@798",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/components/ProductImageEditor.tsx:853",
+      "static_count": 3,
+      "container": "className=\"modal-actions\" style={{ marginTop: 12 }}",
+      "controls": "button@854 button@857 button@860",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 826,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Fermer"
+          },
+          {
+            "line": 829,
+            "status": "added_Trash2",
+            "label": "Supprimer"
+          },
+          {
+            "line": 832,
+            "status": "added_Save",
+            "label": "{busy ? 'Enregistrement…' : 'Enregistrer'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/ProductLabelModal.tsx:104",
+      "static_count": 2,
+      "container": "className=\"modal-actions\" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}",
+      "controls": "button@105 button@108",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/PublicChrome.tsx:238",
+      "static_count": 3,
+      "container": "className=\"settings-topbar-tabs pn-tabs\" role=\"navigation\" aria-label=\"Liens utiles\"",
+      "controls": "button@251 button@258 button@265",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 251,
+            "status": "icon_present",
+            "label": "{svg}"
+          },
+          {
+            "line": 258,
+            "status": "icon_present",
+            "label": "{svg}"
+          },
+          {
+            "line": 265,
+            "status": "icon_present",
+            "label": "{svg}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/PublicChrome.tsx:592",
+      "static_count": 2,
+      "container": "ref={box} className=\"public-download-split\" style={{ position: 'relative', display: 'inline-flex', alignItems: 'stretch'",
+      "controls": "button@601 button@617",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/PublicChrome.tsx:634",
+      "static_count": 2,
+      "container": "role=\"menu\" className=\"public-download-menu\" style={{ position: 'absolute', top: 'calc(100% + 10px)', left: 0, minWidth:",
+      "controls": "button@645 button@662",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 645,
+            "status": "selection_or_menu",
+            "label": "<span dir={lang === 'ar' ? 'rtl' : 'ltr'}>{downloadLabel(p)}</span><span style={{ color: c.faint, fontSize: 12, fontWeight: 700 }}"
+          },
+          {
+            "line": 662,
+            "status": "selection_or_menu",
+            "label": "<span>Toutes les versions bureau</span><span style={{ color: c.faint, fontSize: 12, fontWeight: 700 }}>→</span>"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/TimePicker.tsx:123",
+      "static_count": 3,
+      "container": "className=\"ac-dp-foot\"",
+      "controls": "button@124 button@125 button@126",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 124,
+            "status": "added_X",
+            "label": "Effacer"
+          },
+          {
+            "line": 125,
+            "status": "added_CalendarDays",
+            "label": "Maintenant"
+          },
+          {
+            "line": 126,
+            "status": "added_Check",
+            "label": "OK"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/WelcomePreview.tsx:55",
+      "static_count": 3,
+      "container": "className=\"wp-demo-actions\"",
+      "controls": "button@56 button@57 button@58",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/WelcomePreview.tsx:60",
+      "static_count": 2,
+      "container": "className=\"wp-popup\" role=\"dialog\" aria-label={popup === 'user' ? 'Menu utilisateur fictif' : 'Notifications fictives'}",
+      "controls": "button@60 button@60",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/WhatsNewModal.tsx:113",
+      "static_count": 2,
+      "container": "className=\"whats-new-modal-actions\"",
+      "controls": "button@114 button@117",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 114,
+            "status": "added_X",
+            "label": "Plus tard"
+          },
+          {
+            "line": 117,
+            "status": "added_Plus",
+            "label": "Voir les nouveautés"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/AgentDataExport.tsx:57",
+      "static_count": 2,
+      "container": "",
+      "controls": "button@60 button@61",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 57,
+            "status": "manual_review",
+            "label": "Demander mes données"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/AgentModelSettings.tsx:145",
+      "static_count": 2,
+      "container": "className=\"agent-model-settings__actions\"",
+      "controls": "button@146 button@149",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/settings/AgentStorageProbe.tsx:79",
+      "static_count": 2,
+      "container": "",
+      "controls": "button@79 button@79",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 79,
+            "status": "added_Check",
+            "label": "{busy ? 'Vérification…' : 'Vérifier la connexion Agent'}"
+          },
+          {
+            "line": 79,
+            "status": "added_Check",
+            "label": "Vérifier une conversation existante"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/AppUpdatePanel.tsx:246",
+      "static_count": 4,
+      "container": "className=\"ac-dash-period-pills\" role=\"group\" aria-label=\"Plateforme de mise à jour\" style={{ marginBottom: 14 }}",
+      "controls": "button@247 button@248 button@249 button@250",
+      "category": "intentional_exception",
+      "reason": "Platform selector is a mutually exclusive selection control, not an action rail."
+    },
+    {
+      "source_at_inventory": "src/components/settings/AppUpdatePanel.tsx:327",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}",
+      "controls": "button@328 button@329",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 329,
+            "status": "added_Copy",
+            "label": "Copier URL latest.json"
+          },
+          {
+            "line": 330,
+            "status": "added_Copy",
+            "label": "Copier URL latest.apk"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/AppUpdatePanel.tsx:461",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}",
+      "controls": "button@462 button@465",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 463,
+            "status": "added_Save",
+            "label": "{savingJson ? 'Enregistrement…' : 'Enregistrer latest.json'}"
+          },
+          {
+            "line": 466,
+            "status": "icon_present",
+            "label": "<SweepRefreshCw size={14} aria-hidden=\"true\" />Recharger"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/AppUpdatePanel.tsx:489",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}",
+      "controls": "button@490 button@494",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 491,
+            "status": "added_Send",
+            "label": "{uploading ? `Envoi… ${uploadPct}%` : 'Choisir un fichier .apk'}"
+          },
+          {
+            "line": 495,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/BackupDiagnosticsPanel.tsx:126",
+      "static_count": 2,
+      "container": "className=\"bk-diagnostics__actions\"",
+      "controls": "button@127 button@130",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/settings/DatabaseHealth.tsx:221",
+      "static_count": 3,
+      "container": "className=\"database-status__action-buttons\"",
+      "controls": "button@222 button@223 button@224",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/settings/DesktopUpdateSection.tsx:357",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}",
+      "controls": "button@358 button@359",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 359,
+            "status": "added_Copy",
+            "label": "Copier URL latest.json"
+          },
+          {
+            "line": 360,
+            "status": "added_Copy",
+            "label": "Copier URL {meta.aliasFile}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/DesktopUpdateSection.tsx:414",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}",
+      "controls": "button@415 button@418",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 416,
+            "status": "added_Save",
+            "label": "{saving ? 'Enregistrement…' : 'Enregistrer latest.json'}"
+          },
+          {
+            "line": 419,
+            "status": "icon_present",
+            "label": "<SweepRefreshCw size={14} aria-hidden=\"true\" />Recharger"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/DesktopUpdateSection.tsx:449",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}",
+      "controls": "button@450 button@454",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 451,
+            "status": "added_Send",
+            "label": "{uploading ? `Envoi… ${uploadPct}%` : `Choisir un fichier ${meta.label}`}"
+          },
+          {
+            "line": 455,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/GithubReportsPanel.tsx:130",
+      "static_count": 2,
+      "container": "className=\"ghr-form-actions\"",
+      "controls": "button@131 button@132",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/settings/GithubReportsPanel.tsx:136",
+      "static_count": 2,
+      "container": "className=\"ghr-form-actions\"",
+      "controls": "button@137 button@138",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 138,
+            "status": "added_Pencil",
+            "label": "Remplacer le token"
+          },
+          {
+            "line": 139,
+            "status": "added_X",
+            "label": "Effacer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/GithubReportsPanel.tsx:287",
+      "static_count": 2,
+      "container": "className=\"ghr-actions\"",
+      "controls": "button@288 button@291",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 289,
+            "status": "added_Send",
+            "label": "Envoyer la file ({totalPending})"
+          },
+          {
+            "line": 292,
+            "status": "icon_present",
+            "label": "<SweepRefreshCw size={14} aria-hidden=\"true\" />Actualiser"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/settings/QrLoginPanel.tsx:231",
+      "static_count": 2,
+      "container": "className=\"qr-login-actions\"",
+      "controls": "button@232 button@241",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 232,
+            "status": "added_Check",
+            "label": "Accepter"
+          },
+          {
+            "line": 241,
+            "status": "added_X",
+            "label": "Refuser"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/shell/SidebarQuickActions.tsx:109",
+      "static_count": 4,
+      "container": "ref={menuRef} id=\"atlas-quick-actions-menu\" className=\"atlas-quick-actions-menu\" role=\"menu\" aria-label=\"Actions rapides",
+      "controls": "button@118 button@119 button@120 button@121",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/components/shell/TopbarUserMenu.tsx:161",
+      "static_count": 6,
+      "container": "className=\"ac-user-dropdown-list\"",
+      "controls": "button@163 button@176 button@189 button@201 button@209 button@215",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/components/ui/AtlasButtons.tsx:127",
+      "static_count": 2,
+      "container": "className={`ac-btn-pair ${className}`.trim()}",
+      "controls": "button@128 button@131",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/ui/EditProfile.tsx:181",
+      "static_count": 2,
+      "container": "className=\"ac-avatar-crop-actions\"",
+      "controls": "button@182 button@185",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 183,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 186,
+            "status": "added_Check",
+            "label": "Utiliser cette photo"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/ui/EditProfile.tsx:313",
+      "static_count": 2,
+      "container": "className=\"ac-edit-profile-actions\"",
+      "controls": "button@314 button@317",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 315,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 318,
+            "status": "added_Save",
+            "label": "{saving ? 'Enregistrement…' : 'Enregistrer'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/ui/FormWizard.tsx:194",
+      "static_count": 4,
+      "container": "className=\"wizard-foot-actions\"",
+      "controls": "button@195 button@197 button@200 button@203",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/components/ui/ImageAnnotator.tsx:164",
+      "static_count": 8,
+      "container": "className=\"ia-tools\" role=\"toolbar\" aria-label=\"Outils d’annotation\"",
+      "controls": "button@165 button@169 button@175 button@178 button@179 button@180 button@182 button@183",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/components/ui/ImageAnnotator.tsx:208",
+      "static_count": 2,
+      "container": "className=\"ia-foot\"",
+      "controls": "button@210 button@211",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 208,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 209,
+            "status": "added_Save",
+            "label": "Enregistrer l’image annotée"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/ui/ImageLightbox.tsx:94",
+      "static_count": 2,
+      "container": "className=\"atlas-lightbox-actions\"",
+      "controls": "button@95 button@106",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/components/ui/ListPager.tsx:96",
+      "static_count": 3,
+      "container": "className={`ac-pager${sm ? ' ac-pager--sm' : ''}${tp <= 1 ? ' is-single' : ''}${className ? ` ${className}` : ''}`} aria",
+      "controls": "button@102 button@116 button@142",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 102,
+            "status": "icon_present",
+            "label": "<Chevron dir=\"left\" size={sm ? 15 : 16} />"
+          },
+          {
+            "line": 116,
+            "status": "manual_review",
+            "label": "{s === cur ? ( <motion.span layoutId={`ac-pager-current-${indicatorId}`} className=\"ac-pager-indicator\" aria-hidden=\"true\" transit"
+          },
+          {
+            "line": 142,
+            "status": "icon_present",
+            "label": "<Chevron dir=\"right\" size={sm ? 15 : 16} />"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/components/ui/PromptBar.tsx:636",
+      "static_count": 2,
+      "container": "className=\"prompt-bar__chips\"",
+      "controls": "button@655 button@666",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Attachment chips: per-item attachment/removal controls, not a single shared action rail."
+    },
+    {
+      "source_at_inventory": "src/components/ui/PromptBar.tsx:701",
+      "static_count": 5,
+      "container": "className=\"prompt-bar__bar\"",
+      "controls": "button@702 button@722 button@742 button@763 button@783",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/components/ui/ShowQr.tsx:109",
+      "static_count": 2,
+      "container": "className=\"ac-show-qr-actions\"",
+      "controls": "button@110 button@122",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/context/DemoContext.tsx:113",
+      "static_count": 3,
+      "container": "ref={chipRef} className={`demo-chip${urgent ? ' is-urgent' : ''}${position ? ' is-moved' : ''}`} style={position ? { lef",
+      "controls": "button@114 button@120 button@123",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 114,
+            "status": "manual_review",
+            "label": "⋮⋮"
+          },
+          {
+            "line": 120,
+            "status": "manual_review",
+            "label": "i"
+          },
+          {
+            "line": 123,
+            "status": "added_LogOut",
+            "label": "{tr('Quitter')}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneAgentActivity.tsx:49",
+      "static_count": 2,
+      "container": "className=\"ph-native-dialog-actions\"",
+      "controls": "button@49 button@49",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:396",
+      "static_count": 3,
+      "container": "className={`phone-topbar${topCollapsed ? ' is-collapsed' : ''}`}",
+      "controls": "button@398 button@399 button@416",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Phone topbar uses conditional controls and avatar; controls already have icons."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:404",
+      "static_count": 2,
+      "container": "className=\"phone-top-actions\"",
+      "controls": "button@405 button@407",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1012",
+      "static_count": 3,
+      "container": "className=\"ph-scan-native\"",
+      "controls": "button@1030 button@1046 button@1057",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1032,
+            "status": "added_RefreshCw",
+            "label": "Synchroniser les actions"
+          },
+          {
+            "line": 1048,
+            "status": "added_RefreshCw",
+            "label": "Synchroniser les mouvements"
+          },
+          {
+            "line": 1059,
+            "status": "added_Trash2",
+            "label": "{item.status === 'conflict' ? 'Retirer / recompter' : 'Retirer'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1120",
+      "static_count": 2,
+      "container": "className=\"ph-phone-actions\"",
+      "controls": "button@1121 button@1123",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1123,
+            "status": "added_Camera",
+            "label": "Arrêter la caméra"
+          },
+          {
+            "line": 1125,
+            "status": "added_Camera",
+            "label": "Photo"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1220",
+      "static_count": 4,
+      "container": "className=\"ph-modal-actions\" style={{ flexDirection: 'column' }}",
+      "controls": "button@1222 button@1232 button@1236 button@1240",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1296",
+      "static_count": 2,
+      "container": "className=\"ph-modal-actions\" style={{ flexDirection: 'column', gap: 8 }}",
+      "controls": "button@1297 button@1300",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1298,
+            "status": "added_Send",
+            "label": "Envoyer au PC"
+          },
+          {
+            "line": 1301,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1325",
+      "static_count": 2,
+      "container": "className=\"ph-catalogue\"",
+      "controls": "button@1340 button@1342",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1327",
+      "static_count": 3,
+      "container": "className=\"ph-catalog-actions\"",
+      "controls": "button@1328 button@1329 button@1330",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1331",
+      "static_count": 2,
+      "container": "className=\"ph-catalog-view\" role=\"group\" aria-label=\"Affichage des produits\"",
+      "controls": "button@1331 button@1331",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1333",
+      "static_count": 3,
+      "container": "className=\"ph-catalog-filters\" role=\"group\" aria-label=\"Filtrer les produits\"",
+      "controls": "button@1334 button@1335 button@1336",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1335,
+            "status": "selection_or_menu",
+            "label": "Tous"
+          },
+          {
+            "line": 1336,
+            "status": "selection_or_menu",
+            "label": "<span>À réappro.</span>(<bdi dir=\"ltr\">{lowCount}</bdi>)"
+          },
+          {
+            "line": 1337,
+            "status": "selection_or_menu",
+            "label": "<span>{getRole() === 'owner' || getRole() === 'admin' ? 'À valider' : 'Mes demandes'}</span>(<bdi dir=\"ltr\">{requests.length}</bdi"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1455",
+      "static_count": 2,
+      "container": "className=\"ph-sale-empty-actions\"",
+      "controls": "button@1455 button@1455",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1456,
+            "status": "added_Eye",
+            "label": "Parcourir les produits"
+          },
+          {
+            "line": 1456,
+            "status": "icon_present",
+            "label": "<ScanLine size={17} />Scanner"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1456",
+      "static_count": 2,
+      "container": "className=\"ph-sale-quantity\"",
+      "controls": "button@1456 button@1456",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1459",
+      "static_count": 2,
+      "container": "className=\"ph-sale-add-actions\"",
+      "controls": "button@1459 button@1459",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1469",
+      "static_count": 2,
+      "container": "className=\"ph-native-dialog-actions\"",
+      "controls": "button@1469 button@1469",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1469,
+            "status": "added_X",
+            "label": "Fermer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1978",
+      "static_count": 4,
+      "container": "className=\"ph-agent-shell\" data-agent-mobile=\"1\" ref={shellRef}",
+      "controls": "button@2038 button@2055 button@2060 button@2062",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1986",
+      "static_count": 4,
+      "container": "className=\"ph-agent-dock-actions\"",
+      "controls": "button@1987 button@1988 button@1989 button@1990",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1997",
+      "static_count": 2,
+      "container": "role=\"status\"",
+      "controls": "button@1997 button@1997",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1997,
+            "status": "added_Check",
+            "label": "Vérifier le serveur"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:1999",
+      "static_count": 11,
+      "container": "className=\"ph-agent-quick\" role=\"group\" aria-label=\"Actions rapides\"",
+      "controls": "button@2000 button@2001 button@2002 button@2003 button@2004 button@2005 button@2006 button@2007 button@2008 button@2008 button@2008",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:2012",
+      "static_count": 2,
+      "container": "className=\"ph-agent-prompts\" aria-label=\"Questions suggérées\"",
+      "controls": "button@2012 button@2012",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:2020",
+      "static_count": 2,
+      "container": "className=\"ph-agent-bubble assistant\" dir=\"auto\"",
+      "controls": "button@2020 button@2020",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 2030,
+            "status": "added_Copy",
+            "label": "Copier la réponse partielle"
+          },
+          {
+            "line": 2030,
+            "status": "added_X",
+            "label": "Écarter la réponse partielle"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:2053",
+      "static_count": 2,
+      "container": "className=\"ph-agent-history-row\" key={t.threadId}",
+      "controls": "button@2053 button@2053",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 2063,
+            "status": "manual_review",
+            "label": "{t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'Discussion'}"
+          },
+          {
+            "line": 2063,
+            "status": "icon_present",
+            "label": "<Trash2 size={16} />"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneApp.tsx:2054",
+      "static_count": 2,
+      "container": "role=\"group\" aria-label=\"Confirmer la suppression\"",
+      "controls": "button@2054 button@2054",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 2064,
+            "status": "added_Check",
+            "label": "{deletingHistory ? 'Suppression…' : 'Confirmer la suppression'}"
+          },
+          {
+            "line": 2064,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneBalance.tsx:72",
+      "static_count": 3,
+      "container": "className=\"pb-form-actions\"",
+      "controls": "button@72 button@72 button@72",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 73,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 73,
+            "status": "icon_present",
+            "label": "<SweepArrowLeft size={14} aria-hidden=\"true\" />Retour"
+          },
+          {
+            "line": 73,
+            "status": "added_Save",
+            "label": "{saving ? 'Enregistrement…' : step === 0 ? 'Continuer' : 'Enregistrer'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneBalance.tsx:154",
+      "static_count": 2,
+      "container": "className=\"pb-actions\" aria-label=\"Nouvelle écriture\"",
+      "controls": "button@154 RowActionsMenu@154",
+      "category": "already_compliant",
+      "reason": "Existing overflow; static candidate count at most three."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneClients.tsx:164",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 6 }}",
+      "controls": "button@165 button@174",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Client header controls already use icons."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneClients.tsx:236",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}",
+      "controls": "button@237 button@248",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 238,
+            "status": "added_ArrowLeft",
+            "label": "Précédent"
+          },
+          {
+            "line": 249,
+            "status": "added_ArrowRight",
+            "label": "Suivant"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneClients.tsx:273",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, marginTop: 12 }}",
+      "controls": "button@274 button@275",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Client detail edit action now has Pencil icon; other actions already iconized."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneClients.tsx:294",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8 }}",
+      "controls": "button@295 button@298",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Client confirmation action now has Check icon; cancel already iconized."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneClients.tsx:302",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, marginTop: 12 }}",
+      "controls": "button@303 button@304",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneEmployees.tsx:148",
+      "static_count": 2,
+      "container": "className=\"ph-native-chips\" style={{ marginBottom: 10 }}",
+      "controls": "button@149 button@153",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 149,
+            "status": "selection_or_menu",
+            "label": "Tous"
+          },
+          {
+            "line": 153,
+            "status": "icon_present",
+            "label": "{r}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneEmployees.tsx:198",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}",
+      "controls": "button@199 button@203",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 199,
+            "status": "added_ArrowLeft",
+            "label": "Précédent"
+          },
+          {
+            "line": 203,
+            "status": "added_ArrowRight",
+            "label": "Suivant"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneHome.tsx:65",
+      "static_count": 2,
+      "container": "className=\"ph-home ph-home-native\"",
+      "controls": "button@76 button@77",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneHome.tsx:75",
+      "static_count": 2,
+      "container": "className=\"ph-actions-row\"",
+      "controls": "button@75 button@75",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneHome.tsx:81",
+      "static_count": 3,
+      "container": "className=\"ph-panel ph-home-finance\"",
+      "controls": "button@81 button@81 button@81",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneMonthlyReport.tsx:89",
+      "static_count": 3,
+      "container": "className=\"ph-report-header\"",
+      "controls": "button@89 button@89 button@89",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneMonthlyReport.tsx:90",
+      "static_count": 2,
+      "container": "className=\"ph-report-controls\"",
+      "controls": "button@90 button@90",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneOnboarding.tsx:261",
+      "static_count": 2,
+      "container": "className=\"po-nav\"",
+      "controls": "button@263 button@267",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneProductCreate.tsx:151",
+      "static_count": 4,
+      "container": "className=\"ph-create-actions\"",
+      "controls": "button@153 button@154 button@156 button@157",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneProfile.tsx:38",
+      "static_count": 3,
+      "container": "className=\"ph-settings-card ph-profile-header\"",
+      "controls": "button@39 button@40 button@41",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneProfile.tsx:46",
+      "static_count": 2,
+      "container": "className=\"ph-native-dialog-actions\"",
+      "controls": "button@46 button@46",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 47,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 47,
+            "status": "added_Save",
+            "label": "{saving ? 'Enregistrement…' : 'Enregistrer'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneProfile.tsx:47",
+      "static_count": 2,
+      "container": "className=\"ph-native-dialog-actions\"",
+      "controls": "button@47 button@47",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 47,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 47,
+            "status": "added_Save",
+            "label": "{saving ? 'Enregistrement…' : 'Enregistrer'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneQuickActions.tsx:29",
+      "static_count": 3,
+      "container": "id=\"phone-quick-menu\" className=\"ph-quick-menu\" aria-label=\"Menu rapide\"",
+      "controls": "button@30 button@31 button@32",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneReportBundle.tsx:55",
+      "static_count": 2,
+      "container": "className=\"ph-report-header\"",
+      "controls": "button@55 button@55",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneReportBundle.tsx:73",
+      "static_count": 2,
+      "container": "className=\"ph-bundle-actions\"",
+      "controls": "button@73 button@73",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 74,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 74,
+            "status": "added_FileText",
+            "label": "Préparer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneSettings.tsx:33",
+      "static_count": 2,
+      "container": "className=\"ph-seg ph-seg--two\" role=\"group\" aria-label=\"Densité d’affichage\"",
+      "controls": "button@33 button@33",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 34,
+            "status": "selection_or_menu",
+            "label": "Confort"
+          },
+          {
+            "line": 34,
+            "status": "selection_or_menu",
+            "label": "Compact"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneSettings.tsx:77",
+      "static_count": 4,
+      "container": "className=\"ph-settings-card\"",
+      "controls": "button@77 button@77 button@77 button@77",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/mobile/PhoneWelcome.tsx:200",
+      "static_count": 3,
+      "container": "className=\"pw-foot\"",
+      "controls": "button@201 button@205 button@209",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/AccessPage.tsx:220",
+      "static_count": 3,
+      "container": "className=\"access-actions\"",
+      "controls": "button@222 button@227 button@232",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/pages/Actions.tsx:600",
+      "static_count": 5,
+      "container": "className=\"ac-erp-actions-row\"",
+      "controls": "button@602 button@607 button@612 button@616 button@619",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/pages/Actions.tsx:763",
+      "static_count": 2,
+      "container": "className=\"modal-actions\"",
+      "controls": "button@764 button@767",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 765,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 768,
+            "status": "added_Check",
+            "label": "{busy ? 'Création…' : 'Créer et approuver'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Actions.tsx:809",
+      "static_count": 2,
+      "container": "className=\"modal-actions\"",
+      "controls": "button@810 button@813",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 811,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 814,
+            "status": "added_Check",
+            "label": "{busy ? 'Application…' : parseMeta(stockApprove).cycle_batch ? 'Appliquer inventaire' : 'Appliquer le stock'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:541",
+      "static_count": 3,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@544 button@545 RowActionsMenu@564",
+      "category": "already_compliant",
+      "reason": "Existing overflow; static candidate count at most three."
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:574",
+      "static_count": 2,
+      "container": "className=\"ac-dash-period-pills\" role=\"group\" aria-label=\"Vue présence\"",
+      "controls": "button@575 button@583",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 577,
+            "status": "selection_or_menu",
+            "label": "Pointage du jour"
+          },
+          {
+            "line": 585,
+            "status": "selection_or_menu",
+            "label": "Récapitulatif mensuel"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:594",
+      "static_count": 2,
+      "container": "className=\"ac-dash-period-pills\" role=\"group\" aria-label=\"Date rapide\"",
+      "controls": "button@595 button@603",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 597,
+            "status": "selection_or_menu",
+            "label": "Hier"
+          },
+          {
+            "line": 605,
+            "status": "selection_or_menu",
+            "label": "Aujourd&apos;hui"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:670",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8 }}",
+      "controls": "button@671 button@674",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:909",
+      "static_count": 4,
+      "container": "className=\"row-actions\"",
+      "controls": "button@910 button@919 button@929 RowActionsMenu@933",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:978",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}",
+      "controls": "button@979 button@982",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:997",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}",
+      "controls": "button@998 button@1001",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:1040",
+      "static_count": 2,
+      "container": "className=\"ac-dash-period-pills\" role=\"group\" aria-label=\"Périmètre historique\"",
+      "controls": "button@1041 button@1049",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1043,
+            "status": "selection_or_menu",
+            "label": "Cycle de paie"
+          },
+          {
+            "line": 1051,
+            "status": "selection_or_menu",
+            "label": "Toute la carrière"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Attendance.tsx:1192",
+      "static_count": 3,
+      "container": "style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 12 }}",
+      "controls": "button@1193 button@1196 button@1199",
+      "category": "converted",
+      "reason": "Direct actions retained; missing icon-first styling corrected in the reinspection.",
+      "reinspection": "manually_fixed"
+    },
+    {
+      "source_at_inventory": "src/pages/Balance.tsx:422",
+      "static_count": 4,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@425 button@426 button@427 RowActionsMenu@428",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Balance.tsx:546",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}",
+      "controls": "RefreshIconButton@550 button@552",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 552,
+            "status": "added_Plus",
+            "label": "Générer {reconcile.paid_without_receipt.length}reçu(s)"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Balance.tsx:640",
+      "static_count": 9,
+      "container": "className=\"bal-reports-grid\"",
+      "controls": "button@641 button@645 button@649 button@653 button@657 button@661 button@669 button@686 button@690",
+      "category": "converted",
+      "reason": "Converted to at most three direct actions plus overflow after the inventory was captured."
+    },
+    {
+      "source_at_inventory": "src/pages/Bills.tsx:478",
+      "static_count": 4,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@481 TimedUndoDelete@484 button@491 RowActionsMenu@492",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Bills.tsx:591",
+      "static_count": 5,
+      "container": "className=\"row-actions ac-row-actions-compact\"",
+      "controls": "button@598 button@603 RowActionsMenu@608 TimedUndoDelete@634 TimedUndoDelete@637",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Bills.tsx:964",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, marginBottom: 12 }}",
+      "controls": "button@965 button@976",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 966,
+            "status": "manual_review",
+            "label": "Partiel"
+          },
+          {
+            "line": 977,
+            "status": "manual_review",
+            "label": "Tout payer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Bills.tsx:1052",
+      "static_count": 2,
+      "container": "className=\"form-actions\"",
+      "controls": "button@1053 button@1056",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1054,
+            "status": "added_Check",
+            "label": "{saving ? '…' : payMode === 'full' ? 'Valider le règlement intégral' : 'Enregistrer ce paiement'}"
+          },
+          {
+            "line": 1057,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Bills.tsx:1107",
+      "static_count": 3,
+      "container": "className=\"form-actions\" style={{ marginTop: 16 }}",
+      "controls": "button@1108 button@1111 button@1112",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1109,
+            "status": "added_Check",
+            "label": "{receiveBusy ? 'Enregistrement…' : 'Valider la réception'}"
+          },
+          {
+            "line": 1112,
+            "status": "added_Check",
+            "label": "Vérifier avec le même identifiant"
+          },
+          {
+            "line": 1113,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Fermer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/CashShifts.tsx:348",
+      "static_count": 2,
+      "container": "className=\"ac-ops-row-actions\"",
+      "controls": "button@349 button@356",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/CashShifts.tsx:385",
+      "static_count": 2,
+      "container": "className=\"ac-erp-actions-row\"",
+      "controls": "button@398 button@407",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/CashShifts.tsx:644",
+      "static_count": 3,
+      "container": "className=\"ac-ops-row-actions\"",
+      "controls": "button@645 button@652 button@660",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Clients.tsx:249",
+      "static_count": 3,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@252 TimedUndoDelete@254 button@261",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Clients.tsx:397",
+      "static_count": 4,
+      "container": "className=\"row-actions\"",
+      "controls": "button@398 button@406 TimedUndoDelete@415 TimedUndoDelete@418",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/pages/Clients.tsx:545",
+      "static_count": 2,
+      "container": "className=\"form-actions\" style={{ gap: 8 }}",
+      "controls": "button@546 button@556",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 547,
+            "status": "manual_review",
+            "label": "Ouvrir le client mail"
+          },
+          {
+            "line": 557,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Clients.tsx:573",
+      "static_count": 3,
+      "container": "className=\"form-actions\" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}",
+      "controls": "button@574 button@587 button@602",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 575,
+            "status": "added_Eye",
+            "label": "Synthèse"
+          },
+          {
+            "line": 588,
+            "status": "added_Eye",
+            "label": "Détail complet (produits)"
+          },
+          {
+            "line": 603,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/DesktopChallengePilot.tsx:112",
+      "static_count": 2,
+      "container": "className=\"login-qr-actions\"",
+      "controls": "button@113 button@114",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 113,
+            "status": "added_Check",
+            "label": "Confirmer la vérification"
+          },
+          {
+            "line": 114,
+            "status": "added_X",
+            "label": "Refuser"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/DesktopScanHandoff.tsx:42",
+      "static_count": 2,
+      "container": "className=\"scan-requests-actions\"",
+      "controls": "button@42 button@42",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 42,
+            "status": "added_Plus",
+            "label": "Créer produit"
+          },
+          {
+            "line": 42,
+            "status": "added_X",
+            "label": "Rejeter"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:640",
+      "static_count": 7,
+      "container": "className=\"row-actions\"",
+      "controls": "button@641 button@652 button@656 button@668 TimedUndoDelete@673 TimedUndoDelete@676 RowActionsMenu@679",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:692",
+      "static_count": 3,
+      "container": "className={`page-header${phone ? \"\" : \" dock-page-header\"}`}",
+      "controls": "RefreshIconButton@695 button@696 button@705",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Employee page header actions already have icons."
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:806",
+      "static_count": 3,
+      "container": "className=\"ph-employee-links\"",
+      "controls": "button@806 button@806 button@806",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 807,
+            "status": "added_Pencil",
+            "label": "Modifier"
+          },
+          {
+            "line": 807,
+            "status": "added_Eye",
+            "label": "Détails &amp; historique"
+          },
+          {
+            "line": 807,
+            "status": "added_Eye",
+            "label": "Voir pièce"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1133",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}",
+      "controls": "button@1134 button@1141",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Pay-frequency choices are a selection group, not a shared action rail."
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1382",
+      "static_count": 4,
+      "container": "className=\"wizard-foot-actions\"",
+      "controls": "button@1383 button@1387 button@1392 button@1411",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1442",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}",
+      "controls": "button@1443 button@1446",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1481",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}",
+      "controls": "button@1482 button@1485",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1483,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 1486,
+            "status": "added_Check",
+            "label": "OK, continuer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1558",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}",
+      "controls": "button@1559 button@1562",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1560,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 1563,
+            "status": "manual_review",
+            "label": "{advanceBusy ? '…' : 'Verser l’acompte'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1611",
+      "static_count": 2,
+      "container": "className=\"form-actions\"",
+      "controls": "button@1612 button@1615",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1613,
+            "status": "added_Check",
+            "label": "{payBusy ? '…' : `Confirmer · ${fmt(payAmount)}`}"
+          },
+          {
+            "line": 1616,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1667",
+      "static_count": 6,
+      "container": "className=\"form-actions\" style={{ marginTop: 16 }}",
+      "controls": "button@1669 button@1674 button@1679 TimedUndoDelete@1683 TimedUndoDelete@1686 button@1690",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1727",
+      "static_count": 2,
+      "container": "className=\"form-actions\"",
+      "controls": "button@1728 button@1749",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1729,
+            "status": "added_Check",
+            "label": "Appliquer à la fiche"
+          },
+          {
+            "line": 1750,
+            "status": "manual_review",
+            "label": "Ignorer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Employees.tsx:1774",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}",
+      "controls": "button@1775 button@1785",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/InventoryOps.tsx:192",
+      "static_count": 2,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@195 button@196",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/InventoryOps.tsx:517",
+      "static_count": 3,
+      "container": "className=\"row-actions row-actions--inline ac-ops-row-actions\"",
+      "controls": "button@519 button@524 TimedUndoDelete@536",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/InvoiceDetail.tsx:273",
+      "static_count": 4,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "button@276 button@286 button@297 RowActionsMenu@309",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/InvoiceDetail.tsx:338",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8 }}",
+      "controls": "button@339 button@342",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Client edit save and cancel now use Save and X icons."
+    },
+    {
+      "source_at_inventory": "src/pages/InvoiceDetail.tsx:546",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 10, marginTop: 12 }}",
+      "controls": "button@547 button@550",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 547,
+            "status": "manual_review",
+            "label": "+ Ligne"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/InvoiceDetail.tsx:678",
+      "static_count": 3,
+      "container": "style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}",
+      "controls": "button@679 button@700 button@721",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Dunning pause/resume, email and messaging actions now use icons; simultaneous count needs separate review."
+    },
+    {
+      "source_at_inventory": "src/pages/InvoiceDetail.tsx:822",
+      "static_count": 4,
+      "container": "style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}",
+      "controls": "button@823 button@846 button@871 button@893",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/InvoiceDetail.tsx:963",
+      "static_count": 5,
+      "container": "style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}",
+      "controls": "button@964 button@984 button@1009 button@1030 button@1050",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/InvoiceDetail.tsx:1082",
+      "static_count": 2,
+      "container": "className=\"ac-danger-zone-actions\"",
+      "controls": "button@1084 TimedUndoDelete@1108",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Invoices.tsx:502",
+      "static_count": 4,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@505 DeliveryNotesPanel@506 button@508 RowActionsMenu@509",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Invoices.tsx:625",
+      "static_count": 5,
+      "container": "className=\"row-actions ac-row-actions-compact\"",
+      "controls": "button@626 button@635 button@641 RowActionsMenu@646 TimedUndoDelete@678",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Invoices.tsx:1101",
+      "static_count": 2,
+      "container": "className=\"form-actions\"",
+      "controls": "button@1102 button@1197",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1103,
+            "status": "added_Save",
+            "label": "{refundSaving ? 'Enregistrement…' : 'Créer le remboursement WR'}"
+          },
+          {
+            "line": 1198,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Invoices.tsx:1288",
+      "static_count": 2,
+      "container": "className=\"form-actions\"",
+      "controls": "button@1289 button@1292",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1290,
+            "status": "added_Check",
+            "label": "{saving ? '…' : payMode === 'full' ? 'Valider le règlement intégral' : 'Enregistrer ce paiement'}"
+          },
+          {
+            "line": 1293,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Login.tsx:252",
+      "static_count": 3,
+      "container": "className=\"atlas-login-qr-panel\"",
+      "controls": "button@294 button@347 button@370",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 295,
+            "status": "manual_review",
+            "label": "Ou se connecter avec une passkey"
+          },
+          {
+            "line": 348,
+            "status": "manual_review",
+            "label": "Ce n’est pas moi — recommencer"
+          },
+          {
+            "line": 371,
+            "status": "icon_present",
+            "label": "<SweepRefreshCw size={14} aria-hidden=\"true\" />Réessayer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Login.tsx:1059",
+      "static_count": 3,
+      "container": "className=\"atlas-login-form atlas-login-auth7-form\"",
+      "controls": "button@1061 button@1062 button@1063",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1062,
+            "status": "manual_review",
+            "label": "Recommencer la démo"
+          },
+          {
+            "line": 1063,
+            "status": "manual_review",
+            "label": "{account.display_name || account.username}"
+          },
+          {
+            "line": 1064,
+            "status": "manual_review",
+            "label": "Utiliser un autre compte"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Login.tsx:1066",
+      "static_count": 3,
+      "container": "className=\"atlas-login-form atlas-login-auth7-form atlas-login-swap\"",
+      "controls": "button@1071 button@1075 button@1078",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1072,
+            "status": "manual_review",
+            "label": "{loading ? 'Configuration…' : 'Biométrie (Face ID / Touch ID / Windows Hello)'}"
+          },
+          {
+            "line": 1076,
+            "status": "manual_review",
+            "label": "{loading ? 'Configuration…' : 'Clé de sécurité (YubiKey, etc.)'}"
+          },
+          {
+            "line": 1079,
+            "status": "added_ArrowRight",
+            "label": "Continuer avec le mot de passe uniquement"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Login.tsx:1203",
+      "static_count": 2,
+      "container": "className=\"atlas-login-form\" onSubmit={submitOtp}",
+      "controls": "button@1221 button@1224",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1222,
+            "status": "manual_review",
+            "label": "{loading ? 'Un instant…' : 'Entrer dans Atlas'}"
+          },
+          {
+            "line": 1225,
+            "status": "added_ArrowLeft",
+            "label": "← Retour"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/LoginDesktop.tsx:96",
+      "static_count": 2,
+      "container": "className=\"login-qr-actions\"",
+      "controls": "button@97 button@98",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 97,
+            "status": "manual_review",
+            "label": "Autoriser ce desktop"
+          },
+          {
+            "line": 98,
+            "status": "added_X",
+            "label": "Refuser"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/LoginDesktopPhone.tsx:75",
+      "static_count": 2,
+      "container": "className=\"login-qr-actions\"",
+      "controls": "button@76 button@77",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 76,
+            "status": "manual_review",
+            "label": "Autoriser ce desktop"
+          },
+          {
+            "line": 77,
+            "status": "added_X",
+            "label": "Refuser"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/LoginQr.tsx:208",
+      "static_count": 2,
+      "container": "className=\"login-qr-actions\"",
+      "controls": "button@209 button@212",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 209,
+            "status": "added_Check",
+            "label": "{busy ? '…' : 'Accepter'}"
+          },
+          {
+            "line": 212,
+            "status": "added_X",
+            "label": "Refuser"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Payroll.tsx:188",
+      "static_count": 2,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@191 button@192",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Payroll.tsx:298",
+      "static_count": 4,
+      "container": "className=\"ac-erp-actions-row\"",
+      "controls": "button@306 button@314 button@323 button@334",
+      "category": "false_positive",
+      "reason": "Mutually exclusive branches or separate nested controls, not more than three simultaneous direct actions."
+    },
+    {
+      "source_at_inventory": "src/pages/Payroll.tsx:420",
+      "static_count": 2,
+      "container": "className=\"ac-ops-row-actions\"",
+      "controls": "button@421 button@430",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Payroll.tsx:628",
+      "static_count": 2,
+      "container": "className=\"modal-actions\" style={{ marginTop: '16px' }}",
+      "controls": "button@629 button@636",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 630,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 637,
+            "status": "added_Save",
+            "label": "{busy ? 'Recalcul…' : 'Enregistrer & recalculer'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/ProductHistory.tsx:322",
+      "static_count": 5,
+      "container": "className={`product-history${mobile ? ' product-history--phone' : ''}`}",
+      "controls": "button@325 button@326 button@327 button@328 RowActionsMenu@329",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/ProductHistory.tsx:333",
+      "static_count": 2,
+      "container": "className=\"product-history-photo\"",
+      "controls": "button@333 button@333",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/ProductHistory.tsx:343",
+      "static_count": 2,
+      "container": "className=\"product-history-pagination product-history-pagination--top\" aria-label=\"Pagination des mouvements\"",
+      "controls": "button@344 button@346",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 344,
+            "status": "added_ArrowLeft",
+            "label": "Précédent"
+          },
+          {
+            "line": 346,
+            "status": "added_ArrowRight",
+            "label": "Suivant"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/ProductHistory.tsx:352",
+      "static_count": 2,
+      "container": "className=\"product-history-pagination\" aria-label=\"Pagination des mouvements\"",
+      "controls": "button@353 button@355",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 353,
+            "status": "added_ArrowLeft",
+            "label": "Précédent"
+          },
+          {
+            "line": 355,
+            "status": "added_ArrowRight",
+            "label": "Suivant"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Products.tsx:726",
+      "static_count": 2,
+      "container": "className=\"pc-view\" role=\"group\" aria-label=\"Affichage des produits\"",
+      "controls": "button@727 button@731",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Products.tsx:787",
+      "static_count": 4,
+      "container": "className=\"pc-actions\"",
+      "controls": "button@788 button@789 RowActionsMenu@790 TimedUndoDelete@794",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Products.tsx:887",
+      "static_count": 4,
+      "container": "className=\"row-actions row-actions--inline pc-row-actions\"",
+      "controls": "button@889 button@894 RowActionsMenu@898 TimedUndoDelete@901",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Products.tsx:1247",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', fontSize: 10 }}",
+      "controls": "button@1249 button@1256",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1250,
+            "status": "manual_review",
+            "label": "✎"
+          },
+          {
+            "line": 1257,
+            "status": "icon_present",
+            "label": "×"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Products.tsx:1355",
+      "static_count": 2,
+      "container": "className=\"modal-actions\" style={{ marginTop: 12 }}",
+      "controls": "button@1356 button@1357",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1357,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 1358,
+            "status": "added_Check",
+            "label": "Appliquer"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Products.tsx:1386",
+      "static_count": 2,
+      "container": "className=\"form-actions\"",
+      "controls": "button@1387 button@1388",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1388,
+            "status": "added_Save",
+            "label": "{saving ? 'Enregistrement...' : 'Ajuster le stock'}"
+          },
+          {
+            "line": 1389,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/QuickSale.tsx:433",
+      "static_count": 3,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@436 button@437 button@448",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/QuickSale.tsx:540",
+      "static_count": 4,
+      "container": "className=\"row-actions\"",
+      "controls": "button@541 button@551 RowActionsMenu@561 TimedUndoDelete@574",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/QuickSale.tsx:903",
+      "static_count": 2,
+      "container": "className=\"form-actions\"",
+      "controls": "button@904 button@907",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 905,
+            "status": "added_Check",
+            "label": "{settleSaving ? '…' : settleMode === 'full' ? 'Valider le règlement intégral' : 'Enregistrer ce paiement'}"
+          },
+          {
+            "line": 908,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/QuickSaleDetail.tsx:305",
+      "static_count": 4,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "button@308 button@318 button@329 RowActionsMenu@341",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/QuickSaleDetail.tsx:364",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8 }}",
+      "controls": "button@365 button@368",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 366,
+            "status": "added_Save",
+            "label": "{savingInfo ? '…' : 'Enregistrer'}"
+          },
+          {
+            "line": 369,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/QuickSaleDetail.tsx:543",
+      "static_count": 2,
+      "container": "className=\"form-actions\"",
+      "controls": "button@544 button@547",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 545,
+            "status": "added_Save",
+            "label": "{savingLines ? 'Enregistrement…' : 'Enregistrer les lignes'}"
+          },
+          {
+            "line": 548,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/QuickSaleDetail.tsx:642",
+      "static_count": 2,
+      "container": "className=\"ac-danger-zone-actions\"",
+      "controls": "button@644 TimedUndoDelete@649",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Quotes.tsx:338",
+      "static_count": 2,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@341 button@342",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Quotes.tsx:417",
+      "static_count": 4,
+      "container": "className=\"row-actions\"",
+      "controls": "button@418 button@423 RowActionsMenu@428 TimedUndoDelete@431",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Quotes.tsx:639",
+      "static_count": 3,
+      "container": "className=\"form-actions\" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}",
+      "controls": "button@640 button@643 button@646",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 641,
+            "status": "manual_review",
+            "label": "→ Facture de vente (FA)"
+          },
+          {
+            "line": 644,
+            "status": "manual_review",
+            "label": "→ Vente rapide (VR)"
+          },
+          {
+            "line": 647,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Quotes.tsx:811",
+      "static_count": 6,
+      "container": "className=\"form-actions\" style={{ flexWrap: 'wrap' }}",
+      "controls": "button@813 button@817 button@818 button@820 button@825 button@829",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Receipts.tsx:203",
+      "static_count": 2,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@206 button@207",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Receipts.tsx:238",
+      "static_count": 4,
+      "container": "className=\"row-actions\" style={{ pointerEvents: 'auto' }}",
+      "controls": "button@239 button@249 TimedUndoDelete@260 RowActionsMenu@266",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Reimbursements.tsx:155",
+      "static_count": 2,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@158 button@159",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Reimbursements.tsx:226",
+      "static_count": 3,
+      "container": "className=\"row-actions\"",
+      "controls": "button@227 button@235 TimedUndoDelete@243",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Reports.tsx:170",
+      "static_count": 4,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@173 button@174 button@183 RowActionsMenu@191",
+      "category": "already_compliant",
+      "reason": "Existing overflow/menu or conditional direct actions; any stateful delete remains mounted."
+    },
+    {
+      "source_at_inventory": "src/pages/Reports.tsx:596",
+      "static_count": 2,
+      "container": "className=\"ac-head-actions\"",
+      "controls": "button@597 button@601",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Reports.tsx:626",
+      "static_count": 2,
+      "container": "className=\"ac-head-actions\" style={{ marginBottom: 10 }}",
+      "controls": "button@627 button@647",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 627,
+            "status": "added_Check",
+            "label": "{fecBusy ? 'Vérification…' : 'Vérifier l’équilibre (aperçu)'}"
+          },
+          {
+            "line": 647,
+            "status": "icon_present",
+            "label": "<Download size={15} strokeWidth={2.2} aria-hidden=\"true\" />Télécharger l’archive FEC (.zip)"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Scan.tsx:385",
+      "static_count": 2,
+      "container": "className=\"scan-actions-row\"",
+      "controls": "button@386 button@389",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 386,
+            "status": "added_Camera",
+            "label": "Caméra"
+          },
+          {
+            "line": 389,
+            "status": "added_Camera",
+            "label": "Image"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Scan.tsx:517",
+      "static_count": 2,
+      "container": "className=\"scan-actions\"",
+      "controls": "button@518 button@521",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 518,
+            "status": "added_Eye",
+            "label": "Voir le stock"
+          },
+          {
+            "line": 521,
+            "status": "added_Plus",
+            "label": "Nouveau scan"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Scan.tsx:578",
+      "static_count": 2,
+      "container": "className=\"scan-requests-actions\"",
+      "controls": "button@579 button@582",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 579,
+            "status": "added_Plus",
+            "label": "Créer produit"
+          },
+          {
+            "line": 582,
+            "status": "added_X",
+            "label": "Rejeter"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Scan.tsx:676",
+      "static_count": 2,
+      "container": "className=\"scan-req-photo-row\"",
+      "controls": "button@677 button@686",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 677,
+            "status": "added_Camera",
+            "label": "{reqPhoto ? 'Changer la photo' : 'Prendre / choisir une photo'}"
+          },
+          {
+            "line": 686,
+            "status": "icon_present",
+            "label": "<img className=\"scan-req-thumb\" src={reqPhoto} alt=\"Aperçu de la photo\" />"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Scan.tsx:729",
+      "static_count": 2,
+      "container": "className=\"scan-req-actions\"",
+      "controls": "button@730 button@733",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 730,
+            "status": "added_Send",
+            "label": "{reqBusy ? 'Envoi…' : 'Envoyer la demande'}"
+          },
+          {
+            "line": 733,
+            "status": "added_X",
+            "label": "Plus tard"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:1431",
+      "static_count": 2,
+      "container": "className=\"ac-settings-passkey-actions\"",
+      "controls": "button@1433 button@1437",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 1434,
+            "status": "added_Save",
+            "label": "{passkeyAdding ? 'Enregistrement…' : '+ Ajouter une passkey'}"
+          },
+          {
+            "line": 1438,
+            "status": "added_RefreshCw",
+            "label": "{passkeysLoading ? 'Chargement…' : 'Actualiser'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:1476",
+      "static_count": 2,
+      "container": "className=\"row-actions-cell\" style={{ padding: '8px 4px' }}",
+      "controls": "button@1477 TimedUndoDelete@1478",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:2324",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}",
+      "controls": "button@2325 button@2356",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 2326,
+            "status": "added_Save",
+            "label": "{dunningSaving ? 'Enregistrement…' : 'Enregistrer les relances'}"
+          },
+          {
+            "line": 2357,
+            "status": "added_CalendarDays",
+            "label": "Exécuter maintenant"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:2824",
+      "static_count": 2,
+      "container": "className=\"catalog-dialog-actions\"",
+      "controls": "button@2825 button@2826",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 2826,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 2827,
+            "status": "added_Save",
+            "label": "{catSaving ? '…' : editingCat ? 'Enregistrer' : '+ Ajouter'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:2868",
+      "static_count": 2,
+      "container": "className=\"row-actions-cell\"",
+      "controls": "button@2870 TimedUndoDelete@2884",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:2918",
+      "static_count": 2,
+      "container": "className=\"catalog-dialog-actions\"",
+      "controls": "button@2919 button@2920",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 2920,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 2921,
+            "status": "added_Save",
+            "label": "{editingUnit ? 'Enregistrer' : '+ Ajouter unité'}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:2952",
+      "static_count": 2,
+      "container": "className=\"row-actions-cell\"",
+      "controls": "button@2954 TimedUndoDelete@2957",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:3023",
+      "static_count": 2,
+      "container": "className=\"page-header ac-page-header dock-page-header\"",
+      "controls": "button@3025 button@3026",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:3036",
+      "static_count": 3,
+      "container": "className=\"ac-dash-period-pills journal-view-switch\" role=\"group\" aria-label=\"Type de journal\"",
+      "controls": "button@3037 button@3038 button@3039",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 3038,
+            "status": "selection_or_menu",
+            "label": "{translateText('Tous les journaux')}"
+          },
+          {
+            "line": 3039,
+            "status": "selection_or_menu",
+            "label": "Historique détaillé"
+          },
+          {
+            "line": 3040,
+            "status": "selection_or_menu",
+            "label": "Journal des appels API"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:3045",
+      "static_count": 2,
+      "container": "className=\"journal-quick-nav\" aria-label={translateText('Accès aux journaux')}",
+      "controls": "button@3047 button@3048",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 3048,
+            "status": "added_Eye",
+            "label": "{translateText('Voir l’historique')}"
+          },
+          {
+            "line": 3049,
+            "status": "added_Eye",
+            "label": "{translateText('Voir les appels API')}"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:3225",
+      "static_count": 2,
+      "container": "className=\"ac-audit-filters\"",
+      "controls": "button@3265 button@3276",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:3474",
+      "static_count": 3,
+      "container": "className=\"bk-actions\"",
+      "controls": "button@3475 button@3487 button@3499",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 3476,
+            "status": "added_CalendarDays",
+            "label": "Sauvegarder maintenant"
+          },
+          {
+            "line": 3488,
+            "status": "manual_review",
+            "label": "Statut"
+          },
+          {
+            "line": 3500,
+            "status": "added_RefreshCw",
+            "label": "↻ Actualiser"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:3938",
+      "static_count": 2,
+      "container": "className=\"modal-actions\"",
+      "controls": "button@3938 button@3938",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 3939,
+            "status": "icon_present",
+            "label": "<SweepX size={14} aria-hidden=\"true\" />Annuler"
+          },
+          {
+            "line": 3939,
+            "status": "added_Plus",
+            "label": "Créer l&apos;utilisateur"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:3967",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8 }}",
+      "controls": "button@3968 button@3985",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:4012",
+      "static_count": 2,
+      "container": "className=\"row-actions-cell\"",
+      "controls": "button@4013 TimedUndoDelete@4017",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:4088",
+      "static_count": 2,
+      "container": "className=\"settings-month-pack-actions\"",
+      "controls": "button@4092 button@4110",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 4093,
+            "status": "manual_review",
+            "label": "JSON"
+          },
+          {
+            "line": 4111,
+            "status": "icon_present",
+            "label": "<SweepFileSpreadsheet size={14} aria-hidden=\"true\" />CSV"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:4142",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}",
+      "controls": "button@4143 button@4163",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 4144,
+            "status": "manual_review",
+            "label": "Statut intégrité"
+          },
+          {
+            "line": 4164,
+            "status": "manual_review",
+            "label": "Lancer régression E2E"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:4194",
+      "static_count": 3,
+      "container": "style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}",
+      "controls": "button@4195 button@4219 button@4229",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 4196,
+            "status": "added_Download",
+            "label": "Exporter les paramètres (JSON)"
+          },
+          {
+            "line": 4220,
+            "status": "added_Eye",
+            "label": "Voir le journal d’audit"
+          },
+          {
+            "line": 4230,
+            "status": "manual_review",
+            "label": "Action protégée (mot de passe)"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:4423",
+      "static_count": 2,
+      "container": "style={{ display: 'flex', gap: 8 }}",
+      "controls": "button@4424 button@4425",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 4425,
+            "status": "added_Save",
+            "label": "Enregistrer la clôture"
+          },
+          {
+            "line": 4426,
+            "status": "manual_review",
+            "label": "Rouvrir"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Settings.tsx:4487",
+      "static_count": 2,
+      "container": "className=\"modal-actions\" style={{ justifyContent: 'flex-end' }}",
+      "controls": "button@4488 button@4491",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "followup_probe_requires_manual_verification",
+      "probe_followup": {
+        "method": "AST nearest-container scan; line numbers before this sweep, can match wrong repeated class and miss nested controls",
+        "controls": [
+          {
+            "line": 4489,
+            "status": "manual_review",
+            "label": "Sans QR situation"
+          },
+          {
+            "line": 4492,
+            "status": "manual_review",
+            "label": "Avec QR situation"
+          }
+        ]
+      }
+    },
+    {
+      "source_at_inventory": "src/pages/Vendors.tsx:131",
+      "static_count": 2,
+      "container": "className=\"page-header dock-page-header\"",
+      "controls": "RefreshIconButton@134 button@135",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Vendors.tsx:214",
+      "static_count": 2,
+      "container": "className=\"row-actions\"",
+      "controls": "TimedUndoDelete@216 TimedUndoDelete@219",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "static_probe_no_warning_not_visual_verification"
+    },
+    {
+      "source_at_inventory": "src/pages/Welcome.tsx:59",
+      "static_count": 2,
+      "container": "",
+      "controls": "button@59 button@59",
+      "category": "false_positive",
+      "reason": "Filtered by heuristic: at most three statically counted controls. Dynamic repetition and icon styling are not proven by this count.",
+      "reinspection": "unmatched_manually_located",
+      "reinspection_note": "Theme and density choices are selection controls, not a generic action group."
+    }
+  ],
+  "reinspection": {
+    "scope": "199 candidates initially filtered solely by static count",
+    "outcomes": {
+      "static_probe_no_warning_not_visual_verification": 67,
+      "followup_probe_requires_manual_verification": 112,
+      "manually_fixed": 10,
+      "unmatched_manually_located": 10
+    },
+    "note": "All ten formerly unmatched candidates were located and described individually. Automated follow-up on 112 warnings added icons to many controls, but repeated classes, nested controls, dynamic branches and action-group sizes still require manual verification. Control-level recorded statuses reflect the first probe and do not claim later manual additions or final compliance. Counts are original snapshot categories, not proof of current visual compliance."
+  }
+}

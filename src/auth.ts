@@ -9,6 +9,7 @@ const SESSION_IP_KEY = 'stock_session_ip';
 const ROLE_KEY = 'stock_role';
 const USER_KEY = 'stock_auth_user';
 const DISPLAY_NAME_KEY = 'stock_display_name';
+let sessionRevision = 0;
 
 // Avatar URL lives in memory only (never in DOM storage): it is refreshed
 // from the API via setProfileCache(), so no DOM-storage text can ever flow
@@ -61,6 +62,7 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string, ip?: string, username?: string, role?: string) {
+  sessionRevision++;
   const previous = getToken();
   const priorUser = localStorage.getItem(USER_KEY) || '';
   if (username && priorUser.toLowerCase() !== username.trim().toLowerCase()) {
@@ -226,6 +228,7 @@ export function getDisplayInitials(): string {
 }
 
 export function clearToken() {
+  sessionRevision++;
   try { localStorage.removeItem('atlas_demo_return_session_v1'); } catch { /* */ }
   // Session drafts can contain private text and attachments. Clear them when
   // logging out, without touching unrelated browser session data.
@@ -250,7 +253,8 @@ export function isLoggedIn(): boolean {
 }
 
 type RoleRefreshResult = 'updated' | 'invalid' | 'unavailable' | 'switched';
-const roleRefreshes = new Map<string, Promise<RoleRefreshResult>>();
+type RoleFlight = { promise: Promise<RoleRefreshResult>; subscribers: Set<symbol> };
+const roleRefreshes = new Map<string, RoleFlight>();
 const roleTransitions = new Map<string, string>();
 
 export function getRefreshedTokenFor(token: string): string | null {
@@ -258,67 +262,100 @@ export function getRefreshedTokenFor(token: string): string | null {
   return next && getToken() === next ? next : null;
 }
 
-/** Exchange a stale-role proof only after the server has rejected a request. */
-export function refreshSessionRole(token: string, fingerprint: string): Promise<RoleRefreshResult> {
+/** Deduplicate exchanges while applying their result only for live subscribers. */
+export function refreshSessionRole(token: string, fingerprint: string, signal?: AbortSignal): Promise<RoleRefreshResult> {
+  if (signal?.aborted) return Promise.resolve('switched');
   if (getToken() !== token) return Promise.resolve(roleTransitions.get(token) === getToken() ? 'updated' : 'switched');
-  const inFlight = roleRefreshes.get(token);
-  if (inFlight) return inFlight;
   const base = getApiBase();
-  const pending: Promise<RoleRefreshResult> = (async () => {
-    try {
-      const res = await fetch(`${base}/api/auth/role-refresh`, {
-        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Device-Fingerprint': fingerprint || 'none' },
-      });
-      if (getToken() !== token || getApiBase() !== base) return 'switched';
-      if (res.status === 401) return 'invalid';
-      if (!res.ok) return 'unavailable';
-      const body: any = await res.json();
-      const data = body?.data;
-      if (!body?.success || typeof data?.token !== 'string' || !data.token || data.username !== getUsername() || !['owner', 'admin', 'secretaire', 'stock', 'user'].includes(data.role)) return 'unavailable';
-      if (getToken() !== token || getApiBase() !== base) return 'switched';
-      roleTransitions.clear();
-      roleTransitions.set(token, data.token);
-      setToken(data.token, undefined, data.username, data.role);
-      invalidateGetCache();
-      setProfileCache({ username: data.username, role: data.role });
-      return 'updated';
-    } catch { return 'unavailable'; }
-  })().finally(() => { roleRefreshes.delete(token); });
-  roleRefreshes.set(token, pending);
-  return pending;
+  const revision = sessionRevision;
+  const key = `${base}\n${revision}\n${token}`;
+  let flight = roleRefreshes.get(key);
+  if (!flight) {
+    const subscribers = new Set<symbol>();
+    const current = () => subscribers.size > 0 && getToken() === token && getApiBase() === base && sessionRevision === revision;
+    const promise: Promise<RoleRefreshResult> = (async () => {
+      try {
+        const res = await fetch(`${base}/api/auth/role-refresh`, {
+          method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Device-Fingerprint': fingerprint || 'none' },
+        });
+        if (!current()) return 'switched';
+        if (res.status === 401) return 'invalid';
+        if (!res.ok) return 'unavailable';
+        const body: any = await res.json();
+        const data = body?.data;
+        if (!body?.success || typeof data?.token !== 'string' || !data.token || data.username !== getUsername() || !['owner', 'admin', 'secretaire', 'stock', 'user'].includes(data.role)) return 'unavailable';
+        if (!current()) return 'switched';
+        roleTransitions.clear();
+        roleTransitions.set(token, data.token);
+        setToken(data.token, undefined, data.username, data.role);
+        invalidateGetCache();
+        setProfileCache({ username: data.username, role: data.role });
+        return 'updated';
+      } catch { return 'unavailable'; }
+    })().finally(() => { roleRefreshes.delete(key); });
+    flight = { promise, subscribers };
+    roleRefreshes.set(key, flight);
+  }
+  const active = flight;
+  const subscriber = Symbol();
+  active.subscribers.add(subscriber);
+  return new Promise(resolve => {
+    let finished = false;
+    const finish = (result: RoleRefreshResult) => {
+      if (finished) return;
+      finished = true;
+      active.subscribers.delete(subscriber);
+      signal?.removeEventListener('abort', abort);
+      resolve(result);
+    };
+    const abort = () => finish('switched');
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+    active.promise.then(finish);
+  });
 }
 
-export function startSessionGuard(): () => void {
-  let stopped = false;
+export type SessionCheckResult = 'ready' | 'invalid' | 'unavailable' | 'switched';
 
-  const check = async () => {
-    if (stopped) return;
+export function startSessionGuard(onInitialCheck?: (result: SessionCheckResult) => void): () => void {
+  let stopped = false;
+  const controller = new AbortController();
+
+  const check = async (): Promise<SessionCheckResult> => {
+    if (stopped || controller.signal.aborted) return 'switched';
     const token = getToken();
-    if (!token) return;
+    if (!token) return 'invalid';
+    let revision = sessionRevision;
+    const base = getApiBase();
+    const currentSession = (expected: string) => !stopped && !controller.signal.aborted && getToken() === expected && sessionRevision === revision && getApiBase() === base;
     try {
       const fp = await Promise.race([
         getCachedFingerprint().catch(() => 'none'),
         new Promise<string>((r) => setTimeout(() => r('none'), 2500)),
       ]);
-      let res = await fetch(`${getApiBase()}/api/auth/me`, {
+      if (!currentSession(token)) return 'switched';
+      let res = await fetch(`${base}/api/auth/me`, {
+        signal: controller.signal,
         headers: { Authorization: `Bearer ${token}`, 'X-Device-Fingerprint': fp || 'none' },
       });
       let data: any = await res.json().catch(() => ({}));
-      if (stopped || getToken() !== token) return;
+      if (!currentSession(token)) return 'switched';
       if (res.status === 409 && data.code === 'ROLE_CHANGED') {
-        const refresh = await refreshSessionRole(token, fp);
-        if (stopped || refresh === 'switched' || refresh === 'unavailable') return;
+        const refresh = await refreshSessionRole(token, fp, controller.signal);
+        if (stopped || controller.signal.aborted || refresh === 'switched') return 'switched';
+        if (refresh === 'unavailable') return 'unavailable';
         if (refresh === 'invalid') {
-          if (getToken() !== token) return;
+          if (!currentSession(token)) return 'switched';
           clearToken();
           if (!window.location.pathname.includes('/login')) window.location.href = '/login?reason=UNAUTHORIZED';
-          return;
+          return 'invalid';
         }
         const current = getRefreshedTokenFor(token);
-        if (!current) return;
-        res = await fetch(`${getApiBase()}/api/auth/me`, { headers: { Authorization: `Bearer ${current}`, 'X-Device-Fingerprint': fp || 'none' } });
+        if (!current || getApiBase() !== base) return 'switched';
+        revision = sessionRevision;
+        res = await fetch(`${base}/api/auth/me`, { signal: controller.signal, headers: { Authorization: `Bearer ${current}`, 'X-Device-Fingerprint': fp || 'none' } });
         data = await res.json().catch(() => ({}));
-        if (stopped || getToken() !== current) return;
+        if (!currentSession(current)) return 'switched';
       }
       if (res.status === 401) {
         const code = isDemoToken(token) ? 'DEMO_EXPIRED' : (data.code || 'UNAUTHORIZED');
@@ -326,6 +363,7 @@ export function startSessionGuard(): () => void {
         if (!window.location.pathname.includes('/login')) {
           window.location.href = '/login?reason=' + encodeURIComponent(code);
         }
+        return 'invalid';
       } else if (res.ok) {
         const m = data?.data || data || {};
         // v0.7.7 — le refresh /me doit AUSSI rafraîchir l'UI : on compare avant/après
@@ -347,18 +385,34 @@ export function startSessionGuard(): () => void {
             avatar_url: nextA,
           });
         }
+        return 'ready';
       }
+      return 'unavailable';
     } catch {
-      /* ignore network */
+      return controller.signal.aborted && stopped ? 'switched' : 'unavailable';
     }
   };
 
+  let firstCheck = true;
+  let pending = false;
   let lastCheckAt = 0;
   const checkIfDue = (force = false) => {
     const now = Date.now();
-    if (!force && now - lastCheckAt < 15_000) return;
+    if (pending || (!force && now - lastCheckAt < 15_000)) return;
     lastCheckAt = now;
-    void check();
+    pending = true;
+    const initial = firstCheck;
+    firstCheck = false;
+    // Bound startup without letting a late response publish stale session data.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const work = check();
+    const bounded = initial ? Promise.race([work, new Promise<SessionCheckResult>(resolve => {
+      timer = setTimeout(() => { controller.abort(); resolve('unavailable'); }, 12_000);
+    })]) : work;
+    void bounded.then(result => { if (initial && !stopped) onInitialCheck?.(result); }).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+      pending = false;
+    });
   };
 
   checkIfDue(true);
@@ -372,6 +426,7 @@ export function startSessionGuard(): () => void {
 
   return () => {
     stopped = true;
+    controller.abort();
     window.clearInterval(interval);
     window.removeEventListener('focus', onFocus);
     document.removeEventListener('visibilitychange', onVisibility);

@@ -333,3 +333,12 @@ html[data-theme="dark"] .desktop-scan-icon { background: #2b2b30; color: #f4f4f5
     border-radius: 9999px !important;
   }
 }
+
+/* Distribute the scrollable primary destinations through the pill when space
+   allows; preserve a minimum target and scrolling on shorter viewports. */
+@media (min-width: 961px) {
+  html body #root .layout.sidebar-collapsed > aside.sidebar.ac-sidebar > nav:first-of-type > a:not(#rail-a):not(#rail-b) {
+    flex: 1 0 40px !important;
+    max-height: 64px;
+  }
+}

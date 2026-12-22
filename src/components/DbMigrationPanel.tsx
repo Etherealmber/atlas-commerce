@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeftRight, Copy, RefreshCw, Square } from 'lucide-react';
 import { api } from '../api';
+import { RowActionsMenu } from './ui/RowActionsMenu';
 
 type TableStat = { name: string; rows: number };
 type Status = { enabled: boolean; primary: string; source: TableStat[]; target: TableStat[] };
@@ -103,25 +105,32 @@ export default function DbMigrationPanel() {
           </div>
           <div className="db-mig-actions">
             <button type="button" disabled={busy !== 'idle'} onClick={() => void copy()}>
-              {busy === 'copy' ? 'Copie en cours…' : 'Copier les données'}
+              <Copy size={14} aria-hidden="true" /><span>{busy === 'copy' ? 'Copie en cours…' : 'Copier les données'}</span>
             </button>
             {busy === 'copy' && (
               <button type="button" className="secondary" onClick={() => { stopRef.current = true; }}>
-                Arrêter
+                <Square size={14} aria-hidden="true" /><span>Arrêter</span>
               </button>
             )}
-            {status?.primary !== 'target' ? (
+            {busy !== 'copy' && (status?.primary !== 'target' ? (
               <button type="button" disabled={busy !== 'idle'} onClick={() => void cutover(true)}>
-                {busy === 'cutover' ? 'Bascule…' : 'Basculer définitivement vers atlas-db'}
+                <ArrowLeftRight size={14} aria-hidden="true" /><span>{busy === 'cutover' ? 'Bascule…' : 'Basculer définitivement vers atlas-db'}</span>
               </button>
             ) : (
               <button type="button" className="secondary" disabled={busy !== 'idle'} onClick={() => void cutover(false)}>
-                {busy === 'back' ? 'Retour…' : 'Revenir à company-stock-db'}
+                <ArrowLeftRight size={14} aria-hidden="true" /><span>{busy === 'back' ? 'Retour…' : 'Revenir à company-stock-db'}</span>
               </button>
-            )}
+            ))}
             <button type="button" className="secondary" disabled={busy !== 'idle'} onClick={() => void load()}>
-              Actualiser
+              <RefreshCw size={14} aria-hidden="true" /><span>Actualiser</span>
             </button>
+            {busy === 'copy' && <RowActionsMenu label="Plus d’actions de migration" actions={[{
+              key: 'cutover',
+              label: status?.primary === 'target' ? 'Revenir à company-stock-db' : 'Basculer définitivement vers atlas-db',
+              icon: <ArrowLeftRight size={14} aria-hidden="true" />,
+              disabled: true,
+              onSelect: () => void cutover(status?.primary !== 'target'),
+            }]} />}
           </div>
           {progress && <p className="db-mig-progress" role="status">{progress}</p>}
           {error && <p className="db-mig-error" role="alert">{error}</p>}

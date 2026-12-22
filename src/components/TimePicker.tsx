@@ -1,3 +1,4 @@
+import { CalendarDays as TriageCalendarDays, Check as TriageCheck, X as TriageX } from 'lucide-react';
 /**
  * Time picker — same trigger, popover / bottom sheet and buttons as DatePicker
  * (ac-dp-*), with two scrolling columns (hours / minutes).
@@ -121,9 +122,9 @@ export default function TimePicker({
           </div>
         </div>
         <div className="ac-dp-foot">
-          <button type="button" className="ac-pick ac-dp-btn is-ghost" onClick={() => { onChange(''); emitEdit(triggerRef.current); setOpen(false); }}>Effacer</button>
-          <button type="button" className="ac-pick ac-dp-btn" onClick={now}>Maintenant</button>
-          <button type="button" className="ac-pick ac-dp-btn is-primary" onClick={() => setOpen(false)}>OK</button>
+          <button type="button" className="ac-pick ac-dp-btn is-ghost" onClick={() => { onChange(''); emitEdit(triggerRef.current); setOpen(false); }}><TriageX size={14} aria-hidden="true" />Effacer</button>
+          <button type="button" className="ac-pick ac-dp-btn" onClick={now}><TriageCalendarDays size={14} aria-hidden="true" />Maintenant</button>
+          <button type="button" className="ac-pick ac-dp-btn is-primary" onClick={() => setOpen(false)}><TriageCheck size={14} aria-hidden="true" />OK</button>
         </div>
       </PickerPortal>
     </div>

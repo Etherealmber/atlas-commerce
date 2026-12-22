@@ -1,9 +1,11 @@
+import { ArrowLeft as TriageArrowLeft, ArrowRight as TriageArrowRight } from 'lucide-react';
+import { Save as SweepSave, X as SweepX } from 'lucide-react';
 /**
  * /m/clients — mobile parity with Android ClientsScreen.
  * Reuses api.ts directly; matches Android field labels and workflow.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Plus, RefreshCw, Search, Users } from 'lucide-react';
+import { Check, ChevronRight, Pencil, Plus, RefreshCw, Search, Users } from 'lucide-react';
 import { api } from '../api';
 import { friendlyError } from '../lib/errors';
 import PhoneDialog from './PhoneDialog';
@@ -239,7 +241,7 @@ export default function PhoneClients({ onToast }: { onToast: (msg: string) => vo
                 className="ph-chip"
                 disabled={safePage === 0}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
-              >
+              ><TriageArrowLeft size={14} aria-hidden="true" />
                 Précédent
               </button>
               <span className="ph-muted" style={{ fontSize: 12 }}>
@@ -250,7 +252,7 @@ export default function PhoneClients({ onToast }: { onToast: (msg: string) => vo
                 className="ph-chip"
                 disabled={safePage + 1 >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-              >
+              ><TriageArrowRight size={14} aria-hidden="true" />
                 Suivant
               </button>
             </div>
@@ -271,8 +273,8 @@ export default function PhoneClients({ onToast }: { onToast: (msg: string) => vo
             <dt className="ph-muted">Solde dû</dt><dd style={{ margin: 0 }}><strong>{fmtMad(selected.balance_due)}</strong></dd>
           </dl>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            <button type="button" className="ph-btn" onClick={() => openEdit(selected)}>Modifier</button>
-            <button type="button" className="ph-chip" onClick={() => setSelected(null)}>Fermer</button>
+            <button type="button" className="ph-btn" onClick={() => openEdit(selected)}><Pencil size={14} aria-hidden="true" />Modifier</button>
+            <button type="button" className="ph-chip" onClick={() => setSelected(null)}><SweepX size={14} aria-hidden="true" />Fermer</button>
           </div>
         </PhoneDialog>
       )}
@@ -293,15 +295,15 @@ export default function PhoneClients({ onToast }: { onToast: (msg: string) => vo
               <p style={{ margin: '0 0 8px', fontSize: 13 }}>Confirmer l’enregistrement de ce client ?</p>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button type="button" className="ph-btn" disabled={saving} onClick={() => void performSave()}>
-                  {saving ? 'Enregistrement…' : 'Confirmer'}
+                  <Check size={14} aria-hidden="true" />{saving ? 'Enregistrement…' : 'Confirmer'}
                 </button>
-                <button type="button" className="ph-chip" disabled={saving} onClick={() => setConfirmSave(false)}>Annuler</button>
+                <button type="button" className="ph-chip" disabled={saving} onClick={() => setConfirmSave(false)}><SweepX size={14} aria-hidden="true" />Annuler</button>
               </div>
             </div>
           ) : (
             <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-              <button type="button" className="ph-btn" onClick={() => setConfirmSave(true)}>Enregistrer</button>
-              <button type="button" className="ph-chip" onClick={() => setEditing(false)}>Annuler</button>
+              <button type="button" className="ph-btn" onClick={() => setConfirmSave(true)}><SweepSave size={14} aria-hidden="true" />Enregistrer</button>
+              <button type="button" className="ph-chip" onClick={() => setEditing(false)}><SweepX size={14} aria-hidden="true" />Annuler</button>
             </div>
           )}
         </PhoneDialog>
