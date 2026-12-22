@@ -1,3 +1,5 @@
+import { ShieldCheck as FollowShieldCheck } from 'lucide-react';
+import { X as TriageX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getToken } from '../auth';
 import { getCachedFingerprint } from '../fingerprint';
@@ -73,8 +75,8 @@ export default function LoginDesktopPhone() {
       <p>Autorisez uniquement une demande que vous venez de lancer. N’acceptez jamais un code envoyé par une autre personne.</p>
       <label><input type="checkbox" checked={compared} disabled={busy} onChange={e => setCompared(e.target.checked)} /> Le même code apparaît sur mon desktop.</label>
       <div className="login-qr-actions">
-        <button type="button" className="login-qr-btn login-qr-btn--ok" disabled={!compared || busy} onClick={() => void decide('approve')}>Autoriser ce desktop</button>
-        <button type="button" className="login-qr-btn login-qr-btn--no" disabled={busy} onClick={() => void decide('deny')}>Refuser</button>
+        <button type="button" className="login-qr-btn login-qr-btn--ok" disabled={!compared || busy} onClick={() => void decide('approve')}><FollowShieldCheck size={14} aria-hidden="true" />Autoriser ce desktop</button>
+        <button type="button" className="login-qr-btn login-qr-btn--no" disabled={busy} onClick={() => void decide('deny')}><TriageX size={14} aria-hidden="true" />Refuser</button>
       </div>
     </> : null}
     <p className="login-qr-hint">La lecture du QR n’autorise rien. Aucun jeton n’est transmis au téléphone pour cette demande.</p>

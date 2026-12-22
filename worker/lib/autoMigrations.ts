@@ -16,7 +16,7 @@ import { ensureDgiSchema } from '../routes/dgi';
  * `schemaOnceForDb`, so cold-start auto-provisioning requires zero manual
  * `wrangler d1 migrations apply` steps and incurs zero overhead afterward.
  */
-export async function ensureAutoSqlMigrations(db: D1Database | null | undefined): Promise<void> {
+export async function ensureAutoSqlMigrations(db: D1Database | null | undefined, waiterLimitMs?: number): Promise<void> {
   if (!db || typeof (db as any).prepare !== 'function') return;
   await schemaOnceForDb(db, 'auto_sql_migrations_0013_0020', async () => {
     setAutoMigrationPhase(db, 'offline');
@@ -33,14 +33,14 @@ export async function ensureAutoSqlMigrations(db: D1Database | null | undefined)
     await ensureDunningSchema(db);
     setAutoMigrationPhase(db, 'dgi');
     await ensureDgiSchema(db);
-  });
+  }, waiterLimitMs);
 }
 
 /** Keep initialization alive after a client disconnect when an execution context
  * is available. The promise is awaited only by its own request, never shared
  * with another request or isolate. Cloudflare bounds waitUntil lifetime. */
-export async function runAutoSqlMigrationsForRequest(db: D1Database | null | undefined, context?: { waitUntil(promise: Promise<unknown>): void }): Promise<void> {
-  const work = ensureAutoSqlMigrations(db);
+export async function runAutoSqlMigrationsForRequest(db: D1Database | null | undefined, context?: { waitUntil(promise: Promise<unknown>): void }, waiterLimitMs?: number): Promise<void> {
+  const work = ensureAutoSqlMigrations(db, waiterLimitMs);
   try { context?.waitUntil(work); } catch { /* local/test contexts can lack waitUntil */ }
   await work;
 }

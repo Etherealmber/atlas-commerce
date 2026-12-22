@@ -85,7 +85,11 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   const token = getToken();
   const requestBase = getApiBase();
   let requestToken = token;
+  const assertNotAborted = () => {
+    if (options?.signal?.aborted) throw new DOMException('Request aborted', 'AbortError');
+  };
   const assertRequestIdentity = () => {
+    assertNotAborted();
     if (getToken() !== requestToken || getApiBase() !== requestBase) {
       throw Object.assign(new Error('La session a changé ou le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
     }
@@ -107,7 +111,8 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   const isIdempotentGet = method === 'GET' || method === 'HEAD';
   // A migration owner can outlive several bounded waiter windows; allow a few
   // schema-only cooldown retries without increasing generic GET retry volume.
-  const maxAttempts = isIdempotentGet ? 6 : 1;
+  const backgroundPoll = method === 'GET' && (path.split('?')[0] === '/api/nav-badges' || path.split('?')[0] === '/api/admin/backups/restore-status');
+  const maxAttempts = backgroundPoll ? 1 : isIdempotentGet ? 6 : 1;
   const maxSchemaBusyRetries = 3;
   const maxTransientGetRetries = 2;
   let schemaBusyRetries = 0;
@@ -117,11 +122,14 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     try {
       assertRequestIdentity();
       res = await fetch(`${requestBase}${path}`, { ...options, headers });
+      assertRequestIdentity();
       if (res.status === 409 && token && ((await res.clone().json().catch(() => ({}))) as { code?: string })?.code === 'ROLE_CHANGED') {
+        assertRequestIdentity();
         // Concurrent requests may already have refreshed this token. The base
         // must still match before any refresh or replay sends credentials.
         if (getApiBase() !== requestBase) throw Object.assign(new Error('Le serveur a changé. Réessayez.'), { roleRefreshFailure: true });
-        const refreshed = await refreshSessionRole(token, fp);
+        const refreshed = await refreshSessionRole(token, fp, options?.signal ?? undefined);
+        assertNotAborted();
         if (refreshed === 'updated') {
           // A delayed response must never be retried under a different account.
           const nextToken = getRefreshedTokenFor(token);
@@ -130,6 +138,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
           requestToken = nextToken;
           assertRequestIdentity();
           res = await fetch(`${requestBase}${path}`, { ...options, headers });
+          assertRequestIdentity();
         } else if (refreshed === 'invalid' && getToken() === token) {
           clearToken();
           if (!window.location.pathname.includes('/login')) window.location.href = '/login?reason=UNAUTHORIZED';
@@ -331,7 +340,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     }
     // Report this specific exhausted initialization error, without URL, query,
     // request body or other potentially sensitive request data. Never retry writes.
-    if (res.status === 503 && data.code === 'SERVICE_UNAVAILABLE' &&
+    if (!backgroundPoll && res.status === 503 && data.code === 'SERVICE_UNAVAILABLE' &&
         (data.details?.reason === 'SCHEMA_INITIALIZING' || data.error === 'Initialisation en cours. Réessayez dans quelques instants.')) {
       // These values are allowlisted: never include paths, query strings, SQL,
       // database errors or arbitrary server-supplied text in issue diagnostics.
@@ -816,7 +825,7 @@ export const api = {
   backupHistory: () => request<{ data: BackupRunHistoryRow[]; truncated: boolean; limit: number }>('/api/admin/backup-history', { cache: 'no-store', silent: true }),
   backupList: () => request<{ data: { key: string; size?: number; uploaded?: string | null }[]; total: number; limit: number; truncated: boolean; complete: boolean }>('/api/admin/backups'),
   backupRestoreStatus: (id?: string) =>
-    request<{ data: any }>(`/api/admin/backups/restore-status${id ? `?id=${encodeURIComponent(id)}` : ''}`),
+    request<{ data: any }>(`/api/admin/backups/restore-status${id ? `?id=${encodeURIComponent(id)}` : ''}`, { silent: true }),
   backupRestore: (body: { key?: string; payload?: any; abk_base64?: string }, backupToken?: string) =>
     request<{ data: any; message?: string }>('/api/admin/backups/restore', {
       method: 'POST',
@@ -840,7 +849,7 @@ export const api = {
         actions_pending: number;
         quotes_open: number;
       };
-    }>('/api/nav-badges'),
+    }>('/api/nav-badges', { silent: true }),
   getSettings: (fresh = false) => request<{ data: any }>('/api/settings', fresh ? { cache: 'no-store' } : undefined),
   updateSettings: (body: any) => request('/api/settings', { method: 'PUT', body: JSON.stringify(body) }),
 

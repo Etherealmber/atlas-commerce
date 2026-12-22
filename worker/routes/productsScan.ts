@@ -171,7 +171,7 @@ export function registerProductsScanRoutes(app: Hono<any>, deps: ProductsScanRou
     const cacheGeneration = cacheable ? await getCacheGen(c.env.CACHE, c.env) : null;
     if (cacheable && !fresh) {
       const hit = await doCacheGet<any>(c.env.CACHE, prodCacheSlug, prodTtl, c.env, cacheGeneration);
-      if (hit) {
+      if (Array.isArray(hit) && hit.every(row => row && typeof row === 'object' && !Array.isArray(row))) {
         return c.json(
           { success: true, data: (hit as any[]).map(r => scrubProductForRole(withInventoryActors(r), normalizeInventoryRole(sessionUserFromHeader(c.req.header('Authorization')).role))), meta: { cache: 'hit', fields: light ? 'mobile' : 'full' } },
           200,

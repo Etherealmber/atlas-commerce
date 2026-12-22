@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
+import { Save, X } from 'lucide-react';
 import { api } from '../api';
 import { FloatingPortal } from './FloatingPortal';
 
@@ -109,10 +109,10 @@ export default function PayrollSettingsDialog({
               </div>
               <div className="modal-actions">
                 <button type="button" className="secondary" onClick={onClose} disabled={saving}>
-                  Annuler
+                  <X size={14} aria-hidden="true" /> Annuler
                 </button>
                 <button type="submit" disabled={saving}>
-                  {saving ? 'Enregistrement…' : 'Enregistrer le barème'}
+                  <Save size={14} aria-hidden="true" /> {saving ? 'Enregistrement…' : 'Enregistrer le barème'}
                 </button>
               </div>
             </form>

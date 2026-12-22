@@ -1,3 +1,4 @@
+import { Plus as TriagePlus, X as TriageX } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Smartphone, ScanLine, ArrowRight } from 'lucide-react';
@@ -39,7 +40,7 @@ export default function DesktopScanHandoff() {
       <ul className="scan-requests-list">{requests.map(r => <li key={r.id} className="scan-requests-row">
         {r.photo_url ? <button type="button" className="scan-requests-photo-btn" aria-label={`Agrandir la photo de ${r.name || r.code}`} onClick={() => setLightbox({ src: r.photo_url!, name: r.name || r.code })}><img className="scan-requests-photo" src={r.photo_url} alt="" loading="lazy" /></button> : <span className="scan-requests-photo scan-requests-photo--none" aria-hidden="true" />}
         <div className="scan-requests-info"><strong>{r.code}</strong>{r.name && <span>{r.name}</span>}<em>{r.created_by || '—'}{r.created_at ? ` · ${String(r.created_at).replace('T', ' ').slice(0, 16)}` : ''}</em></div>
-        <div className="scan-requests-actions"><button type="button" onClick={() => navigate('/products', { state: { newWithBarcode: r.code, newWithName: r.name || '', newWithSku: r.sku || r.code, newWithUnit: r.unit || 'unité', newWithQuantity: Number(r.quantity || 0), newWithCategory: r.category || '' } })}>Créer produit</button><button type="button" className="secondary" onClick={() => void dismiss(r.id)}>Rejeter</button></div>
+        <div className="scan-requests-actions"><button type="button" onClick={() => navigate('/products', { state: { newWithBarcode: r.code, newWithName: r.name || '', newWithSku: r.sku || r.code, newWithUnit: r.unit || 'unité', newWithQuantity: Number(r.quantity || 0), newWithCategory: r.category || '' } })}><TriagePlus size={14} aria-hidden="true" />Créer produit</button><button type="button" className="secondary" onClick={() => void dismiss(r.id)}><TriageX size={14} aria-hidden="true" />Rejeter</button></div>
       </li>)}</ul>
     </section>
     {lightbox && <ImageLightbox src={lightbox.src} name={lightbox.name} onClose={() => setLightbox(null)} />}

@@ -93,3 +93,15 @@ it('places catalog creation controls in their table headers and groups dialog ac
   expect(settings).toMatch(/<th className="catalog-add-cell"><button type="button" data-visual-review="unit-create"/);
   expect(settings.match(/className="catalog-dialog-actions"/g)).toHaveLength(2);
 });
+
+it('keeps catalog edits icon-first without moving timed deletes into a menu', () => {
+  const settings = readFileSync('src/pages/Settings.tsx', 'utf8');
+  for (const kind of ['category-edit', 'unit-edit']) {
+    const start = settings.indexOf(`data-visual-review="${kind}"`);
+    expect(start).toBeGreaterThan(-1);
+    const row = settings.slice(start, settings.indexOf('</td>', start));
+    expect(row).toContain('<Pencil size={14} aria-hidden="true" />');
+    expect(row).toContain('<TimedUndoDelete');
+    expect(row).not.toContain('<RowActionsMenu');
+  }
+});

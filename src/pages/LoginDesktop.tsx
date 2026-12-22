@@ -1,3 +1,5 @@
+import { ShieldCheck as FollowShieldCheck } from 'lucide-react';
+import { X as TriageX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { clearToken, getToken, isLoggedIn } from '../auth';
@@ -94,8 +96,8 @@ export default function LoginDesktop() {
         <p>Autorisez uniquement une demande que vous venez de lancer dans votre application desktop, sur ce serveur. N’acceptez jamais un code envoyé par une autre personne.</p>
         <label><input type="checkbox" checked={compared} disabled={busy} onChange={e => setCompared(e.target.checked)} /> Le même code apparaît dans mon application desktop.</label>
         <div className="login-qr-actions">
-          <button type="button" className="login-qr-btn login-qr-btn--ok" disabled={!compared || busy} onClick={() => void decide('approve')}>Autoriser ce desktop</button>
-          <button type="button" className="login-qr-btn login-qr-btn--no" disabled={busy} onClick={() => void decide('deny')}>Refuser</button>
+          <button type="button" className="login-qr-btn login-qr-btn--ok" disabled={!compared || busy} onClick={() => void decide('approve')}><FollowShieldCheck size={14} aria-hidden="true" />Autoriser ce desktop</button>
+          <button type="button" className="login-qr-btn login-qr-btn--no" disabled={busy} onClick={() => void decide('deny')}><TriageX size={14} aria-hidden="true" />Refuser</button>
         </div>
       </> : null}
       <p className="login-qr-hint">Aucun jeton de session n’est transmis dans un lien ou à un callback. Vous pouvez fermer cette page après votre décision.</p>

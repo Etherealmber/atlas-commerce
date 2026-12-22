@@ -1,4 +1,5 @@
 import { Link, useLocation, useParams } from 'react-router-dom';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { isLoggedIn, getToken, getRole, isStockRole } from '../auth';
 
 /** HTTP-style error kinds (nginx-error-pages inspired) */
@@ -220,21 +221,21 @@ export default function AccessPage({
           <div className="access-actions">
             {onRetry && (
               <button type="button" className="access-home__button" onClick={onRetry}>
-                Réessayer
+                <RefreshCw size={14} aria-hidden="true" /> Réessayer
               </button>
             )}
             {onReload && (
               <button type="button" className="access-home__button access-home__button--ghost" onClick={onReload}>
-                Recharger
+                <RefreshCw size={14} aria-hidden="true" /> Recharger
               </button>
             )}
             {onHome ? (
               <button type="button" className="access-home__button access-home__button--ghost" onClick={onHome}>
-                {logged ? 'Retour à l’accueil' : 'Se connecter'}
+                <ArrowLeft size={14} aria-hidden="true" /> {logged ? 'Retour à l’accueil' : 'Se connecter'}
               </button>
             ) : (
               <Link to={home} className="access-home__button access-home__button--ghost">
-                {logged ? 'Retour à l’accueil' : 'Se connecter'}
+                <ArrowLeft size={14} aria-hidden="true" /> {logged ? 'Retour à l’accueil' : 'Se connecter'}
               </Link>
             )}
             {logged && kind === 'forbidden' && (

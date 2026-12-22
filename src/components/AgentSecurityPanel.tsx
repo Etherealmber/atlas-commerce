@@ -1,7 +1,7 @@
 /* v225 — Atlas Agent policy, quota, account access and protected data actions. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Activity, AlertTriangle, LockKeyhole, RefreshCw, ShieldCheck, Trash2, Users, UserRound } from 'lucide-react';
+import { Activity, AlertTriangle, Check, LockKeyhole, RefreshCw, ShieldCheck, Trash2, Users, UserRound, X } from 'lucide-react';
 import { api } from '../api';
 import { getToken } from '../auth';
 import { getApiBase } from '../config';
@@ -307,8 +307,8 @@ export default function AgentSecurityPanel({ isOwner, role }: { isOwner: boolean
               {otp.code && <p style={{ margin: '0 0 8px' }}>Code (environnement local) : <code>{otp.code}</code></p>}
               <div className="ac-otp-row">
                 <input value={otpInput} onChange={event => setOtpInput(event.target.value)} placeholder="Code OTP" inputMode="numeric" autoComplete="one-time-code" style={{ maxWidth: 140 }} />
-                <button type="button" className="btn primary" disabled={busy === otp.kind} onClick={() => void confirmOtp()}>{busy === otp.kind ? 'Suppression…' : 'Confirmer'}</button>
-                <button type="button" className="btn secondary" onClick={() => setOtp(null)}>Annuler</button>
+                <button type="button" className="btn primary" disabled={busy === otp.kind} onClick={() => void confirmOtp()}><Check size={14} aria-hidden="true" />{busy === otp.kind ? 'Suppression…' : 'Confirmer'}</button>
+                <button type="button" className="btn secondary" onClick={() => setOtp(null)}><X size={14} aria-hidden="true" />Annuler</button>
               </div>
             </div>
           )}

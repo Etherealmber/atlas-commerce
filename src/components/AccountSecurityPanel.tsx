@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Check, Monitor, RefreshCw, X } from 'lucide-react';
 import { api } from '../api';
 import { useLang } from '../i18n/core';
 import { cityName, countryName } from '../i18n/places';
@@ -122,9 +123,9 @@ export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boole
               <span>{devicesStatus === 'ready' ? `${devices?.length || 0} appareil(s) enregistré(s). Révoquez ceux que vous ne reconnaissez pas.` : devicesStatus === 'error' ? 'La liste n’a pas pu être chargée.' : 'Chargement de la liste…'}</span>
             </div>
             <button type="button" className="btn secondary" disabled={devicesStatus === 'loading'} onClick={() => setShowDevices(true)}>
-              {devicesStatus === 'loading' ? 'Chargement…' : `Voir les appareils (${devices?.length ?? 0})`}
+              <Monitor size={14} aria-hidden="true" /> {devicesStatus === 'loading' ? 'Chargement…' : `Voir les appareils (${devices?.length ?? 0})`}
             </button>
-            {devicesStatus === 'error' && <button type="button" className="btn secondary" onClick={() => void load()}>Réessayer</button>}
+            {devicesStatus === 'error' && <button type="button" className="btn secondary" onClick={() => void load()}><RefreshCw size={14} aria-hidden="true" />Réessayer</button>}
           </div>
 
           {role !== 'owner' && (
@@ -154,9 +155,9 @@ export default function AccountSecurityPanel({ isOwner, role }: { isOwner: boole
                 style={{ maxWidth: 140 }}
               />
               <button type="button" className="btn primary" disabled={busy === 'account'} onClick={() => void confirmOtp()}>
-                Confirmer
+                <Check size={14} aria-hidden="true" /> Confirmer
               </button>
-              <button type="button" className="btn secondary" onClick={() => setOtp(null)}>Annuler</button>
+              <button type="button" className="btn secondary" onClick={() => setOtp(null)}><X size={14} aria-hidden="true" /> Annuler</button>
             </div>
           </div>
         )}

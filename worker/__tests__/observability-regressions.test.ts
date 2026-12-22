@@ -180,6 +180,46 @@ describe('D1 schema observability', () => {
     }
   });
 
+  it('reports target D1 timing after a real Worker cutover without a source read', async () => {
+    vi.resetModules();
+    const { default: app } = await import('../index');
+    const source = makeD1();
+    const target = makeD1();
+    const secret = 'test-cutover-password';
+    const ip = '203.0.113.31';
+    const digest = async (value: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)))].map((v) => v.toString(16).padStart(2, '0')).join('');
+    const material = await digest(`owner-key|admin|${secret}`);
+    const proof = await digest(`proof|admin|owner|${material}|${ip}|cutover-fp`);
+    const token = btoa(`stock-auth-v2|admin|owner|${ip}|cutover-fp|${proof}`);
+    try {
+      source.sqlite.exec(`CREATE TABLE app_config (key TEXT PRIMARY KEY, value TEXT); INSERT INTO app_config VALUES ('db_primary', 'target');`);
+      target.sqlite.exec(`
+        CREATE TABLE trusted_devices (fingerprint TEXT PRIMARY KEY, username TEXT);
+        INSERT INTO trusted_devices VALUES ('cutover-fp', 'admin');
+        CREATE TABLE company_settings (id INTEGER PRIMARY KEY, multi_warehouse INTEGER DEFAULT 1, sales_location_id INTEGER, purchase_location_id INTEGER);
+        INSERT INTO company_settings (id) VALUES (1);
+        CREATE TABLE stock_locations (id INTEGER PRIMARY KEY, code TEXT UNIQUE, name TEXT, is_active INTEGER DEFAULT 1, is_default INTEGER DEFAULT 0);
+        INSERT INTO stock_locations (id, code, name) VALUES (1, 'TARGET', 'Cible');
+      `);
+      const env: any = { DB: source.db, DB_TARGET: target.db, ADMIN_PASSWORD: secret };
+      const ctx: any = { waitUntil() {}, passThroughOnException() {} };
+      const request = () => new Request('https://test.local/api/inventory/locations', { headers: { Authorization: `Bearer ${token}`, 'CF-Connecting-IP': ip } });
+      expect((await app.fetch(request(), env, ctx)).status).toBe(200);
+      source.statements.length = 0;
+      target.statements.length = 0;
+      const response = await app.fetch(request(), env, ctx);
+      expect(response.status).toBe(200);
+      expect((await response.json() as any).data[0].code).toBe('TARGET');
+      expect(source.statements).toEqual([]);
+      expect(target.statements.length).toBeGreaterThan(0);
+      expect(response.headers.get('Server-Timing')).toMatch(/dbQueryMs;dur=\d+\.\d/);
+      expect(response.headers.get('Server-Timing')).toContain('autoMigration;desc="bypassed"');
+      expect(env.DB).toBe(source.db);
+      expect(source.errors).toEqual([]);
+      expect(target.errors).toEqual([]);
+    } finally { source.sqlite.close(); target.sqlite.close(); }
+  });
+
   it('core lazy migrations use the shared PRAGMA-first helper, not unconditional ALTERs', async () => {
     const FS_MODULE = ['node:', 'fs/promises'].join('');
     const { readFile } = await import(FS_MODULE);

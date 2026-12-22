@@ -83,6 +83,7 @@ it('completes test/test login through the full Worker fetch path and Rivet SQLit
     ADMIN_PASSWORD: 'integration-test-only',
     RIVET_ENDPOINT: 'https://rivet.invalid',
     RIVET_TOKEN: 'integration-test-only',
+    SEED_DEMO: 'true',
     TURNSTILE_SECRET_KEY: 'integration-test-only',
     TURNSTILE_SITE_KEY: 'integration-test-only',
   } as any;

@@ -1,4 +1,5 @@
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import {
   CheckCircle2,
   Clock,
@@ -9,6 +10,8 @@ import {
   LogOut,
   Pencil,
   QrCode,
+  RefreshCw,
+  Save,
   Settings,
   Smartphone,
   Users,
@@ -545,16 +548,6 @@ export default function Attendance() {
             <Download size={16} aria-hidden="true" />
             <span className="tpa-label">Export CSV / PDF</span>
           </button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setAbsentOpen(true)}
-            disabled={!selected.length}
-            title={`Absents (${selected.length})`}
-          >
-            <UserX size={16} aria-hidden="true" />
-            <span className="tpa-label">Absents ({selected.length})</span>
-          </button>
           <Link
             to="/employees"
             className="btn"
@@ -570,6 +563,9 @@ export default function Attendance() {
             <Users size={16} aria-hidden="true" />
             <span className="tpa-label">Employés / paie</span>
           </Link>
+          <RowActionsMenu label="Plus d’actions de présence" actions={[
+            { key: 'absent', label: `Absents (${selected.length})`, icon: <UserX size={15} />, disabled: !selected.length, onSelect: () => setAbsentOpen(true) },
+          ]} />
         </TopPageActions>
       </div>
       <SaveFeedback message={msg} type={msgType} />
@@ -675,7 +671,7 @@ export default function Attendance() {
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" className="secondary" onClick={() => void loadMonthly()}>
-                Actualiser
+                <RefreshCw size={14} aria-hidden="true" /> Actualiser
               </button>
               <button type="button" onClick={() => void downloadMonthlyCsv()}>
                 <Download size={14} aria-hidden="true" />
@@ -931,24 +927,15 @@ export default function Attendance() {
                         <LogOut size={14} aria-hidden="true" />
                         <span>Sortie</span>
                       </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        disabled={!!r.check_out || busyId === r.employee_id}
-                        title="Pointage mobile (Entrée / Sortie)"
-                        onClick={() => void handleMobileSelfCheck(r.employee_id, r.check_in ? 'out' : 'in')}
-                      >
-                        <Smartphone size={14} aria-hidden="true" />
-                        <span>Mobile</span>
-                      </button>
+
                       <button type="button" className="secondary" onClick={() => openEdit(r)}>
                         <Pencil size={14} aria-hidden="true" />
                         <span>Modifier</span>
                       </button>
-                      <button type="button" className="secondary" onClick={() => void loadRecord(r, 'cycle')}>
-                        <FileText size={14} aria-hidden="true" />
-                        <span>Fiche</span>
-                      </button>
+                      <RowActionsMenu label={`Plus d’actions pour ${r.name || 'cet employé'}`} actions={[
+                        { key: 'mobile', label: 'Pointage mobile', icon: <Smartphone size={15} />, disabled: !!r.check_out || busyId === r.employee_id, onSelect: () => { void handleMobileSelfCheck(r.employee_id, r.check_in ? 'out' : 'in'); } },
+                        { key: 'record', label: 'Fiche de présence', icon: <FileText size={15} />, onSelect: () => { void loadRecord(r, 'cycle'); } },
+                      ]} />
                     </div>
                   </td>
                 </tr>
@@ -992,10 +979,10 @@ export default function Attendance() {
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
               <button type="button" className="secondary" onClick={() => setEditId(null)}>
-                Annuler
+                <X size={14} aria-hidden="true" /> Annuler
               </button>
               <button type="button" onClick={() => void saveEdit()}>
-                Enregistrer
+                <Save size={14} aria-hidden="true" /> Enregistrer
               </button>
             </div>
           </div>
@@ -1011,10 +998,10 @@ export default function Attendance() {
             </p>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
               <button type="button" className="secondary" onClick={() => setAbsentOpen(false)}>
-                Annuler
+                <X size={14} aria-hidden="true" /> Annuler
               </button>
               <button type="button" onClick={() => void confirmBulkAbsent()}>
-                Confirmer
+                <CheckCircle2 size={14} aria-hidden="true" /> Confirmer
               </button>
             </div>
           </div>
@@ -1206,13 +1193,13 @@ export default function Attendance() {
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', flexWrap: 'wrap', marginTop: 12 }}>
               <button type="button" className="secondary" onClick={() => setExportOpen(false)}>
-                Annuler
+                <X size={14} aria-hidden="true" /> Annuler
               </button>
               <button type="button" className="secondary" onClick={() => void downloadCsv()}>
-                CSV
+                <Download size={14} aria-hidden="true" /> CSV
               </button>
               <button type="button" onClick={openPdfReport}>
-                Rapport PDF
+                <FileText size={14} aria-hidden="true" /> Rapport PDF
               </button>
             </div>
           </div>

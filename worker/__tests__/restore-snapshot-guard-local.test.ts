@@ -137,3 +137,29 @@ it('compares typed byte values and duplicate counts, and fails closed on invalid
     expect(await apply('unchanged')).toMatchObject({ alreadyApplied: false });
   } finally { await mf.dispose(); }
 }, 30000);
+
+it('commits a non-empty typed no-op without replacing rows and persists its outcome', async () => {
+  const { typedRestoreRowExpression } = await import('../lib/typedRestoreSnapshot');
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'], compatibilityDate: '2026-01-01' }));
+  try {
+    const db = await mf.getD1Database('DB');
+    await db.exec("CREATE TABLE clients(name TEXT, value INTEGER);\nINSERT INTO clients(rowid,name,value) VALUES (42,'café',7),(43,'café',7);");
+    const schema = (await db.prepare("SELECT sql FROM sqlite_master WHERE name='clients'").first() as any).sql;
+    const typed = await db.prepare(`SELECT ${typedRestoreRowExpression(['name', 'value'])} AS typed FROM clients`).all();
+    const expected = { typed: { clients: { columns: ['name', 'value'], rows: typed.results.map((r: any) => JSON.parse(r.typed)) } }, schema: { clients: schema } };
+    const payload = { clients: [{ name: 'café', value: 7 }, { name: 'café', value: 7 }] };
+    const apply = (id: string, data: any = payload) => restoreAtomicReplacement(db as unknown as D1Database, id, ['clients'], data, new Set(['clients']), expected);
+    await apply('noop');
+    expect((await db.prepare('SELECT rowid FROM clients ORDER BY rowid').all()).results).toEqual([{ rowid: 42 }, { rowid: 43 }]);
+    expect(await db.prepare('SELECT job_id FROM restore_atomic_noops WHERE job_id=?').bind('noop').first()).toEqual({ job_id: 'noop' });
+    expect(await apply('noop')).toMatchObject({ alreadyApplied: true });
+    await expect(apply('noop', { clients: [] })).rejects.toThrow('RESTORE_JOB_CONFLICT');
+    await db.prepare("UPDATE clients SET name='changed' WHERE rowid=42").run();
+    await expect(apply('stale')).rejects.toThrow('RESTORE_BATCH_FAILED');
+    expect(await db.prepare('SELECT job_id FROM restore_atomic_noops WHERE job_id=?').bind('stale').first()).toBeNull();
+    await db.prepare("UPDATE clients SET name='café' WHERE rowid=42").run();
+    await apply('different', { clients: [{ name: 'other', value: 7 }] });
+    expect(await db.prepare('SELECT job_id FROM restore_atomic_noops WHERE job_id=?').bind('different').first()).toBeNull();
+    expect((await db.prepare('SELECT name FROM clients').all()).results).toEqual([{ name: 'other' }]);
+  } finally { await mf.dispose(); }
+}, 30000);

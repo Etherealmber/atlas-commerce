@@ -1,5 +1,6 @@
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { FileText, Plus, Printer, QrCode } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
@@ -238,18 +239,12 @@ export default function Receipts() {
                       <button
                         type="button"
                         className="secondary"
+                        aria-label="Reçu détail"
+                        title="Reçu détail"
                         onClick={() => window.open(`${BASE}/api/receipts/${r.id}/print?layout=full&token=${token}`, '_blank', 'noopener,noreferrer')}
                       >
                         <Printer size={14} aria-hidden="true" />
-                        <span>Reçu détail</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => window.open(`${BASE}/api/receipts/${r.id}/print?layout=minimal&token=${token}`, '_blank', 'noopener,noreferrer')}
-                      >
-                        <FileText size={14} aria-hidden="true" />
-                        <span>Ticket minimal</span>
+                        <span className="sr-only">Reçu détail</span>
                       </button>
                       <button
                         type="button"
@@ -268,6 +263,9 @@ export default function Receipts() {
                         initialSeconds={10}
                         onConfirm={() => requestDelete(r.id)}
                       />
+                      <RowActionsMenu label={`Plus d’actions pour ${r.number}`} actions={[
+                        { key: 'minimal', label: 'Ticket minimal', icon: <FileText size={15} />, onSelect: () => window.open(`${BASE}/api/receipts/${r.id}/print?layout=minimal&token=${token}`, '_blank', 'noopener,noreferrer') },
+                      ]} />
                     </div>
                   </td>
                 </tr>

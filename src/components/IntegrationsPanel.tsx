@@ -1,5 +1,8 @@
+import { Plus as TriagePlus } from 'lucide-react';
+import { RefreshCw as SweepRefreshCw } from 'lucide-react';
 /** Admin: API keys + webhooks (Settings → API) */
 import { useCallback, useEffect, useState } from 'react';
+import { ShieldOff, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { useUi } from './AppDialogs';
 import { friendlyError } from '../lib/errors';
@@ -158,10 +161,10 @@ export default function IntegrationsPanel() {
           placeholder="Nom de la clé"
           style={{ minWidth: 160 }}
         />
-        <button type="button" disabled={busy} onClick={() => void createKey()}>
+        <button type="button" disabled={busy} onClick={() => void createKey()}><TriagePlus size={14} aria-hidden="true" />
           Créer une clé
         </button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => void load()}>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void load()}><SweepRefreshCw size={14} aria-hidden="true" />
           Actualiser
         </button>
       </div>
@@ -186,16 +189,16 @@ export default function IntegrationsPanel() {
                 </td>
                 <td style={{ fontSize: 12 }}>{k.scopes}</td>
                 <td style={{ fontSize: 12 }}>{String(k.created_at || '').slice(0, 16)}</td>
-                <td>
-                  <button
+                <td className="row-actions-cell">
+                  <div className="row-actions"><button
                     type="button"
                     className="danger"
                     style={{ fontSize: 12 }}
                     disabled={busy}
                     onClick={() => void revokeKey(k.id)}
                   >
-                    Révoquer
-                  </button>
+                    <ShieldOff size={14} aria-hidden="true" /><span>Révoquer</span>
+                  </button></div>
                 </td>
               </tr>
             ))}
@@ -246,16 +249,16 @@ export default function IntegrationsPanel() {
               <tr key={h.id}>
                 <td style={{ fontSize: 12, wordBreak: 'break-all' }}>{h.url}</td>
                 <td style={{ fontSize: 12 }}>{h.events}</td>
-                <td>
-                  <button
+                <td className="row-actions-cell">
+                  <div className="row-actions"><button
                     type="button"
                     className="danger"
                     style={{ fontSize: 12 }}
                     disabled={busy}
                     onClick={() => void removeHook(h.id)}
                   >
-                    Supprimer
-                  </button>
+                    <Trash2 size={14} aria-hidden="true" /><span>Supprimer</span>
+                  </button></div>
                 </td>
               </tr>
             ))}

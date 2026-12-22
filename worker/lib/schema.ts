@@ -4,7 +4,7 @@ import { AppError } from './errors';
 export const SCHEMA_WAITER_LIMIT_MS = 10_000;
 
 export class SchemaBusyError extends AppError {
-  constructor(readonly migration: string = 'unknown', readonly phase: string = 'unknown', readonly age: string = 'unknown') {
+  constructor(readonly migration: string = 'unknown', readonly phase: string = 'unknown', readonly age: string = 'unknown', readonly waiterLimitMs: number = SCHEMA_WAITER_LIMIT_MS) {
     super('SERVICE_UNAVAILABLE', 'Initialisation en cours. Réessayez dans quelques instants.');
   }
 }
@@ -56,7 +56,7 @@ export function setAutoMigrationPhase(db: D1Database, phase: 'offline' | 'cash' 
 }
 
 /** Cache completed initialization per binding, not pending request promises. */
-export async function schemaOnceForDb(db: D1Database, key: string, fn: () => Promise<void>): Promise<void> {
+export async function schemaOnceForDb(db: D1Database, key: string, fn: () => Promise<void>, waiterLimitMs = SCHEMA_WAITER_LIMIT_MS): Promise<void> {
   const root = resolveRootDb(db);
   if (!root || typeof (db as any).prepare !== 'function') return;
   if (_dbSchemaDone.get(root)?.has(key)) return;
@@ -67,7 +67,7 @@ export async function schemaOnceForDb(db: D1Database, key: string, fn: () => Pro
     // Wait using timers owned by this request, never the other request's I/O.
     // A bounded wait avoids hanging forever if the initializing request died;
     // fail closed rather than overlap a potentially destructive rebuild.
-    for (let i = 0; active.has(key) && i < SCHEMA_WAITER_LIMIT_MS / 20; i++) {
+    for (let i = 0; active.has(key) && i < waiterLimitMs / 20; i++) {
       await new Promise<void>(resolve => setTimeout(resolve, 20));
     }
     if (_dbSchemaDone.get(root)?.has(key)) return;
@@ -75,7 +75,7 @@ export async function schemaOnceForDb(db: D1Database, key: string, fn: () => Pro
     if (owner) {
       const ageMs = Math.max(0, Date.now() - owner.started);
       const age = ageMs < 10_000 ? 'under_10s' : ageMs < 60_000 ? '10s_to_1m' : ageMs < 300_000 ? '1m_to_5m' : 'over_5m';
-      throw new SchemaBusyError(key, owner.phase, age);
+      throw new SchemaBusyError(key, owner.phase, age, waiterLimitMs);
     }
     active.set(key, { started: Date.now(), phase: 'starting' });
   }
@@ -108,12 +108,30 @@ function knownColumnsFor(db: unknown): Map<string, Set<string>> | null {
   return m;
 }
 
+// Migration history is authoritative only for versions actually recorded by
+// Wrangler. Cache positive observations per root binding, never negative ones.
+const _appliedMigrations = new WeakMap<object, Set<string>>();
+export async function hasAppliedD1Migration(db: D1Database, name: string): Promise<boolean> {
+  const root = resolveRootDb(db);
+  if (!root || typeof (db as any).prepare !== 'function') return false;
+  if (_appliedMigrations.get(root)?.has(name)) return true;
+  try {
+    const table = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'd1_migrations'").first();
+    if (!table) return false;
+    const result = await db.prepare('SELECT name FROM d1_migrations').all<{ name: string }>();
+    const applied = new Set((result.results || []).map(row => String(row.name)));
+    _appliedMigrations.set(root, applied);
+    return applied.has(name);
+  } catch { return false; }
+}
+
 /** Forget cached schema knowledge (after a restore / table rebuild). */
 export function resetSchemaCaches(db?: unknown): void {
   const root = db ? resolveRootDb(db) : null;
   if (root) {
     _knownColumns.delete(root);
     _knownTables.delete(root);
+    _appliedMigrations.delete(root);
   }
 }
 

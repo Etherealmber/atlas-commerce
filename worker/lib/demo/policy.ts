@@ -49,3 +49,13 @@ export function demoIntroMessage(): string {
   const d = demoDurationLabel();
   return `Mode démo : la base est réinitialisée après ${d} d’inactivité. Vous pouvez démarrer une nouvelle session immédiatement après la remise à zéro, sous réserve des limites quotidiennes par réseau. Les données sont fictives et vos vraies données ne sont jamais touchées.`;
 }
+
+/** Demo fixtures may only be seeded in the isolated sandbox. Production and
+ * unspecified deployments default off; explicit false always disables. */
+export function demoSeedEnabled(env: { APP_ENV?: string; ENVIRONMENT?: string; SEED_DEMO?: string }): boolean {
+  const flag = env.SEED_DEMO?.trim().toLowerCase();
+  if (flag === 'true' || flag === '1') return true;
+  if (flag !== undefined && flag !== '') return false;
+  const appEnv = (env.APP_ENV || env.ENVIRONMENT || 'production').trim().toLowerCase();
+  return appEnv === 'development' || appEnv === 'test' || appEnv === 'local';
+}

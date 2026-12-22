@@ -1,3 +1,5 @@
+import { Check as TriageCheck, Save as TriageSave } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import { useLang } from '../i18n/core';
 import { onAgentDraft } from '../lib/agentDraft';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
@@ -7,6 +9,7 @@ import { validateProductForm, firstError } from '../lib/formValidate';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { useDebouncedValue } from '../lib/perf';
 import { api } from '../api';
 import SaveFeedback from '../components/SaveFeedback';
@@ -786,7 +789,9 @@ export default function Products() {
                     <div className="pc-actions">
                       <button type="button" className="secondary pc-act pc-act--label" title={`Modifier ${p.name}`} aria-label={`Modifier ${p.name}`} onClick={() => openEdit(p)}><Pencil size={15} aria-hidden="true" /><span>Modifier</span></button>
                       {!!p.track_inventory && <button type="button" className="secondary pc-act" title="Ajuster le stock" aria-label={`Ajuster le stock de ${p.name}`} onClick={() => { setModalError(''); setAdjustProduct(p); }}><SlidersHorizontal size={15} aria-hidden="true" /></button>}
-                      <button type="button" className="secondary pc-act" title="Étiquette" aria-label={`Étiquette de ${p.name}`} onClick={() => setLabelProduct(p)}><Tags size={15} aria-hidden="true" /></button>
+                      <RowActionsMenu label={`Plus d’actions pour ${p.name}`} actions={[
+                        { key: 'label', label: 'Étiquette', icon: <Tags size={15} />, onSelect: () => setLabelProduct(p) },
+                      ]} />
                       <span className="pc-actions-spacer" />
                       <TimedUndoDelete iconOnly width="32px" deleteLabel={`Supprimer ${p.name}`} undoLabel="Annuler la suppression" initialSeconds={10} onConfirm={() => deleteOne(p.id)} />
                     </div>
@@ -892,15 +897,9 @@ export default function Products() {
                         <Pencil size={14} aria-hidden="true" />
                         <span>Modifier</span>
                       </button>
-                      <button
-                        type="button"
-                        className="secondary pc-row-act"
-                        title={`Étiquette de ${p.name}`}
-                        onClick={() => setLabelProduct(p)}
-                      >
-                        <Tags size={14} aria-hidden="true" />
-                        <span>Étiquette</span>
-                      </button>
+                      <RowActionsMenu label={`Plus d’actions pour ${p.name}`} actions={[
+                        { key: 'label', label: 'Étiquette', icon: <Tags size={15} />, onSelect: () => setLabelProduct(p) },
+                      ]} />
                       <TimedUndoDelete
                         key={`del-${p.id}`}
                         iconOnly
@@ -1356,7 +1355,7 @@ export default function Products() {
             <h3 style={{ marginTop: 0 }}>Modifier la photo — recadrage</h3>
             <ImageWorkbench src={stagedEditSrc} onChange={setStagedEditSrc} />
             <div className="modal-actions" style={{ marginTop: 12 }}>
-              <button type="button" className="secondary" onClick={() => setStagedEditIdx(null)}>Annuler</button>
+              <button type="button" className="secondary" onClick={() => setStagedEditIdx(null)}><SweepX size={14} aria-hidden="true" />Annuler</button>
               <button
                 type="button"
                 onClick={() => {
@@ -1364,7 +1363,7 @@ export default function Products() {
                   setStagedPhotos((prev) => prev.map((st, j) => (j === idx && stagedEditSrc.startsWith('data:image') ? { ...st, edited: stagedEditSrc } : st)));
                   setStagedEditIdx(null);
                 }}
-              >Appliquer</button>
+              ><TriageCheck size={14} aria-hidden="true" />Appliquer</button>
             </div>
           </div>
         </div>,
@@ -1387,8 +1386,8 @@ export default function Products() {
             <div className="form-row"><label>Raison</label><input value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} placeholder="ex. Réception marchandise, casse, correction..." /></div>
             <ModalFormError message={modalError} />
             <div className="form-actions">
-              <button onClick={doAdjust} disabled={saving}>{saving ? 'Enregistrement...' : 'Ajuster le stock'}</button>
-              <button className="secondary" onClick={() => { setModalError(''); setAdjustProduct(null); }}>Annuler</button>
+              <button onClick={doAdjust} disabled={saving}><TriageSave size={14} aria-hidden="true" />{saving ? 'Enregistrement...' : 'Ajuster le stock'}</button>
+              <button className="secondary" onClick={() => { setModalError(''); setAdjustProduct(null); }}><SweepX size={14} aria-hidden="true" />Annuler</button>
             </div>
           </div>
         </div></FloatingPortal>

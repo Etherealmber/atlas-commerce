@@ -186,3 +186,23 @@ it('attaches request-owned initialization to waitUntil without sharing it across
     expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'offline_idempotency'").get()).toBeTruthy();
   } finally { sqlite.close(); }
 });
+
+it('uses recorded D1 migration versions to avoid rerunning accounting, dunning and DGI DDL', async () => {
+  const { ensureAccountingAccountsSchema } = await import('../routes/fec');
+  const { ensureDunningSchema } = await import('../routes/dunning');
+  const { ensureDgiSchema } = await import('../routes/dgi');
+  const { db, sqlite, statements } = makeTestD1();
+  try {
+    sqlite.exec(`CREATE TABLE d1_migrations (name TEXT);
+      INSERT INTO d1_migrations VALUES ('0017_fec_chart_of_accounts.sql'), ('0018_dunning.sql'), ('0019_dgi_clearance.sql');`);
+    await ensureAccountingAccountsSchema(db);
+    await ensureDunningSchema(db);
+    await ensureDgiSchema(db);
+    expect(statements.filter(sql => /\b(CREATE|INSERT|ALTER|PRAGMA)\b/i.test(sql))).toEqual([]);
+    expect(statements.filter(sql => /FROM d1_migrations/i.test(sql))).toHaveLength(1);
+    await ensureAccountingAccountsSchema(db);
+    await ensureDunningSchema(db);
+    await ensureDgiSchema(db);
+    expect(statements).toHaveLength(2);
+  } finally { sqlite.close(); }
+});

@@ -537,6 +537,10 @@ describe('Financial security, concurrency, multi-currency & reconciliation certi
 
   it('reverses tracked receipts on cancellation and deletion and blocks untraceable historical receipts', async () => {
     const tok = await ownerToken();
+    // Production no longer re-seeds an empty location list on a read. Set up
+    // the explicit warehouse required by this receipt integration scenario.
+    await (await import('../routes/inventoryOps')).ensureStockLocations(env.DB);
+    sqlite.exec(`INSERT INTO stock_locations (code, name, is_default, is_active) VALUES ('TEST-RECEIPT', 'Réception test', 1, 1)`);
     const makeBill = async () => {
       const res = await call('/api/bills', tok, 'POST', { vendor_name: 'Réception contrôlée', items: [{ product_id: 1, product_name: 'Produit Alpha', quantity: 2, unit_cost: 60 }] });
       expect(res.status).toBe(201);

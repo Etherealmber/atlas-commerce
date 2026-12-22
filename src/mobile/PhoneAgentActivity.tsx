@@ -1,3 +1,4 @@
+import { RefreshCw as SweepRefreshCw, X as SweepX } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, type WorkStatusSource } from '../api';
 import PhoneDialog from './PhoneDialog';
@@ -46,6 +47,6 @@ export default function PhoneAgentActivity({ onClose }: { onClose: () => void })
     <p>Statuts personnels fournis par le serveur, en lecture seule.</p>
     {loading && <p role="status" style={{ display: 'flex', alignItems: 'center', gap: 8 }}><AtlasLoader size={16} label="" /> Chargement…</p>}{error && <p role="alert">{error}</p>}
     <div className="ph-agent-activity-scroll">{section('inApp', 'Demandes de stock')}{section('reports', 'Signalements')}</div>
-    <div className="ph-native-dialog-actions"><button type="button" disabled={loading} onClick={() => void load()}>Actualiser</button><button type="button" onClick={onClose}>Fermer</button></div>
+    <div className="ph-native-dialog-actions"><button type="button" disabled={loading} onClick={() => void load()}><SweepRefreshCw size={14} aria-hidden="true" />Actualiser</button><button type="button" onClick={onClose}><SweepX size={14} aria-hidden="true" />Fermer</button></div>
   </PhoneDialog>;
 }

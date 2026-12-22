@@ -1,3 +1,4 @@
+import { timedD1, withRequestTimings, isRequestTimingActive, type RequestTimings } from './lib/requestTimings';
 import { privateApiCacheHeaders } from './lib/privateApiCache';
 import { registerBankStatementMatchRoutes } from './routes/bankStatementMatches';
 import { registerAgentDataRequestRoutes } from './routes/agentDataRequest';
@@ -76,7 +77,7 @@ import { recordApiJournal } from './lib/journalSink';
 import { canMutateBusiness, normalizeRole } from './lib/rbac';
 import { apiFail, apiOk } from './lib/api-response';
 import { toClientError } from './lib/errors';
-import { SchemaBusyError, SCHEMA_WAITER_LIMIT_MS } from './lib/schema';
+import { SchemaBusyError } from './lib/schema';
 import { repairProductSearchIndex } from './lib/reliability';
 import { androidReleaseRouter, serveAppUpdatesAsset } from './routes/androidRelease';
 import { desktopReleaseRouter } from './routes/desktopRelease';
@@ -232,6 +233,24 @@ const app = new Hono<{
     user?: { username?: string; role?: string };
   };
 }>();
+
+// Metrics are sums of measured D1 binding and instrumented Rivet RPC wall
+// times. They may overlap, and omitted tags mean no calls were observed.
+app.use('/api/*', async (c, next) => {
+  const path = new URL(c.req.url).pathname;
+  if (c.req.method !== 'GET' || !['/api/inventory/locations', '/api/alerts', '/api/auth/me', '/api/nav-badges', '/api/settings'].includes(path)) return next();
+  // A timing view and D1 session are request-local, never mutate the shared
+  // environment bag used by another simultaneous request.
+  c.env = { ...c.env };
+  const record: RequestTimings = { dbQueryMs: 0, dbCalls: 0, rivetMs: 0, rivetCalls: 0 };
+  await withRequestTimings(record, async () => {
+    try { await next(); }
+    finally {
+      if (record.dbCalls) c.header('Server-Timing', `dbQueryMs;dur=${record.dbQueryMs.toFixed(1)};desc="observed D1 binding calls"`, { append: true });
+      if (record.rivetCalls) c.header('Server-Timing', `rivetMs;dur=${record.rivetMs.toFixed(1)};desc="observed Rivet RPC calls"`, { append: true });
+    }
+  });
+});
 
 // Do not permit shared HTTP caches to retain authenticated API responses.
 app.use('/api/*', privateApiCacheHeaders);
@@ -483,7 +502,17 @@ app.use('*', async (c, next) => {
     }
   }
 
-  await next();
+  const pathForTiming = new URL(c.req.url).pathname;
+  let timingView: D1Database | undefined;
+  let timingOriginal: D1Database | undefined;
+  if (c.req.method === 'GET' && ['/api/inventory/locations', '/api/alerts', '/api/auth/me', '/api/nav-badges', '/api/settings'].includes(pathForTiming) && (c.env as any).DB) {
+    timingOriginal = (c.env as any).DB as D1Database;
+    timingView = timedD1(timingOriginal);
+    registerDbRoot(timingView, resolveRootDb(timingOriginal) || timingOriginal);
+    (c.env as any).DB = timingView;
+  }
+  try { await next(); }
+  finally { if (timingView && (c.env as any).DB === timingView) (c.env as any).DB = timingOriginal; }
 
   if (session && typeof session.getBookmark === 'function') {
     try {
@@ -589,7 +618,11 @@ app.use('*', async (c, next) => {
         const targetDb = privateResource && typeof target.withSession === 'function'
           ? target.withSession('first-primary') : target;
         registerDbRoot(targetDb, target);
-        (c.env as any).DB = targetDb;
+        // The source timing view was replaced by the cutover. Wrap the actual
+        // target too, without changing session selection or root memoization.
+        const targetView = isRequestTimingActive() ? timedD1(targetDb) : targetDb;
+        if (targetView !== targetDb) registerDbRoot(targetView, target);
+        (c.env as any).DB = targetView;
       }
     } catch {
       // Never silently switch this private resource back to the source database
@@ -627,11 +660,31 @@ app.use('/api/*', async (c, next) => {
   // Login and all database-backed endpoints retain their normal checks.
   if (c.req.method === 'GET' && new URL(c.req.url).pathname === '/api/auth/turnstile-config') return next();
   const path = new URL(c.req.url).pathname;
-  if (requiresAutoSqlMigrations(c.req.method, path)) {
-    const migrationDb = (resolveRootDb((c.env as any).DB) || (c.env as any).DB) as D1Database | undefined;
+  // The unfiltered location list reads only locations and quantities, not the
+  // offline/revision tables that the auto-migrator can rebuild. Keep product
+  // placement reads behind the barrier, including an explicit product_id.
+  const locationList = c.req.method === 'GET' && path === '/api/inventory/locations' && !new URL(c.req.url).searchParams.has('product_id');
+  // This read bypasses the global barrier. A description without a duration
+  // distinguishes a deliberate bypass from a measured zero-millisecond wait.
+  if (locationList) c.header('Server-Timing', 'autoMigration;desc="bypassed"', { append: true });
+  if (!locationList && requiresAutoSqlMigrations(c.req.method, path)) {
+    const migrationRoot = (resolveRootDb((c.env as any).DB) || (c.env as any).DB) as D1Database | undefined;
+    const timedRead = c.req.method === 'GET' && ['/api/inventory/locations', '/api/alerts', '/api/auth/me', '/api/nav-badges', '/api/settings'].includes(path);
+    const migrationDb = timedRead && migrationRoot ? timedD1(migrationRoot) : migrationRoot;
+    if (migrationDb && migrationRoot && migrationDb !== migrationRoot) registerDbRoot(migrationDb, migrationRoot);
     let executionContext: { waitUntil(promise: Promise<unknown>): void } | undefined;
     try { executionContext = c.executionCtx; } catch { /* absent in some tests */ }
-    await runAutoSqlMigrationsForRequest(migrationDb, executionContext);
+    // These background reads should not queue for ten seconds behind a rebuild.
+    // They still fail closed; the handler and authorization are never bypassed.
+    const backgroundRead = c.req.method === 'GET' && (path === '/api/nav-badges' || path === '/api/admin/backups/restore-status');
+    const initStarted = timedRead ? performance.now() : 0;
+    try {
+      await runAutoSqlMigrationsForRequest(migrationDb, executionContext, backgroundRead ? 200 : undefined);
+    } finally {
+      // Only initialization is measured here; do not label total request time as
+      // query or Rivet time, since those operations can overlap elsewhere.
+      if (timedRead) c.header('Server-Timing', `autoMigration;dur=${Math.max(0, performance.now() - initStarted).toFixed(1)}`, { append: true });
+    }
   }
   await next();
 });
@@ -1243,7 +1296,7 @@ app.onError(async (err, c) => {
   }
   if (err instanceof SchemaBusyError) {
     c.header('Retry-After', '3');
-    return apiFail(c, err.message, 'SERVICE_UNAVAILABLE', { reason: 'SCHEMA_INITIALIZING', migration: err.migration, phase: err.phase, age: err.age, waiterLimitMs: SCHEMA_WAITER_LIMIT_MS });
+    return apiFail(c, err.message, 'SERVICE_UNAVAILABLE', { reason: 'SCHEMA_INITIALIZING', migration: err.migration, phase: err.phase, age: err.age, waiterLimitMs: err.waiterLimitMs });
   }
   // Authentication errors may contain request secrets; never log their raw exceptions.
   try { if (!errPath.startsWith('/api/reports/') && !errPath.startsWith('/api/auth/') && !errPath.startsWith(EMBEDDED_CHALLENGE_PATH) && !errPath.startsWith(V3_WEBVIEW_CHALLENGE_PATH) && !errPath.startsWith(V3_BROWSER_CHALLENGE_PATH)) console.error('[onError]', c.get('requestId') || '-', c.req.method, errPath, String((err as any)?.stack || err || '').slice(0, 500)); } catch { /* */ }

@@ -35,7 +35,7 @@ it('completes test/test login through the Worker demo gateway and Rivet SQLite a
     verifyTurnstile: async () => ({ ok: true }), verifyUserPassword, writeAudit,
   } as any);
 
-  const env = { JWT_SECRET: 'integration-test-only', RIVET_TOKEN: 'integration-test-only' } as any;
+  const env = { JWT_SECRET: 'integration-test-only', RIVET_TOKEN: 'integration-test-only', SEED_DEMO: 'true' } as any;
   const request = new Request('https://localhost/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Device-Fingerprint': fingerprint },

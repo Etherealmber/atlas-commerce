@@ -1,3 +1,4 @@
+import { Plus as TriagePlus, X as TriageX } from 'lucide-react';
 import { focusOverlayState } from '../lib/focusOverlay';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -111,10 +112,10 @@ export default function WhatsNewModal() {
           ))}
         </div>
         <div className="whats-new-modal-actions">
-          <button type="button" className="secondary" onClick={() => dismiss(false)}>
+          <button type="button" className="secondary" onClick={() => dismiss(false)}><TriageX size={14} aria-hidden="true" />
             Plus tard
           </button>
-          <button type="button" onClick={() => dismiss(true)}>
+          <button type="button" onClick={() => dismiss(true)}><TriagePlus size={14} aria-hidden="true" />
             Voir les nouveautés
           </button>
         </div>

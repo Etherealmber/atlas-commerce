@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, AlertTriangle, Globe2, RefreshCw, Search, ShieldAlert, Timer } from 'lucide-react';
+import { Activity, AlertTriangle, Eye, Globe2, RefreshCw, Search, ShieldAlert, Timer } from 'lucide-react';
 import { api } from '../../api';
 import { ListPager } from '../ui/ListPager';
 import AuditIpCell from './AuditIpCell';
@@ -41,6 +41,7 @@ export default function ApiLogPanel({ range, dockActions = true, forceR2 = false
   const statsCache = useRef<Partial<Record<Range, { value: any; at: number }>>>({});
   const generation = useRef(0);
   const lastAttempt = useRef(0);
+  const pendingLoads = useRef(0);
   const [error, setError] = useState('');
   const [r2Only, setR2Only] = useState(forceR2);
   const [loading, setLoading] = useState(false);
@@ -58,6 +59,7 @@ export default function ApiLogPanel({ range, dockActions = true, forceR2 = false
 
   const load = useCallback(async (cursor: string | null, reset: boolean, query = q) => {
     const requestId = ++generation.current;
+    pendingLoads.current++;
     lastAttempt.current = Date.now();
     setLoading(true); setError('');
     const cached = statsCache.current[range];
@@ -80,16 +82,29 @@ export default function ApiLogPanel({ range, dockActions = true, forceR2 = false
       setRows([]);
       setNext(null); setError(err?.code === 'JOURNAL_R2_ONLY' ? '' : err?.code === 'JOURNAL_SUPABASE_UNAVAILABLE' ? err.message : 'Impossible de charger le journal. Réessayez plus tard.');
     } finally {
+      pendingLoads.current--;
       if (requestId === generation.current) setLoading(false);
     }
   }, [range, status, q]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!forceR2) void load(null, true); }, [range, status, forceR2]);
+  useEffect(() => {
+    if (forceR2) return;
+    let started = false;
+    const startWhenVisible = () => {
+      if (started || document.visibilityState !== 'visible') return;
+      started = true;
+      void load(null, true);
+    };
+    startWhenVisible();
+    document.addEventListener('visibilitychange', startWhenVisible);
+    return () => document.removeEventListener('visibilitychange', startWhenVisible);
+    // Do not start a new request merely because the search input changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range, status, forceR2]);
   useEffect(() => {
     if (forceR2 || r2Only) return;
     const refreshIfStale = () => {
-      if (document.visibilityState === 'visible' && stack.length === 1 && Date.now() - lastAttempt.current >= (supabase ? 120_000 : 300_000)) void load(null, true);
+      if (document.visibilityState === 'visible' && !pendingLoads.current && stack.length === 1 && Date.now() - lastAttempt.current >= (supabase ? 120_000 : 300_000)) void load(null, true);
     };
     const timer = window.setInterval(refreshIfStale, 60_000);
     document.addEventListener('visibilitychange', refreshIfStale);
@@ -262,16 +277,23 @@ function JournalArchive({ onOpen, r2Only = false }: { onOpen: (row: any) => void
   const [buffer, setBuffer] = useState<{ pending_at_least: number; has_more: boolean; scheduled_drain?: string } | null>(null);
   const [bufferError, setBufferError] = useState(false);
   const generation = useRef(0);
+  const archivePending = useRef(0);
+  const bufferPending = useRef(false);
+  const archiveLastAttempt = useRef(0);
   const refreshBuffer = async () => {
-    if (!r2Only) return;
+    if (!r2Only || bufferPending.current) return;
+    bufferPending.current = true;
     try {
       const result = await api.getJournalBufferStatus();
       if (!result.data || typeof result.data.pending_at_least !== 'number' || result.data.backend !== 'rivet') throw new Error('invalid response');
       setBuffer(result.data); setBufferError(false);
     } catch { setBuffer(null); setBufferError(true); }
+    finally { bufferPending.current = false; }
   };
   const load = async (next?: string, refresh = false) => {
     const requestId = ++generation.current;
+    archivePending.current++;
+    archiveLastAttempt.current = Date.now();
     setBusy(true); setMessage('');
     try {
       const result = await api.listJournalArchiveEntries(day, next, kind);
@@ -287,12 +309,20 @@ function JournalArchive({ onOpen, r2Only = false }: { onOpen: (row: any) => void
       if (!result.data.length && !next && !refresh) setMessage(result.meta.next_cursor ? 'Aucune entrée lisible dans cette page ; chargez la suite.' : 'Aucune entrée R2 pour cette date UTC. Les anciens événements D1 ne sont pas importés automatiquement.');
       if (r2Only) void refreshBuffer();
     } catch { if (requestId === generation.current) { if (!next && !refresh) setEntries([]); setMessage(t('Archive indisponible ou non configurée.')); } }
-    finally { if (requestId === generation.current) setBusy(false); }
+    finally { archivePending.current--; if (requestId === generation.current) setBusy(false); }
   };
   useEffect(() => {
-    if (r2Only && day) void load();
-    const timer = r2Only && day ? window.setInterval(() => { if (document.visibilityState === 'visible') void load(undefined, true); }, 120_000) : undefined;
-    return () => { generation.current++; if (timer) window.clearInterval(timer); };
+    if (!r2Only || !day) return;
+    let started = false;
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!started) { started = true; void load(); }
+      else if (!archivePending.current && Date.now() - archiveLastAttempt.current >= 120_000) void load(undefined, true);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 120_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { generation.current++; window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
   }, [day, kind, r2Only]);
   const reset = () => { generation.current++; setEntries([]); setCursor(null); setSelected(''); setQuery(''); setAuditEntry(null); setMessage(''); setInvalidCount(0); setBusy(false); };
   const label = (entry: Entry) => {
@@ -374,7 +404,7 @@ function JournalArchive({ onOpen, r2Only = false }: { onOpen: (row: any) => void
             <td><bdi dir="auto">{row ? (kind === 'api' ? row.status ?? '—' : [row.entity, row.entity_id != null && row.entity_id !== '' ? `#${row.entity_id}` : ''].filter(Boolean).join(' ') || '—') : '—'}</bdi></td>
             {kind === 'audit' && <td><bdi dir="auto">{row?.detail != null && row.detail !== '' ? (typeof row.detail === 'string' ? row.detail : JSON.stringify(row.detail)) : '—'}</bdi></td>}
             <td>{row?.username || '—'}</td><td><bdi dir="ltr">{row?.ip || '—'}</bdi></td>
-            <td><button className="secondary" type="button" disabled={!row || entry.unreadable} onClick={() => { if (!row) return; if (kind === 'audit') setAuditEntry(row); else onOpen(row); }}>Détails</button></td>
+            <td className="row-actions-cell"><div className="row-actions"><button className="secondary" type="button" disabled={!row || entry.unreadable} onClick={() => { if (!row) return; if (kind === 'audit') setAuditEntry(row); else onOpen(row); }}><Eye size={14} aria-hidden="true" /><span>Détails</span></button></div></td>
           </tr>;
         })}{filtered.length === 0 && <tr><td colSpan={kind === 'audit' ? 7 : 6}>Aucune entrée chargée ne correspond à la recherche.</td></tr>}</tbody>
       </table>

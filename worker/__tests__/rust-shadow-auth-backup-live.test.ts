@@ -607,6 +607,8 @@ describe('compiled Rust raw snapshot scrub parity', () => {
       [{ tables: { employees: [{ user_username: '\ufeffİ\u00a0', badge_code: 'x' }, { user_username: 'ΟΣ' }], app_users: [{ username: 'i\u0307' }, { username: 'ος' }, { username: 42 }, { username: [] }, { username: 'x' }], trusted_devices: [{ username: '', requested_by: ' 42 ' }, { username: 'other', requested_by: 42 }] }, r2_object_keys: ['agent-chats/v2/İ/x', 'agent-chats/ος/x', 'agent-chats/42/x', 'agent-chats/420/x'] }, ['İ', 'ΟΣ', '42']],
       [{ tables: { app_users: { error: 'table_missing_or_skip' }, employees: [] }, r2_object_keys: null }, [' ', '\ufeff']],
       [{ tables: { app_users: [{ username: true }, { username: [1, 2] }, { username: { x: 1 } }, { username: null }] } }, ['true', '1,2', '[object Object]']],
+      [{ version: 1, tables: { products: [{ id: 9007199254740992, amount: 1.2345678901234567, label: '漢😀', nested: { '2': 'b', '10': 'a' } }], employees: [] } }, 'nobody'],
+      [{ version: 2, tables: { app_users: [{ username: 'é' }, { username: 'e\u0301' }], products: [{ price: -0.000000123 }] } }, 'é'],
       [null, 'alice'],
     ];
     for (const [payload, names] of cases) expect(run(payload, names)).toEqual(scrubAccountFromBackupPayload(structuredClone(payload), structuredClone(names)));

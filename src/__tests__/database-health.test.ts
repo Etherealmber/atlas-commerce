@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import DatabaseHealth from '../components/settings/DatabaseHealth';
+import DbMigrationPanel from '../components/DbMigrationPanel';
 
 afterEach(() => vi.restoreAllMocks());
 it('shows panel and pending skeletons before any provider response without inventing zero/empty data', async () => {
@@ -70,6 +71,8 @@ it('offers safe navigation and an opt-in refresh without launching management ac
   await act(async()=>root.render(createElement(DatabaseHealth, { onNavigate:navigate })));
   expect(health).toHaveBeenCalledTimes(1);
   const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.database-status__action-buttons button'));
+  expect(buttons).toHaveLength(3);
+  expect(buttons.every(button => !!button.querySelector('svg'))).toBe(true);
   await act(async()=>buttons[0].click());
   expect(navigate).toHaveBeenCalledWith('database', 'backup');
   expect(health).toHaveBeenCalledTimes(1);
@@ -85,4 +88,29 @@ it('offers safe navigation and an opt-in refresh without launching management ac
   await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000); });
   expect(health).toHaveBeenCalledTimes(2);
  } finally { await act(async()=>root.unmount()); host.remove(); vi.useRealTimers(); }
+});
+
+it('keeps migration stop available during copy and cutover disabled in overflow', async () => {
+ (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+ vi.spyOn(api, 'dbMigrateStatus').mockResolvedValue({ data: { enabled: true, primary: 'source', source: [], target: [] } });
+ let finish!: (result: any) => void;
+ const copy = vi.spyOn(api, 'dbMigrateCopy').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+ const cutover = vi.spyOn(api, 'dbMigrateCutover');
+ const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+ try {
+  await act(async () => root.render(createElement(DbMigrationPanel)));
+  expect(host.querySelectorAll('.db-mig-actions > button')).toHaveLength(3);
+  expect([...host.querySelectorAll('.db-mig-actions > button')].every(button => button.querySelector('svg'))).toBe(true);
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.db-mig-actions > button')].find(button => button.textContent === 'Copier les données')!.click());
+  expect(copy).toHaveBeenCalledOnce();
+  const stop = [...host.querySelectorAll<HTMLButtonElement>('.db-mig-actions > button')].find(button => button.textContent === 'Arrêter')!;
+  expect(stop.disabled).toBe(false);
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions de migration"]')!.click());
+  const item = document.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+  expect(item.textContent).toContain('Basculer définitivement'); expect(item.disabled).toBe(true);
+  await act(async () => { stop.click(); finish({ data: { cursor: { next: 1 }, copied: {}, done: [], remainingBudget: 1 } }); });
+  expect(host.textContent).toContain('Copie interrompue.');
+  expect(copy).toHaveBeenCalledOnce(); expect(cutover).not.toHaveBeenCalled();
+  expect(host.querySelectorAll('.db-mig-actions > button')).toHaveLength(3);
+ } finally { await act(async () => root.unmount()); host.remove(); }
 });

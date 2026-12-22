@@ -1,3 +1,5 @@
+import { Pencil as TriagePencil, Send as TriageSend, X as TriageX } from 'lucide-react';
+import { RefreshCw as SweepRefreshCw, Save as SweepSave, X as SweepX } from 'lucide-react';
 /**
  * Owner panel: crash & user reports → GitHub issues (docs/reports-github.md).
  *
@@ -128,14 +130,14 @@ function ChannelCard({
               aria-label={`Dépôt GitHub — ${ch.title}`}
             />
             <div className="ghr-form-actions">
-              <button type="submit" className="primary" disabled={busy || !token.trim()}>Enregistrer</button>
-              {configured && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(false)}>Annuler</button>}
+              <button type="submit" className="primary" disabled={busy || !token.trim()}><SweepSave size={14} aria-hidden="true" />Enregistrer</button>
+              {configured && <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(false)}><SweepX size={14} aria-hidden="true" />Annuler</button>}
             </div>
           </form>
         ) : (
           <div className="ghr-form-actions">
-            <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}>Remplacer le token</button>
-            <button type="button" className="secondary ghr-danger" disabled={busy} onClick={() => onSave(ch.id, '', '')}>Effacer</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => setEditing(true)}><TriagePencil size={14} aria-hidden="true" />Remplacer le token</button>
+            <button type="button" className="secondary ghr-danger" disabled={busy} onClick={() => onSave(ch.id, '', '')}><TriageX size={14} aria-hidden="true" />Effacer</button>
           </div>
         )
       )}
@@ -285,10 +287,10 @@ export default function GithubReportsPanel() {
       )}
 
       <div className="ghr-actions">
-        <button type="button" className="secondary" disabled={busy || !anyConfigured || totalPending === 0} onClick={retry}>
+        <button type="button" className="secondary" disabled={busy || !anyConfigured || totalPending === 0} onClick={retry}><TriageSend size={14} aria-hidden="true" />
           Envoyer la file ({totalPending})
         </button>
-        <button type="button" className="secondary" disabled={busy} onClick={load}>Actualiser</button>
+        <button type="button" className="secondary" disabled={busy} onClick={load}><SweepRefreshCw size={14} aria-hidden="true" />Actualiser</button>
       </div>
 
       {msg && <p className={`ghr-msg${msg.ok ? ' is-ok' : ' is-err'}`} role="status">{msg.text}</p>}

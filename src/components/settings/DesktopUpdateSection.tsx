@@ -1,3 +1,5 @@
+import { Copy as TriageCopy, Save as TriageSave, Send as TriageSend } from 'lucide-react';
+import { RefreshCw as SweepRefreshCw, X as SweepX } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getToken } from '../../auth';
 import { getApiBase } from '../../config';
@@ -355,8 +357,8 @@ export default function DesktopUpdateSection({ os, sharedState, loading, loadErr
         )}
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-          <button type="button" className="secondary" onClick={() => void copy(`${cdnBase}/latest.json`)}>Copier URL latest.json</button>
-          <button type="button" className="secondary" onClick={() => void copy(aliasUrl)}>Copier URL {meta.aliasFile}</button>
+          <button type="button" className="secondary" onClick={() => void copy(`${cdnBase}/latest.json`)}><TriageCopy size={14} aria-hidden="true" />Copier URL latest.json</button>
+          <button type="button" className="secondary" onClick={() => void copy(aliasUrl)}><TriageCopy size={14} aria-hidden="true" />Copier URL {meta.aliasFile}</button>
           <a href={`${cdnBase}/latest.json`} target="_blank" rel="noreferrer" style={{ alignSelf: 'center', fontSize: 13, color: 'var(--muted, #64748b)' }}>Ouvrir latest.json</a>
         </div>
       </div>
@@ -412,10 +414,10 @@ export default function DesktopUpdateSection({ os, sharedState, loading, loadErr
           {jsonPreview}
         </pre>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => void saveJson()} disabled={saving}>
+          <button type="button" onClick={() => void saveJson()} disabled={saving}><TriageSave size={14} aria-hidden="true" />
             {saving ? 'Enregistrement…' : 'Enregistrer latest.json'}
           </button>
-          <button type="button" className="secondary" onClick={() => void onReload()} disabled={loading}>
+          <button type="button" className="secondary" onClick={() => void onReload()} disabled={loading}><SweepRefreshCw size={14} aria-hidden="true" />
             Recharger
           </button>
         </div>
@@ -447,11 +449,11 @@ export default function DesktopUpdateSection({ os, sharedState, loading, loadErr
           }}
         />
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}>
+          <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading}><TriageSend size={14} aria-hidden="true" />
             {uploading ? `Envoi… ${uploadPct}%` : `Choisir un fichier ${meta.label}`}
           </button>
           {uploading && (
-            <button type="button" className="secondary" onClick={() => { xhrRef.current?.abort(); setUploading(false); }}>
+            <button type="button" className="secondary" onClick={() => { xhrRef.current?.abort(); setUploading(false); }}><SweepX size={14} aria-hidden="true" />
               Annuler
             </button>
           )}

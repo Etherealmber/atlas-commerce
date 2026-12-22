@@ -1,3 +1,5 @@
+import { Check as TriageCheck, Save as TriageSave } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import { useEffect, useRef, useState, type FC } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
@@ -179,10 +181,10 @@ export const EditProfile: FC<Props> = ({ isOpen, onClose, initialData, onSave })
             <img src={cropPreview} alt="Aperçu recadré" draggable={false} />
           </div>
           <div className="ac-avatar-crop-actions">
-            <button type="button" className="secondary" onClick={() => setCropPreview(null)}>
+            <button type="button" className="secondary" onClick={() => setCropPreview(null)}><SweepX size={14} aria-hidden="true" />
               Annuler
             </button>
-            <button type="button" className="ac-avatar-crop-apply" onClick={applyCrop}>
+            <button type="button" className="ac-avatar-crop-apply" onClick={applyCrop}><TriageCheck size={14} aria-hidden="true" />
               Utiliser cette photo
             </button>
           </div>
@@ -311,10 +313,10 @@ export const EditProfile: FC<Props> = ({ isOpen, onClose, initialData, onSave })
                     </span>
                   )}
                   <div className="ac-edit-profile-actions">
-                    <button type="button" className="secondary" onClick={onClose} disabled={saving}>
+                    <button type="button" className="secondary" onClick={onClose} disabled={saving}><SweepX size={14} aria-hidden="true" />
                       Annuler
                     </button>
-                    <button type="button" className="secondary ac-edit-profile-save" onClick={() => void submit()} disabled={saving}>
+                    <button type="button" className="secondary ac-edit-profile-save" onClick={() => void submit()} disabled={saving}><TriageSave size={14} aria-hidden="true" />
                       {saving ? 'Enregistrement…' : 'Enregistrer'}
                     </button>
                   </div>

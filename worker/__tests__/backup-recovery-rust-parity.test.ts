@@ -55,15 +55,15 @@ describe.skipIf(!hasCargo && !required)('recovery evidence Rust subset versus Wo
     }
   });
 
-  it('documents that Worker evidence currently accepts a legacy version that the Rust candidate rejects', async () => {
-    const payload = { ...structuredClone(base), version: 1 };
+  it.each([0, 1, 3])('documents Worker evidence accepting version %i while the v2-only Rust candidate rejects it', async (version) => {
+    const payload = { ...structuredClone(base), version };
     const json = JSON.stringify(payload);
     const env: any = { BACKUP_ENCRYPTION_KEY: 'only-for-test' };
     const encrypted = await encryptBackupBody(env, json);
     if (!encrypted.ok) throw new Error(encrypted.error);
     env.IMAGES = { get: async () => ({ arrayBuffer: async () => new Uint8Array(encrypted.bytes).buffer }) };
     await expect(createPreRestoreBackupEvidence(env, 'owner', async (_env: any, opts: any) => ({ ok: true, key: opts.recoveryKey, skipped: false, snapshot_sha256: encrypted.sha256 }))).resolves.toMatchObject({ sha256: encrypted.sha256 });
-    const args = [payload.app, '1', encrypted.sha256, encrypted.sha256, '1', payload.d1_schema.invoices, '1', 'true', '1', payload.d1_schema.clients, '1', 'true', 'normal', json, '2', '2'];
+    const args = [payload.app, String(version), encrypted.sha256, encrypted.sha256, '1', payload.d1_schema.invoices, '1', 'true', '1', payload.d1_schema.clients, '1', 'true', 'normal', json, '2', '2'];
     const result = spawnSync(binary, args, { encoding: 'utf8' });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.trim()).toBe('error');

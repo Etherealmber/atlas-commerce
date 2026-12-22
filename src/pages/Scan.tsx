@@ -1,3 +1,4 @@
+import { Camera as TriageCamera, Eye as TriageEye, Plus as TriagePlus, Send as TriageSend, X as TriageX } from 'lucide-react';
 /**
  * Scan code-barres — same pipeline as the old phone terrain scan
  * (Quagga2 / html5-qrcode / ZXing via barcodeScan.ts).
@@ -383,7 +384,7 @@ export default function Scan() {
         </div>
       ) : (
         <div className="scan-actions-row">
-          <button type="button" className="scan-btn-primary" onClick={() => void startCamera()} disabled={busy}>
+          <button type="button" className="scan-btn-primary" onClick={() => void startCamera()} disabled={busy}><TriageCamera size={14} aria-hidden="true" />
             Caméra
           </button>
           <button
@@ -391,7 +392,7 @@ export default function Scan() {
             className="scan-btn-secondary"
             onClick={() => fileRef.current?.click()}
             disabled={busy}
-          >
+          ><TriageCamera size={14} aria-hidden="true" />
             Image
           </button>
           <input
@@ -515,7 +516,7 @@ export default function Scan() {
             </div>
           </dl>
           <div className="scan-actions">
-            <button type="button" className="secondary" onClick={() => nav('/products')}>
+            <button type="button" className="secondary" onClick={() => nav('/products')}><TriageEye size={14} aria-hidden="true" />
               Voir le stock
             </button>
             <button
@@ -528,7 +529,7 @@ export default function Scan() {
                 setErr('');
                 inputRef.current?.focus();
               }}
-            >
+            ><TriagePlus size={14} aria-hidden="true" />
               Nouveau scan
             </button>
           </div>
@@ -576,10 +577,10 @@ export default function Scan() {
                   </em>
                 </div>
                 <div className="scan-requests-actions">
-                  <button type="button" onClick={() => createProductFromRequest(r)}>
+                  <button type="button" onClick={() => createProductFromRequest(r)}><TriagePlus size={14} aria-hidden="true" />
                     Créer produit
                   </button>
-                  <button type="button" className="secondary" onClick={() => void dismissRequest(r)}>
+                  <button type="button" className="secondary" onClick={() => void dismissRequest(r)}><TriageX size={14} aria-hidden="true" />
                     Rejeter
                   </button>
                 </div>
@@ -679,7 +680,7 @@ export default function Scan() {
                 id="scan-req-photo"
                 className="scan-req-photo-btn secondary"
                 onClick={() => reqPhotoRef.current?.click()}
-              >
+              ><TriageCamera size={14} aria-hidden="true" />
                 {reqPhoto ? 'Changer la photo' : 'Prendre / choisir une photo'}
               </button>
               {reqPhoto ? (
@@ -727,10 +728,10 @@ export default function Scan() {
               </p>
             ) : null}
             <div className="scan-req-actions">
-              <button type="button" onClick={() => void submitRequest()} disabled={reqBusy}>
+              <button type="button" onClick={() => void submitRequest()} disabled={reqBusy}><TriageSend size={14} aria-hidden="true" />
                 {reqBusy ? 'Envoi…' : 'Envoyer la demande'}
               </button>
-              <button type="button" className="secondary" onClick={closeReqModal} disabled={reqBusy}>
+              <button type="button" className="secondary" onClick={closeReqModal} disabled={reqBusy}><TriageX size={14} aria-hidden="true" />
                 Plus tard
               </button>
             </div>

@@ -660,3 +660,14 @@ describe('inventory location cache invalidation', () => {
     } finally { sqlite.close(); }
   });
 });
+
+it('does not resurrect deleted stock locations on a fresh-scope read', async () => {
+  const { app, env, sqlite } = setupTestApp('owner');
+  try {
+    sqlite.exec('DELETE FROM stock_location_qty; DELETE FROM stock_locations');
+    const response = await runInDataScope(`empty-locations-${crypto.randomUUID()}`, () => app.fetch(new Request('https://test.local/api/inventory/locations'), env as any));
+    expect(response.status).toBe(200);
+    expect((await response.json() as any).data).toEqual([]);
+    expect((sqlite.prepare('SELECT COUNT(*) AS n FROM stock_locations').get() as any).n).toBe(0);
+  } finally { sqlite.close(); }
+});

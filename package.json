@@ -81,14 +81,16 @@
     "puppeteer-core": "^25.15.0",
     "sharp": "^0.35.5",
     "typescript": "^5.7.0",
-    "vite": "^6.4.5",
+    "vite": "^6.4.6",
     "vitest": "^5.0.5",
     "wrangler": "^4.166.0"
   },
   "overrides": {
     "@cloudflare/workers-types": "^5.20261005.1",
     "undici": "7.30.1",
-    "ws": "8.23.0"
+    "ws": "8.23.0",
+    "semver@6": "6.3.2",
+    "semver@7": "7.8.6"
   },
   "license": "MIT OR Apache-2.0"
 }

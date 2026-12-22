@@ -66,6 +66,23 @@ describe('product history', () => {
     await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Précédent')!.click());
     expect(getMovements).toHaveBeenLastCalledWith(7, 26, { full: true, offset: 0 }); expect(host.querySelectorAll('.product-history-movement')).toHaveLength(25);
   });
+  it('opens the label from overflow for tracked products and keeps it direct otherwise', async () => {
+    const get = vi.spyOn(api, 'getProduct').mockResolvedValue({ data: product });
+    vi.spyOn(api, 'getProductMovements').mockResolvedValue({ data: [] });
+    await renderHistory();
+    expect(host.querySelector('.product-history-action-label')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions sur le produit"]')!.click());
+    const label = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((button) => button.textContent?.includes('Étiquette'));
+    expect(label).toBeDefined();
+    await act(async () => label!.click());
+    expect(document.body.textContent).toContain('Étiquette');
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    get.mockResolvedValue({ data: { ...product, track_inventory: 0 } });
+    await renderHistory();
+    expect(host.querySelector('.product-history-action-label')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Plus d’actions sur le produit"]')).toBeNull();
+  });
   it('refreshes movements without refetching or clearing the product', async () => {
     const getProduct = vi.spyOn(api, 'getProduct').mockResolvedValue({ data: product });
     const getMovements = vi.spyOn(api, 'getProductMovements').mockResolvedValueOnce({ data: movements }).mockResolvedValueOnce({ data: [] });

@@ -1,6 +1,6 @@
 import { DELIVERY_NOTE_CLEANUP_TRIGGER_SQL } from '../lib/deliveryNoteTrigger';
 import type { Hono } from 'hono';
-import { schemaOnce, addColumnIfMissing } from '../lib/schema';
+import { schemaOnce, schemaOnceForDb, addColumnIfMissing, hasAppliedD1Migration } from '../lib/schema';
 import { billReceiptHash, commitBillReceipt, ensureBillReceiptOperations, findBillReceiptOperation, verifyReceiptReplay } from '../lib/billReceiptAtomic';
 import { bumpPlacementRevision, ensureOfflineOpsSchema } from '../lib/idempotency';
 import { afterBusinessMutation } from '../lib/delete-coord';
@@ -52,7 +52,7 @@ export async function ensureMarbleUnits(db: D1Database) {
 }
 
 export async function ensureStockLocations(db: D1Database) {
-  await schemaOnce('stock_locations', async () => {
+  await schemaOnceForDb(db, 'stock_locations_schema_v28', async () => {
     await db.prepare(`CREATE TABLE IF NOT EXISTS stock_locations (
       id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
       is_default INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1,
@@ -62,11 +62,6 @@ export async function ensureStockLocations(db: D1Database) {
       PRIMARY KEY (location_id, product_id))`).run();
     await addColumnIfMissing(db, 'stock_locations', 'is_active', 'INTEGER DEFAULT 1');
     await addColumnIfMissing(db, 'stock_locations', 'is_default', 'INTEGER DEFAULT 0');
-    const n = await db.prepare(`SELECT COUNT(*) as c FROM stock_locations`).first() as any;
-    if (!Number(n?.c)) {
-      await db.prepare(`INSERT OR IGNORE INTO stock_locations (code, name, is_default, is_active) VALUES ('MAG', 'Magasin principal', 1, 1)`).run();
-      await db.prepare(`INSERT OR IGNORE INTO stock_locations (code, name, is_default, is_active) VALUES ('RES', 'Réserve', 0, 1)`).run();
-    }
     await ensureWarehouseSettings(db);
   });
 }
@@ -243,7 +238,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
     try {
       const productIdParam = String(c.req.query('product_id') || '').trim();
       if (productIdParam) {
-        await ensureStockLocations(c.env.DB);
+        if (!await hasAppliedD1Migration(c.env.DB, '0028_inventory_locations.sql')) await ensureStockLocations(c.env.DB);
         await ensureOfflineOpsSchema(c.env.DB);
         const prodIdNum = Number(productIdParam);
         const prodRow = Number.isInteger(prodIdNum) && prodIdNum > 0
@@ -301,7 +296,7 @@ export function registerInventoryOpsRoutes(app: Hono<any>, deps: InventoryOpsRou
         const hit = await doCacheGet<any[]>(c.env.CACHE, 'inventory:locations', 300, c.env, cacheGeneration);
         if (hit) return c.json({ success: true, data: hit, cached: true });
       }
-      await ensureStockLocations(c.env.DB);
+      if (!await hasAppliedD1Migration(c.env.DB, '0028_inventory_locations.sql')) await ensureStockLocations(c.env.DB);
       // reconcile only on stock mutations — not on every GET
       let results: any[] = [];
       try {

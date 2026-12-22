@@ -1,3 +1,4 @@
+import { ArrowLeft as TriageArrowLeft, ArrowRight as TriageArrowRight } from 'lucide-react';
 /**
  * /m/employees (Directory) + /m/employees/:id (Detail) — parity with Android
  * EmployeeDirectoryScreen.kt & EmployeesScreen.kt.
@@ -196,11 +197,11 @@ export function PhoneEmployeeDirectory() {
           </div>
           {totalPages > 1 && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12 }}>
-              <button type="button" className="ph-chip" disabled={safePage === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
+              <button type="button" className="ph-chip" disabled={safePage === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}><TriageArrowLeft size={14} aria-hidden="true" />
                 Précédent
               </button>
               <span className="ph-muted" style={{ fontSize: 12 }}>Page {safePage + 1} / {totalPages}</span>
-              <button type="button" className="ph-chip" disabled={safePage + 1 >= totalPages} onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}>
+              <button type="button" className="ph-chip" disabled={safePage + 1 >= totalPages} onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}><TriageArrowRight size={14} aria-hidden="true" />
                 Suivant
               </button>
             </div>

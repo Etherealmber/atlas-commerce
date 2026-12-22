@@ -1,3 +1,5 @@
+import { Save as TriageSave } from 'lucide-react';
+import { ArrowLeft as SweepArrowLeft, X as SweepX } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDownLeft, ArrowUpRight, RefreshCw, Wallet, Plus, FileText, HandCoins, Receipt, CircleDollarSign } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -10,6 +12,7 @@ import PhoneSkeleton from './PhoneSkeleton';
 import { financeMonths } from './phoneFinancePeriods';
 import type { FinanceBucket, FinanceMonthly, FinancePeriod, FinanceRow, FinanceStatement } from './financeTypes';
 import Select from '../components/ui/Select';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { intlLocale, useLang } from '../i18n/core';
 
 type EntryKind = 'expense' | 'income' | 'owner_contrib' | 'owner_draw';
@@ -68,7 +71,7 @@ function EntryDialog({ initialKind, saving, error, onClose, onSave }: { initialK
         <label>Bénéficiaire / fournisseur (facultatif)<input name="vendor" value={vendor} onChange={e => setVendor(e.target.value)} /></label><label>Notes (facultatif)<textarea name="notes" rows={2} value={notes} onChange={e => setNotes(e.target.value)} /></label>
         {(!Number.isFinite(parsed) || parsed < 0.01 || parsed > 1e12 || !amount.trim()) && <p className="pb-entry-help">Saisissez un montant entre 0,01 et 1 000 000 000 000.</p>}{!validDate(date) && <p className="pb-entry-help">La date doit être valide.</p>}
       </>}{error && <p className="pb-entry-help" role="alert">{error}</p>}
-    </div><div className="pb-form-actions"><button className="theme-toggle pb-entry-cancel" type="button" disabled={saving} onClick={onClose}>Annuler</button>{step === 1 && <button className="theme-toggle pb-entry-back" type="button" disabled={saving} onClick={() => setStep(0)}>Retour</button>}<button className="theme-toggle pb-entry-primary" type="submit" disabled={saving || (step === 0 ? !description.trim() : !canSave)}>{saving ? 'Enregistrement…' : step === 0 ? 'Continuer' : 'Enregistrer'}</button></div>
+    </div><div className="pb-form-actions"><button className="theme-toggle pb-entry-cancel" type="button" disabled={saving} onClick={onClose}><SweepX size={14} aria-hidden="true" />Annuler</button>{step === 1 && <button className="theme-toggle pb-entry-back" type="button" disabled={saving} onClick={() => setStep(0)}><SweepArrowLeft size={14} aria-hidden="true" />Retour</button>}<button className="theme-toggle pb-entry-primary" type="submit" disabled={saving || (step === 0 ? !description.trim() : !canSave)}><TriageSave size={14} aria-hidden="true" />{saving ? 'Enregistrement…' : step === 0 ? 'Continuer' : 'Enregistrer'}</button></div>
   </form></PhoneDialog>;
 }
 
@@ -150,7 +153,7 @@ export default function PhoneBalance() {
     <div className="pb-period"><label><span className="pb-sr">Choisir un mois</span><Select aria-label="Choisir un mois" value={period || finance?.period || ''} disabled={!finance && !monthChoices.length} onChange={(e) => setPeriod(e.target.value)}>
       {!finance && !period && <option value="">Mois</option>}{monthChoices.map((m) => <option key={m.value} value={m.value}>{lang === 'fr' ? m.label : new Date(`${m.value}-01T12:00:00`).toLocaleDateString(intlLocale(lang), { month: 'long', year: 'numeric' })}</option>)}
     </Select></label><button className="pb-refresh theme-toggle" type="button" aria-label="Actualiser les soldes" disabled={loading} onClick={refresh}><RefreshCw size={19} /></button></div>
-    <div className="pb-actions" aria-label="Nouvelle écriture">{(Object.keys(entryLabels) as EntryKind[]).map((kind) => { const Icon = kind === 'expense' ? Plus : kind === 'income' ? CircleDollarSign : HandCoins; return <button className="theme-toggle" type="button" key={kind} onClick={() => { setEntryError(''); setEntry(kind); }}><Icon size={18} aria-hidden="true" /><span>{entryLabels[kind]}</span></button>; })}</div>
+    <div className="pb-actions" aria-label="Nouvelle écriture">{(['expense', 'income', 'owner_contrib'] as EntryKind[]).map((kind) => { const Icon = kind === 'expense' ? Plus : kind === 'income' ? CircleDollarSign : HandCoins; return <button className="theme-toggle" type="button" key={kind} onClick={() => { setEntryError(''); setEntry(kind); }}><Icon size={18} aria-hidden="true" /><span>{entryLabels[kind]}</span></button>; })}<RowActionsMenu label="Plus d’écritures" actions={[{ key: 'owner_draw', label: entryLabels.owner_draw, icon: <HandCoins size={16} aria-hidden="true" />, onSelect: () => { setEntryError(''); setEntry('owner_draw'); } }]} /></div>
     <div className="pb-tabs" role="tablist" aria-label="Sections balance">{([['movements', 'Mouvements'], ['accounts', 'Comptes'], ['reports', 'Rapports']] as const).map(([id, label]) => <button className="theme-toggle" key={id} role="tab" type="button" aria-selected={section === id} tabIndex={section === id ? 0 : -1} onClick={() => setSection(id)} onKeyDown={(event) => {
       const ids: Section[] = ['movements', 'accounts', 'reports'];
       const current = ids.indexOf(id);

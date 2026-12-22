@@ -272,6 +272,9 @@ export default function PromptBar({
   useEffect(() => {
     if (!open) lastOpen.current = null;
   }, [open]);
+  useEffect(() => {
+    if (open === 'effort') rootRef.current?.querySelector<HTMLElement>('[role="slider"]')?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (!plusOpen && !modelOpen && !effortOpen) return undefined;
@@ -407,6 +410,13 @@ export default function PromptBar({
     setEffort(Math.round(k * (efforts.length - 1)));
   };
   const onEffortKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenus();
+      focusInput();
+      return;
+    }
     const step =
       e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
     if (step) {
@@ -538,7 +548,7 @@ export default function PromptBar({
           className="prompt-bar__menu"
           role={open === 'effort' || plusOpen ? 'dialog' : 'listbox'}
           aria-label={
-            open === 'at' ? (plusOpen ? 'Options et pièces jointes' : 'Sources') : open === 'slash' ? 'Commands' : open === 'model' ? 'Models' : 'Effort'
+            open === 'at' ? (plusOpen ? 'Options et pièces jointes' : 'Sources') : open === 'slash' ? 'Commandes' : open === 'model' ? 'Modèles' : 'Effort'
           }
           data-kind={open}
         >
@@ -615,6 +625,51 @@ export default function PromptBar({
                   ) : null}
                 </button>
               ))}
+              {plusOpen && <div className="prompt-bar__advanced-controls">
+              {footerControl}
+              {models.length > 0 ? (
+            <button
+              type="button"
+              className="prompt-bar__pick"
+              aria-label="Choisir le modèle"
+              aria-expanded={modelOpen}
+              data-on={modelOpen ? '' : undefined}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(event) => {
+                event.stopPropagation();
+                focusInput();
+                setDismissed(true);
+                setPlusOpen(false);
+                setEffortOpen(false);
+                setActive(Math.max(0, models.indexOf(model)));
+                setModelOpen((v) => !v);
+              }}
+            >
+              <span>{model?.name}</span>
+              <HugeiconsIcon icon={ArrowDown01Icon} size={12} strokeWidth={2.4} />
+            </button>
+          ) : null}
+              {efforts.length > 0 ? (
+            <button
+              type="button"
+              className="prompt-bar__pick"
+              aria-label="Choisir l'effort"
+              aria-expanded={effortOpen}
+              data-on={effortOpen ? '' : undefined}
+              data-max={maxed ? '' : undefined}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(event) => {
+                event.stopPropagation();
+                setDismissed(true);
+                setPlusOpen(false);
+                setModelOpen(false);
+                setEffortOpen((v) => !v);
+              }}
+            >
+              <span>{level}</span>
+            </button>
+          ) : null}
+              </div>}
               {plusOpen && plusMenuExtra}
               {list.length === 0 && !plusOpen ? <div className="prompt-bar__empty">Aucun résultat pour « {query} »</div> : null}
             </>
@@ -717,47 +772,6 @@ export default function PromptBar({
           >
             <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />
           </button>
-          {footerControl}
-          {models.length > 0 ? (
-            <button
-              type="button"
-              className="prompt-bar__pick"
-              aria-label="Choisir le modèle"
-              aria-expanded={modelOpen}
-              data-on={modelOpen ? '' : undefined}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                setPlusOpen(false);
-                setEffortOpen(false);
-                setActive(Math.max(0, models.indexOf(model)));
-                setModelOpen((v) => !v);
-                focusInput();
-              }}
-            >
-              <span>{model?.name}</span>
-              <HugeiconsIcon icon={ArrowDown01Icon} size={12} strokeWidth={2.4} />
-            </button>
-          ) : null}
-          {efforts.length > 0 ? (
-            <button
-              type="button"
-              className="prompt-bar__pick"
-              aria-label="Choisir l'effort"
-              aria-expanded={effortOpen}
-              data-on={effortOpen ? '' : undefined}
-              data-max={maxed ? '' : undefined}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(event) => {
-                event.stopPropagation();
-                setDismissed(true);
-                setPlusOpen(false);
-                setModelOpen(false);
-                setEffortOpen((v) => !v);
-              }}
-            >
-              <span>{level}</span>
-            </button>
-          ) : null}
           <span className="prompt-bar__spacer" />
           {onDictate ? (
             <button

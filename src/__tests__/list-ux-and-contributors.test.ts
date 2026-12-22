@@ -76,7 +76,7 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(darkForce).toMatch(/button\.step-wizard__step-btn\s*\{[^}]*background:\s*#f8fafc\s*!important;/s);
     expect(productsSrc).toMatch(/<SlidersHorizontal size=\{14\}[\s\S]*<span>Ajuster<\/span>/);
     expect(productsSrc).toMatch(/<Pencil size=\{14\}[\s\S]*<span>Modifier<\/span>/);
-    expect(productsSrc).toMatch(/<Tags size=\{14\}[\s\S]*<span>Étiquette<\/span>/);
+    expect(productsSrc).toMatch(/key: 'label', label: 'Étiquette', icon: <Tags size=\{15\} \/>/);
     expect(shellCss).toMatch(/button\.ac-dock-expand\s*\{[^}]*padding:\s*0\s+20px\s*!important;[^}]*overflow:\s*visible\s*!important;/s);
     expect(shellCss).toMatch(/\.ac-desktop-dock\.ac-topbar--compact:not\(:focus-within\)\s+\.ac-topbar-title\s*\{\s*max-width:\s*min\(72vw,\s*480px\)/);
     expect(shellCss).not.toMatch(/\.desktop-catalog-actions-slot\s+\.top-page-actions\s*>\s*button:hover:not\(:disabled\)[^}]*translateY\(-1px\)/);

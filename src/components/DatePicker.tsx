@@ -1,3 +1,5 @@
+import { CalendarDays as TriageCalendarDays, X as TriageX } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 /**
  * Date pickers (v0.9.3 rewrite) — one look for every date field of the web app.
  *
@@ -475,8 +477,8 @@ export default function DatePicker({
       <PickerPortal open={open} popRef={popRef} style={style} sheet={sheet} label="Calendrier" onClose={() => setOpen(false)}>
         <Calendar view={view} setView={setView} selected={selected} isDisabled={isDisabled} onPick={pick} minYear={minYear} maxYear={yMax} />
         <div className="ac-dp-foot">
-          <button type="button" className="ac-pick ac-dp-btn" disabled={isDisabled(todayDate())} onClick={() => pick(todayDate())}>Aujourd’hui</button>
-          {value ? <button type="button" className="ac-pick ac-dp-btn is-ghost" onClick={() => { onChange(''); emitEdit(triggerRef.current); setOpen(false); }}>Effacer</button> : null}
+          <button type="button" className="ac-pick ac-dp-btn" disabled={isDisabled(todayDate())} onClick={() => pick(todayDate())}><TriageCalendarDays size={14} aria-hidden="true" />Aujourd’hui</button>
+          {value ? <button type="button" className="ac-pick ac-dp-btn is-ghost" onClick={() => { onChange(''); emitEdit(triggerRef.current); setOpen(false); }}><TriageX size={14} aria-hidden="true" />Effacer</button> : null}
         </div>
       </PickerPortal>
     </div>
@@ -602,8 +604,8 @@ export function DateRangePicker({ from, to, onChange, disabled, className = '', 
             maxYear={new Date().getFullYear() + 10}
           />
           <div className="ac-dp-foot">
-            <button type="button" className="ac-pick ac-dp-btn is-ghost" onClick={() => setOpen(false)}>Annuler</button>
-            <button type="button" className="ac-pick ac-dp-btn" onClick={() => apply(todayDate(), todayDate())}>Aujourd’hui</button>
+            <button type="button" className="ac-pick ac-dp-btn is-ghost" onClick={() => setOpen(false)}><SweepX size={14} aria-hidden="true" />Annuler</button>
+            <button type="button" className="ac-pick ac-dp-btn" onClick={() => apply(todayDate(), todayDate())}><TriageCalendarDays size={14} aria-hidden="true" />Aujourd’hui</button>
           </div>
         </div>
       </PickerPortal>

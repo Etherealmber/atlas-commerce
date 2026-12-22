@@ -12,6 +12,7 @@
  * all log in through /api/auth/login and treat the token as opaque.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { measureRivetCall } from '../requestTimings';
 import type { Env } from '../../env';
 import { runInDataScope } from '../dataScope';
 import { DemoD1, type DemoTransport } from './demoD1';
@@ -21,6 +22,7 @@ import {
   DEMO_IDLE_MINUTES,
   DEMO_NETWORK_WINDOW_HOURS,
   decideDemoSession,
+  demoSeedEnabled,
   DEMO_USERNAME,
   demoIntroMessage,
 } from './policy';
@@ -169,11 +171,12 @@ const requestActor = new AsyncLocalStorage<DemoRequestScope>();
 const transport: DemoTransport = async (op, payload) => {
   const scope = requestActor.getStore();
   if (!scope) return { ok: false, error: 'Sandbox indisponible (contexte de requête manquant)' };
-  const response = await retryDemoActorCall(() => op === 'query'
+  const response = await retryDemoActorCall(() => measureRivetCall(() => op === 'query'
     ? scope.actor.query({ generation: scope.gen, statement: payload })
     : op === 'batch'
       ? scope.actor.batch({ generation: scope.gen, ...(payload as { statements: unknown[] }) })
-      : scope.actor.exec({ generation: scope.gen, ...(payload as { sql: string }) }));
+      : scope.actor.exec({ generation: scope.gen, ...(payload as { sql: string }) })));
+
   const expiresAt = Number(response?.expires_at);
   if (Number.isFinite(expiresAt) && expiresAt > 0) scope.expiresAt = Math.max(scope.expiresAt || 0, expiresAt);
   return response;
@@ -423,6 +426,7 @@ async function handleDemoLogin(
   const demoEnv = await buildDemoEnv(env, db as unknown as D1Database, sandboxKey);
   const pending = await withSandboxActor(rivetClient, claims, async () => runInDataScope(`demo:${sandboxKey}`, async () => {
     if (!session.seeded) {
+      if (!demoSeedEnabled(env)) return json({ success: false, code: 'DEMO_DISABLED', error: 'La démo est désactivée.' }, 503);
       await seedDemoData(db as unknown as D1Database, Date.now());
       await retryDemoActorCall(() => sandboxActor.seeded({ generation: claims.gen }));
     }

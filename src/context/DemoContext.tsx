@@ -1,3 +1,4 @@
+import { LogOut as TriageLogOut } from 'lucide-react';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { clearToken, getToken } from '../auth';
@@ -120,7 +121,7 @@ function DemoSessionChrome({ session }: { session: DemoSessionInfo }) {
         <button type="button" className="demo-chip-info" onClick={() => setIntroOpen(true)} aria-label={tr('À propos du mode démo')}>
           i
         </button>
-        <button type="button" className="demo-chip-exit" onClick={() => leaveDemo('DEMO_LEFT')}>
+        <button type="button" className="demo-chip-exit" onClick={() => leaveDemo('DEMO_LEFT')}><TriageLogOut size={14} aria-hidden="true" />
           {tr('Quitter')}
         </button>
       </div>
@@ -152,7 +153,7 @@ function DemoSessionChrome({ session }: { session: DemoSessionInfo }) {
   );
 }
 
-export function DemoProvider({ children }: { children: ReactNode }) {
+export function DemoProvider({ children, renderChrome = true }: { children: ReactNode; renderChrome?: boolean }) {
   const [session, setSession] = useState<DemoSessionInfo | null>(() => readActive());
   const location = useLocation();
 
@@ -176,7 +177,14 @@ export function DemoProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={{ active: !!session, session }}>
       {children}
-      {show && session && <DemoSessionChrome session={session} />}
+      {renderChrome && show && session && <DemoSessionChrome session={session} />}
     </Ctx.Provider>
   );
+}
+
+/** Mount inside the authenticated route gate so session sync cannot race it. */
+export function GatedDemoChrome() {
+  const { session } = useDemoSession();
+  const { pathname } = useLocation();
+  return session && !PUBLIC_PAGE_RE.test(pathname) ? <DemoSessionChrome session={session} /> : null;
 }

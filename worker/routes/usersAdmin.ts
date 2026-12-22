@@ -1065,15 +1065,16 @@ app.get('/api/auth/me', async (c) => {
     notes: '',
   };
   if (session.username === ownerUser || session.role === 'owner') {
-    const keys = ['owner_display_name', 'owner_email', 'owner_phone', 'owner_avatar_url', 'owner_notes'];
-    for (const k of keys) {
-      const r = await c.env.DB.prepare(`SELECT value FROM app_config WHERE key = ?`).bind(k).first() as any;
-      if (!r?.value) continue;
-      if (k === 'owner_display_name') profile.display_name = r.value;
-      if (k === 'owner_email') profile.email = r.value;
-      if (k === 'owner_phone') profile.phone = r.value;
-      if (k === 'owner_avatar_url') profile.avatar_url = r.value;
-      if (k === 'owner_notes') profile.notes = r.value;
+    // Fetch the five independent profile fields in one D1 round trip.
+    const rows = await c.env.DB.prepare(`SELECT key, value FROM app_config WHERE key IN (?, ?, ?, ?, ?)`)
+      .bind('owner_display_name', 'owner_email', 'owner_phone', 'owner_avatar_url', 'owner_notes').all<{ key: string; value: string }>();
+    for (const r of rows.results || []) {
+      if (!r.value) continue;
+      if (r.key === 'owner_display_name') profile.display_name = r.value;
+      if (r.key === 'owner_email') profile.email = r.value;
+      if (r.key === 'owner_phone') profile.phone = r.value;
+      if (r.key === 'owner_avatar_url') profile.avatar_url = r.value;
+      if (r.key === 'owner_notes') profile.notes = r.value;
     }
     if (!profile.display_name) profile.display_name = 'Administrateur';
   } else {

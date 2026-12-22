@@ -1,3 +1,4 @@
+import { Check as TriageCheck, X as TriageX } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api';
 import { getUsername, getRole } from '../../auth';
@@ -235,7 +236,7 @@ export default function QrLoginPanel() {
                   await api.qrLoginApprove(session.token);
                   setStatus('approved');
                 }}
-              >
+              ><TriageCheck size={14} aria-hidden="true" />
                 Accepter
               </button>
               <button
@@ -246,7 +247,7 @@ export default function QrLoginPanel() {
                   setStatus('denied');
                   window.setTimeout(() => void create(), 800);
                 }}
-              >
+              ><TriageX size={14} aria-hidden="true" />
                 Refuser
               </button>
             </div>

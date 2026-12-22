@@ -1,3 +1,5 @@
+import { Check as TriageCheck, Save as TriageSave } from 'lucide-react';
+import { X as SweepX } from 'lucide-react';
 import DeliveryNotesPanel from '../components/DeliveryNotesPanel';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
@@ -505,11 +507,9 @@ export default function Invoices() {
           <RefreshIconButton onClick={() => load(true)} loading={refreshing} />
           <DeliveryNotesPanel />
 
-          <button
-            className="secondary"
-            title="Remboursement (WR)"
-            style={{ borderColor: 'var(--copper, #b87333)', color: 'var(--copper-dark, #8a5520)' }}
-            onClick={() => {
+          <button title="Créer une facture" onClick={() => { setDocMode('invoice'); setShowModal(true); }}><FilePlus2 size={16} aria-hidden="true" /><span className="tpa-label">Créer une facture</span></button>
+          <RowActionsMenu label="Plus d’actions des factures" actions={[
+            { key: 'refund', label: 'Remboursement (WR)', icon: <RotateCcw size={15} />, onSelect: () => {
               setShowRefund(true);
               setRefundSourceId('');
               setRefundSource(null);
@@ -520,12 +520,8 @@ export default function Invoices() {
               api.getInvoices(undefined, { kind: 'all' })
                 .then((r) => setRefundSources(r.data || []))
                 .catch(() => setRefundSources(list));
-            }}
-          >
-            <RotateCcw size={16} aria-hidden="true" />
-            <span className="tpa-label">Remboursement (WR)</span>
-          </button>
-          <button title="Créer une facture" onClick={() => { setDocMode('invoice'); setShowModal(true); }}><FilePlus2 size={16} aria-hidden="true" /><span className="tpa-label">Créer une facture</span></button>
+            } },
+          ]} />
         </TopPageActions>
       </div>
       {clientFilter && <p style={{ color: 'var(--muted)', fontSize: 14, marginTop: 4 }}>Filtré par client #{clientFilter}</p>}
@@ -1197,10 +1193,10 @@ export default function Invoices() {
                     setRefundSaving(false);
                   }
                 }}
-              >
+              ><TriageSave size={14} aria-hidden="true" />
                 {refundSaving ? 'Enregistrement…' : 'Créer le remboursement WR'}
               </button>
-              <button type="button" className="secondary" disabled={refundSaving} onClick={() => setShowRefund(false)}>
+              <button type="button" className="secondary" disabled={refundSaving} onClick={() => setShowRefund(false)}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
             </div>
@@ -1292,10 +1288,10 @@ export default function Invoices() {
 
             <ModalFormError message={modalError} />
             <div className="form-actions">
-              <button onClick={submitPay} disabled={saving}>
+              <button onClick={submitPay} disabled={saving}><TriageCheck size={14} aria-hidden="true" />
                 {saving ? '…' : payMode === 'full' ? 'Valider le règlement intégral' : 'Enregistrer ce paiement'}
               </button>
-              <button className="secondary" onClick={() => { setModalError(''); setPayTarget(null); }} disabled={saving}>Annuler</button>
+              <button className="secondary" onClick={() => { setModalError(''); setPayTarget(null); }} disabled={saving}><SweepX size={14} aria-hidden="true" />Annuler</button>
             </div>
           </div>
         </div></FloatingPortal>

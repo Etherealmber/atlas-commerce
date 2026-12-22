@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   CircleDot,
+  Eye,
   Lock,
   Plus,
   Printer,
@@ -350,7 +351,7 @@ export default function CashShifts() {
                       className="secondary"
                       onClick={() => void selectShift(Number(s.id))}
                     >
-                      Détails
+                      <Eye size={14} aria-hidden="true" /><span>Détails</span>
                     </button>
                     <button
                       type="button"
@@ -646,14 +647,14 @@ export default function CashShifts() {
                         className="secondary"
                         onClick={() => void selectShift(Number(s.id))}
                       >
-                        Voir
+                        <Eye size={14} aria-hidden="true" /><span>Voir</span>
                       </button>
                       <button
                         type="button"
                         className="secondary"
                         onClick={() => openReportWindow(Number(s.id), 'x')}
                       >
-                        X
+                        <Printer size={14} aria-hidden="true" /><span>Rapport X</span>
                       </button>
                       {s.status === 'closed' && isOwnerOrAdmin && (
                         <button
@@ -661,7 +662,7 @@ export default function CashShifts() {
                           className="secondary"
                           onClick={() => openReportWindow(Number(s.id), 'z', true)}
                         >
-                          Réimprimer Z
+                          <Printer size={14} aria-hidden="true" /><span>Réimprimer Z</span>
                         </button>
                       )}
                     </div>

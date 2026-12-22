@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '../App';
 
+vi.mock('../fingerprint', () => ({ getCachedFingerprint: async () => 'test-device' }));
 vi.mock('../pages/Dashboard', () => ({ default: () => null }));
 vi.mock('../pages/Products', () => ({ default: () => createElement('input', { 'data-testid': 'product-filter', defaultValue: '' }) }));
 vi.mock('../pages/Quotes', () => ({ default: () => null }));
@@ -38,6 +39,7 @@ it('does not show the removed search in the desktop dock while keeping its other
   host = document.createElement('div'); host.id = 'root'; document.body.appendChild(host); root = createRoot(host);
   await Promise.all([import('../pages/Dashboard'), import('../pages/Products'), import('../pages/Quotes'), import('../pages/ProductHistory'), import('../components/AtlasAgent'), import('../components/WhatsNewModal')]);
   await act(async () => { root.render(createElement(App)); });
+  await vi.waitFor(() => expect(host.querySelector('.ac-desktop-dock')).not.toBeNull());
   const dock = host.querySelector<HTMLElement>('.ac-desktop-dock')!;
   expect(dock).not.toBeNull();
   expect(dock?.querySelector('[aria-label="Rechercher"]')).toBeNull();

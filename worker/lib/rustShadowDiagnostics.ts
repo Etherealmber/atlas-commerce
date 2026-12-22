@@ -1,6 +1,6 @@
 import { validQrCreateInput, qrTerminalCode, qrStatusEligibility, qrHasReservation, qrOtherDevice, qrCanReview, qrConsumeDeviceMismatch } from '../../services/rivet-actors/auth-qr-contract.js';
 /** Optional, isolate-local diagnostics. Never affects authorization or results. */
-export type RustShadowEnv = { RUST_SHADOW_ENABLED?: string; RUST_SHADOW_SAMPLE_RATE?: string };
+export type RustShadowEnv = { RUST_SHADOW_ENABLED?: string; RUST_SHADOW_SAMPLE_RATE?: string; RUST_BACKUP_GUARDED_ENABLED?: string };
 type ShadowCode = 'MATCH' | 'MISMATCH' | 'CANDIDATE_ERROR';
 export type RustShadowSummary = { checks: number; matches: number; mismatches: number; errors: number };
 const counts: RustShadowSummary = { checks: 0, matches: 0, mismatches: 0, errors: 0 };
@@ -177,6 +177,62 @@ export function shadowBackupDigest(env: RustShadowEnv | undefined, actual: strin
       return Boolean(result) === (actual === claimed);
     });
   } catch { /* Never alter backup evidence or restore operations. */ }
+}
+
+/** Fresh instance per call. No snapshot or digest is logged, and all linear
+ * memory is wiped even if the candidate fails. */
+function rawBackupDigestCandidate(raw: string, claimed: string): number {
+  if (raw.length > 1_000_000 || claimed.length !== 64) throw new Error('unsupported');
+  const instance = new WebAssembly.Instance(phase3Module('atlas-backup'), {});
+  const e = instance.exports, memory = e.memory, alloc = e.backup_scrub_alloc_v1;
+  const free = e.backup_scrub_free_v1, verify = e.backup_canonical_digest_verify_v1;
+  if (!(memory instanceof WebAssembly.Memory) || typeof alloc !== 'function' || typeof free !== 'function' || typeof verify !== 'function') throw new Error('unavailable');
+  let ptr = 0, hashPtr = 0;
+  try {
+    ptr = Number(alloc(raw.length)); hashPtr = Number(alloc(claimed.length));
+    if (!ptr || !hashPtr) throw new Error('unavailable');
+    const input = new Uint16Array(memory.buffer, ptr, raw.length), digest = new Uint16Array(memory.buffer, hashPtr, claimed.length);
+    for (let i = 0; i < raw.length; i++) input[i] = raw.charCodeAt(i);
+    for (let i = 0; i < claimed.length; i++) digest[i] = claimed.charCodeAt(i);
+    return Number(verify(ptr, raw.length, hashPtr, claimed.length));
+  } finally {
+    try { if (ptr) free(ptr, raw.length); if (hashPtr) free(hashPtr, claimed.length); } catch { /* Wipe below. */ }
+    new Uint8Array(memory.buffer).fill(0);
+  }
+}
+
+/** Raw snapshot comparison, sampled and fail-soft. Worker remains authoritative. */
+export function shadowRawBackupDigest(env: RustShadowEnv | undefined, raw: string, claimed: string, expected: boolean): void {
+  try {
+    compare(env, 'atlas-backup', 'raw_snapshot_digest_v1', () => {
+      const result = rawBackupDigestCandidate(raw, claimed);
+      if (result !== 0 && result !== 1) throw new Error('unsupported');
+      return Boolean(result) === expected;
+    });
+  } catch { /* Diagnostics do not change restore behavior. */ }
+}
+
+/** Default-on safety-snapshot guard. The Worker has already computed the full
+ * WebCrypto reference; use Rust only on exact agreement. Unsupported inputs,
+ * mismatches, allocation/load errors and logging errors all return the Worker
+ * result. This does not implement FK ordering or legacy evidence acceptance. */
+export function guardedBackupDigest(
+  env: RustShadowEnv | undefined, raw: string, claimed: string, workerResult: boolean,
+  candidate: (raw: string, claimed: string) => number = rawBackupDigestCandidate,
+): boolean {
+  let code: 'MATCH' | 'MISMATCH' | 'FALLBACK';
+  try {
+    if (env?.RUST_BACKUP_GUARDED_ENABLED === 'false' || env?.RUST_BACKUP_GUARDED_ENABLED === '0') return workerResult;
+    const result = candidate(raw, claimed);
+    if (result !== 0 && result !== 1) code = 'FALLBACK';
+    else if (Boolean(result) !== workerResult) code = 'MISMATCH';
+    else {
+      try { console.info('[rust-guard]', { check: 'backup_snapshot_digest_v1', code: 'MATCH' }); } catch { /* Fail soft. */ }
+      return Boolean(result);
+    }
+  } catch { code = 'FALLBACK'; }
+  try { console.info('[rust-guard]', { check: 'backup_snapshot_digest_v1', code }); } catch { /* Fail soft. */ }
+  return workerResult;
 }
 
 /** Shadow the managed restore's preferred-order algorithm only. Table names

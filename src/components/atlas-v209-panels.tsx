@@ -1,5 +1,6 @@
 /** v209 panels — alertes stock/documents (M5), références fournisseur (L7), kits & assemblages (L6). */
 import { useEffect, useState } from 'react';
+import { Send } from 'lucide-react';
 import { api } from '../api';
 import RefreshIconButton from './RefreshIconButton';
 
@@ -57,10 +58,10 @@ export function AlertsPanel() {
                 <td>
                   <input type="checkbox" checked={!!r.enabled} disabled={busyKey === r.key} onChange={(e) => void save(r, { enabled: e.target.checked ? 1 : 0 })} />
                 </td>
-                <td>
-                  <button type="button" className="secondary" style={{ padding: '2px 10px', fontSize: 12 }} disabled={busyKey === r.key} onClick={() => void api.saveAlertSetting({ ...r, test: true }).then(() => alert('Test envoyé aux webhooks.'))}>
-                    Tester
-                  </button>
+                <td className="row-actions-cell">
+                  <div className="row-actions"><button type="button" className="secondary" style={{ padding: '2px 10px', fontSize: 12 }} disabled={busyKey === r.key} onClick={() => void api.saveAlertSetting({ ...r, test: true }).then(() => alert('Test envoyé aux webhooks.'))}>
+                    <Send size={14} aria-hidden="true" /><span>Tester</span>
+                  </button></div>
                 </td>
               </tr>
             ))}

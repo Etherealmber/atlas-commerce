@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Database, RefreshCw, ShieldCheck, ScrollText, Sparkles } from 'lucide-react';
+import { Archive, Database, RefreshCw, ShieldCheck, ScrollText, Sparkles } from 'lucide-react';
 import { api } from '../../api';
 import './database-health.css';
 
@@ -219,9 +219,9 @@ export default function DatabaseHealth({ onNavigate }: { onNavigate?: (tab: stri
           <p>Ouvrez les outils existants pour examiner ou gérer vos données. Aucune opération n’est lancée automatiquement.</p>
         </div>
         <div className="database-status__action-buttons">
-          <button type="button" className="secondary" onClick={() => onNavigate('database', 'backup')}>Sauvegarde et restauration</button>
-          <button type="button" className="secondary" onClick={() => onNavigate('audit')}>Journal d’audit</button>
-          <button type="button" className="secondary" onClick={() => onNavigate('agent')}>Paramètres Atlas Agent</button>
+          <button type="button" className="secondary" onClick={() => onNavigate('database', 'backup')}><Archive size={14} aria-hidden="true" /><span>Sauvegarde et restauration</span></button>
+          <button type="button" className="secondary" onClick={() => onNavigate('audit')}><ScrollText size={14} aria-hidden="true" /><span>Journal d’audit</span></button>
+          <button type="button" className="secondary" onClick={() => onNavigate('agent')}><Sparkles size={14} aria-hidden="true" /><span>Paramètres Atlas Agent</span></button>
         </div>
       </section>}
       <p className="database-status__note" role="status">

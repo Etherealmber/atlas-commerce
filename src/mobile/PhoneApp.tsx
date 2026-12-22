@@ -1,3 +1,6 @@
+import { MessageSquare as FollowMessageSquare } from 'lucide-react';
+import { Camera as TriageCamera, Check as TriageCheck, Copy as TriageCopy, Eye as TriageEye, RefreshCw as TriageRefreshCw, Send as TriageSend, Trash2 as TriageTrash2, X as TriageX } from 'lucide-react';
+import { RefreshCw as SweepRefreshCw, X as SweepX } from 'lucide-react';
 import { demoAgentPrefix } from '../lib/demoAgentCache';
 import ModelComingSoon from '../components/ui/ModelComingSoon';
 /**
@@ -7,7 +10,7 @@ import ModelComingSoon from '../components/ui/ModelComingSoon';
  */
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type ReactNode } from 'react';
 import { NavLink, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, Settings, Sparkles, ShoppingCart, Search, ScanLine, RefreshCw, Grid2X2, List, Package, MessageSquarePlus, Plus, Send, ChevronRight, Bell, Minus, Trash2, CircleAlert, CircleCheck, CreditCard, ShieldCheck, Copy, ChevronDown, History, Hourglass } from 'lucide-react';
+import { ArrowLeft, Settings, Sparkles, ShoppingCart, Search, ScanLine, RefreshCw, Grid2X2, List, Package, MessageSquarePlus, Plus, Send, ChevronRight, Bell, Minus, Trash2, CircleAlert, CircleCheck, CreditCard, ShieldCheck, Copy, ChevronDown, History, Hourglass, Globe, Palette, UserRound, Camera, X } from 'lucide-react';
 import PhoneDeviceScan from './PhoneDeviceScan';
 import PhoneClients from './PhoneClients';
 import { PhoneEmployeeDetail, PhoneEmployeeDirectory } from './PhoneEmployees';
@@ -29,6 +32,7 @@ import type { UiScale } from '../lib/density';
 import './phone.css';
 import PageTransition from '../components/PageTransition';
 import PhoneDialog from './PhoneDialog';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { isSafeInventoryCode } from './phoneScan';
 import { phoneStockQuantity as stockOf, phoneStockThreshold as minOf, phoneStockIsLow } from './phoneStock';
 import PageSkeleton from '../components/PageSkeleton';
@@ -506,7 +510,7 @@ export default function PhoneApp() {
   );
 }
 
-function PhoneScan({
+export function PhoneScan({
   onSent, onToast, onDecisionVisibilityChange,
 }: {
   products: Product[]; onSent: () => void; onToast: (m: string) => void;
@@ -1032,7 +1036,7 @@ function PhoneScan({
                 className="ph-chip on"
                 style={{ margin: 0, padding: '4px 10px', fontSize: 12 }}
                 onClick={() => void (window as any).__atlasFlushOutbox?.()}
-              >
+              ><TriageRefreshCw size={14} aria-hidden="true" />
                 Synchroniser les actions
               </button>
             )}
@@ -1043,7 +1047,7 @@ function PhoneScan({
             <summary>File stock hors ligne · {scanPendingOps} en attente · {scanConflictOps} conflit(s) · {scanFailedOps} échec(s) · {scanBlockedOps} bloquée(s)</summary>
             <p className="ph-offline-queue-help">La reprise respecte l’ordre de la file et s’arrête au premier conflit, échec ou changement d’identité. Réconciliez le stock ou revenez au compte/serveur d’origine avant de poursuivre.</p>
             {(scanPendingOps > 0 || scanBlockedOps > 0) && isOnline() && (
-              <button type="button" className="ph-chip on" onClick={() => void syncInventoryQueueNow()}>Synchroniser les mouvements</button>
+              <button type="button" className="ph-chip on" onClick={() => void syncInventoryQueueNow()}><TriageRefreshCw size={14} aria-hidden="true" />Synchroniser les mouvements</button>
             )}
             <ul>
               {scanQueueItems.slice(0, 12).map((item) => (
@@ -1054,7 +1058,7 @@ function PhoneScan({
                     {item.status === 'conflict' && item.conflict && <small>Serveur : {item.conflict.current_quantity} (révision {item.conflict.current_revision}) — recomptez ou vérifiez avant une nouvelle saisie.</small>}
                     {item.error_message && <small>{item.error_message}</small>}
                   </div>
-                  {item.status !== 'pending' && <button type="button" className="ph-chip" onClick={() => void discardQueuedInventoryOp(item)}>{item.status === 'conflict' ? 'Retirer / recompter' : 'Retirer'}</button>}
+                  {item.status !== 'pending' && <button type="button" className="ph-chip" onClick={() => void discardQueuedInventoryOp(item)}><TriageTrash2 size={14} aria-hidden="true" />{item.status === 'conflict' ? 'Retirer / recompter' : 'Retirer'}</button>}
                 </li>
               ))}
             </ul>
@@ -1118,7 +1122,7 @@ function PhoneScan({
         </div>
         </>}
         <div className="ph-phone-actions">
-          {scanning && <button type="button" className="theme-toggle" onClick={stopCamera}>Arrêter la caméra</button>}
+          {scanning && <button type="button" className="theme-toggle" onClick={stopCamera}><TriageCamera size={14} aria-hidden="true" />Arrêter la caméra</button>}
           {scanning && (
             <button
               type="button"
@@ -1144,7 +1148,7 @@ function PhoneScan({
                   setBusy(false);
                 }
               }}
-            >
+            ><TriageCamera size={14} aria-hidden="true" />
               Photo
             </button>
           )}
@@ -1226,19 +1230,18 @@ function PhoneScan({
                   disabled={busy || !Number.isFinite(scanLocs.find((location) => location.id === scanLocId)?.quantity) || !Number.isInteger(scanLocs.find((location) => location.id === scanLocId)?.revision)}
                   onClick={submitScanOfflineOp}
                 >
-                  {scanOpKind === 'count' ? 'Valider comptage' : scanOpKind === 'receive' ? 'Enregistrer réception' : 'Enregistrer sortie'}
+                  <CircleCheck size={15} aria-hidden="true" /> {scanOpKind === 'count' ? 'Valider comptage' : scanOpKind === 'receive' ? 'Enregistrer réception' : 'Enregistrer sortie'}
                 </button>
               )}
               <button type="button" className="ph-chip" style={{ width: '100%' }} disabled={busy} onClick={adjustStock}>
-                Ajuster le stock → PC
+                <Package size={15} aria-hidden="true" /> Ajuster le stock → PC
               </button>
-              {canSell() && (
+              {canSell() && (scanLocs.length > 0 ? <RowActionsMenu label="Plus d’actions sur le produit" actions={[{ key: 'quote', label: 'Ajouter au devis', icon: <Plus size={15} />, disabled: busy, onSelect: confirmFound }]} /> :
               <button type="button" className="ph-chip" style={{ width: '100%' }} disabled={busy} onClick={confirmFound}>
-                Ajouter au devis
-              </button>
-              )}
+                <Plus size={15} aria-hidden="true" /> Ajouter au devis
+              </button>)}
               <button type="button" className="ph-chip" style={{ width: '100%' }} onClick={closeDecision}>
-                Annuler
+                <X size={15} aria-hidden="true" /> Annuler
               </button>
             </div>
         </PhoneDialog>
@@ -1294,10 +1297,10 @@ function PhoneScan({
               <p className="ph-sub" style={{ marginTop: 6 }}>Photo prise ✓ (non affichée ici)</p>
             ) : null}
             <div className="ph-modal-actions" style={{ flexDirection: 'column', gap: 8 }}>
-              <button type="button" className="ph-cta" style={{ margin: 0 }} disabled={busy} onClick={createNow}>
+              <button type="button" className="ph-cta" style={{ margin: 0 }} disabled={busy} onClick={createNow}><TriageSend size={14} aria-hidden="true" />
                 Envoyer au PC
               </button>
-              <button type="button" className="ph-chip" style={{ width: '100%' }} onClick={closeDecision}>
+              <button type="button" className="ph-chip" style={{ width: '100%' }} onClick={closeDecision}><SweepX size={14} aria-hidden="true" />
                 Annuler
               </button>
             </div>
@@ -1337,9 +1340,9 @@ export function PhoneProduits({ products, actions, onRefresh, onToast, loading =
     </div>
     {showCreate && <PhoneProductCreate onClose={() => setShowCreate(false)} onCreated={(createdDirectly) => { setShowCreate(false); onToast(createdDirectly ? 'Produit créé au catalogue' : 'Demande envoyée à l’Admin'); onRefresh(createdDirectly ? 'products' : 'actions'); }} />}
     {filter !== 'requests' && loading && ready && <div className="ph-refresh-status" role="status">Actualisation du catalogue…</div>}
-    {filter !== 'requests' && error && <p role="alert" className="ph-catalog-error">Impossible d’actualiser le catalogue. {ready ? 'Les dernières données restent affichées.' : 'Vérifiez la connexion.'} <button type="button" onClick={() => onRefresh('products')}>Réessayer</button></p>}
+    {filter !== 'requests' && error && <p role="alert" className="ph-catalog-error">Impossible d’actualiser le catalogue. {ready ? 'Les dernières données restent affichées.' : 'Vérifiez la connexion.'} <button type="button" onClick={() => onRefresh('products')}><SweepRefreshCw size={14} aria-hidden="true" />Réessayer</button></p>}
     {filter === 'requests' && actionsLoading && actionsReady && <div className="ph-refresh-status" role="status">Actualisation des demandes…</div>}
-    {filter === 'requests' && actionsError && <p role="alert" className="ph-catalog-error">Impossible de charger les demandes. {actionsReady ? 'Les dernières données restent affichées.' : 'Vérifiez la connexion.'} <button type="button" onClick={() => onRefresh('actions')}>Réessayer</button></p>}
+    {filter === 'requests' && actionsError && <p role="alert" className="ph-catalog-error">Impossible de charger les demandes. {actionsReady ? 'Les dernières données restent affichées.' : 'Vérifiez la connexion.'} <button type="button" onClick={() => onRefresh('actions')}><SweepRefreshCw size={14} aria-hidden="true" />Réessayer</button></p>}
     {filter === 'requests' && !actionsReady && actionsLoading ? <PhoneSkeleton variant="rows" label="Chargement des demandes" /> : filter === 'requests' && !actionsReady ? null : filter !== 'requests' && !ready && loading ? <PhoneSkeleton variant={grid ? 'catalog-grid' : 'catalog-list'} label="Chargement du catalogue" /> : filter !== 'requests' && !ready ? null : filter === 'requests' ? <div className="ph-catalog-list">{requests.length ? requests.map(a => <div className="ph-catalog-card" key={a.id}><div className="ph-catalog-icon"><Package size={22} /></div><div><strong>{a.title}</strong><p>{a.detail || 'Demande en attente'}</p><small>En attente</small></div></div>) : <div className="ph-empty"><h2>Aucune demande en attente</h2></div>}</div> : <>
       <div className="ph-catalog-summary" aria-live="polite"><span><bdi dir="ltr">{visible.length}</bdi> <span>{visible.length === 1 ? 'résultat' : 'résultats'}</span></span></div>
       <div className={`ph-catalog-list${grid ? ' is-grid' : ''}`}>{visible.map(p => <NavLink className="ph-catalog-card ph-catalog-product" to={`/m/products/${p.id}/historique`} key={p.id}>
@@ -1452,7 +1455,7 @@ export function PhoneVente({ products, ready = true, error = false, onRefresh, o
     <section className="ph-native-card ph-sale-cart"><div className="ph-native-section-head"><div><h2>Panier</h2>{cart.length > 0 && <p>{cart.length} article(s)</p>}</div>{cart.length > 0 && <button type="button" className="ph-native-text" disabled={busy} onClick={() => changeCart(() => ({}))}>Vider</button>}</div>
       {!ready && <p role="status">Chargement des produits…</p>}
       {error && <p role="alert">Catalogue indisponible. <button type="button" className="ph-native-text" onClick={onRefresh}>Réessayer</button></p>}
-      {ready && !cart.length && <div className="ph-sale-empty"><span><ShoppingCart size={27} aria-hidden="true" /></span><strong>Panier vide</strong><p>Ajoutez des produits depuis le catalogue ou en scannant un code-barres.</p><div className="ph-sale-empty-actions"><button type="button" className="ph-native-tonal" onClick={() => setShowCatalog(true)}>Parcourir les produits</button><button type="button" className="ph-native-tonal" onClick={() => navigate('/m/scan', { state: { returnToSale: true } })}><ScanLine size={17} /> Scanner</button></div></div>}
+      {ready && !cart.length && <div className="ph-sale-empty"><span><ShoppingCart size={27} aria-hidden="true" /></span><strong>Panier vide</strong><p>Ajoutez des produits depuis le catalogue ou en scannant un code-barres.</p><div className="ph-sale-empty-actions"><button type="button" className="ph-native-tonal" onClick={() => setShowCatalog(true)}><TriageEye size={14} aria-hidden="true" />Parcourir les produits</button><button type="button" className="ph-native-tonal" onClick={() => navigate('/m/scan', { state: { returnToSale: true } })}><ScanLine size={17} /> Scanner</button></div></div>}
       {lines.map(line => <div className="ph-sale-line" key={line.product_id}><div className="ph-sale-line-main"><strong>{line.product_name}</strong><small>{line.has_price && Number.isFinite(line.unit_price) ? `${line.quantity} × ${saleMoney(line.unit_price)} = ${saleMoney(line.line_ht)}` : 'Prix indisponible'}</small><div className="ph-sale-quantity"><button type="button" disabled={busy} aria-label={`Diminuer ${line.product_name}`} onClick={() => dec(line.product_id)}><Minus size={17} /></button><span>{line.quantity}</span><button type="button" disabled={busy} aria-label={`Augmenter ${line.product_name}`} onClick={() => add(line.product_id)}><Plus size={17} /></button></div></div><button type="button" className="ph-sale-remove" disabled={busy} aria-label={`Retirer ${line.product_name}`} onClick={() => remove(line.product_id)}><Trash2 size={19} /></button></div>)}
       {ready && missing > 0 && <div role="alert" className="ph-sale-missing">{missing} produit(s) du panier ne sont pas dans le catalogue chargé. Actualisez ou retirez-les avant l’envoi.{cart.filter(([id]) => !products.some(p => p.id === Number(id))).map(([id]) => <button type="button" className="ph-native-text" key={id} onClick={() => remove(Number(id))}>Retirer #{id}</button>)}</div>}
       {ready && !validPrices && <p role="alert">Prix indisponible pour un article. Actualisez le catalogue avant l’envoi.</p>}
@@ -1465,8 +1468,8 @@ export function PhoneVente({ products, ready = true, error = false, onRefresh, o
     {submitError && <div className="ph-sale-error" role="alert"><strong>Demande non envoyée</strong><p>{submitError}</p></div>}
     <div className="ph-native-badges"><span>Vente rapide</span><span>Sans TVA</span><span>En attente PC</span></div>
     <section className="ph-sale-total"><div><div><small>TOTAL</small><strong>{saleMoney(total)}</strong></div><span>Sans TVA</span></div><button type="button" className="ph-native-primary" disabled={!canSend} onClick={() => setConfirm(true)}><CreditCard size={18} /> Envoyer au PC</button><p>La demande doit être validée au bureau. Elle n’est pas encore payée.</p></section>
-    {showCatalog && <PhoneDialog className="ph-native-dialog ph-sale-picker" titleId="ph-sale-picker-title" onClose={() => { setShowCatalog(false); setQ(''); }}><div className="ph-sale-picker-content"><h2 id="ph-sale-picker-title">Ajouter un produit</h2><p>Choisissez un article du catalogue chargé.</p><div className="ph-sale-catalog"><label><span className="ph-sr-only">Rechercher un produit</span><input value={q} onChange={e => setQ(e.target.value)} placeholder="Nom, SKU ou code-barres" /></label><div className="ph-sale-picker-list">{filtered.map(p => <button type="button" key={p.id} disabled={busy} onClick={() => { add(p.id); setShowCatalog(false); setQ(''); }}><span>{p.name}</span><strong>{(p.unit_price != null || p.price != null) && Number.isFinite(priceOf(p)) ? saleMoney(priceOf(p)) : 'Prix indisponible'}</strong><Plus size={18} /></button>)}{!filtered.length && <p>Aucun produit trouvé.</p>}{matchingProducts.length > filtered.length && <p className="ph-sale-picker-more">Affichage des 40 premiers résultats. Affinez la recherche.</p>}</div></div><div className="ph-native-dialog-actions"><button type="button" onClick={() => { setShowCatalog(false); setQ(''); }}>Fermer</button></div></div></PhoneDialog>}
-    {confirm && <PhoneDialog className="ph-native-dialog" titleId="ph-sale-confirm-title" onClose={() => { if (!busy) setConfirm(false); }}><h2 id="ph-sale-confirm-title">Confirmer l’envoi ?</h2><p>Client : {client.trim()}<br />Articles : {cart.length} · Total : {saleMoney(total)}</p><p>Cette demande sera envoyée au PC ; aucun paiement n’est enregistré maintenant. La validation rapide au PC enregistre un paiement en espèces.</p>{submitError && <p role="alert">{submitError}</p>}<div className="ph-native-dialog-actions"><button type="button" disabled={busy} onClick={() => setConfirm(false)}>Annuler</button><button type="button" disabled={busy || !canSend} onClick={() => void send()}>{busy ? 'Envoi…' : 'Envoyer'}</button></div></PhoneDialog>}
+    {showCatalog && <PhoneDialog className="ph-native-dialog ph-sale-picker" titleId="ph-sale-picker-title" onClose={() => { setShowCatalog(false); setQ(''); }}><div className="ph-sale-picker-content"><h2 id="ph-sale-picker-title">Ajouter un produit</h2><p>Choisissez un article du catalogue chargé.</p><div className="ph-sale-catalog"><label><span className="ph-sr-only">Rechercher un produit</span><input value={q} onChange={e => setQ(e.target.value)} placeholder="Nom, SKU ou code-barres" /></label><div className="ph-sale-picker-list">{filtered.map(p => <button type="button" key={p.id} disabled={busy} onClick={() => { add(p.id); setShowCatalog(false); setQ(''); }}><span>{p.name}</span><strong>{(p.unit_price != null || p.price != null) && Number.isFinite(priceOf(p)) ? saleMoney(priceOf(p)) : 'Prix indisponible'}</strong><Plus size={18} /></button>)}{!filtered.length && <p>Aucun produit trouvé.</p>}{matchingProducts.length > filtered.length && <p className="ph-sale-picker-more">Affichage des 40 premiers résultats. Affinez la recherche.</p>}</div></div><div className="ph-native-dialog-actions"><button type="button" onClick={() => { setShowCatalog(false); setQ(''); }}><TriageX size={14} aria-hidden="true" />Fermer</button></div></div></PhoneDialog>}
+    {confirm && <PhoneDialog className="ph-native-dialog" titleId="ph-sale-confirm-title" onClose={() => { if (!busy) setConfirm(false); }}><h2 id="ph-sale-confirm-title">Confirmer l’envoi ?</h2><p>Client : {client.trim()}<br />Articles : {cart.length} · Total : {saleMoney(total)}</p><p>Cette demande sera envoyée au PC ; aucun paiement n’est enregistré maintenant. La validation rapide au PC enregistre un paiement en espèces.</p>{submitError && <p role="alert">{submitError}</p>}<div className="ph-native-dialog-actions"><button type="button" disabled={busy} onClick={() => setConfirm(false)}><SweepX size={14} aria-hidden="true" />Annuler</button><button type="button" disabled={busy || !canSend} onClick={() => void send()}>{busy ? 'Envoi…' : 'Envoyer'}</button></div></PhoneDialog>}
     {sent && <PhoneDialog className="ph-native-dialog" titleId="ph-sale-sent-title" onClose={() => setSent(false)}><h2 id="ph-sale-sent-title"><CircleCheck size={21} /> Demande envoyée</h2><p>La vente attend la validation au PC et n’est pas encore payée.</p><div className="ph-native-dialog-actions"><button type="button" onClick={() => setSent(false)}>Nouveau panier</button></div></PhoneDialog>}
   </div>;
 }
@@ -1987,28 +1990,37 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
           <button type="button" disabled={busy} title="Historique" aria-label="Historique des discussions" onClick={() => setDialog('history')}><History size={21} /></button>
           <button type="button" disabled={busy || deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} title="Nouvelle discussion" aria-label="Nouvelle discussion" onClick={newConversation}><MessageSquarePlus size={21} /></button>
           <button type="button" disabled={refreshing} title="Actualiser le contexte" aria-label="Actualiser le contexte" onClick={() => void refreshContext()}><RefreshCw size={21} /></button>
-          <button type="button" title="Quota IA" aria-label="Quota IA" onClick={() => void openQuota()}><Hourglass size={21} /></button>
+          <RowActionsMenu label="Plus d’actions Atlas Agent" actions={[{ key: 'quota', label: 'Quota IA', icon: <Hourglass size={16} aria-hidden="true" />, onSelect: () => void openQuota() }]} />
         </div>
         </>}
       </nav>
       <div className="ph-agent-msgs" ref={listRef} role="log" aria-live="polite" aria-label="Conversation" onScroll={e => onConversationScroll(e.currentTarget)}>
         {quickNotice && <p className="ph-agent-quick-notice" role="status">{quickNotice}</p>}
-        {preparePending && <div role="alert"><p>Une préparation interrompue doit être vérifiée avant un nouvel envoi. Le texte non envoyé peut être perdu après fermeture de la page.</p><button type="button" disabled={busy || identityInvalid} onClick={() => void checkInterruptedPrepare()}>Vérifier le serveur</button></div>}
+        {preparePending && <div role="alert"><p>Une préparation interrompue doit être vérifiée avant un nouvel envoi. Le texte non envoyé peut être perdu après fermeture de la page.</p><button type="button" disabled={busy || identityInvalid} onClick={() => void checkInterruptedPrepare()}><TriageCheck size={14} aria-hidden="true" />Vérifier le serveur</button></div>}
         {pendingReply.kind === 'pending' && <div role="status"><p>Une réponse attend la confirmation de sauvegarde. Elle est conservée sur cet appareil, sans renvoyer la question.</p><button type="button" disabled={busy} onClick={() => void recoverReply()}>Réessayer la sauvegarde</button> <button type="button" disabled={busy || deletingHistory || identityInvalid} onClick={preservePendingAndStartNew}>Conserver une copie locale et ouvrir une nouvelle discussion</button></div>}
         {pendingReply.kind === 'invalid' && <p role="alert">Récupération locale indisponible ou invalide. Ne supprimez pas les données de cet appareil.</p>}
         {msgs.length === 0 && <div className="ph-agent-quick" role="group" aria-label="Actions rapides">
-            {onNavigate && <button type="button" onClick={() => onNavigate('/m/settings/whats-new')}>Mises à jour</button>}
-            {onTheme && ([['light', 'Thème clair'], ['dark', 'Thème sombre'], ['system', 'Thème système']] as const).map(([theme, label]) => <button type="button" key={theme} data-theme-toggle onClick={() => { onTheme(theme); setQuickNotice(`${label} activé.`); }}>{label}</button>)}
-            <button type="button" onClick={() => setDialog('activity')}>Mon activité</button>
-            <button type="button" onClick={() => setDialog('unlock')}>Déverrouillage</button>
-            <button type="button" onClick={() => setDialog('language')}>Langue</button>
-            {onNavigate && <button type="button" onClick={() => onNavigate('/m/profile')}>Modifier mon profil</button>}
-            <button type="button" onClick={() => setDialog('photo')}>Changer ma photo</button>
-            <button type="button" onClick={() => setShowCreate(true)}>{getRole() === 'owner' || getRole() === 'admin' ? 'Créer un produit' : 'Demander un produit'}</button>
-            {onNavigate && <><button type="button" onClick={() => onNavigate('/m/scan')}>Modifier le stock</button><button type="button" onClick={() => onNavigate('/m/products')}>Produits</button><button type="button" onClick={() => onNavigate('/m/scan')}>Scanner</button></>}
+            <button type="button" onClick={() => setDialog('activity')}><History size={15} aria-hidden="true" />Mon activité</button>
+            <button type="button" onClick={() => setDialog('unlock')}><ShieldCheck size={15} aria-hidden="true" />Déverrouillage</button>
+            <button type="button" onClick={() => setDialog('language')}><Globe size={15} aria-hidden="true" />Langue</button>
+            <RowActionsMenu label="Plus d’actions rapides" actions={[
+              ...(onNavigate ? [{ key: 'updates', label: 'Mises à jour', icon: <RefreshCw size={15} />, onSelect: () => onNavigate('/m/settings/whats-new') }] : []),
+              ...(onTheme ? ([['light', 'Thème clair'], ['dark', 'Thème sombre'], ['system', 'Thème système']] as const).map(([theme, label]) => ({ key: theme, label, icon: <Palette size={15} />, onSelect: () => { onTheme(theme); setQuickNotice(`${label} activé.`); } })) : []),
+              ...(onNavigate ? [{ key: 'profile', label: 'Modifier mon profil', icon: <UserRound size={15} />, onSelect: () => onNavigate('/m/profile') }] : []),
+              { key: 'photo', label: 'Changer ma photo', icon: <Camera size={15} />, onSelect: () => setDialog('photo') },
+              { key: 'create', label: getRole() === 'owner' || getRole() === 'admin' ? 'Créer un produit' : 'Demander un produit', icon: <Plus size={15} />, onSelect: () => setShowCreate(true) },
+              ...(onNavigate ? [
+                { key: 'stock', label: 'Modifier le stock', icon: <Package size={15} />, onSelect: () => onNavigate('/m/scan') },
+                { key: 'products', label: 'Produits', icon: <Package size={15} />, onSelect: () => onNavigate('/m/products') },
+                { key: 'scan', label: 'Scanner', icon: <ScanLine size={15} />, onSelect: () => onNavigate('/m/scan') },
+              ] : []),
+            ]} />
           </div>}
         {msgs.length === 0 && <>
-          {contextActions.length > 0 && <div className="ph-agent-prompts" aria-label="Suggestions actualisées">{contextActions.map((item, i) => <button type="button" disabled={busy} key={`${item.title}-${i}`} onClick={() => void send(item.detail ? `${item.title} : ${item.detail}` : item.title)}>{item.title}</button>)}</div>}
+          {contextActions.length > 0 && <div className="ph-agent-prompts" aria-label="Suggestions actualisées">
+            {contextActions.slice(0, 3).map((item, i) => <button type="button" disabled={busy} key={`${item.title}-${i}`} onClick={() => void send(item.detail ? `${item.title} : ${item.detail}` : item.title)}><Sparkles size={15} aria-hidden="true" />{item.title}</button>)}
+            {contextActions.length > 3 && <RowActionsMenu label="Plus de suggestions actualisées" actions={contextActions.slice(3).map((item, i) => ({ key: `${item.title}-${i}`, label: item.title, icon: <Sparkles size={15} />, disabled: busy, onSelect: () => void send(item.detail ? `${item.title} : ${item.detail}` : item.title) }))} />}
+          </div>}
           <div className="ph-agent-prompts" aria-label="Questions suggérées"><button type="button" disabled={busy} onClick={() => void send('Quels articles sont en rupture ou à réapprovisionner ?')}>Quels articles sont en rupture ou à réapprovisionner ?</button><button type="button" disabled={busy} onClick={() => void send('Quelles demandes scan sont en attente ?')}>Quelles demandes scan sont en attente ?</button></div>
         </>}
         {msgs.map((m, i) => (
@@ -2017,7 +2029,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
             <div className="ph-agent-message-content"><span className="ph-agent-message-label">{m.role === 'user' ? 'Vous' : 'Assistant Atlas'}</span><div className={'ph-agent-bubble ' + m.role} dir="auto">{m.role === 'assistant' ? <AgentMarkdown text={parseClarification(m.text).text} /> : m.text}{m.role === 'assistant' && <button type="button" className="theme-toggle ph-agent-copy" aria-label="Copier la réponse" onClick={() => { if (!navigator.clipboard?.writeText) { setCopyNotice('Copie indisponible dans ce navigateur.'); return; } void navigator.clipboard.writeText(m.text).then(() => setCopyNotice('Réponse copiée.'), () => setCopyNotice('Impossible de copier la réponse.')); }}><Copy size={15} aria-hidden="true" /> Copier</button>}</div>{m.role === 'assistant' && parseClarification(m.text).question && <AgentClarification key={`${threadId}-${i}`} question={parseClarification(m.text).question!} disabled={busy || i !== msgs.length - 1} onSubmit={answer => void send(answer)} />}</div>
           </div>
         ))}
-        {partialReply && <div className="ph-agent-message assistant"><AgentMark /><div className="ph-agent-message-content"><span className="ph-agent-message-label">{busy ? 'Atlas Agent répond…' : 'Réponse partielle non confirmée'}</span><div className="ph-agent-bubble assistant" dir="auto"><AgentMarkdown text={partialReply} />{!busy && <><button type="button" className="theme-toggle ph-agent-copy" onClick={() => { if (!navigator.clipboard?.writeText) { setCopyNotice('Copie indisponible dans ce navigateur.'); return; } void navigator.clipboard.writeText(partialReply).then(() => setCopyNotice('Réponse partielle copiée.'), () => setCopyNotice('Impossible de copier la réponse.')); }}>Copier la réponse partielle</button><button type="button" className="theme-toggle ph-agent-copy" onClick={() => { partialReplyRef.current = ''; setPartialReply(''); setQuickNotice('Réponse partielle écartée.'); }}>Écarter la réponse partielle</button></>}</div></div></div>}
+        {partialReply && <div className="ph-agent-message assistant"><AgentMark /><div className="ph-agent-message-content"><span className="ph-agent-message-label">{busy ? 'Atlas Agent répond…' : 'Réponse partielle non confirmée'}</span><div className="ph-agent-bubble assistant" dir="auto"><AgentMarkdown text={partialReply} />{!busy && <><button type="button" className="theme-toggle ph-agent-copy" onClick={() => { if (!navigator.clipboard?.writeText) { setCopyNotice('Copie indisponible dans ce navigateur.'); return; } void navigator.clipboard.writeText(partialReply).then(() => setCopyNotice('Réponse partielle copiée.'), () => setCopyNotice('Impossible de copier la réponse.')); }}><TriageCopy size={14} aria-hidden="true" />Copier la réponse partielle</button><button type="button" className="theme-toggle ph-agent-copy" onClick={() => { partialReplyRef.current = ''; setPartialReply(''); setQuickNotice('Réponse partielle écartée.'); }}><TriageX size={14} aria-hidden="true" />Écarter la réponse partielle</button></>}</div></div></div>}
         {copyNotice && <p className="ph-agent-copy-notice" role="status">{copyNotice}</p>}
         {busy && !partialReply ? (
           <div className="ph-agent-message assistant ph-agent-pending" role="status" aria-label="Atlas Agent réfléchit…">
@@ -2050,8 +2062,8 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
         </section>}
         <p>Copies enregistrées sur cet appareil pour ce compte.</p>
         {history.filter(t => t.threadId !== threadId).length === 0 && <p>Aucune autre discussion enregistrée.</p>}
-        <div className="ph-agent-history-list">{history.filter(t => t.threadId !== threadId).map(t => <div className="ph-agent-history-row" key={t.threadId}><button type="button" disabled={deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} onClick={() => { if (partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || !archiveCurrent()) return; setThreadId(t.threadId); setMsgs(t.messages); setInput(''); setShowLatest(false); followMessages.current = true; setDialog(null); }}>{t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'Discussion'}</button><button type="button" disabled={deletingHistory || busy} aria-label={`Supprimer ${t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'la discussion'}`} onClick={() => { setQuickNotice(''); setDeleteHistoryId(t.threadId); }}><Trash2 size={16} /></button></div>)}</div>
-        {deleteHistoryId && <div role="group" aria-label="Confirmer la suppression"><p>Supprimer cette discussion et son contexte du serveur ? Cette action est définitive.</p><button type="button" disabled={deletingHistory} onClick={() => void deleteSavedConversation(deleteHistoryId)}>{deletingHistory ? 'Suppression…' : 'Confirmer la suppression'}</button><button type="button" disabled={deletingHistory} onClick={() => setDeleteHistoryId(null)}>Annuler</button></div>}
+        <div className="ph-agent-history-list">{history.filter(t => t.threadId !== threadId).map(t => <div className="ph-agent-history-row" key={t.threadId}><button type="button" disabled={deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} onClick={() => { if (partialReplyRef.current || preparePending || pendingReply.kind !== 'none' || !archiveCurrent()) return; setThreadId(t.threadId); setMsgs(t.messages); setInput(''); setShowLatest(false); followMessages.current = true; setDialog(null); }}><FollowMessageSquare size={14} aria-hidden="true" />{t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'Discussion'}</button><button type="button" disabled={deletingHistory || busy} aria-label={`Supprimer ${t.messages.find(m => m.role === 'user')?.text.slice(0, 90) || 'la discussion'}`} onClick={() => { setQuickNotice(''); setDeleteHistoryId(t.threadId); }}><Trash2 size={16} /></button></div>)}</div>
+        {deleteHistoryId && <div role="group" aria-label="Confirmer la suppression"><p>Supprimer cette discussion et son contexte du serveur ? Cette action est définitive.</p><button type="button" disabled={deletingHistory} onClick={() => void deleteSavedConversation(deleteHistoryId)}><TriageCheck size={14} aria-hidden="true" />{deletingHistory ? 'Suppression…' : 'Confirmer la suppression'}</button><button type="button" disabled={deletingHistory} onClick={() => setDeleteHistoryId(null)}><SweepX size={14} aria-hidden="true" />Annuler</button></div>}
         <button type="button" className="ph-btn" onClick={() => setDialog(null)}>Fermer</button>
       </PhoneDialog>}
       {dialog === 'quota' && <PhoneDialog titleId="ph-agent-quota-title" onClose={() => setDialog(null)}>

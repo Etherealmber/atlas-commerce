@@ -1,3 +1,5 @@
+import { Download as FollowDownload } from 'lucide-react';
+import { ArrowLeft as SweepArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import ConfirmDialog from '../ConfirmDialog';
 import { api, getBase } from '../../api';
@@ -53,12 +55,12 @@ export default function AgentDataExport() {
     {link ? <button type="button" disabled={busy} onClick={()=>setConfirm(true)}>Télécharger mes données (ZIP)</button> : step === 'request' ? <div>
       <label htmlFor="agent-data-email">Adresse email si aucune adresse n’est enregistrée</label>
       <input id="agent-data-email" type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} disabled={busy} />
-      <button type="button" disabled={busy} onClick={()=>void request()}>Demander mes données</button>
+      <button type="button" disabled={busy} onClick={()=>void request()}><FollowDownload size={14} aria-hidden="true" />Demander mes données</button>
     </div> : <div>
       <label htmlFor="agent-data-code">Code de vérification reçu par email</label>
       <input id="agent-data-code" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={code} onChange={e=>setCode(e.target.value)} disabled={busy} />
       <button type="button" disabled={busy || !/^\d{8}$/.test(code)} onClick={()=>void verify()}>Vérifier et envoyer le lien</button>
-      <button type="button" disabled={busy} onClick={()=>{setStep('request');setCode('');}}>Retour</button>
+      <button type="button" disabled={busy} onClick={()=>{setStep('request');setCode('');}}><SweepArrowLeft size={14} aria-hidden="true" />Retour</button>
     </div>}
     {notice && <p role="status">{notice}</p>}
     <ConfirmDialog open={confirm} title="Attention : archive privée" message="Le ZIP n’est pas chiffré et peut contenir vos messages, images et raisonnements. Toute personne possédant ce fichier pourra l’ouvrir sans connexion. Utilisez un appareil de confiance et gardez-le privé." confirmLabel="Télécharger le ZIP" tone="default" onCancel={()=>setConfirm(false)} onConfirm={()=>{setConfirm(false);void download();}} />

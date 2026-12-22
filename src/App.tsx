@@ -1,4 +1,5 @@
 import MobileBottomNav from './components/erp/MobileBottomNav';
+import SessionHydrationGate from './components/SessionHydrationGate';
 import { useEffect, useLayoutEffect, useState, useRef, Suspense } from 'react';
 import { detailBackTarget } from './lib/detailBack';
 import { ArrowLeft, ArrowRight, Bell, ChevronRight, ClipboardCheck, FileText, Package, Users } from 'lucide-react';
@@ -12,7 +13,7 @@ import Terms from './pages/Terms';
 import Licenses from './pages/Licenses';
 import AccessPage, { RoleGate } from './pages/AccessPage'
 import { HttpErrorPage } from './pages/AccessPage';
-import { isLoggedIn, getToken, clearToken, startSessionGuard, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
+import { isLoggedIn, getToken, clearToken, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
 import { PublicSettingsTopbar } from './components/PublicChrome';
 import FocusSidebar from './components/FocusSidebar';
 import SettingsSurface from './components/SettingsSurface';
@@ -43,7 +44,7 @@ import { TopbarUserMenu } from './components/shell/TopbarUserMenu';
 import { RailTooltip } from './components/shell/RailTooltip';
 import { invalidateAvatarCache } from './lib/avatarCache';
 import { useProfileWarm, useProfileTick } from './lib/useProfileWarm';
-import { DemoProvider } from './context/DemoContext';
+import { DemoProvider, GatedDemoChrome } from './context/DemoContext';
 const Welcome = lazyRetry(() => import('./pages/Welcome'));
 const PhoneWelcome = lazyRetry(() => import('./mobile/PhoneWelcome'));
 
@@ -933,7 +934,6 @@ function DesktopShell() {
   useEffect(() => {
     setMobileNavOpen(false);
   }, [locPath]);
-  useEffect(() => startSessionGuard(), []);
 
   useEffect(() => {
     const run = () => {
@@ -959,16 +959,19 @@ function DesktopShell() {
   useEffect(() => {
     let cancelled = false;
     let lastLoadAt = 0;
+    let loading = false;
     const load = (force = false) => {
       const now = Date.now();
-      if (!force && now - lastLoadAt < 15_000) return;
+      if (loading || (!force && now - lastLoadAt < 15_000)) return;
+      loading = true;
       lastLoadAt = now;
       api
         .getNavBadges()
         .then((r: any) => {
           if (!cancelled && r?.data) setBadges({ ...EMPTY_BADGES, ...r.data });
         })
-        .catch(() => { /* keep last */ });
+        .catch(() => { /* keep last */ })
+        .finally(() => { loading = false; });
     };
     load(true);
     const t = window.setInterval(() => {
@@ -1595,7 +1598,6 @@ function PhonePcOnlyPage() {
 
 function PhoneShell() {
   const role = getRole();
-  useEffect(() => startSessionGuard(), []);
   useEffect(() => {
     document.documentElement.classList.add('phone-shell');
     const isPwa =
@@ -1743,6 +1745,16 @@ function AppRouteViews() {
   </>;
 }
 
+/** Public entry points keep working without a network session check. Authenticated
+ * routes (including focus overlays) mount only after the session is checked. */
+function SessionRouteViews() {
+  const { pathname } = useLocation();
+  const publicPath = pathname === '/' || pathname === '/desktop' || pathname === '/android' || pathname === '/download' || pathname === '/support' || pathname === '/supprot' || pathname === '/verify' || pathname === '/welcome' || pathname === '/403' || pathname === '/404' || pathname.startsWith('/error/') || pathname.startsWith('/login') || pathname.startsWith('/p/');
+  const needsHydration = !!getToken() && isWelcomeCompleted() && !publicPath;
+  const views = <><AppRouteViews /><GatedDemoChrome /></>;
+  return needsHydration ? <SessionHydrationGate>{views}</SessionHydrationGate> : views;
+}
+
 export default function App() {
   // v0.7 — theme (html[data-theme]) must exist on EVERY route, login included:
   // the login brand pair and dark surfaces key off it (before, only the
@@ -1751,11 +1763,11 @@ export default function App() {
   return (
     <BrowserRouter>
       <AppDialogsProvider>
-        <DemoProvider>
+        <DemoProvider renderChrome={false}>
           <PageTitleSync />
           {/* v0.7.7 — panneau recherche dispo sur TOUTES les routes (publiques comprises) */}
           <GlobalSearchPanel />
-          <AppRouteViews />
+          <SessionRouteViews />
           <CookieConsent />
         </DemoProvider>
       </AppDialogsProvider>

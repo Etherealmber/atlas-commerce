@@ -139,3 +139,16 @@ describe('Rivet-coordinated scheduled backup failures', () => {
     expect(JSON.stringify(reports.report.mock.calls)).not.toContain('private R2 path and credentials');
   });
 });
+
+it('does not log provider error text when cooldown retention fails', async () => {
+  vi.restoreAllMocks();
+  const { executeCronBackup } = await import('../routes/backups');
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    const result = await executeCronBackup({ IMAGES: { list: async () => { throw new Error('synthetic-private-provider-detail'); } } }, { skipBackup: true });
+    expect(result).toMatchObject({ success: true, skipped: true, skip_reason: 'cooldown' });
+    expect(error).toHaveBeenCalledWith('cron_purge_err');
+    expect(JSON.stringify([...error.mock.calls, ...log.mock.calls])).not.toContain('synthetic-private-provider-detail');
+  } finally { error.mockRestore(); log.mockRestore(); }
+});

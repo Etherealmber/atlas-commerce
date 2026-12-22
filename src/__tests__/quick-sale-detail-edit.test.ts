@@ -65,8 +65,9 @@ describe('QuickSaleDetail in-place editing', () => {
       );
     });
 
-    // Click "Modifier infos"
-    const infoBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Modifier infos'))!;
+    // Secondary information editing remains available from the overflow.
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions du ticket"]')!.click());
+    const infoBtn = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Modifier les informations'))!;
     expect(infoBtn).toBeDefined();
     await act(async () => infoBtn.click());
     const saveInfoBtn = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Enregistrer')!;

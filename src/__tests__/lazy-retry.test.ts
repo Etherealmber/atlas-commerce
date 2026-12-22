@@ -51,3 +51,16 @@ it('re-arms chunk recovery after the cooldown expires', () => {
   expect(shouldReloadAfterChunkFailure(storage, 101)).toBe(false);
   expect(shouldReloadAfterChunkFailure(storage, 100 + CHUNK_RELOAD_COOLDOWN_MS)).toBe(true);
 });
+
+it('caps automatic stale-chunk reloads per tab even after repeated cooldowns', () => {
+  const storage = memoryStorage();
+  expect(shouldReloadAfterChunkFailure(storage, 100)).toBe(true);
+  expect(shouldReloadAfterChunkFailure(storage, 100 + CHUNK_RELOAD_COOLDOWN_MS)).toBe(true);
+  expect(shouldReloadAfterChunkFailure(storage, 100 + 2 * CHUNK_RELOAD_COOLDOWN_MS)).toBe(false);
+});
+
+it('does not reload for unrelated module initialization errors', async () => {
+  const storage = memoryStorage(); const reload = vi.fn(); const error = new Error('unexpected application error');
+  await expect(withChunkReload(() => Promise.reject(error), storage, reload)).rejects.toBe(error);
+  expect(reload).not.toHaveBeenCalled();
+});
