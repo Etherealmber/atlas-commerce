@@ -101,7 +101,7 @@ it('returns a safe retryable response when the demo actor remains stopped', asyn
   const body = await response!.json() as Record<string, unknown>;
 
   expect(response?.status).toBe(503);
-  expect(statusCalls).toBe(3);
+  expect(statusCalls).toBe(4);
   expect(body).toMatchObject({ success: false, code: 'DEMO_UNAVAILABLE', retryable: true, retry_token: expect.any(String) });
   expect(String(body.error)).not.toContain(ACTOR_STOPPED);
 });
@@ -126,7 +126,7 @@ it('retries a scaling-down actor with a lightweight wake ping and keeps the retr
   );
   const warmBody = await warmup!.json() as { retry_token: string };
   expect(warmup?.status).toBe(503);
-  expect(healthCalls).toBe(2);
+  expect(healthCalls).toBe(3);
 
   const verifyTurnstile = vi.fn(async () => ({ ok: false, error: 'must not be called' }));
   const retried = await handleDemoRequest(
@@ -140,8 +140,55 @@ it('retries a scaling-down actor with a lightweight wake ping and keeps the retr
   );
   expect(retried?.status).toBe(200);
   expect(statusCalls).toBe(2);
-  expect(healthCalls).toBe(3);
+  expect(healthCalls).toBe(4);
   expect(verifyTurnstile).not.toHaveBeenCalled();
+});
+
+it('keeps the retry token valid for a long cold start and logs safe failure reasons', async () => {
+  const secret = 'jwt-secret-value';
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let statusCalls = 0;
+  const failingClient = fakeClient(async () => {
+    statusCalls++;
+    throw new Error('Actor is stopping.');
+  });
+  try {
+    const response = await handleDemoRequest(
+      loginRequest(), { ...env, JWT_SECRET: secret }, {} as ExecutionContext, fakeApp(), async () => ({ ok: true }), undefined,
+      () => failingClient,
+    );
+    const body = await response!.json() as { retry_token: string };
+    const exp = Number(body.retry_token.split('.')[0]);
+    expect(response?.status).toBe(503);
+    expect(statusCalls).toBe(4);
+    expect(exp).toBeGreaterThan(Date.now() + 90_000);
+    const serialized = JSON.stringify(log.mock.calls);
+    expect(serialized).toContain('Actor is stopping.');
+    expect(serialized).not.toContain(secret);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it('keeps a retry token when an unexpected gateway failure is caught and logs the exact safe reason', async () => {
+  const secret = 'super-secret-jwt';
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const explodingApp = async () => { throw new Error(`seed failed with ${secret}`); };
+  try {
+    const response = await handleDemoRequest(
+      loginRequest(), { ...env, JWT_SECRET: secret }, {} as ExecutionContext, explodingApp, async () => ({ ok: true }), undefined,
+      () => fakeClient(async () => ({ ok: true, meta: null })),
+    );
+    const body = await response!.json() as { retryable?: boolean; retry_token?: string; code?: string };
+    expect(response?.status).toBe(503);
+    expect(body).toMatchObject({ success: false, code: 'DEMO_UNAVAILABLE', retryable: true, retry_token: expect.any(String) });
+    const serialized = JSON.stringify(log.mock.calls);
+    expect(serialized).toContain('demo_login_unavailable');
+    expect(serialized).toContain('seed failed');
+    expect(serialized).not.toContain(secret);
+  } finally {
+    log.mockRestore();
+  }
 });
 
 it('keeps browser Turnstile mandatory before any demo actor is contacted', async () => {

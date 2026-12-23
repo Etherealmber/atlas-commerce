@@ -986,3 +986,111 @@ html[dir="rtl"].atlas-login-page .atlas-login-qr-hint strong {
   margin-inline-start: 0.25em;
   unicode-bidi: isolate;
 }
+
+/* Demo warm-up: full-screen Atlas welcome/splash view while the actor wakes. */
+html.atlas-login-page .atlas-demo-welcome {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147482000 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-height: 100dvh !important;
+  width: 100% !important;
+  padding: 24px !important;
+  box-sizing: border-box !important;
+  background: #ffffff !important;
+  color: #0f1115 !important;
+  text-align: center !important;
+}
+html[data-theme="dark"].atlas-login-page .atlas-demo-welcome {
+  background: #0f1115 !important;
+  color: #ffffff !important;
+}
+html.atlas-login-page .atlas-demo-welcome__inner {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 16px !important;
+  width: min(420px, 100%) !important;
+  margin: 0 auto !important;
+}
+html.atlas-login-page .atlas-demo-welcome__lockup.atlas-lockup {
+  --lk-h: 64px;
+  color: inherit !important;
+}
+html.atlas-login-page .atlas-demo-welcome__spinner {
+  color: inherit !important;
+  opacity: 0.75;
+}
+html.atlas-login-page .atlas-demo-welcome h1 {
+  margin: 0 !important;
+  color: inherit !important;
+  font-size: clamp(1.2rem, 3vw, 1.45rem) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+}
+html.atlas-login-page .atlas-demo-welcome p {
+  margin: 0 !important;
+  color: inherit !important;
+  opacity: 0.68;
+  font-size: 0.9rem !important;
+  line-height: 1.5 !important;
+}
+html.atlas-login-page .atlas-demo-welcome__error {
+  max-width: 360px !important;
+  opacity: 0.82 !important;
+}
+html.atlas-login-page .atlas-demo-welcome__progress {
+  position: relative !important;
+  width: min(180px, 60vw) !important;
+  height: 2px !important;
+  margin-top: 4px !important;
+  overflow: hidden !important;
+  border-radius: 999px !important;
+  background: rgba(15, 17, 21, 0.12) !important;
+}
+html[data-theme="dark"].atlas-login-page .atlas-demo-welcome__progress {
+  background: rgba(255, 255, 255, 0.16) !important;
+}
+html.atlas-login-page .atlas-demo-welcome__progress span {
+  position: absolute !important;
+  inset: 0 auto 0 0 !important;
+  width: 42% !important;
+  border-radius: inherit !important;
+  background: currentColor !important;
+  opacity: 0.55 !important;
+  animation: atlas-demo-welcome-progress 1.4s ease-in-out infinite !important;
+}
+@keyframes atlas-demo-welcome-progress {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+html.atlas-login-page .atlas-demo-welcome__retry {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  min-height: 44px !important;
+  padding: 0 22px !important;
+  margin-top: 6px !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  background: #0f1115 !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  font-size: 0.9rem !important;
+  cursor: pointer !important;
+}
+html[data-theme="dark"].atlas-login-page .atlas-demo-welcome__retry {
+  background: #ffffff !important;
+  color: #0f1115 !important;
+}
+html.atlas-login-page .atlas-demo-welcome__retry:disabled {
+  opacity: 0.6 !important;
+  cursor: wait !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html.atlas-login-page .atlas-demo-welcome__progress span { animation: none !important; width: 100% !important; transform: none !important; }
+}

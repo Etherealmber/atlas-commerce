@@ -15,12 +15,16 @@ describe('login lazy-loading experience', () => {
     expect(css).toContain('@media (max-width: 900px) {\n  .atlas-login-loading');
   });
 
-  it('shows the demo loading status immediately and retries warm-up responses with a retry token', () => {
+  it('shows the full-screen demo welcome immediately and retries warm-up responses with a retry token', () => {
     const login = readFileSync('src/pages/Login.tsx', 'utf8');
-    expect(login).toContain("setInfo(isDemoLogin ? 'Chargement du mode démo…' : '')");
-    expect(login).toContain("const maxAttempts = isDemoLogin ? 4 : 1");
+    const authCss = readFileSync('src/styles/login-auth.css', 'utf8');
+    expect(login).toContain("setDemoWelcome({ phase: 'loading' })");
+    expect(login).toContain('Chargement du mode démo…');
+    expect(login).toContain('DEMO_MAX_ATTEMPTS');
     expect(login).toContain('demo_retry_token');
-    expect(login).toContain("res.status === 503 && data.code === 'DEMO_UNAVAILABLE'");
+    expect(login).toContain("data.code === 'DEMO_UNAVAILABLE' && (data.retryable === true || !!data.retry_token)");
+    expect(login).toContain('className="atlas-demo-welcome"');
+    expect(authCss).toContain('.atlas-demo-welcome');
   });
 
   it('keeps server-side demo diagnostics visible instead of replacing them with the generic message', () => {
