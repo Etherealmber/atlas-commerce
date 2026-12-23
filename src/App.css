@@ -14971,11 +14971,6 @@ html body .content button.btn-delete-red {
   justify-content: center !important;
   gap: 6px !important;
 }
-html body .btn-delete-red.is-armed,
-html body [role="button"].btn-delete-red.is-armed {
-  background: #dc2626 !important;
-  color: #fff !important;
-}
 
 /* ========== PAGER + MAIL + DELETE V87 ========== */
 html body .ac-pill-pager {
@@ -15141,11 +15136,6 @@ html body .content button.ac-timed-delete-btn {
   cursor: pointer !important;
   overflow: visible !important;
 }
-html body .ac-timed-delete-btn.is-armed,
-html body button.ac-timed-delete-btn.is-armed {
-  background: #fee2e2 !important;
-  color: #b91c1c !important;
-}
 html body .ac-timed-delete-btn .ac-td-label {
   white-space: nowrap !important;
   overflow: visible !important;
@@ -15276,19 +15266,6 @@ html body button.ac-timed-delete-btn:hover {
   background-color: #dc2626 !important;
   color: #ffffff !important;
 }
-html body .content button.ac-timed-delete-btn.is-armed,
-html body button.ac-timed-delete-btn.is-armed {
-  background: #fee2e2 !important;
-  background-color: #fee2e2 !important;
-  color: #b91c1c !important;
-  -webkit-text-fill-color: #b91c1c !important;
-}
-html body .ac-timed-delete-btn.is-armed .ac-td-count,
-html body .ac-timed-delete-btn.is-armed .ac-td-ico {
-  background: #ef4444 !important;
-  color: #fff !important;
-  -webkit-text-fill-color: #fff !important;
-}
 
 /* ========== DELETE DIV NOT BUTTON V91 ========== */
 html body [data-atlas-delete-btn="1"],
@@ -15300,13 +15277,6 @@ html body .ac-timed-delete-btn[role="button"] {
   color: #ffffff !important;
   -webkit-text-fill-color: #ffffff !important;
   border: none !important;
-}
-html body [data-atlas-delete-btn="1"].is-armed,
-html body .ac-timed-delete-btn.is-armed[role="button"] {
-  background: #fee2e2 !important;
-  background-color: #fee2e2 !important;
-  color: #b91c1c !important;
-  -webkit-text-fill-color: #b91c1c !important;
 }
 
 /* ========== AGENT THINKING NO BLACK CARET V92 ========== */
@@ -15326,12 +15296,6 @@ html body .atlas-agent-thinking-row {
 }
 html body .atlas-agent-msg.assistant:has(.atlas-agent-bubble:empty) {
   display: none !important;
-}
-
-/* ========== TIMED DELETE DIGIT + SAVE TOGGLE V93 ========== */
-html body .ac-timed-delete-btn.is-armed {
-  background: #fee2e2 !important;
-  color: #b91c1c !important;
 }
 html body .ac-save-toggle {
   font-family: inherit !important;
@@ -15380,20 +15344,6 @@ html body .atlas-restore-dialog {
   max-height: min(90vh, 520px) !important;
   overscroll-behavior: none !important;
   touch-action: none !important;
-}
-/* Countdown digit always pure white — never inherits armed red text */
-html body .ac-timed-delete-btn.is-armed [data-countdown-digit],
-html body .ac-timed-delete-btn.is-armed .ac-timed-delete-digit,
-html body .ac-timed-delete-btn.is-armed span[data-countdown-digit],
-html body .ac-timed-delete [data-countdown-digit],
-html body [data-countdown-digit="1"],
-html body .ac-timed-delete-digit {
-  color: #ffffff !important;
-  -webkit-text-fill-color: #ffffff !important;
-  fill: #ffffff !important;
-}
-html body .ac-timed-delete-btn.is-armed {
-  color: #b91c1c !important;
 }
 
 /* Legacy pill class kept for any residual markup — force white idle */

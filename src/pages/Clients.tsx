@@ -3,6 +3,7 @@ import { Eye as TriageEye } from 'lucide-react';
 import { X as SweepX } from 'lucide-react';
 import TopPageActions from '../components/TopPageActions';
 import { BarChart3, FileText, UserPlus } from 'lucide-react';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { onAgentDraft } from '../lib/agentDraft';
@@ -55,7 +56,6 @@ export default function Clients() {
   const [form, setForm] = useState({ name: '', ice: '', if_number: '', address: '', city: '', phone: '', email: '', tax_exempt: false as boolean, credit_limit: 0 as number });
   const [editId, setEditId] = useState<number | null>(null);
   const wz = useWizard(3);
-  const [deleteArmId, setDeleteArmId] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [pwOpen, setPwOpen] = useState(false);
   const [pwTitle, setPwTitle] = useState('');
@@ -350,14 +350,7 @@ export default function Clients() {
                     />
                   </td>
                   <td>
-                    <span
-                        className="party-name party-name-link"
-                        role="button"
-                        tabIndex={0}
-                        title="Modifier"
-                        onClick={() => openEdit(c)}
-                        onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openEdit(c); } }}
-                      >
+                    <span className="party-name">
                         <span translate="no">{c.name}</span>
                       </span>
                     {(c.ice || c.city) && <div className="party-sub">{[c.ice, c.city].filter(Boolean).join(' · ')}</div>}
@@ -401,25 +394,27 @@ export default function Clients() {
                     <button
                       type="button"
                       className="secondary"
+                      title="Factures"
+                      aria-label={`Factures de ${c.name || 'ce client'}`}
+                      data-tooltip="Factures"
                       onClick={() => navigate(`/invoices?client=${c.id}&q=${encodeURIComponent(c.name || '')}`)}
                     >
                       <FileText size={14} aria-hidden="true" />
-                      <span>Factures</span>
                     </button>
                     <button
                       type="button"
                       className="secondary"
+                      title="Situation"
+                      aria-label={`Situation de ${c.name || 'ce client'}`}
+                      data-tooltip="Situation"
                       onClick={() => setSitChoice({ id: c.id, name: c.name || '', ice: c.ice || '' })}
                     >
                       <BarChart3 size={14} aria-hidden="true" />
-                      <span>Situation</span>
                     </button>
-                    {deleteArmId === c.id ? (
-                      <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
-                        onConfirm={() => { setDeleteArmId(null); openDelete([c.id]); }} />
-                    ) : (
-                      <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete([c.id]); }} />
-                    )}
+                    <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => openDelete([c.id])} />
+                    <RowActionsMenu label={`Plus d’actions pour ${c.name || 'ce client'}`} actions={[
+                      { key: 'details', label: 'Voir détails', icon: <TriageEye size={15} />, onSelect: () => openEdit(c) },
+                    ]} />
                   </div></td>
                 </tr>
               ))}

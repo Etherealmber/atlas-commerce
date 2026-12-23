@@ -2,6 +2,7 @@ import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
 import { FileDown, Mail, RotateCcw } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import ListPager from '../components/ui/ListPager';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -227,18 +228,12 @@ export default function Reimbursements() {
                       <button
                         type="button"
                         className="secondary"
+                        title="Télécharger le PDF"
+                        aria-label={`PDF du remboursement ${inv.number || ''}`.trim()}
+                        data-tooltip="PDF"
                         onClick={() => printDoc(inv.id)}
                       >
                         <FileDown size={14} aria-hidden="true" />
-                        <span>PDF</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => sendEmail(inv)}
-                      >
-                        <Mail size={14} aria-hidden="true" />
-                        <span>E-mail</span>
                       </button>
                       <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
@@ -246,6 +241,10 @@ export default function Reimbursements() {
                         initialSeconds={10}
                         onConfirm={() => requestDeleteWr(inv)}
                       />
+                      <RowActionsMenu label={`Plus d’actions pour le remboursement ${inv.number || ''}`.trim()} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <FileDown size={15} />, onSelect: () => printDoc(inv.id) },
+                        { key: 'email', label: 'E-mail', icon: <Mail size={15} />, onSelect: () => sendEmail(inv) },
+                      ]} />
                     </div>
                   </td>
                 </tr>

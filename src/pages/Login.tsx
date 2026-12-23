@@ -771,9 +771,12 @@ export default function Login() {
       setTurnstileHint(turnstileConfigState === 'error');
       return;
     }
+    const isDemoLogin = username.trim().toLowerCase() === 'test' && password === 'test';
     setLoading(true);
     setError('');
-    setInfo('');
+    // Show the demo warm-up message immediately, before the fingerprint or any
+    // network wait, while the Rivet actor wakes and seeds in the background.
+    setInfo(isDemoLogin ? 'Chargement du mode démo…' : '');
     try {
       const fp = await Promise.race([
         getCachedFingerprint().catch(() => 'none'),
@@ -796,23 +799,10 @@ export default function Login() {
         return;
       }
       pendingSubmitAt.current = 0;
-      const res = await fetch(`${getApiBase()}/api/auth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept-Language': uiLang,
-          'X-Device-Fingerprint': fp,
-          'X-Atlas-Client': native ? 'native' : 'web',
-        },
-        body: JSON.stringify({
-          username: username.trim().toLowerCase(),
-          password,
-          fingerprint: fp,
-          turnstile_token: native ? '' : tsToken,
-          client: native ? 'native' : 'web',
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
+      const maxAttempts = isDemoLogin ? 4 : 1;
+      const retryDelays = [350, 700, 1200];
+      let res!: Response;
+      let data: {
         code?: string;
         error?: string;
         needs_otp?: boolean;
@@ -823,7 +813,34 @@ export default function Login() {
         role?: string;
         display_name?: string;
         avatar_url?: string;
-      };
+        retry_token?: string;
+      } = {};
+      let demoRetryToken = '';
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        res = await fetch(`${getApiBase()}/api/auth/login`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept-Language': uiLang,
+            'X-Device-Fingerprint': fp,
+            'X-Atlas-Client': native ? 'native' : 'web',
+          },
+          body: JSON.stringify({
+            username: username.trim().toLowerCase(),
+            password,
+            fingerprint: fp,
+            turnstile_token: native ? '' : tsToken,
+            client: native ? 'native' : 'web',
+            ...(demoRetryToken ? { demo_retry_token: demoRetryToken } : {}),
+          }),
+        });
+        data = (await res.json().catch(() => ({}))) as typeof data;
+        const warming = res.status === 503 && data.code === 'DEMO_UNAVAILABLE';
+        if (!warming || attempt >= maxAttempts - 1) break;
+        demoRetryToken = String(data.retry_token || '');
+        setInfo('Chargement du mode démo…');
+        await new Promise((resolve) => window.setTimeout(resolve, retryDelays[attempt] ?? 1200));
+      }
       if (!res.ok) {
         setError(resolveLoginErrorMessage(data.code, data.error, REASON_MESSAGES, 'Échec de la connexion.'));
         if (data.code === 'TURNSTILE_FAILED') {

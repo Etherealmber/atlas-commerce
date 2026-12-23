@@ -31,7 +31,9 @@ it('keeps quote confirmation direct and opens billing from the details overflow'
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(MemoryRouter, null, createElement(AppDialogsProvider, null, createElement(Quotes)))));
-    await act(async () => host.querySelector<HTMLButtonElement>('.quote-number-link')!.click());
+    expect(host.querySelector('.quote-number-link')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour DEV-001"]')!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(node => node.textContent === 'Voir détails')!.click());
     const rail = [...document.querySelectorAll<HTMLElement>('.form-actions')].find(node => node.textContent?.includes('Annuler le devis'))!;
     expect([...rail.querySelectorAll(':scope > button')].map(node => node.textContent)).toEqual(['Enregistrer les modifications', 'Annuler le devis', 'Fermer', '']);
     await act(async () => [...rail.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === 'Annuler le devis')!.click());

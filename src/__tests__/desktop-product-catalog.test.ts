@@ -27,7 +27,7 @@ it('moves actions to the separate top slot on wide screens, and keeps bulk selec
   expect(host.querySelector('.product-page-actions [data-docked="true"]')).not.toBeNull();
   const selection = host.querySelector<HTMLInputElement>('.product-table-row input[type="checkbox"]')!;
   await act(async () => selection.click());
-  expect(slot.textContent).toContain('Ajouter un produit'); expect(slot.textContent).toContain('Supprimer');
+  expect(slot.textContent).toContain('Ajouter un produit'); expect(slot.querySelector('[aria-label^="Supprimer"]')).toBeTruthy();
   await act(async () => selection.click()); expect(slot.textContent).toContain('Ajouter un produit');
   await act(async () => { vi.stubGlobal('innerWidth', 800); window.dispatchEvent(new Event('resize')); });
   expect(slot.textContent).toBe(''); expect(host.querySelector('.product-page-actions')?.textContent).toContain('Ajouter un produit');
@@ -35,7 +35,8 @@ it('moves actions to the separate top slot on wide screens, and keeps bulk selec
 });
 it('offers list and grid, preserves actions, and opens product history from a card', async () => {
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/products'] }, createElement(Routes, null, createElement(Route, { path: '/products', element: createElement(Products) }), createElement(Route, { path: '/products/:id/historique', element: createElement('p', null, 'Product destination') })) )));
-  expect(host.querySelector('.product-list-open')?.getAttribute('href')).toBe('/products/4/historique');
+  expect(host.querySelector('.product-list-open')?.tagName).not.toBe('A');
+  expect(host.querySelector('.product-list-open')?.getAttribute('href')).toBeNull();
   expect(host.querySelector('.product-page-actions h1')?.classList.contains('sr-only')).toBe(true);
   expect(host.textContent).not.toContain('Références, seuils et mouvements de stock.');
   expect(host.textContent).not.toContain('Voir le stock (PDF)');
@@ -43,11 +44,12 @@ it('offers list and grid, preserves actions, and opens product history from a ca
   expect(host.textContent).not.toContain('Excel CSV');
   expect(host.querySelector('.product-page-actions')?.textContent).toContain('Ajouter un produit');
   expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Historique')).toBe(false);
-  const rowDelete = host.querySelector<HTMLElement>('.product-table-row [role="button"]')!;
+  const rowDelete = host.querySelector<HTMLButtonElement>('.product-table-row [data-atlas-delete="1"] button')!;
+  expect(rowDelete.textContent).toBe('');
+  expect(rowDelete.getAttribute('data-tooltip')).toContain('Supprimer Marbre');
   expect(host.querySelector('.ac-products-table-panel')?.classList.contains('ac-products-table-panel--grid')).toBe(false);
   await act(async () => rowDelete.click());
   expect(host.querySelector('.product-table-row')).not.toBeNull();
-  await act(async () => rowDelete.click());
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Affichage en grille"]')!.click());
   expect(host.querySelector('.ac-products-table-panel')?.classList.contains('ac-products-table-panel--grid')).toBe(true);
   expect(host.querySelector('.ac-products-table-panel--grid .pc-select-all')).not.toBeNull();
@@ -62,15 +64,20 @@ it('offers list and grid, preserves actions, and opens product history from a ca
   expect(host.querySelector('[aria-label="Ajuster le stock de Marbre"] svg')).not.toBeNull();
   expect(host.querySelector('[aria-label="Modifier Marbre"] svg')).not.toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour Marbre"]')!.click());
-  expect(document.body.querySelector('[role="menuitem"]')?.textContent).toContain('Étiquette');
+  const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
+  expect(menuItems.map(item => item.textContent)).toContain('Voir détails');
+  expect(menuItems.map(item => item.textContent)).toContain('Étiquette');
   await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   const gridDelete = host.querySelector<HTMLElement>('[aria-label="Supprimer Marbre"]')!;
   expect(gridDelete.querySelector('svg')).not.toBeNull();
-  await act(async () => gridDelete.click()); expect(gridDelete.getAttribute('aria-label')).toContain('Annuler la suppression');
-  await act(async () => gridDelete.click()); expect(gridDelete.getAttribute('aria-label')).toBe('Supprimer Marbre');
+  expect(gridDelete.textContent).toBe('');
+  expect(host.querySelector('.pc-card a.pc-body')).toBeNull();
+  await act(async () => gridDelete.click());
   const selection = host.querySelector<HTMLInputElement>('[aria-label="Sélectionner Marbre"]')!;
   await act(async () => selection.click()); expect(selection.checked).toBe(true);
-  await act(async () => (host.querySelector('.pc-card a.pc-body') as HTMLAnchorElement).click());
+  // Details live in the overflow menu, not on a card click.
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour Marbre"]')!.click());
+  await act(async () => [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Voir détails')!.click());
   expect(host.textContent).toContain('Product destination');
 });
 

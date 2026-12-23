@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, AlertTriangle, Eye, Globe2, RefreshCw, Search, ShieldAlert, Timer } from 'lucide-react';
 import { api } from '../../api';
 import { ListPager } from '../ui/ListPager';
+import { RowActionsMenu } from '../ui/RowActionsMenu';
 import AuditIpCell from './AuditIpCell';
 import { createPortal } from 'react-dom';
 import { AuditRequestDetails } from './AuditRequestDetails';
@@ -404,7 +405,7 @@ function JournalArchive({ onOpen, r2Only = false }: { onOpen: (row: any) => void
             <td><bdi dir="auto">{row ? (kind === 'api' ? row.status ?? '—' : [row.entity, row.entity_id != null && row.entity_id !== '' ? `#${row.entity_id}` : ''].filter(Boolean).join(' ') || '—') : '—'}</bdi></td>
             {kind === 'audit' && <td><bdi dir="auto">{row?.detail != null && row.detail !== '' ? (typeof row.detail === 'string' ? row.detail : JSON.stringify(row.detail)) : '—'}</bdi></td>}
             <td>{row?.username || '—'}</td><td><bdi dir="ltr">{row?.ip || '—'}</bdi></td>
-            <td className="row-actions-cell"><div className="row-actions"><button className="secondary" type="button" disabled={!row || entry.unreadable} onClick={() => { if (!row) return; if (kind === 'audit') setAuditEntry(row); else onOpen(row); }}><Eye size={14} aria-hidden="true" /><span>Détails</span></button></div></td>
+            <td className="row-actions-cell"><div className="row-actions"><RowActionsMenu label="Plus d’actions pour cette entrée" actions={[{ key: 'details', label: 'Voir détails', icon: <Eye size={14} />, disabled: !row || entry.unreadable, onSelect: () => { if (!row) return; if (kind === 'audit') setAuditEntry(row); else onOpen(row); } }]} /></div></td>
           </tr>;
         })}{filtered.length === 0 && <tr><td colSpan={kind === 'audit' ? 7 : 6}>Aucune entrée chargée ne correspond à la recherche.</td></tr>}</tbody>
       </table>

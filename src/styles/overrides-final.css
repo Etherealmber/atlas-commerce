@@ -67,10 +67,6 @@ html .ac-edit-profile-modal button.secondary {
   min-height: 40px !important;
   padding: 0 !important;
 }
-.ac-timed-undo-btn.is-armed {
-  background: rgba(239, 68, 68, 0.12) !important;
-  color: #ef4444 !important;
-}
 .ac-timed-undo-inner {
   display: flex;
   align-items: center;
@@ -152,44 +148,10 @@ button.ac-btn-delete {
   box-shadow: none !important;
   min-height: 40px !important;
 }
-button.ac-timed-undo-btn.is-armed,
-.ac-timed-undo-btn.is-armed {
-  background: rgba(239, 68, 68, 0.14) !important;
-  color: #ef4444 !important;
-}
 /* Selected row should not look like "armed delete" */
 tr.is-selected td,
 tr[data-selected="1"] td {
   background: transparent !important;
-}
-
-
-/* ===== DELETE RED (beats .content button black) ===== */
-html body .content button.ac-timed-undo-btn,
-html body .content button.ac-timed-undo-btn.is-armed,
-html body button.ac-timed-undo-btn,
-html body .modal button.ac-timed-undo-btn,
-html body .page-header button.ac-timed-undo-btn,
-html body .ac-timed-undo-btn {
-  background: #ef4444 !important;
-  background-image: none !important;
-  color: #fff !important;
-  border: none !important;
-  border-radius: 999px !important;
-  min-width: 112px !important;
-  width: 128px !important;
-  height: 40px !important;
-  max-height: 40px !important;
-  padding: 0 12px !important;
-  font-size: 13px !important;
-  font-weight: 700 !important;
-  box-shadow: none !important;
-  line-height: 1 !important;
-}
-html body .content button.ac-timed-undo-btn.is-armed,
-html body button.ac-timed-undo-btn.is-armed {
-  background: rgba(239, 68, 68, 0.12) !important;
-  color: #ef4444 !important;
 }
 
 
@@ -228,12 +190,6 @@ html body .modal button button.ac-timed-undo-btn {
   color: #ffffff !important;
   border: none !important;
   border-color: transparent !important;
-}
-html body .content button.ac-timed-undo-btn.is-armed,
-button.ac-timed-undo-btn.is-armed {
-  background: rgba(239, 68, 68, 0.15) !important;
-  background-color: rgba(239, 68, 68, 0.15) !important;
-  color: #ef4444 !important;
 }
 button.danger,
 html body .content button.danger {
@@ -364,17 +320,8 @@ html body .content .ac-timed-undo-btn {
   max-width: none !important;
   padding: 0 !important;
 }
-html body .ac-timed-undo-btn.is-armed,
-html body button.ac-timed-undo-btn.is-armed {
-  background: rgba(239, 68, 68, 0.12) !important;
-  color: #f87171 !important;
-}
 html body .ac-timed-undo-label {
   color: #fafafa !important;
-}
-html body .ac-timed-undo-btn.is-armed .ac-timed-undo-label,
-html body .ac-timed-undo-label.is-armed {
-  color: #f87171 !important;
 }
 
 
@@ -453,13 +400,6 @@ html body table button.ac-timed-undo-btn {
   border-radius: 9999px !important;
   box-shadow: none !important;
 }
-html body button.ac-timed-undo-btn.is-armed,
-html body .ac-timed-undo-btn.is-armed,
-html body .content button.ac-timed-undo-btn.is-armed {
-  background: rgba(239, 68, 68, 0.14) !important;
-  background-color: rgba(239, 68, 68, 0.14) !important;
-  color: #f87171 !important;
-}
 
 
 /* v17 user menu light + delete div */
@@ -474,10 +414,6 @@ html body .ac-user-dropdown button.ac-user-dropdown-item {
 html body .btn-delete-red {
   background-color: #ef4444 !important;
   color: #fff !important;
-}
-html body .btn-delete-red.is-armed {
-  background-color: rgba(239, 68, 68, 0.14) !important;
-  color: #f87171 !important;
 }
 
 
@@ -507,12 +443,6 @@ html body .content button.danger {
   border: none !important;
   border-color: transparent !important;
   box-shadow: none !important;
-}
-html body .btn-delete-red.is-armed,
-html body [role="button"].btn-delete-red.is-armed {
-  background: rgba(239, 68, 68, 0.14) !important;
-  background-color: rgba(239, 68, 68, 0.14) !important;
-  color: #f87171 !important;
 }
 /* Kill black primary on any leftover ac-timed-undo-btn */
 html body button.ac-timed-undo-btn,
@@ -2612,19 +2542,6 @@ html body button.ac-timed-delete-btn:hover {
   background: #dc2626 !important;
   background-color: #dc2626 !important;
   color: #ffffff !important;
-}
-html body .content button.ac-timed-delete-btn.is-armed,
-html body button.ac-timed-delete-btn.is-armed {
-  background: #fee2e2 !important;
-  background-color: #fee2e2 !important;
-  color: #b91c1c !important;
-  -webkit-text-fill-color: #b91c1c !important;
-}
-html body .ac-timed-delete-btn.is-armed .ac-td-count,
-html body .ac-timed-delete-btn.is-armed .ac-td-ico {
-  background: #ef4444 !important;
-  color: #fff !important;
-  -webkit-text-fill-color: #fff !important;
 }
 
 /* MOBILE 375 OVERFLOW */

@@ -16,6 +16,7 @@ import TopPageActions from '../components/TopPageActions';
 import RefreshIconButton from '../components/RefreshIconButton';
 import PageSkeleton from '../components/PageSkeleton';
 import { TimedUndoDelete } from '../components/ui';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { MetricSpark, MetricTrend } from '../components/MetricSpark';
 import Select from '../components/ui/Select';
 
@@ -516,23 +517,10 @@ export default function InventoryOps() {
                   <td className="row-actions-cell">
                     <div className="row-actions row-actions--inline ac-ops-row-actions">
                       {!l.is_default && (
-                        <button type="button" className="secondary" onClick={() => void setDefaultLoc(l.id)}>
+                        <button type="button" className="secondary" title="Définir par défaut" aria-label={`Définir ${l.name} par défaut`} data-tooltip="Défaut" onClick={() => void setDefaultLoc(l.id)}>
                           <Star size={14} aria-hidden="true" />
-                          <span>Défaut</span>
                         </button>
                       )}
-                      <button type="button" className="secondary" onClick={async () => {
-                        const name = await prompt({ title: "Renommer l'emplacement", placeholder: 'Nom', defaultValue: l.name });
-                        if (!name?.trim()) return;
-                        try {
-                          await api.updateStockLocation(l.id, { name: name.trim() });
-                          toast('Renommé', 'success');
-                          void loadAll(reportLoc);
-                        } catch (e: any) { toast(friendlyError(e), 'error'); }
-                      }}>
-                        <Pencil size={14} aria-hidden="true" />
-                        <span>Renommer</span>
-                      </button>
                       <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
@@ -545,6 +533,17 @@ export default function InventoryOps() {
                           } catch (e: any) { toast(friendlyError(e), 'error'); }
                         }}
                       />
+                      <RowActionsMenu label={`Plus d’actions pour ${l.name}`} actions={[{
+                        key: 'rename', label: 'Renommer', icon: <Pencil size={14} />, onSelect: async () => {
+                          const name = await prompt({ title: "Renommer l'emplacement", placeholder: 'Nom', defaultValue: l.name });
+                          if (!name?.trim()) return;
+                          try {
+                            await api.updateStockLocation(l.id, { name: name.trim() });
+                            toast('Renommé', 'success');
+                            void loadAll(reportLoc);
+                          } catch (e: any) { toast(friendlyError(e), 'error'); }
+                        },
+                      }]} />
                     </div>
                   </td>
                 </tr>

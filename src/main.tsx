@@ -105,10 +105,6 @@ try {
       border: none !important; border-radius: 999px !important; font-weight: 700 !important;
       -webkit-text-fill-color: #fff !important;
     }
-    button.ac-timed-delete-btn.is-armed, .content button.ac-timed-delete-btn.is-armed {
-      background: #fee2e2 !important; color: #b91c1c !important;
-      -webkit-text-fill-color: #b91c1c !important;
-    }
   `;
   document.head.appendChild(s);
 } catch { /* */ }

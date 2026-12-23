@@ -3,7 +3,7 @@ import { X as SweepX } from 'lucide-react';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
 import { RowActionsMenu } from '../components/ui/RowActionsMenu';
-import { ArrowRight, Ban, FileDown, FilePlus2, Mail, Pencil, Save, X } from 'lucide-react';
+import { ArrowRight, Ban, Eye, FileDown, FilePlus2, Mail, Pencil, Save, X } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import './quote-actions.css';
@@ -410,32 +410,31 @@ export default function Quotes() {
             <tbody>
               {pagedQuotes.map((q) => (
                 <tr key={q.id}>
-                  <td><button type="button" className="quote-number-link" onClick={() => openDetail(q.id)} disabled={detailLoading} title="Ouvrir le devis">{q.number}</button><DocumentActors document={q} /></td>
+                  <td><strong>{q.number}</strong><DocumentActors document={q} /></td>
                   <td>{q.client_name}</td>
                   <td>{q.issue_date}</td>
                   <td><span className={`badge ${statusBadgeClass(q.status)}`}>{statusFr(q.status)}</span></td>
                   <td style={{ textAlign: 'right', fontWeight: 700 }}>{fmt(q.total)}</td>
                   <td className="row-actions-cell">
                     <div className="row-actions">
-                      <button type="button" className="secondary" onClick={() => openDetail(q.id)} disabled={detailLoading}>
+                      <button type="button" className="secondary" title={q.status === 'cancelled' ? 'Consulter' : 'Modifier'} aria-label={`${q.status === 'cancelled' ? 'Consulter' : 'Modifier'} ${q.number}`} data-tooltip={q.status === 'cancelled' ? 'Consulter' : 'Modifier'} onClick={() => openDetail(q.id)} disabled={detailLoading}>
                         <Pencil size={14} aria-hidden="true" />
-                        <span>{q.status === 'cancelled' ? 'Consulter' : 'Modifier'}</span>
                       </button>
                       {q.status !== 'cancelled' && (
-                        <button type="button" className="secondary" onClick={() => setConvertId(q.id)} disabled={saving}>
+                        <button type="button" className="secondary" title="Facturer" aria-label={`Facturer ${q.number}`} data-tooltip="Facturer" onClick={() => setConvertId(q.id)} disabled={saving}>
                           <ArrowRight size={14} aria-hidden="true" />
-                          <span>Facturer</span>
                         </button>
                       )}
-                      {q.status !== 'cancelled' && <RowActionsMenu label={`Plus d’actions pour ${q.number}`} actions={[
-                        { key: 'cancel', label: 'Annuler le devis', icon: <Ban size={15} />, tone: 'danger', disabled: saving, onSelect: () => cancelQuote(q.id) },
-                      ]} />}
                       <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
                         undoLabel="Annuler"
                         initialSeconds={10}
                         onConfirm={() => { if (!saving) void deleteQuote(q.id); }}
                       />
+                      <RowActionsMenu label={`Plus d’actions pour ${q.number}`} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => openDetail(q.id) },
+                        ...(q.status !== 'cancelled' ? [{ key: 'cancel', label: 'Annuler le devis', icon: <Ban size={15} />, tone: 'danger' as const, disabled: saving, onSelect: () => cancelQuote(q.id) }] : []),
+                      ]} />
                     </div>
                   </td>
                 </tr>

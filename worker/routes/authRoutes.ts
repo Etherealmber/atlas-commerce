@@ -142,17 +142,32 @@ app.post('/api/auth/login', async (c) => {
   // session/network quotas still apply; normal accounts keep all protections.
   const verifiedDemo = c.env.ATLAS_DEMO === '1' && inDemoScope() && isDemoD1(c.env.DB)
     && username === DEMO_USERNAME && password === DEMO_PASSWORD;
-  await ensureSecurityTables(c.env.DB);
-  // Demo sessions are wiped after 15 minutes of inactivity and never create OTP
-  // attempts; background housekeeping here would only add proxy subrequests.
-  if (!verifiedDemo) {
-    try { await purgeEphemeralSecurityData(c.env.DB); } catch { /* */ }
+  // The public demo enters the app without any D1 user lookup or login write.
+  // The gateway already verified Turnstile and routed to isolated SQLite.
+  if (verifiedDemo) {
+    const ownerUser = getOwnerUsername(c.env);
+    const expected = getPassword(c.env);
+    if (!expected) {
+      return c.json({ success: false, code: 'NO_PASSWORD_CONFIGURED', error: 'Connexion indisponible.' }, 503);
+    }
+    const secretMaterial = await sha256Hex(`owner-key|${ownerUser}|${normalizePassword(expected)}`);
+    const token = await makeTokenV2(DEMO_USERNAME, 'owner', secretMaterial, ip, fingerprint);
+    return c.json({
+      success: true,
+      needs_otp: false,
+      trusted_device: true,
+      token,
+      ip,
+      username: DEMO_USERNAME,
+      role: 'owner',
+      displayName: 'Compte démo',
+    });
   }
 
-  if (!verifiedDemo) {
-    const limitResponse = await credentialAttemptGate(c, username, 'password');
-    if (limitResponse) return limitResponse;
-  }
+  await ensureSecurityTables(c.env.DB);
+  try { await purgeEphemeralSecurityData(c.env.DB); } catch { /* */ }
+  const limitResponse = await credentialAttemptGate(c, username, 'password');
+  if (limitResponse) return limitResponse;
 
   const ownerUser = getOwnerUsername(c.env);
   let role = 'user';
@@ -221,16 +236,6 @@ app.post('/api/auth/login', async (c) => {
     displayName = row.display_name || username;
     accountEmail = String(row?.email || '').trim();
     await c.env.DB.prepare(`UPDATE app_users SET last_login = datetime('now') WHERE id = ?`).bind(row.id).run();
-  }
-
-  // The gateway has already verified Turnstile and routed these credentials to
-  // disposable demo SQLite. Never use this exception for a production request.
-  if (verifiedDemo) {
-    await trustDevice(c.env.DB, fingerprint, ip, username, c.req.header('User-Agent') || '');
-    await recordLogin(c.env.DB, ip, fingerprint, true, ua, true);
-    await writeAudit(c.env.DB, { username, role, action: 'auth.login', entity: 'session', detail: 'demo_sandbox', ip });
-    const token = await makeTokenV2(username, role, secretMaterial, ip, fingerprint);
-    return c.json({ success: true, needs_otp: false, trusted_device: true, token, ip, username, role, displayName });
   }
 
   // v0.7.5 — reprise après auto-déconnexion : même compte + même appareil +

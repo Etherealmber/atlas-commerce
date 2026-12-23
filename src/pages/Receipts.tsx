@@ -1,12 +1,11 @@
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
 import { RowActionsMenu } from '../components/ui/RowActionsMenu';
-import { FileText, Plus, Printer, QrCode } from 'lucide-react';
+import { Eye, FileText, Plus, Printer, QrCode } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { onAgentDraft } from '../lib/agentDraft';
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import DatePicker from '../components/DatePicker';
 import { api, BASE } from '../api';
 import { getToken } from '../auth';
@@ -233,29 +232,20 @@ export default function Receipts() {
                   <td style={{ fontWeight: 700, color: 'var(--success)' }}>{fmt(r.amount)}</td>
                   <td><span className="badge info">{paymentMethodFr(r.payment_method)}</span></td>
                   <td>{r.issue_date}</td>
-                  <td>{r.invoice_id ? <Link to={`/invoices/${r.invoice_id}`} className="ac-number-link"><strong>{r.invoice_number || `#${r.invoice_id}`}</strong></Link> : (r.invoice_number ? <strong>{r.invoice_number}</strong> : '—')}</td>
+                  <td>{r.invoice_number ? <strong>{r.invoice_number}</strong> : (r.invoice_id ? <strong>#{r.invoice_id}</strong> : '—')}</td>
                   <td className="row-actions-cell">
                     <div className="row-actions" style={{ pointerEvents: 'auto' }}>
-                      <button
-                        type="button"
-                        className="secondary"
-                        aria-label="Reçu détail"
-                        title="Reçu détail"
-                        onClick={() => window.open(`${BASE}/api/receipts/${r.id}/print?layout=full&token=${token}`, '_blank', 'noopener,noreferrer')}
-                      >
-                        <Printer size={14} aria-hidden="true" />
-                        <span className="sr-only">Reçu détail</span>
-                      </button>
                       <button
                         type="button"
                         disabled={togglingSituation !== null}
                         aria-pressed={Number(r.include_client_situation) === 1}
                         className={`secondary receipt-situation-toggle ${Number(r.include_client_situation) === 1 ? 'is-on' : 'is-off'}`}
-                        title="Active ou désactive le QR situation client pour ce reçu uniquement"
+                        title={Number(r.include_client_situation) === 1 ? 'Situation QR : activée' : 'Situation QR : désactivée'}
+                        aria-label={Number(r.include_client_situation) === 1 ? 'Désactiver la situation QR' : 'Activer la situation QR'}
+                        data-tooltip={Number(r.include_client_situation) === 1 ? 'Situation QR : activée' : 'Situation QR : désactivée'}
                         onClick={() => toggleSituation(r)}
                       >
                         <QrCode size={14} aria-hidden="true" />
-                        <span>{Number(r.include_client_situation) === 1 ? 'Situation QR : activée' : 'Situation QR : désactivée'}</span>
                       </button>
                       <TimedUndoDelete iconOnly width="34px"
                         deleteLabel="Supprimer"
@@ -264,6 +254,8 @@ export default function Receipts() {
                         onConfirm={() => requestDelete(r.id)}
                       />
                       <RowActionsMenu label={`Plus d’actions pour ${r.number}`} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => window.open(`${BASE}/api/receipts/${r.id}/print?layout=full&token=${token}`, '_blank', 'noopener,noreferrer') },
+                        { key: 'print', label: 'Reçu détail', icon: <Printer size={15} />, onSelect: () => window.open(`${BASE}/api/receipts/${r.id}/print?layout=full&token=${token}`, '_blank', 'noopener,noreferrer') },
                         { key: 'minimal', label: 'Ticket minimal', icon: <FileText size={15} />, onSelect: () => window.open(`${BASE}/api/receipts/${r.id}/print?layout=minimal&token=${token}`, '_blank', 'noopener,noreferrer') },
                       ]} />
                     </div>

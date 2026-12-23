@@ -59,8 +59,8 @@ export function AlertsPanel() {
                   <input type="checkbox" checked={!!r.enabled} disabled={busyKey === r.key} onChange={(e) => void save(r, { enabled: e.target.checked ? 1 : 0 })} />
                 </td>
                 <td className="row-actions-cell">
-                  <div className="row-actions"><button type="button" className="secondary" style={{ padding: '2px 10px', fontSize: 12 }} disabled={busyKey === r.key} onClick={() => void api.saveAlertSetting({ ...r, test: true }).then(() => alert('Test envoyé aux webhooks.'))}>
-                    <Send size={14} aria-hidden="true" /><span>Tester</span>
+                  <div className="row-actions"><button type="button" className="secondary" style={{ padding: '2px 10px', fontSize: 12 }} disabled={busyKey === r.key} title="Tester" aria-label={`Tester l’alerte ${r.label || r.key}`} data-tooltip="Tester" onClick={() => void api.saveAlertSetting({ ...r, test: true }).then(() => alert('Test envoyé aux webhooks.'))}>
+                    <Send size={14} aria-hidden="true" />
                   </button></div>
                 </td>
               </tr>

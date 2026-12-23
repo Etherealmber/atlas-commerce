@@ -913,26 +913,30 @@ export default function Attendance() {
                         type="button"
                         className="secondary"
                         disabled={!!r.check_in || busyId === r.employee_id}
+                        title="Entrée"
+                        aria-label={`Pointage entrée ${r.name || ''}`.trim()}
+                        data-tooltip="Entrée"
                         onClick={() => checkIn(r.employee_id)}
                       >
                         <LogIn size={14} aria-hidden="true" />
-                        <span>Entrée</span>
                       </button>
                       <button
                         type="button"
                         className="secondary"
                         disabled={!r.check_in || !!r.check_out || busyId === r.employee_id}
+                        title="Sortie"
+                        aria-label={`Pointage sortie ${r.name || ''}`.trim()}
+                        data-tooltip="Sortie"
                         onClick={() => checkOut(r.employee_id)}
                       >
                         <LogOut size={14} aria-hidden="true" />
-                        <span>Sortie</span>
                       </button>
 
-                      <button type="button" className="secondary" onClick={() => openEdit(r)}>
+                      <button type="button" className="secondary" title="Modifier" aria-label={`Modifier le pointage de ${r.name || 'cet employé'}`} data-tooltip="Modifier" onClick={() => openEdit(r)}>
                         <Pencil size={14} aria-hidden="true" />
-                        <span>Modifier</span>
                       </button>
                       <RowActionsMenu label={`Plus d’actions pour ${r.name || 'cet employé'}`} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <FileText size={15} />, onSelect: () => openEdit(r) },
                         { key: 'mobile', label: 'Pointage mobile', icon: <Smartphone size={15} />, disabled: !!r.check_out || busyId === r.employee_id, onSelect: () => { void handleMobileSelfCheck(r.employee_id, r.check_in ? 'out' : 'in'); } },
                         { key: 'record', label: 'Fiche de présence', icon: <FileText size={15} />, onSelect: () => { void loadRecord(r, 'cycle'); } },
                       ]} />

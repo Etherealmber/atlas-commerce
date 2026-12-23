@@ -128,15 +128,21 @@ describe('Balance reports dialog & QuickSale modern row actions', () => {
       await Promise.resolve();
     });
 
-    const buttons = Array.from(host.querySelectorAll('table tbody button'));
-    const toutPayer = buttons.find((b) => b.textContent?.includes('Tout payer'));
+    const rowActions = host.querySelector('table tbody .row-actions')!;
+    const buttons = Array.from(rowActions.querySelectorAll('button'));
+    const toutPayer = buttons.find((b) => b.getAttribute('aria-label')?.startsWith('Tout payer'));
     expect(toutPayer).toBeTruthy();
     expect(toutPayer!.classList.contains('secondary')).toBe(true);
     expect(toutPayer!.classList.contains('success')).toBe(false);
+    expect(toutPayer!.textContent).toBe('');
+    expect(toutPayer!.getAttribute('data-tooltip')).toBe('Tout payer');
 
-    expect(buttons).toHaveLength(3); // edit, full payment and overflow; timed delete is checked separately
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour VR-2026-0042"]')!.click());
+    // Icon-only actions: edit, full payment, delete, then overflow as rightmost.
+    expect(buttons).toHaveLength(4);
+    expect(buttons[3].getAttribute('aria-label')).toBe('Plus d’actions pour VR-2026-0042');
+    await act(async () => buttons[3].click());
     const menu = document.body.querySelector('[role="menu"]');
+    expect(menu?.textContent).toContain('Voir détails');
     expect(menu?.textContent).toContain('Paiement partiel');
     expect(menu?.textContent).toContain('Bon de livraison');
     expect(menu?.textContent).toContain('Annuler le ticket');
@@ -146,6 +152,7 @@ describe('Balance reports dialog & QuickSale modern row actions', () => {
 
     const timedDelete = host.querySelector('table tbody [data-atlas-delete="1"]');
     expect(timedDelete).toBeTruthy();
+    expect(host.querySelector('table tbody a.ac-number-link')).toBeNull();
   });
 });
 
@@ -155,9 +162,11 @@ it('keeps integration row actions direct and requires destructive confirmation',
   const revoke = vi.spyOn(api, 'deleteApiKey').mockResolvedValue({} as any);
   const remove = vi.spyOn(api, 'deleteWebhook').mockResolvedValue({} as any);
   await act(async () => root.render(createElement(AppDialogsProvider, null, createElement(IntegrationsPanel))));
-  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.row-actions button')].find(item => item.textContent === label)!;
+  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.row-actions button')].find(item => item.getAttribute('aria-label')?.startsWith(label))!;
   expect(button('Révoquer').querySelector('svg')).not.toBeNull();
+  expect(button('Révoquer').textContent).toBe('');
   expect(button('Supprimer').querySelector('svg')).not.toBeNull();
+  expect(button('Supprimer').textContent).toBe('');
   await act(async () => button('Révoquer').click());
   expect(document.body.textContent).toContain('Cette clé API ne pourra plus être utilisée.');
   expect(revoke).not.toHaveBeenCalled();
@@ -176,7 +185,9 @@ it('keeps the webhook alert test direct and executes the same test action', asyn
   vi.stubGlobal('alert', vi.fn());
   await act(async () => root.render(createElement(AlertsPanel)));
   const test = host.querySelector<HTMLButtonElement>('.row-actions button')!;
-  expect(test.textContent).toBe('Tester');
+  expect(test.textContent).toBe('');
+  expect(test.getAttribute('aria-label')).toContain('Tester');
+  expect(test.getAttribute('data-tooltip')).toBe('Tester');
   expect(test.querySelector('svg')).not.toBeNull();
   await act(async () => test.click());
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ key: 'stock_low', test: true }));

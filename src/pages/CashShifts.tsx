@@ -17,6 +17,7 @@ import PageSkeleton from '../components/PageSkeleton';
 import { fmtMoney } from '../lib/money';
 import { MetricSpark, MetricTrend } from '../components/MetricSpark';
 import Select from '../components/ui/Select';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 
 const DENOMINATIONS = [200, 100, 50, 20, 10, 5, 2, 1, 0.5];
 
@@ -348,19 +349,17 @@ export default function CashShifts() {
                   <div className="ac-ops-row-actions">
                     <button
                       type="button"
-                      className="secondary"
-                      onClick={() => void selectShift(Number(s.id))}
-                    >
-                      <Eye size={14} aria-hidden="true" /><span>Détails</span>
-                    </button>
-                    <button
-                      type="button"
                       className="secondary ac-erp-btn-ico"
+                      title="Rapport X"
+                      aria-label={`Rapport X du poste #${s.id}`}
+                      data-tooltip="Rapport X"
                       onClick={() => openReportWindow(Number(s.id), 'x')}
                     >
                       <Printer size={13} aria-hidden="true" />
-                      <span>Rapport X</span>
                     </button>
+                    <RowActionsMenu label={`Plus d’actions pour le poste #${s.id}`} actions={[
+                      { key: 'details', label: 'Voir détails', icon: <Eye size={14} />, onSelect: () => void selectShift(Number(s.id)) },
+                    ]} />
                   </div>
                 </li>
               ))}
@@ -645,26 +644,28 @@ export default function CashShifts() {
                       <button
                         type="button"
                         className="secondary"
-                        onClick={() => void selectShift(Number(s.id))}
-                      >
-                        <Eye size={14} aria-hidden="true" /><span>Voir</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="secondary"
+                        title="Rapport X"
+                        aria-label={`Rapport X du poste #${s.id}`}
+                        data-tooltip="Rapport X"
                         onClick={() => openReportWindow(Number(s.id), 'x')}
                       >
-                        <Printer size={14} aria-hidden="true" /><span>Rapport X</span>
+                        <Printer size={14} aria-hidden="true" />
                       </button>
                       {s.status === 'closed' && isOwnerOrAdmin && (
                         <button
                           type="button"
                           className="secondary"
+                          title="Réimprimer Z"
+                          aria-label={`Réimprimer Z du poste #${s.id}`}
+                          data-tooltip="Réimprimer Z"
                           onClick={() => openReportWindow(Number(s.id), 'z', true)}
                         >
-                          <Printer size={14} aria-hidden="true" /><span>Réimprimer Z</span>
+                          <Printer size={14} aria-hidden="true" />
                         </button>
                       )}
+                      <RowActionsMenu label={`Plus d’actions pour le poste #${s.id}`} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <Eye size={14} />, onSelect: () => void selectShift(Number(s.id)) },
+                      ]} />
                     </div>
                   </td>
                 </tr>

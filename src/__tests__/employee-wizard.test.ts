@@ -57,7 +57,7 @@ it('uses 9 steps (incl. Déclaration CNSS) and omits Fiche and Situation buttons
   } as any);
   await act(async () => root.render(createElement(Employees)));
   await act(async () => { await Promise.resolve(); });
-  const editTrigger = host.querySelector<HTMLElement>('tbody [role="button"]')!;
+  const editTrigger = host.querySelector<HTMLElement>('tbody [aria-label^="Modifier"]')!;
   expect(editTrigger).toBeTruthy();
   await act(async () => editTrigger.click());
   expect(dialog().querySelector('.employee-wizard__count')?.textContent?.trim()).toBe('1 / 9');

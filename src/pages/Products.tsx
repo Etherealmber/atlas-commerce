@@ -19,7 +19,7 @@ import ListPager from '../components/ui/ListPager';
 import NumberField from '../components/NumberField';
 import VirtualTableBody, { VirtualScroll } from '../components/VirtualTableBody';
 import { canAccessAdminSettings, canSell, sanitizePreviewUrl } from '../auth';
-import { Check, LayoutGrid, List, Pencil, Plus, SlidersHorizontal, Sparkles, Tags, ZoomIn } from 'lucide-react';
+import { Check, Eye, LayoutGrid, List, Pencil, Plus, SlidersHorizontal, Sparkles, Tags, ZoomIn } from 'lucide-react';
 import ProductArtwork, { productImageUrl } from '../components/ProductArtwork';
 import ImageLightbox from '../components/ui/ImageLightbox';
 import { phoneStockIsLow, phoneStockQuantity } from '../mobile/phoneStock';
@@ -778,22 +778,23 @@ export default function Products() {
                         {stockState === 'untracked' ? 'Non suivi' : stockState === 'out' ? 'Rupture' : stockState === 'low' ? 'Stock bas' : 'En stock'}
                       </span>
                     </div>
-                    <Link to={`/products/${p.id}/historique`} className="pc-body">
+                    <div className="pc-body">
                       <strong className="pc-name">{p.name}</strong>
                       <span className="pc-ref">{p.sku || p.barcode || 'Sans référence'}{p.category ? ` · ${categoryLabel(p.category)}` : ''}</span>
                       <span className="pc-meta">
                         {!hideMoney && p.price != null ? <b className="pc-price">{fmt(p.price)} MAD</b> : <span />}
                         <span className={`pc-qty pc-qty--${stockState}`}>{p.track_inventory ? localizedStockLabel(p) : '—'}</span>
                       </span>
-                    </Link>
+                    </div>
                     <div className="pc-actions">
-                      <button type="button" className="secondary pc-act pc-act--label" title={`Modifier ${p.name}`} aria-label={`Modifier ${p.name}`} onClick={() => openEdit(p)}><Pencil size={15} aria-hidden="true" /><span>Modifier</span></button>
-                      {!!p.track_inventory && <button type="button" className="secondary pc-act" title="Ajuster le stock" aria-label={`Ajuster le stock de ${p.name}`} onClick={() => { setModalError(''); setAdjustProduct(p); }}><SlidersHorizontal size={15} aria-hidden="true" /></button>}
-                      <RowActionsMenu label={`Plus d’actions pour ${p.name}`} actions={[
-                        { key: 'label', label: 'Étiquette', icon: <Tags size={15} />, onSelect: () => setLabelProduct(p) },
-                      ]} />
+                      <button type="button" className="secondary pc-act pc-act--label" title={`Modifier ${p.name}`} aria-label={`Modifier ${p.name}`} data-tooltip={`Modifier ${p.name}`} onClick={() => openEdit(p)}><Pencil size={15} aria-hidden="true" /></button>
+                      {!!p.track_inventory && <button type="button" className="secondary pc-act" title="Ajuster le stock" aria-label={`Ajuster le stock de ${p.name}`} data-tooltip="Ajuster le stock" onClick={() => { setModalError(''); setAdjustProduct(p); }}><SlidersHorizontal size={15} aria-hidden="true" /></button>}
                       <span className="pc-actions-spacer" />
                       <TimedUndoDelete iconOnly width="32px" deleteLabel={`Supprimer ${p.name}`} undoLabel="Annuler la suppression" initialSeconds={10} onConfirm={() => deleteOne(p.id)} />
+                      <RowActionsMenu label={`Plus d’actions pour ${p.name}`} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => navigate(`/products/${p.id}/historique`) },
+                        { key: 'label', label: 'Étiquette', icon: <Tags size={15} />, onSelect: () => setLabelProduct(p) },
+                      ]} />
                     </div>
                   </article>
                 );
@@ -845,7 +846,7 @@ export default function Products() {
                 maxHeight={560}
                 getKey={(p) => p.id}
                 renderRow={(p) => (
-                  <tr className="product-table-row" onClick={(event) => { if (!(event.target as HTMLElement).closest('button, a, input, label, [role="button"]')) navigate(`/products/${p.id}/historique`); }}>
+                  <tr className="product-table-row">
                     <td>
                       <input
                         type="checkbox"
@@ -856,7 +857,7 @@ export default function Products() {
                       />
                     </td>
                     <td>
-                      <Link className="product-list-open pc-list-open" to={`/products/${p.id}/historique`}><ProductArtwork url={p.image_url} largeImageProductId={p.image_inline_large ? p.id : undefined} alt="" className="pc-list-art" /><span className="pc-list-text" translate="no"><strong>{p.name}</strong>{p.description ? <small>{p.description}</small> : null}</span></Link>
+                      <div className="product-list-open pc-list-open"><ProductArtwork url={p.image_url} largeImageProductId={p.image_inline_large ? p.id : undefined} alt="" className="pc-list-art" /><span className="pc-list-text" translate="no"><strong>{p.name}</strong>{p.description ? <small>{p.description}</small> : null}</span></div>
                     </td>
                     <td><span className="sku-mono">{p.sku || '—'}</span></td>
                     <td translate="no">{p.category ? categoryLabel(p.category) : '—'}</td>
@@ -888,18 +889,13 @@ export default function Products() {
                     <td className="row-actions-cell">
                       <div className="row-actions row-actions--inline pc-row-actions">
                       {!!p.track_inventory && (
-                        <button type="button" className="secondary pc-row-act" title="Ajuster le stock" onClick={() => { setModalError(''); setAdjustProduct(p); }}>
+                        <button type="button" className="secondary pc-row-act" title="Ajuster le stock" aria-label={`Ajuster le stock de ${p.name}`} data-tooltip="Ajuster le stock" onClick={() => { setModalError(''); setAdjustProduct(p); }}>
                           <SlidersHorizontal size={14} aria-hidden="true" />
-                          <span>Ajuster</span>
                         </button>
                       )}
-                      <button type="button" className="secondary pc-row-act" title={`Modifier ${p.name}`} onClick={() => openEdit(p)}>
+                      <button type="button" className="secondary pc-row-act" title={`Modifier ${p.name}`} aria-label={`Modifier ${p.name}`} data-tooltip={`Modifier ${p.name}`} onClick={() => openEdit(p)}>
                         <Pencil size={14} aria-hidden="true" />
-                        <span>Modifier</span>
                       </button>
-                      <RowActionsMenu label={`Plus d’actions pour ${p.name}`} actions={[
-                        { key: 'label', label: 'Étiquette', icon: <Tags size={15} />, onSelect: () => setLabelProduct(p) },
-                      ]} />
                       <TimedUndoDelete
                         key={`del-${p.id}`}
                         iconOnly
@@ -909,6 +905,10 @@ export default function Products() {
                         initialSeconds={10}
                         onConfirm={() => deleteOne(p.id)}
                       />
+                      <RowActionsMenu label={`Plus d’actions pour ${p.name}`} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => navigate(`/products/${p.id}/historique`) },
+                        { key: 'label', label: 'Étiquette', icon: <Tags size={15} />, onSelect: () => setLabelProduct(p) },
+                      ]} />
                       </div>
                     </td>
                   </tr>
