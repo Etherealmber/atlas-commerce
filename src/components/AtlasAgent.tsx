@@ -1850,14 +1850,11 @@ export default function AtlasAgent() {
           <div className="atlas-agent-head-actions">
 <button type="button" className="atlas-agent-iconbtn" aria-label={expanded ? 'Réduire le panneau' : 'Agrandir le panneau'} aria-pressed={expanded} title={expanded ? 'Réduire' : 'Agrandir'} onClick={() => setExpanded((value) => !value)}>{expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
 <button type="button" className="atlas-agent-iconbtn atlas-agent-new" disabled={busy} aria-label="Nouvelle conversation" title="Nouvelle conversation" onClick={() => switchThread(newThreadId())}><Plus size={18} /></button>
-<RowActionsMenu label="Plus d’actions de l’agent" actions={[{
-              key: 'extras', label: showExtras ? 'Masquer les raccourcis' : 'Afficher les raccourcis', icon: <Eye size={16} />, checked: showExtras,
-              onSelect: () => setShowExtras((value) => {
-                const next = !value;
-                try { localStorage.setItem('atlas_agent_show_extras', next ? '1' : '0'); } catch { /* */ }
-                return next;
-              }),
-            }]} />
+<button type="button" className="atlas-agent-iconbtn" aria-label={showExtras ? 'Masquer les raccourcis' : 'Afficher les raccourcis'} data-tooltip={showExtras ? 'Masquer les raccourcis' : 'Afficher les raccourcis'} onClick={() => setShowExtras((value) => {
+              const next = !value;
+              try { localStorage.setItem('atlas_agent_show_extras', next ? '1' : '0'); } catch { /* */ }
+              return next;
+            })}><Eye size={16} /></button>
             <button type="button" className="atlas-agent-close" aria-label="Fermer" title="Fermer" onClick={() => {
           setOpen(false);
           try {

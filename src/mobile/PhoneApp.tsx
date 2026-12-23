@@ -1990,7 +1990,7 @@ function PhoneAgentMobileReady({ onNavigate, onBack, onTheme, onProductCreated, 
           <button type="button" disabled={busy} title="Historique" aria-label="Historique des discussions" onClick={() => setDialog('history')}><History size={21} /></button>
           <button type="button" disabled={busy || deletingHistory || !!partialReply || preparePending || pendingReply.kind !== 'none'} title="Nouvelle discussion" aria-label="Nouvelle discussion" onClick={newConversation}><MessageSquarePlus size={21} /></button>
           <button type="button" disabled={refreshing} title="Actualiser le contexte" aria-label="Actualiser le contexte" onClick={() => void refreshContext()}><RefreshCw size={21} /></button>
-          <RowActionsMenu label="Plus d’actions Atlas Agent" actions={[{ key: 'quota', label: 'Quota IA', icon: <Hourglass size={16} aria-hidden="true" />, onSelect: () => void openQuota() }]} />
+          <button type="button" disabled={busy} title="Quota IA" aria-label="Quota IA" onClick={() => void openQuota()}><Hourglass size={16} aria-hidden="true" /></button>
         </div>
         </>}
       </nav>

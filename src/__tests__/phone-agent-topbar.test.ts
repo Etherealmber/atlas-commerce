@@ -184,8 +184,7 @@ it('refreshes real context endpoints and displays actual quota or failure', asyn
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Actualiser le contexte"]')!.click());
   expect(host.textContent).toContain('Contexte actualisé');
   const openQuota = async () => {
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions Atlas Agent"]')!.click());
-    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Quota IA')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quota IA"]')!.click());
   };
   await openQuota();
   expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('12 / 100');

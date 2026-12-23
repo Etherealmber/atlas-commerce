@@ -9,6 +9,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const BROWSER_SNIPPETS = new Set(['desktop-pilot-webview.ts', 'desktop-v3-webview.ts']);
 
@@ -24,11 +25,11 @@ function walk(dir: string, out: string[] = []): string[] {
 
 describe('worker fetch redirect mode', () => {
   it("no worker module passes redirect: 'error' to fetch", () => {
-    const root = new URL('../', import.meta.url).pathname;
+    const root = fileURLToPath(new URL('../', import.meta.url));
     const offenders = walk(root)
-      .filter((p) => !BROWSER_SNIPPETS.has(p.split('/').pop() || ''))
+      .filter((p) => !BROWSER_SNIPPETS.has(p.split(/[\\/]/).pop() || ''))
       .filter((p) => /redirect:\s*['"]error['"]/.test(readFileSync(p, 'utf8')))
-      .map((p) => p.slice(root.length));
+      .map((p) => p.slice(root.length).replace(/^[/\\]/, ''));
     expect(offenders).toEqual([]);
   });
 
