@@ -9,6 +9,11 @@
 
 import { currentDataScope, scopedKey } from './dataScope';
 import {
+  getRivetReadCacheValue,
+  setRivetReadCacheValue,
+  type RivetReadCacheClientFactory,
+} from './rivetReadCache';
+import {
   UpstashRedisError,
   UpstashRedisRestCache,
   upstashFailureCategory,
@@ -21,6 +26,9 @@ import {
 
 export type CacheProviderBindings = UpstashRedisConfig & {
   CACHE_BACKEND?: string;
+  RIVET_READ_CACHE_BACKEND?: string;
+  RIVET_ENDPOINT?: string;
+  RIVET_TOKEN?: string;
 };
 
 export type CacheOperation = 'generation_read' | 'generation_bump' | 'cache_read' | 'cache_write';
@@ -464,7 +472,12 @@ export async function bumpCacheGen(
   }
 }
 
-export async function kvGetJson<T>(kv: KVNamespace | undefined, key: string, env?: CacheProviderBindings): Promise<T | null> {
+export async function kvGetJson<T>(
+  kv: KVNamespace | undefined,
+  key: string,
+  env?: CacheProviderBindings,
+  rivetFactory?: RivetReadCacheClientFactory,
+): Promise<T | null> {
   const backend = cacheBackend(kv, env);
   const localKey = `${backend.identity}:${key}`;
   const hit = memGet<T>(localKey);
@@ -476,7 +489,23 @@ export async function kvGetJson<T>(kv: KVNamespace | undefined, key: string, env
   try {
     let raw: string | null = null;
     if (backend.kind === 'upstash') {
-      raw = await backend.client.get(scopedKey(key));
+      // Rivet serves hot shared reads first; Upstash remains the fallback and
+      // the source of the generation used in the versioned key.
+      const sharedKey = scopedKey(key);
+      const rivet = await getRivetReadCacheValue(env, sharedKey, rivetFactory);
+      if (rivet.hit) {
+        let parsedRivet: T | null = null;
+        try {
+          const candidate = JSON.parse(rivet.value) as T;
+          if (candidate != null) parsedRivet = candidate;
+        } catch { /* malformed Rivet value: fall back to Upstash */ }
+        if (parsedRivet != null) {
+          recordCacheMetric(backend, 'hits');
+          memPut(localKey, parsedRivet, DEFAULT_CACHE_TTL);
+          return parsedRivet;
+        }
+      }
+      raw = await backend.client.get(sharedKey);
       clearUpstashFailure(backend);
     } else if (backend.kind === 'kv' && canKvRead()) {
       kvReadBudget++;
@@ -516,6 +545,7 @@ export async function kvPutJson(
   value: unknown,
   ttlSeconds: number,
   env?: CacheProviderBindings,
+  rivetFactory?: RivetReadCacheClientFactory,
 ): Promise<void> {
   const ttl = Math.max(60, Math.min(86400, Math.floor(ttlSeconds || DEFAULT_CACHE_TTL)));
   const backend = cacheBackend(kv, env);
@@ -541,8 +571,12 @@ export async function kvPutJson(
   }
 
   if (backend.kind === 'upstash') {
+    const sharedKey = scopedKey(key);
+    // Write both providers in parallel: Rivet is the fast shared read layer,
+    // Upstash stays the invalidation source and fallback.
+    const rivetWrite = setRivetReadCacheValue(env, sharedKey, serialized, ttl, rivetFactory);
     try {
-      const written = await backend.client.set(scopedKey(key), serialized, ttl);
+      const written = await backend.client.set(sharedKey, serialized, ttl);
       if (written) clearUpstashFailure(backend);
       recordCacheMetric(backend, written ? 'writes' : 'skipped_writes');
     } catch (error) {
@@ -551,6 +585,7 @@ export async function kvPutJson(
       recordUpstashFailure(backend, 'cache_write', error);
       /* Cache writes are best-effort; the application response remains authoritative. */
     }
+    await rivetWrite;
     return;
   }
 
@@ -601,6 +636,7 @@ export async function doCacheGet<T>(
   ttlSeconds: number,
   env?: CacheProviderBindings,
   generationSnapshot?: number | null,
+  rivetFactory?: RivetReadCacheClientFactory,
 ): Promise<T | null> {
   // Generic cache traffic is served by isolate memory / the selected shared
   // cache provider. Routes may pass a generation captured before their D1 read.
@@ -613,7 +649,7 @@ export async function doCacheGet<T>(
     return null;
   }
   const memKey = `${key}:g${generation}`;
-  const hit = await kvGetJson<T>(kv, memKey, env);
+  const hit = await kvGetJson<T>(kv, memKey, env, rivetFactory);
   if (hit != null) memPut(`${backend.identity}:${memKey}`, hit, ttlSeconds);
   return hit;
 }
@@ -625,6 +661,7 @@ export async function doCachePut(
   ttlSeconds: number,
   generation: number | null,
   env?: CacheProviderBindings,
+  rivetFactory?: RivetReadCacheClientFactory,
 ): Promise<void> {
   const ttl = Math.max(30, Math.min(3600, Math.floor(ttlSeconds || DEFAULT_CACHE_TTL)));
   if (generation === null || !Number.isSafeInteger(generation) || generation < 1) {
@@ -632,7 +669,7 @@ export async function doCachePut(
     return;
   }
   const memKey = `${key}:g${generation}`;
-  await kvPutJson(kv, memKey, value, ttl, env);
+  await kvPutJson(kv, memKey, value, ttl, env, rivetFactory);
 }
 
 export async function invalidateDashboardCache(

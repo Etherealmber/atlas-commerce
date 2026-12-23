@@ -98,6 +98,9 @@
     "ENVIRONMENT": "production",
     "CACHE_BACKEND": "upstash",
     "RIVET_ENDPOINT": "https://haytamhgghts02-api.onrivet.dev",
+    // Hot shared reads go to the Rivet readCache Actor; Upstash stays the
+    // invalidation source and fallback. Falls back automatically if the Actor is absent.
+    "RIVET_READ_CACHE_BACKEND": "rivet",
     // Agent conversations and transcripts use Supabase only; missing credentials fail closed.
     // Existing R2 history is not imported or deleted. Agent encryption key is a Worker secret.
     "AGENT_HISTORY_STORAGE": "supabase",
