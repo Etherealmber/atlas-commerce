@@ -403,8 +403,9 @@ html body .ac-products .pc-actions .ac-timed-delete-btn:not(#pc-a):not(#pc-b):no
 html body .ac-products .pc-actions .ac-timed-delete:not(#pc-a) svg { stroke: currentColor !important; fill: none !important; }
 
 /* ── List view: product photo in the name column ────────────────────────── */
-html body .ac-products a.pc-list-open:not(#pc-a) {
+html body .ac-products .pc-list-open:not(#pc-a) {
   display: flex !important;
+  flex-direction: row !important;
   align-items: center !important;
   gap: 12px !important;
   min-width: 220px;
@@ -412,6 +413,8 @@ html body .ac-products a.pc-list-open:not(#pc-a) {
   color: var(--pc-ink) !important;
   text-decoration: none !important;
 }
+html body .ac-products .pc-list-open:not(#pc-a) > .pc-list-art { flex: 0 0 40px !important; }
+html body .ac-products .pc-list-open:not(#pc-a) > .pc-list-text { flex: 1 1 auto; min-width: 0; }
 html body .ac-products .product-artwork.pc-list-art:not(#pc-a) {
   width: 40px !important;
   height: 40px !important;

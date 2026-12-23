@@ -9,6 +9,7 @@ import { normalizeInventoryRole, roleCanSeeFinancial } from '../lib/inventory-po
 import { nextDocumentNumber } from '../lib/numbering';
 import { normalizeProductImageReference } from '../lib/product-images';
 import { proactiveFtsHealth } from '../lib/reliability';
+import { doCacheGet, doCachePut, getCacheGen, hasLiveCache } from '../lib/cache';
 import { afterBusinessMutation, listR2Prefix } from '../lib/delete-coord';
 import { prepareDeletedAccountTombstone, purgeDeletedAccountFromBackups } from './backups';
 import { cascadeDeleteInvoice, ensurePaymentHistoryTable, ensureReceiptsTable } from '../lib/ledgerHelpers';
@@ -558,6 +559,12 @@ function gateStockRole(c: any): { ok: true; username: string } | { ok: false; st
 app.get('/api/alerts', async (c) => {
   const gate = gateStockRole(c);
   if (!gate.ok) return c.json({ success: false, error: gate.error }, gate.status as any);
+  const cacheEnabled = hasLiveCache(c.env);
+  const cacheGeneration = cacheEnabled ? await getCacheGen(c.env.CACHE, c.env) : null;
+  if (cacheEnabled) {
+    const hit = await doCacheGet<any[]>(c.env.CACHE, 'alerts:center', 20, c.env, cacheGeneration);
+    if (hit) return c.json({ success: true, data: hit, meta: { cached: true } }, 200, { 'Cache-Control': 'private, max-age=10' });
+  }
   const db = c.env.DB;
   await ensureProductRequestsTable(db);
   // Legacy databases may predate stock-lot migrations. Do not issue the same
@@ -597,7 +604,11 @@ app.get('/api/alerts', async (c) => {
   } catch { /* tables may be missing on fresh DBs */ }
   const order: Record<string, number> = { high: 0, medium: 1, low: 2 };
   alerts.sort((a, b) => (order[a.severity] ?? 3) - (order[b.severity] ?? 3));
-  return c.json({ success: true, data: alerts.slice(0, 40), meta: { count: alerts.length, today } });
+  const data = alerts.slice(0, 40);
+  if (cacheEnabled) {
+    await doCachePut(c.env.CACHE, 'alerts:center', data, 20, cacheGeneration, c.env);
+  }
+  return c.json({ success: true, data, meta: { count: alerts.length, today } }, 200, { 'Cache-Control': 'private, max-age=10' });
 });
 
 app.get('/api/stock/product-requests', async (c) => {

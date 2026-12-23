@@ -2,7 +2,10 @@ import { Check as TriageCheck } from 'lucide-react';
 import { X as SweepX } from 'lucide-react';
 import TopPageActions from '../components/TopPageActions';
 import {
+  AlertTriangle,
+  Bell,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   Package,
   PackagePlus,
@@ -11,7 +14,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useUi } from '../components/AppDialogs';
 import { ImageWorkbench } from '../components/ProductImageEditor';
@@ -40,6 +43,22 @@ type Action = {
   meta_json?: string;
 };
 
+type AlertRow = {
+  kind: string;
+  severity?: string;
+  label: string;
+  href?: string;
+};
+
+const ALERT_KIND_LABEL: Record<string, string> = {
+  rupture: 'Rupture de stock',
+  stock_bas: 'Stock bas',
+  lot_expire: 'Lot expiré',
+  lot_bientot: 'Lot bientôt expiré',
+  facture_echue: 'Facture échue',
+  demande_produit: 'Demande produit',
+};
+
 function parseMeta(a: Action): any {
   try {
     return a.meta_json ? JSON.parse(a.meta_json) : {};
@@ -66,8 +85,10 @@ function autoSku(name: string, barcode: string): string {
 
 export default function Actions() {
   const { toast, prompt } = useUi();
+  const navigate = useNavigate();
   const [tab, setTab] = useState<'pending' | 'done' | 'all'>('pending');
   const [rows, setRows] = useState<Action[]>([]);
+  const [alerts, setAlerts] = useState<AlertRow[]>([]);
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 20;
   useEffect(() => { setPage(0); }, [tab]);
@@ -120,10 +141,18 @@ export default function Actions() {
     }
   };
 
+  const loadAlerts = useCallback(async () => {
+    try {
+      const res = await api.getAlerts();
+      setAlerts((res.data || []) as AlertRow[]);
+    } catch { /* keep last alerts */ }
+  }, []);
+
   const load = useCallback(async (soft = false) => {
     if (soft) setRefreshing(true);
     else setLoading(true);
     setErr('');
+    void loadAlerts();
     try {
       const res = await api.listMobileActions({
         status: tab === 'all' ? 'all' : tab === 'done' ? 'done' : 'pending',
@@ -136,7 +165,7 @@ export default function Actions() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [tab]);
+  }, [tab, loadAlerts]);
 
   useEffect(() => {
     load();
@@ -461,6 +490,44 @@ export default function Actions() {
           </div>
         </div>
       </header>
+
+      {alerts.length > 0 && (
+        <section className="ac-panel" aria-label="Alertes en cours" style={{ marginBottom: 14 }}>
+          <div className="ac-panel-head" style={{ gap: '12px' }}>
+            <span className="ac-status-pill is-warn"><Bell size={13} aria-hidden="true" /> Alertes</span>
+            <div className="ac-erp-actions-row">
+              <span className="ac-panel-count">{alerts.length} alerte{alerts.length > 1 ? 's' : ''}</span>
+            </div>
+          </div>
+          <ul className="ac-erp-open-list">
+            {alerts.map((a, idx) => {
+              const kind = String(a.kind || 'alerte');
+              const label = ALERT_KIND_LABEL[kind] || kind.replace(/_/g, ' ');
+              const tone = a.severity === 'high' ? 'is-stock' : a.severity === 'medium' ? 'is-product' : 'is-invoice';
+              return (
+                <li key={`${kind}-${idx}`} className="ac-erp-open-item">
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', flex: '1 1 260px', minWidth: 0 }}>
+                    <div className={`ac-action-ico ${tone}`}>
+                      <AlertTriangle size={17} aria-hidden="true" />
+                    </div>
+                    <div className="ac-erp-open-meta">
+                      <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em', fontSize: '0.7rem', fontWeight: 700 }}>
+                        {label}
+                      </span>
+                      <strong>{a.label}</strong>
+                    </div>
+                  </div>
+                  <div className="ac-erp-actions-row">
+                    <button type="button" onClick={() => navigate(a.href || '/products')}>
+                      Voir <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       {/* 4 Dashboard KPI Bento Cards */}
       <section className="ac-metric-grid" aria-label="Résumé des actions">

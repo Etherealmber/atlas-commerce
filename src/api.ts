@@ -43,10 +43,21 @@ const GET_CACHE_TTL: Record<string, number> = {
   '/api/categories': 120_000,
   '/api/units': 120_000,
   '/api/stock-locations': 60_000,
+  '/api/inventory/locations': 60_000,
   '/api/nav-badges': 15_000,
   '/api/alerts': 15_000,
   '/api/auth/me': 15_000,
   '/api/hub/snapshot': 10_000,
+  '/api/dashboard': 20_000,
+  '/api/invoices': 20_000,
+  '/api/bills': 20_000,
+  '/api/receipts': 20_000,
+  '/api/clients': 20_000,
+  '/api/vendors': 20_000,
+  '/api/employees': 20_000,
+  '/api/mobile-actions': 10_000,
+  '/api/reports/aging': 20_000,
+  '/api/inventory/reorder': 20_000,
 };
 
 /** Synchronous fresh cache access for initial rendering; never crosses sessions. */
@@ -66,11 +77,18 @@ function cacheKey(path: string, token: string | null): string {
 }
 
 function cacheTtlForPath(path: string): number {
-  if (path === '/api/invoices?status=quote') return 10_000;
+  if (path === '/api/invoices?status=quote') return 20_000;
   const base = path.split('?')[0];
-  // Short in-memory cache only: stock may change on other devices.
-  if (base === '/api/products' || /^\/api\/products\/\d+$/.test(base)) return 5_000;
+  // Short fresh window: stock may change on other devices.
+  if (base === '/api/products' || /^\/api\/products\/\d+$/.test(base)) return 15_000;
   return GET_CACHE_TTL[base] ?? 0;
+}
+
+/** How long an expired list/read response may still render while refreshing in the background. */
+function cacheStaleForPath(path: string): number {
+  const base = path.split('?')[0];
+  if (base === '/api/products' || /^\/api\/products\/\d+$/.test(base)) return 120_000;
+  return GET_CACHE_TTL[base] ? 120_000 : 0;
 }
 
 function syncDemoIdleDeadline(response: Response, token: string | null): void {
@@ -386,7 +404,7 @@ async function request<T>(path: string, options?: RequestInit & { silent?: boole
     if (options?.cache === 'no-store' || options?.signal || options?.headers || options?.onAgentEvent) return requestRaw<T>(path, options);
     const ttl = cacheTtlForPath(path);
     // A cached or in-flight response belongs to the exact authenticated session.
-    return dedupedGet(cacheKey(path, getToken()), () => requestRaw<T>(path, options), ttl);
+    return dedupedGet(cacheKey(path, getToken()), () => requestRaw<T>(path, options), ttl, cacheStaleForPath(path));
   }
   const result = await requestRaw<T>(path, options);
   // Invalidate list/reference caches after writes

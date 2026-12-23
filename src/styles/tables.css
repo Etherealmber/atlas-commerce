@@ -399,13 +399,12 @@ html body .settings-main table.ac-team-users-table .row-actions-cell:not(#tb-g):
 .ac-valuation-wrap { max-height: none; overflow-x: auto; overflow-y: visible; }
 
 /* Global icon-action tooltips: hover, keyboard focus and tap show the label. */
-:is(.row-actions, .ac-ops-row-actions, .bal-tx-actions, .pc-actions, .row-actions-cell) button[data-tooltip],
-.ac-timed-delete-btn[data-tooltip],
-button[data-tooltip] {
+button[data-tooltip],
+.ac-timed-delete-btn[data-tooltip] {
   position: relative;
   overflow: visible;
 }
-:is(.row-actions, .ac-ops-row-actions, .bal-tx-actions, .pc-actions, .row-actions-cell) button[data-tooltip]::after,
+button[data-tooltip]::after,
 .ac-timed-delete-btn[data-tooltip]::after {
   content: attr(data-tooltip);
   position: absolute;
@@ -416,6 +415,9 @@ button[data-tooltip] {
   border-radius: 6px;
   background: #0f172a;
   color: #ffffff;
+  /* Buttons set -webkit-text-fill-color; it inherits into the pseudo-element. */
+  -webkit-text-fill-color: #ffffff !important;
+  font-family: inherit;
   font-size: 11px;
   font-weight: 600;
   line-height: 1.2;
@@ -427,10 +429,10 @@ button[data-tooltip] {
   opacity: 0;
   visibility: hidden;
   transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
-  z-index: 80;
+  z-index: 120;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
 }
-:is(.row-actions, .ac-ops-row-actions, .bal-tx-actions, .pc-actions, .row-actions-cell) button[data-tooltip]:is(:hover, :focus, :focus-visible, :active)::after,
+button[data-tooltip]:is(:hover, :focus, :focus-visible, :active)::after,
 .ac-timed-delete-btn[data-tooltip]:is(:hover, :focus, :focus-visible, :active)::after {
   opacity: 1;
   visibility: visible;
