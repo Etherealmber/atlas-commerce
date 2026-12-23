@@ -38,9 +38,12 @@ type FakeClient = {
   authQr: {
     getOrCreate: (key: readonly string[]) => { health: () => Promise<{ ok: boolean; schema?: number }> };
   };
+  readCache: {
+    getOrCreate: (key: readonly string[]) => { health: () => Promise<{ ok: boolean; schema?: number }> };
+  };
 };
 
-function setup(options: { owner?: boolean; token?: string; count?: number; journalBusy?: boolean; journalReadFailure?: boolean; authQrFailure?: boolean } = {}) {
+function setup(options: { owner?: boolean; token?: string; count?: number; journalBusy?: boolean; journalReadFailure?: boolean; authQrFailure?: boolean; readCacheFailure?: boolean } = {}) {
   const calls: {
     endpoint?: string;
     token?: string;
@@ -50,6 +53,7 @@ function setup(options: { owner?: boolean; token?: string; count?: number; journ
     demoHubKey?: readonly string[];
     restoreCoordinatorKey?: readonly string[];
     authQrKey?: readonly string[];
+    readCacheKey?: readonly string[];
     journalItems: ProbeItem[];
     journalEnqueued: ProbeItem[];
     journalAckPaths: string[];
@@ -116,6 +120,12 @@ function setup(options: { owner?: boolean; token?: string; count?: number; journ
           return { health: async () => ({ ok: !options.authQrFailure, schema: 1 }) };
         },
       },
+      readCache: {
+        getOrCreate: (key) => {
+          calls.readCacheKey = key;
+          return { health: async () => ({ ok: !options.readCacheFailure, schema: 1 }) };
+        },
+      },
     };
     return client;
   });
@@ -162,9 +172,24 @@ describe('Rivet Actor bridge and JournalBuffer smoke probe', () => {
     expect(result.data.rivet.actors.demoHub).toMatchObject({ status: 'healthy', read_rpc: 'pass' });
     expect(result.data.rivet.actors.restoreCoordinator).toMatchObject({ status: 'healthy', read_rpc: 'pass', schema: 1 });
     expect(result.data.rivet.actors.authQr).toMatchObject({ status: 'healthy', read_rpc: 'pass', schema: 1 });
+    expect(result.data.rivet.actors.readCache).toMatchObject({ status: 'healthy', read_rpc: 'pass', schema: 1 });
+    expect(result.data.rivet.read_cache_selected).toBe(false);
     expect(h.calls.demoHubKey).toEqual(['provider-health']);
     expect(h.calls.restoreCoordinatorKey).toEqual(['atlas-restore-coordinator-v1']);
     expect(h.calls.authQrKey).toEqual(['atlas-auth-qr-v1']);
+    expect(h.calls.readCacheKey).toEqual(['atlas-read-cache-v1']);
+  });
+
+  it('marks the Rivet cluster partial when the readCache actor is unavailable and reports its selection', async () => {
+    const h = setup({ readCacheFailure: true });
+    Object.assign(h.env, { RIVET_READ_CACHE_BACKEND: 'rivet' });
+    const response = await h.app.request('/api/admin/providers-health', {}, h.env);
+    expect(response.status).toBe(200);
+    const result = await response.json() as any;
+    expect(result.data.rivet.status).toBe('partial');
+    expect(result.data.rivet.actors.readCache).toMatchObject({ status: 'unavailable' });
+    expect(result.data.rivet.read_cache_selected).toBe(true);
+    expect(h.calls.readCacheKey).toEqual(['atlas-read-cache-v1']);
   });
 
   it('marks the Rivet cluster partial when the auth QR actor is unavailable', async () => {

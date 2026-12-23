@@ -12,6 +12,7 @@ import {
 import { rivetConfig, type RivetClientConfig } from '../lib/rivetConfig';
 import { RESTORE_COORDINATOR_KEY } from '../lib/restoreCoordinator';
 import { AUTH_QR_ACTOR_KEY } from '../lib/authQrRivet';
+import { RIVET_READ_CACHE_ACTOR_KEY, isRivetReadCacheEnabled } from '../lib/rivetReadCache';
 const COUNTER_KEY = ['atlas-demo'] as const;
 const MAX_INCREMENT = 1000;
 
@@ -30,6 +31,7 @@ type JournalBufferProbeActor = {
 type DemoHubProbeActor = { health: () => Promise<{ ok: boolean }> };
 type RestoreCoordinatorProbeActor = { health: () => Promise<{ ok: boolean; schema?: number }> };
 type AuthQrProbeActor = { health: () => Promise<{ ok: boolean; schema?: number }> };
+type ReadCacheProbeActor = { health: () => Promise<{ ok: boolean; schema?: number }> };
 
 type CounterClient = {
   counter: {
@@ -46,6 +48,9 @@ type CounterClient = {
   };
   authQr?: {
     getOrCreate: (key: readonly string[]) => AuthQrProbeActor;
+  };
+  readCache?: {
+    getOrCreate: (key: readonly string[]) => ReadCacheProbeActor;
   };
 };
 
@@ -128,6 +133,7 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
     let demoHub: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
     let restoreCoordinator: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
     let authQr: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
+    let readCache: Record<string, unknown> = { status: 'not_configured', latency_ms: null };
     if (config) {
       const client = createRivetClient(config);
       const probe = async <T,>(read: () => Promise<T>) => {
@@ -139,7 +145,7 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
           return { ok: false, latency_ms: Date.now() - startedAt, value: null };
         }
       };
-      const [counterResult, journalResult, demoHubResult, restoreResult, authQrResult] = await Promise.all([
+      const [counterResult, journalResult, demoHubResult, restoreResult, authQrResult, readCacheResult] = await Promise.all([
         probe(() => client.counter.getOrCreate(COUNTER_KEY).getCount()),
         probe(async () => {
           const actor = client.journalBuffer?.getOrCreate(PRODUCTION_JOURNAL_ACTOR_KEY);
@@ -177,6 +183,13 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
           if (status?.ok !== true) throw new Error('auth_qr_health_invalid');
           return { read_rpc: 'pass', schema: status.schema ?? null };
         }),
+        probe(async () => {
+          const actor = client.readCache?.getOrCreate(RIVET_READ_CACHE_ACTOR_KEY);
+          if (!actor) throw new Error('read_cache_actor_not_registered');
+          const status = await actor.health();
+          if (status?.ok !== true) throw new Error('read_cache_health_invalid');
+          return { read_rpc: 'pass', schema: status.schema ?? null };
+        }),
       ]);
       counter = counterResult.ok
         ? { status: 'healthy', latency_ms: counterResult.latency_ms, read_rpc: 'pass' }
@@ -193,8 +206,11 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
       authQr = authQrResult.ok
         ? { status: 'healthy', latency_ms: authQrResult.latency_ms, ...authQrResult.value as object }
         : { status: 'unavailable', latency_ms: authQrResult.latency_ms };
-      const healthyActors = Number(counterResult.ok) + Number(journalResult.ok) + Number(demoHubResult.ok) + Number(restoreResult.ok) + Number(authQrResult.ok);
-      rivetStatus = healthyActors === 5 ? 'connected' : healthyActors > 0 ? 'partial' : 'unreachable';
+      readCache = readCacheResult.ok
+        ? { status: 'healthy', latency_ms: readCacheResult.latency_ms, ...readCacheResult.value as object }
+        : { status: 'unavailable', latency_ms: readCacheResult.latency_ms };
+      const healthyActors = Number(counterResult.ok) + Number(journalResult.ok) + Number(demoHubResult.ok) + Number(restoreResult.ok) + Number(authQrResult.ok) + Number(readCacheResult.ok);
+      rivetStatus = healthyActors === 6 ? 'connected' : healthyActors > 0 ? 'partial' : 'unreachable';
     }
 
     const upstashSelected = String(c.env.CACHE_BACKEND || '').trim().toLowerCase() === 'upstash';
@@ -285,10 +301,11 @@ export function registerRivetCounterRoutes(app: Hono<any>, deps: RivetCounterRou
         cache: getCacheMetrics(c.env.CACHE, c.env),
         rivet: {
           selected: isRivetJournalSelected(c.env),
+          read_cache_selected: isRivetReadCacheEnabled(c.env),
           configured: Boolean(config),
           connected: rivetStatus === 'connected' || rivetStatus === 'partial',
           status: rivetStatus,
-          actors: { counter, journalBuffer, demoHub, restoreCoordinator, authQr },
+          actors: { counter, journalBuffer, demoHub, restoreCoordinator, authQr, readCache },
         },
         upstash: {
           selected: upstashSelected,

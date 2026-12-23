@@ -28,6 +28,7 @@ const connectedHealth = {
     },
     rivet: {
       selected: true,
+      read_cache_selected: true,
       configured: true,
       connected: true,
       status: 'connected',
@@ -37,6 +38,7 @@ const connectedHealth = {
         demoHub: { status: 'healthy', latency_ms: 29, read_rpc: 'pass' },
         restoreCoordinator: { status: 'healthy', latency_ms: 41, read_rpc: 'pass', schema: 1 },
         authQr: { status: 'healthy', latency_ms: 32, read_rpc: 'pass', schema: 1 },
+        readCache: { status: 'healthy', latency_ms: 27, read_rpc: 'pass', schema: 1 },
       },
     },
     upstash: { selected: true, configured: true, connected: true, status: 'connected', latency_ms: 18 },
@@ -96,7 +98,9 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('Actor demoHub');
       expect(host.textContent).toContain('Actor restoreCoordinator');
       expect(host.textContent).toContain('Actor authQr');
-      expect(host.textContent).toContain('5/5 sondes OK');
+      expect(host.textContent).toContain('Actor readCache');
+      expect(host.textContent).toContain('Cache Rivet sélectionné pour les lectures partagées.');
+      expect(host.textContent).toContain('6/6 sondes OK');
       expect(host.textContent).toContain('Schéma 1');
       expect(host.querySelector('.database-health__cluster')?.classList.contains('database-health__cluster--success')).toBe(true);
       expect(host.querySelector('.database-health__upstash')?.classList.contains('database-health__upstash--success')).toBe(true);
@@ -110,6 +114,36 @@ describe('read-only provider health in Settings', () => {
       expect(host.textContent).toContain('Protocole actif : Rust/WASM.');
       expect(host.textContent).not.toContain('enveloppe synthétique');
       expect(host.textContent).not.toContain('Tester JournalBuffer');
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('shows the readCache actor unavailable before it is deployed and reports that Rivet reads are off', async () => {
+    apiMock.getProviderHealth.mockResolvedValue({
+      ...connectedHealth,
+      data: {
+        ...connectedHealth.data,
+        rivet: {
+          ...connectedHealth.data.rivet,
+          status: 'partial',
+          read_cache_selected: false,
+          actors: {
+            ...connectedHealth.data.rivet.actors,
+            readCache: { status: 'unavailable', latency_ms: 14, read_rpc: 'fail' },
+          },
+        },
+      },
+    });
+
+    const { host, root } = await mountPanel();
+    try {
+      await act(async () => { await Promise.resolve(); });
+      expect(host.textContent).toContain('Actor readCache');
+      expect(host.textContent).toContain('5/6 sondes OK');
+      expect(host.textContent).toContain('Cache Rivet non sélectionné ; lectures via Upstash.');
+      expect(host.textContent).not.toContain('6/6 sondes OK');
     } finally {
       await act(async () => root.unmount());
       host.remove();
