@@ -19,6 +19,7 @@ import { api } from '../api';
 import { getRole, getToken } from '../auth';
 import SaveFeedback from '../components/SaveFeedback';
 import TopPageActions from '../components/TopPageActions';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import RefreshIconButton from '../components/RefreshIconButton';
 import PageSkeleton from '../components/PageSkeleton';
 import { FloatingPortal } from '../components/FloatingPortal';
@@ -423,16 +424,16 @@ export default function Payroll() {
                         <button
                           type="button"
                           className="secondary ac-erp-btn-ico"
+                          title="Bulletin PDF"
+                          aria-label={`Bulletin PDF de ${l.name || 'ce salarié'}`}
+                          data-tooltip="Bulletin PDF"
                           onClick={() => openAuthedUrl(api.payrollBulletinUrl(Number(selectedRun.id), Number(l.id)))}
                         >
                           <FileText size={13} aria-hidden="true" />
-                          <span>Bulletin PDF</span>
                         </button>
                         {selectedRun.status === 'draft' && isOwnerOrAdmin && (
-                          <button
-                            type="button"
-                            className="secondary ac-erp-btn-ico"
-                            onClick={() => {
+                          <RowActionsMenu label={`Plus d’actions pour ${l.name || 'ce salarié'}`} actions={[{
+                            key: 'edit', label: 'Modifier', icon: <Pencil size={13} />, onSelect: () => {
                               setEditingLine(l);
                               setEditBonus(String(l.bonuses ?? 0));
                               setEditAdj(String(l.attendance_adjustment ?? 0));
@@ -442,11 +443,8 @@ export default function Payroll() {
                               const cd = Number(l.cnss_days ?? CNSS_MAX_DAYS);
                               setEditDeclared(cd > 0);
                               setEditCnssDays(String(cd > 0 ? cd : CNSS_MAX_DAYS));
-                            }}
-                          >
-                            <Pencil size={13} aria-hidden="true" />
-                            <span>Modifier</span>
-                          </button>
+                            },
+                          }]} />
                         )}
                       </div>
                     </td>
@@ -508,13 +506,9 @@ export default function Payroll() {
                   <td>{fmtMoney(r.total_employer_cost)}</td>
                   <td style={{ textAlign: 'right' }}>
                     <div className="ac-ops-row-actions">
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => void selectRun(Number(r.id))}
-                      >
-                        <Eye size={14} aria-hidden="true" /><span>Ouvrir</span>
-                      </button>
+                      <RowActionsMenu label={`Plus d’actions pour le lot de paie #${r.id}`} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <Eye size={14} />, onSelect: () => void selectRun(Number(r.id)) },
+                      ]} />
                     </div>
                   </td>
                 </tr>

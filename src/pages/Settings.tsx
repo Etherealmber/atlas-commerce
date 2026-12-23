@@ -19,6 +19,7 @@ import { profileDataFromServer } from '../lib/profilePrefs';
 import ImageLightbox from '../components/ui/ImageLightbox';
 import { ListPager } from '../components/ui/ListPager';
 import { TimedUndoDelete, SaveToggle } from '../components/ui';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import TopPageActions from '../components/TopPageActions';
 import { bounce, setPageGuard } from '../lib/unsavedGuard';
 import { Suspense, useEffect, useState, useCallback, useRef } from 'react';
@@ -1477,7 +1478,7 @@ export default function Settings() {
                       <td style={{ padding: '8px 4px', color: 'var(--muted)' }}>{k.username || '—'}</td>
                       <td style={{ padding: '8px 4px', color: 'var(--muted)' }}>{(k.created_at || '').slice(0, 16).replace('T', ' ')}</td>
                       <td className="row-actions-cell" style={{ padding: '8px 4px' }}>
-                        <button type="button" className="secondary" onClick={() => renamePasskey(k.id, k.label || '')}><Pencil size={14} aria-hidden="true" /><span>Renommer</span></button>
+                        <button type="button" className="secondary" title="Renommer" aria-label={`Renommer ${k.label || 'cette clé'}`} data-tooltip="Renommer" onClick={() => renamePasskey(k.id, k.label || '')}><Pencil size={14} aria-hidden="true" /></button>
                         <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => void deletePasskey(k.id, k.label || '')} />
                       </td>
                     </tr>
@@ -2874,6 +2875,9 @@ export default function Settings() {
                           type="button"
                           className="secondary"
                           data-visual-review="category-edit"
+                          title="Modifier"
+                          aria-label={`Modifier ${cat.name || 'cette catégorie'}`}
+                          data-tooltip="Modifier"
                           onClick={() => {
                             setEditingCat(cat);
                             setCategoryDialogOpen(true);
@@ -2881,7 +2885,7 @@ export default function Settings() {
                             setCatDesc(cat.description || '');
                           }}
                         >
-                          <Pencil size={14} aria-hidden="true" /><span>Modifier</span>
+                          <Pencil size={14} aria-hidden="true" />
                         </button>
                       ) : null}
                       <TimedUndoDelete iconOnly width="34px"
@@ -2954,8 +2958,8 @@ export default function Settings() {
                     <td><strong data-user-data dir="auto">{u[`name_${uiLang}`] || (DEFAULT_UNITS.some((d) => d.name === u.name && d.symbol === u.symbol) ? translate(u.name, uiLang) : u.name)}</strong></td>
                     <td className="row-actions-cell">
                       {u.id ? (
-                          <button type="button" className="secondary" data-visual-review="unit-edit"
-                            onClick={() => { setEditingUnit(u); setUnitNames({ fr: u.name_fr || (u.name_en || u.name_ar ? '' : u.name || ''), en: u.name_en || '', ar: u.name_ar || '' }); setUnitDialogOpen(true); }}><Pencil size={14} aria-hidden="true" /><span>Modifier</span></button>
+                          <button type="button" className="secondary" data-visual-review="unit-edit" title="Modifier" aria-label={`Modifier ${u.name || 'cette unité'}`} data-tooltip="Modifier"
+                            onClick={() => { setEditingUnit(u); setUnitNames({ fr: u.name_fr || (u.name_en || u.name_ar ? '' : u.name || ''), en: u.name_en || '', ar: u.name_ar || '' }); setUnitDialogOpen(true); }}><Pencil size={14} aria-hidden="true" /></button>
                       ) : null}
                           <TimedUndoDelete iconOnly width="34px"
                             deleteLabel="Supprimer"
@@ -3339,7 +3343,7 @@ export default function Settings() {
                         return [ent, id ? `#${id}` : ''].filter(Boolean).join(' ') || '—';
                       })();
                       return (
-                        <tr key={row.id || `${row.created_at}-${row.action}`} className="ac-audit-row" onClick={() => setAuditDetailRow(row)}>
+                        <tr key={row.id || `${row.created_at}-${row.action}`} className="ac-audit-row">
                           <td className="ac-audit-time">
                             {row.created_at
                               ? new Date(
@@ -3367,17 +3371,9 @@ export default function Settings() {
                           </td>
                           <td className="audit-ip"><AuditIpCell ip={row.ip} geo={row.geo} compact /></td>
                           <td className="audit-detail">
-                            <button
-                              type="button"
-                              className="secondary"
-                              aria-label="Détails"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setAuditDetailRow(row);
-                              }}
-                            >
-                              <span className="ac-audit-detail-text">Détails</span>
-                            </button>
+                            <RowActionsMenu label="Plus d’actions pour cet événement" actions={[
+                              { key: 'details', label: 'Voir détails', icon: <TriageEye size={14} />, onSelect: () => setAuditDetailRow(row) },
+                            ]} />
                           </td>
                         </tr>
                       );
@@ -4013,9 +4009,9 @@ export default function Settings() {
                     <td style={{ fontSize: 12 }}>{u.email || <span title="OTP envoyé sur l'e-mail principal">— principal</span>}</td>
                     <td style={{ fontSize: 12 }}>{u.created_at}</td>
                     <td className="row-actions-cell">
-                      <button type="button" className="secondary"
+                      <button type="button" className="secondary" title="Modifier" aria-label={`Modifier ${u.username}`} data-tooltip="Modifier"
                         onClick={() => setEditingUser({ ...u, password: '' })}>
-                        <Pencil size={14} aria-hidden="true" /><span>Modifier</span>
+                        <Pencil size={14} aria-hidden="true" />
                       </button>
                       <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => deleteUser(u.id, u.username)} />
                     </td>

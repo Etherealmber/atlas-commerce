@@ -3,7 +3,7 @@ import { Check as TriageCheck, Eye as TriageEye, Pencil as TriagePencil } from '
 import { ArrowRight as SweepArrowRight, Check as SweepCheck, X as SweepX } from 'lucide-react';
 import TopPageActions from '../components/TopPageActions';
 import { RowActionsMenu } from '../components/ui/RowActionsMenu';
-import { AlertTriangle, BarChart3, CheckCircle2, FileText, Info, Printer, ShieldCheck, ShieldOff, UserCheck, UserMinus, UserPlus, Wallet } from 'lucide-react';
+import { AlertTriangle, BarChart3, CheckCircle2, Eye, FileText, Info, Printer, ShieldCheck, ShieldOff, UserCheck, UserMinus, UserPlus, Wallet } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { onAgentDraft } from '../lib/agentDraft';
@@ -124,7 +124,6 @@ function empShort(e: Emp, max = 22): string {
 export default function Employees({ phone = false }: { phone?: boolean }) {
   const lang = useLang();
   const employeeCategoryLabel = (value: string) => value === 'Bureau' ? (lang === 'ar' ? 'المكتب' : lang === 'en' ? 'Office' : value) : value;
-  const [deleteArmId, setDeleteArmId] = useState<string | number | null>(null);
   const [list, setList] = useState<Emp[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -644,42 +643,48 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
       <button
         type="button"
         className="secondary"
+        title="Modifier"
+        aria-label={`Modifier ${e.name || [e.first_name, e.last_name].filter(Boolean).join(' ') || 'cet employé'}`}
+        data-tooltip="Modifier"
+        onClick={() => openEdit(e)}
+      >
+        <TriagePencil size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="secondary"
         title="Dossier imprimable (1 page A4)"
+        aria-label={`Fiche de ${e.name || [e.first_name, e.last_name].filter(Boolean).join(' ') || 'cet employé'}`}
+        data-tooltip="Fiche"
         onClick={() => openPrintDoc(`/api/employees/${e.id}/form/print`)}
       >
         <FileText size={14} aria-hidden="true" />
-        <span>Fiche</span>
       </button>
       {Number(e.active) !== 0 && (
         <>
-          <button type="button" className="secondary" onClick={() => openPay(e)}>
+          <button type="button" className="secondary" title="Marquer payé" aria-label={`Marquer payé ${e.name || ''}`.trim()} data-tooltip="Marquer payé" onClick={() => openPay(e)}>
             <CheckCircle2 size={14} aria-hidden="true" />
-            <span>Marquer payé</span>
           </button>
           <button
             type="button"
             className="secondary"
             title="Acompte selon cycle (semaines) — pas lié à la présence"
+            aria-label={`Acompte ${e.name || ''}`.trim()}
+            data-tooltip="Acompte"
             onClick={() => openAdvance(e)}
           >
             <Wallet size={14} aria-hidden="true" />
-            <span>Acompte</span>
           </button>
         </>
       )}
       {Number(e.active) === 0 && <>
-        <button type="button" className="secondary" onClick={() => reactivate(e)}>
+        <button type="button" className="secondary" title="Réactiver" aria-label={`Réactiver ${e.name || ''}`.trim()} data-tooltip="Réactiver" onClick={() => reactivate(e)}>
           <UserCheck size={14} aria-hidden="true" />
-          <span>Réactiver</span>
         </button>
-        {deleteArmId === e.id ? (
-          <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
-            onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
-        ) : (
-          <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete(e); }} />
-        )}
+        <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => openDelete(e)} />
       </>}
       <RowActionsMenu label={`Plus d’actions pour ${e.name || [e.first_name, e.last_name].filter(Boolean).join(' ') || 'cet employé'}`} actions={[
+        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => setDetail(e) },
         { key: 'situation', label: 'Situation RH', icon: <BarChart3 size={15} />, onSelect: () => openReport('/api/reports/employee-situation', { employee_id: String(e.id) }) },
         ...(Number(e.active) !== 0 ? [{ key: 'resign', label: 'Démissionner', icon: <UserMinus size={15} />, tone: 'danger' as const, onSelect: () => openResign(e) }] : []),
       ]} />
@@ -806,7 +811,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
           {pagedList.map((e) => <article className="ph-employee-card" key={e.id}>
             <div className="ph-employee-head"><div className="ph-employee-avatar" aria-hidden="true">{empName(e).split(/\s+/).filter(Boolean).slice(0, 2).map((part: string) => part[0]?.toUpperCase()).join('')}</div><div className="ph-employee-name"><h3>{empName(e)}</h3><span>{e.role_title || 'Poste non renseigné'} · {e.emp_number || 'N° non renseigné'}</span></div><span className="ph-employee-status">{Number(e.active) === 0 ? 'Inactif' : 'Actif'}</span></div>
             <dl className="ph-employee-info"><div><dt>Salaire</dt><dd>{fmt(Number(e.pay_amount || 0))}</dd></div><div><dt>Cycle</dt><dd>{cycleLabel(e)}</dd></div><div><dt>Dernier paiement</dt><dd>{e.last_paid_at ? String(e.last_paid_at).slice(0, 10) : 'Jamais'}</dd></div><div><dt>Prochaine échéance</dt><dd>{e.next_due || '—'}{e.pay_overdue ? ' · à payer' : ''}</dd></div>{e.phone && <div><dt>Téléphone</dt><dd>{e.phone}</dd></div>}{e.national_id && <div><dt>Pièce ID</dt><dd>{e.national_id}</dd></div>}</dl>
-            <div className="ph-employee-links"><button type="button" className="secondary" onClick={() => openEdit(e)}><TriagePencil size={14} aria-hidden="true" />Modifier</button><button type="button" className="secondary" onClick={() => void openDetail(e)}><TriageEye size={14} aria-hidden="true" />Détails &amp; historique</button>{!!e.has_id_doc && <button type="button" className="secondary" onClick={() => void downloadId(e.id)}><TriageEye size={14} aria-hidden="true" />Voir pièce</button>}</div>
+            <div className="ph-employee-links"><button type="button" className="secondary" title="Modifier" aria-label={`Modifier ${empName(e)}`} data-tooltip="Modifier" onClick={() => openEdit(e)}><TriagePencil size={14} aria-hidden="true" /></button><button type="button" className="secondary" title="Détails & historique" aria-label={`Détails et historique de ${empName(e)}`} data-tooltip="Détails & historique" onClick={() => void openDetail(e)}><TriageEye size={14} aria-hidden="true" /></button>{!!e.has_id_doc && <button type="button" className="secondary" title="Voir pièce" aria-label={`Voir la pièce d’identité de ${empName(e)}`} data-tooltip="Voir pièce" onClick={() => void downloadId(e.id)}><TriageEye size={14} aria-hidden="true" /></button>}</div>
             <details className="ph-employee-more"><summary>Actions de la fiche</summary>{employeeActions(e)}</details>
           </article>)}
         </section>
@@ -835,14 +840,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                 {pagedList.map((e) => (
                   <tr key={e.id} style={{ opacity: Number(e.active) === 0 ? 0.55 : 1 }}>
                     <td>
-                      <span
-                        className="party-name party-name-link"
-                        role="button"
-                        tabIndex={0}
-                        title={`${empName(e)} — modifier`}
-                        onClick={() => openEdit(e)}
-                        onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openEdit(e); } }}
-                      >
+                      <span className="party-name">
                         {empShort(e)}
                       </span>
                       {e.phone ? <div style={{ fontSize: 12, color: 'var(--muted)' }}>{e.phone}</div> : null}
@@ -1682,12 +1680,7 @@ export default function Employees({ phone = false }: { phone?: boolean }) {
                   <button type="button" className="success" onClick={() => reactivate(detail)}>
                     Réactiver
                   </button>
-                  {deleteArmId === detail.id ? (
-                              <TimedUndoDelete autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
-                                onConfirm={() => { setDeleteArmId(null); openDelete(detail); }} />
-                            ) : (
-                              <TimedUndoDelete deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete(detail); }} />
-                            )}
+                  <TimedUndoDelete deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => openDelete(detail)} />
                 </>
               )}
               <button type="button" className="secondary" onClick={() => setDetail(null)}>

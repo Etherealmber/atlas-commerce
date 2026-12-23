@@ -195,9 +195,12 @@ export default function IntegrationsPanel() {
                     className="danger"
                     style={{ fontSize: 12 }}
                     disabled={busy}
+                    title="Révoquer"
+                    aria-label={`Révoquer la clé ${k.name || ''}`.trim()}
+                    data-tooltip="Révoquer"
                     onClick={() => void revokeKey(k.id)}
                   >
-                    <ShieldOff size={14} aria-hidden="true" /><span>Révoquer</span>
+                    <ShieldOff size={14} aria-hidden="true" />
                   </button></div>
                 </td>
               </tr>
@@ -255,9 +258,12 @@ export default function IntegrationsPanel() {
                     className="danger"
                     style={{ fontSize: 12 }}
                     disabled={busy}
+                    title="Supprimer"
+                    aria-label="Supprimer ce webhook"
+                    data-tooltip="Supprimer"
                     onClick={() => void removeHook(h.id)}
                   >
-                    <Trash2 size={14} aria-hidden="true" /><span>Supprimer</span>
+                    <Trash2 size={14} aria-hidden="true" />
                   </button></div>
                 </td>
               </tr>

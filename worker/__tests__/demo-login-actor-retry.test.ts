@@ -4,7 +4,7 @@ import type { DemoHubActor, DemoRivetClient } from '../lib/demo/rivet';
 
 const ACTOR_STOPPED = 'Actor stopped before accepting the request.';
 
-function fakeClient(status: () => Promise<unknown>): DemoRivetClient {
+function fakeClient(status: () => Promise<unknown>, onHealth?: () => Promise<unknown>): DemoRivetClient {
   const actor: DemoHubActor = {
     status,
     session: async () => ({
@@ -21,7 +21,7 @@ function fakeClient(status: () => Promise<unknown>): DemoRivetClient {
     batch: async () => ({ ok: true }),
     exec: async () => ({ ok: true }),
     ipQuota: async () => ({ ok: true, count: 1 }),
-    health: async () => ({ ok: true }),
+    health: async () => (onHealth ? onHealth() : ({ ok: true })),
     getLegacyCleanupCursor: async () => ({ cursor: null }),
     setLegacyCleanupCursor: async () => ({ ok: true }),
   };
@@ -102,8 +102,46 @@ it('returns a safe retryable response when the demo actor remains stopped', asyn
 
   expect(response?.status).toBe(503);
   expect(statusCalls).toBe(3);
-  expect(body).toMatchObject({ success: false, code: 'DEMO_UNAVAILABLE' });
+  expect(body).toMatchObject({ success: false, code: 'DEMO_UNAVAILABLE', retryable: true, retry_token: expect.any(String) });
   expect(String(body.error)).not.toContain(ACTOR_STOPPED);
+});
+
+it('retries a scaling-down actor with a lightweight wake ping and keeps the retry proof reusable', async () => {
+  let statusCalls = 0;
+  let healthCalls = 0;
+  const client = fakeClient(async () => {
+    statusCalls++;
+    if (statusCalls === 1) return { ok: false, error: 'Actor is scaling down.' };
+    return { ok: true, meta: null };
+  }, async () => {
+    healthCalls++;
+    return { ok: true };
+  });
+  const warmup = await handleDemoRequest(
+    loginRequest(), env, {} as ExecutionContext, fakeApp(), async () => ({ ok: true }), undefined,
+    () => fakeClient(async () => ({ ok: false, error: 'Actor is scaling down.' }), async () => {
+      healthCalls++;
+      return { ok: true };
+    }),
+  );
+  const warmBody = await warmup!.json() as { retry_token: string };
+  expect(warmup?.status).toBe(503);
+  expect(healthCalls).toBe(2);
+
+  const verifyTurnstile = vi.fn(async () => ({ ok: false, error: 'must not be called' }));
+  const retried = await handleDemoRequest(
+    new Request('https://stock.afmarbre.com/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.10', 'X-Atlas-Client': 'web' },
+      body: JSON.stringify({ username: 'test', password: 'test', fingerprint: 'demo-actor-retry-test', client: 'web', turnstile_token: '', demo_retry_token: warmBody.retry_token }),
+    }),
+    env, {} as ExecutionContext, fakeApp(), verifyTurnstile, undefined,
+    () => client,
+  );
+  expect(retried?.status).toBe(200);
+  expect(statusCalls).toBe(2);
+  expect(healthCalls).toBe(3);
+  expect(verifyTurnstile).not.toHaveBeenCalled();
 });
 
 it('keeps browser Turnstile mandatory before any demo actor is contacted', async () => {

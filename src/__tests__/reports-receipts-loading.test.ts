@@ -80,11 +80,16 @@ it('shows the receipt QR state accessibly and omits the redundant PDF button', a
   const toggle = host.querySelector<HTMLButtonElement>('.receipt-situation-toggle');
   expect(toggle?.getAttribute('aria-pressed')).toBe('false');
   const rowActions = host.querySelector('.row-actions')!;
-  expect(rowActions.querySelector('[aria-label="Reçu détail"]')).toBeTruthy();
+  expect(rowActions.querySelector('[aria-label="Reçu détail"]')).toBeNull();
   await act(async () => rowActions.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour REC-1"]')!.click());
-  expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Ticket minimal');
+  const menuText = document.body.querySelector('[role="menu"]')?.textContent || '';
+  expect(menuText).toContain('Voir détails');
+  expect(menuText).toContain('Reçu détail');
+  expect(menuText).toContain('Ticket minimal');
   expect(toggle?.classList.contains('is-off')).toBe(true);
-  expect(toggle?.textContent).toContain('désactivée');
+  expect(toggle?.getAttribute('title')).toContain('désactivée');
+  expect(toggle?.getAttribute('data-tooltip')).toContain('désactivée');
+  expect(toggle?.textContent).toBe('');
   expect([...host.querySelectorAll('button')].some(b => b.textContent?.trim() === 'PDF')).toBe(false);
 });
 
@@ -101,12 +106,12 @@ it('updates the receipt QR label from the confirmed server state and preserves i
   await act(async () => { window.dispatchEvent(new Event('atlas-lists-refresh')); });
   await act(async () => { change.resolve({ data: { include_client_situation: 1 } }); });
   expect(host.querySelector('.receipt-situation-toggle')?.getAttribute('aria-pressed')).toBe('true');
-  expect(host.querySelector('.receipt-situation-toggle')?.textContent).toContain('activée');
+  expect(host.querySelector('.receipt-situation-toggle')?.getAttribute('title')).toContain('activée');
   await act(async () => { old.resolve({ data: [row] }); });
   expect(host.querySelector('.receipt-situation-toggle')?.getAttribute('aria-pressed')).toBe('true');
   await act(async () => { host.querySelector<HTMLButtonElement>('.receipt-situation-toggle')!.click(); });
   expect(set).toHaveBeenLastCalledWith(1, false);
-  expect(host.querySelector('.receipt-situation-toggle')?.textContent).toContain('désactivée');
+  expect(host.querySelector('.receipt-situation-toggle')?.getAttribute('title')).toContain('désactivée');
 });
 
 it('keeps the previous QR state when the server rejects the update', async () => {

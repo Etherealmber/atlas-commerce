@@ -74,8 +74,10 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(appCss).toMatch(/\.modal\s+button:not\(\.secondary\):not\(\.app-toast-close\):not\(\.step-wizard__step-btn\)/);
     expect(darkForce).toMatch(/html\[data-theme\]\s+body\s+\.modal\s+button:[^}]*:not\(\.step-wizard__step-btn\)/);
     expect(darkForce).toMatch(/button\.step-wizard__step-btn\s*\{[^}]*background:\s*#f8fafc\s*!important;/s);
-    expect(productsSrc).toMatch(/<SlidersHorizontal size=\{14\}[\s\S]*<span>Ajuster<\/span>/);
-    expect(productsSrc).toMatch(/<Pencil size=\{14\}[\s\S]*<span>Modifier<\/span>/);
+    expect(productsSrc).not.toMatch(/<span>Ajuster<\/span>/);
+    expect(productsSrc).not.toMatch(/<span>Modifier<\/span>/);
+    expect(productsSrc).toMatch(/aria-label=\{`Ajuster le stock de \$\{p\.name\}`\}[^>]*data-tooltip="Ajuster le stock"/);
+    expect(productsSrc).toMatch(/aria-label=\{`Modifier \$\{p\.name\}`\}[^>]*data-tooltip=\{`Modifier \$\{p\.name\}`\}/);
     expect(productsSrc).toMatch(/key: 'label', label: 'Étiquette', icon: <Tags size=\{15\} \/>/);
     expect(shellCss).toMatch(/button\.ac-dock-expand\s*\{[^}]*padding:\s*0\s+20px\s*!important;[^}]*overflow:\s*visible\s*!important;/s);
     expect(shellCss).toMatch(/\.ac-desktop-dock\.ac-topbar--compact:not\(:focus-within\)\s+\.ac-topbar-title\s*\{\s*max-width:\s*min\(72vw,\s*480px\)/);
@@ -83,7 +85,7 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(shellCss).toMatch(/\.ac-desktop-top-row\s*>\s*\.desktop-catalog-actions-slot:not\(:empty\)\s*\{[^}]*width:\s*max-content;/s);
   });
 
-  it('QuickSale removes Ouvrir button, keeps tappable VR number link, and paginates at 20 items per page', async () => {
+  it('QuickSale removes Ouvrir button, keeps row clicks from opening details, and paginates at 20 items per page', async () => {
     const tickets = Array.from({ length: 25 }, (_, i) => ({
       id: i + 1,
       number: `VR-2026-${String(i + 1).padStart(4, '0')}`,
@@ -106,18 +108,17 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(host.querySelectorAll('table tbody tr')).toHaveLength(20);
     const rowActionText = Array.from(host.querySelectorAll('table tbody .row-actions')).map((el) => el.textContent || '').join(' ');
     expect(rowActionText).not.toContain('Ouvrir');
-    const firstNumberLink = host.querySelector<HTMLAnchorElement>('table tbody tr a.ac-number-link');
-    expect(firstNumberLink?.getAttribute('href')).toBe('/quick-sale/1');
-    expect(firstNumberLink?.textContent).toBe('VR-2026-0001');
+    expect(host.querySelector('table tbody tr a.ac-number-link')).toBeNull();
+    expect(host.querySelector('table tbody tr')?.textContent).toContain('VR-2026-0001');
 
     const nextBtn = host.querySelector<HTMLButtonElement>('[aria-label="Page suivante"]')!;
     expect(nextBtn).toBeTruthy();
     await act(async () => { nextBtn.click(); });
     expect(host.querySelectorAll('table tbody tr')).toHaveLength(5);
-    expect(host.querySelector('table tbody tr a.ac-number-link')?.textContent).toBe('VR-2026-0021');
+    expect(host.querySelector('table tbody tr')?.textContent).toContain('VR-2026-0021');
   });
 
-  it('Quotes removes Ouvrir button, keeps .quote-number-link, and paginates at 20 items per page', async () => {
+  it('Quotes removes Ouvrir button, keeps row clicks from opening details, and paginates at 20 items per page', async () => {
     const quotes = Array.from({ length: 23 }, (_, i) => ({
       id: i + 1,
       number: `DV-2026-${String(i + 1).padStart(4, '0')}`,
@@ -138,7 +139,8 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(host.querySelectorAll('table tbody tr')).toHaveLength(20);
     const rowActionText = Array.from(host.querySelectorAll('table tbody .row-actions')).map((el) => el.textContent || '').join(' ');
     expect(rowActionText).not.toContain('Ouvrir');
-    expect(host.querySelector('.quote-number-link')?.textContent).toBe('DV-2026-0001');
+    expect(host.querySelector('.quote-number-link')).toBeNull();
+    expect(host.querySelector('table tbody tr')?.textContent).toContain('DV-2026-0001');
 
     await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="Page suivante"]')!.click(); });
     expect(host.querySelectorAll('table tbody tr')).toHaveLength(3);

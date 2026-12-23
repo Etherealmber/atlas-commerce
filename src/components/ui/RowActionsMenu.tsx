@@ -108,6 +108,7 @@ export function RowActionsMenu({ actions, label = 'Plus d’actions' }: { action
         className="secondary ac-row-more"
         aria-label={label}
         title={label}
+        data-tooltip={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}

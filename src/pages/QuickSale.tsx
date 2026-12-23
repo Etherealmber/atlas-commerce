@@ -3,13 +3,13 @@ import { X as SweepX } from 'lucide-react';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
 import { RowActionsMenu } from '../components/ui/RowActionsMenu';
-import { Ban, CheckCircle2, CreditCard, Pencil, Plus, Printer, RotateCcw, Truck } from 'lucide-react';
+import { Ban, CheckCircle2, CreditCard, Eye, Pencil, Plus, Printer, RotateCcw, Truck } from 'lucide-react';
 import { openDeliveryNote, reserveDeliveryNoteTab } from '../lib/deliveryNote';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { useEffect, useState } from 'react';
 import DatePicker from '../components/DatePicker';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { api, BASE } from '../api';
 import TypeaheadField, { productTypeaheadOptions, partyTypeaheadOptions } from '../components/TypeaheadField';
 import { getToken } from '../auth';
@@ -529,7 +529,7 @@ export default function QuickSale() {
                 getKey={(inv) => inv.id}
                 renderRow={(inv) => (
                   <tr>
-                    <td><Link to={`/quick-sale/${inv.id}`} className="ac-number-link" title="Ouvrir le ticket"><strong>{inv.number}</strong></Link><DocumentActors document={inv} /></td>
+                    <td><strong>{inv.number}</strong><DocumentActors document={inv} /></td>
                     <td>{inv.client_name}</td>
                     <td>{inv.issue_date}</td>
                     <td><span className={`badge ${statusBadgeClass(inv.status)}`}>{statusFr(inv.status)}</span></td>
@@ -543,24 +543,35 @@ export default function QuickSale() {
                         <button
                           type="button"
                           className="secondary"
+                          title={inv.status === 'cancelled' ? 'Consulter' : 'Modifier'}
+                          aria-label={`${inv.status === 'cancelled' ? 'Consulter' : 'Modifier'} ${inv.number}`}
+                          data-tooltip={inv.status === 'cancelled' ? 'Consulter' : 'Modifier'}
                           onClick={() => navigate(`/quick-sale/${inv.id}`)}
                         >
                           <Pencil size={14} aria-hidden="true" />
-                          <span>{inv.status === 'cancelled' ? 'Consulter' : 'Modifier'}</span>
                         </button>
                         {inv.status !== 'cancelled' && remainingOf(inv) > 0.001 && (
                           <>
                             <button
                               type="button"
                               className="secondary"
+                              title="Tout payer"
+                              aria-label={`Tout payer ${inv.number}`}
+                              data-tooltip="Tout payer"
                               onClick={() => markPaid(inv)}
                             >
                               <CheckCircle2 size={14} aria-hidden="true" />
-                              <span>Tout payer</span>
                             </button>
                           </>
                         )}
+                        <TimedUndoDelete iconOnly width="34px"
+                          deleteLabel="Supprimer"
+                          undoLabel="Annuler"
+                          initialSeconds={10}
+                          onConfirm={() => void requestDelete(inv.id)}
+                        />
                         <RowActionsMenu label={`Plus d’actions pour ${inv.number}`} actions={[
+                          { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => navigate(`/quick-sale/${inv.id}`) },
                           ...(inv.status !== 'cancelled' && remainingOf(inv) > 0.001 ? [{
                             key: 'payment', label: 'Paiement partiel', icon: <CreditCard size={15} />, onSelect: () => openPartialPay(inv),
                           }] : []),
@@ -573,12 +584,6 @@ export default function QuickSale() {
                             key: 'cancel', label: 'Annuler le ticket', icon: <Ban size={15} />, tone: 'danger' as const, onSelect: () => { void cancelTicket(inv.id); },
                           }] : []),
                         ]} />
-                        <TimedUndoDelete iconOnly width="34px"
-                          deleteLabel="Supprimer"
-                          undoLabel="Annuler"
-                          initialSeconds={10}
-                          onConfirm={() => void requestDelete(inv.id)}
-                        />
                       </div>
                     </td>
                   </tr>

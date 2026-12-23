@@ -84,14 +84,15 @@ it.each([
   column.remove();
 });
 
-it('opens quote details from its number', async () => {
+it('opens quote details from the row overflow menu without making the number a click target', async () => {
   const q = { id: 17, number: 'DV-17', client_name: 'Client', issue_date: '2026-10-20', status: 'quote', total: 120, items: [] };
   vi.mocked(api.getInvoices).mockResolvedValue({ data: [q] } as any);
   const detail = vi.spyOn(api, 'getInvoice').mockResolvedValue({ data: q } as any);
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ['/quotes'] }, createElement(Quotes))));
-  const number = host.querySelector<HTMLButtonElement>('.quote-number-link');
-  expect(number?.textContent).toBe('DV-17');
-  await act(async () => number!.click());
+  expect(host.querySelector('.quote-number-link')).toBeNull();
+  expect(host.querySelector('table tbody tr td')?.textContent).toContain('DV-17');
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour DV-17"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(node => node.textContent === 'Voir détails')!.click());
   expect(detail).toHaveBeenCalledWith(17);
   expect(document.body.textContent).toContain('Modifier le devis DV-17');
 });

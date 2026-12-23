@@ -90,9 +90,11 @@ it('shows API and audit rows directly from R2, with search and pending transfer 
   const search = host.querySelector('input[type="search"]') as any;
   await act(async () => { const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!; setter.call(search, '203.0.113.1'); search.dispatchEvent(new Event('input', { bubbles: true })); });
   expect(host.textContent).toContain('product.create');
-  const details = [...host.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Détails')!;
-  expect(details.querySelector('svg')).not.toBeNull();
-  expect(details.closest('.row-actions')).not.toBeNull();
+  const overflow = host.querySelector<HTMLButtonElement>('.row-actions button[aria-label="Plus d’actions pour cette entrée"]')!;
+  expect(overflow).not.toBeNull();
+  await act(async () => overflow.click());
+  const details = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find(b => b.textContent === 'Voir détails')!;
+  expect(details).toBeTruthy();
   await act(async () => details.click());
   expect(document.body.querySelector('[aria-label="Détails de l’événement audit"]')?.textContent).toContain('product.create');
   await act(async () => { kind.value = 'api'; kind.dispatchEvent(new Event('change', { bubbles: true })); });

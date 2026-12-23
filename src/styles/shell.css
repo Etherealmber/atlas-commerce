@@ -2887,11 +2887,6 @@ html body [role="button"].btn-delete-red {
   border: none !important;
   border-radius: 9999px !important;
 }
-html body .btn-delete-red.is-armed,
-html body [role="button"].btn-delete-red.is-armed {
-  background-color: rgba(239, 68, 68, 0.14) !important;
-  color: #f87171 !important;
-}
 
 html body .ac-user-dropdown-prefs {
   padding: 8px 6px 4px !important;
@@ -2954,19 +2949,6 @@ html body button.ac-timed-delete-btn:hover {
   background: #dc2626 !important;
   background-color: #dc2626 !important;
   color: #ffffff !important;
-}
-html body .content button.ac-timed-delete-btn.is-armed,
-html body button.ac-timed-delete-btn.is-armed {
-  background: #fee2e2 !important;
-  background-color: #fee2e2 !important;
-  color: #b91c1c !important;
-  -webkit-text-fill-color: #b91c1c !important;
-}
-html body .ac-timed-delete-btn.is-armed .ac-td-count,
-html body .ac-timed-delete-btn.is-armed .ac-td-ico {
-  background: #ef4444 !important;
-  color: #fff !important;
-  -webkit-text-fill-color: #fff !important;
 }
 
 /* MOBILE FULL-WIDTH V125 — do not reserve sidebar track on phones */

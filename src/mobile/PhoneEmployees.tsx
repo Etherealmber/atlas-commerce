@@ -9,6 +9,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { friendlyError } from '../lib/errors';
 import PhoneSkeleton from './PhoneSkeleton';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { EMPLOYEE_KPIS, PhoneKpiStrip } from './PhoneKpis';
 
 export const PHONE_EMPLOYEES_PAGE_SIZE = 20;
@@ -179,20 +180,20 @@ export function PhoneEmployeeDirectory() {
           </div>
           <div className="ph-catalog-list">
             {visible.map((emp) => (
-              <button
-                type="button"
+              <div
                 key={emp.id}
                 className="ph-catalog-card"
-                style={{ width: '100%', textAlign: 'left' }}
-                onClick={() => navigate(`/m/employees/${emp.id}`)}
+                style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8 }}
               >
                 <div className="ph-catalog-info">
                   <strong>{emp.name}</strong>
                   <p>{emp.role_title || 'Poste non précisé'}{emp.department ? ` · ${emp.department}` : ''}</p>
                   <small>{emp.contract_type} · {fmtSalary(emp.pay_amount)}</small>
                 </div>
-                <ChevronRight size={18} aria-hidden="true" />
-              </button>
+                <RowActionsMenu label={`Plus d’actions pour ${emp.name || 'cet employé'}`} actions={[
+                  { key: 'details', label: 'Voir détails', icon: <ChevronRight size={16} aria-hidden="true" />, onSelect: () => navigate(`/m/employees/${emp.id}`) },
+                ]} />
+              </div>
             ))}
           </div>
           {totalPages > 1 && (

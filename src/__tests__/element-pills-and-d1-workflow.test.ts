@@ -39,8 +39,8 @@ describe('in-element action pills (Produits row style on every page)', () => {
 
   it('row / card deletes are the red round trash; header bulk deletes and danger zones keep their label', () => {
     const iconRows: Record<string, number> = {
-      Balance: 1, Bills: 2, Clients: 2, Employees: 2, InventoryOps: 2, Invoices: 1, QuickSale: 1,
-      Quotes: 1, Receipts: 1, Reimbursements: 1, Settings: 4, Vendors: 2,
+      Balance: 1, Bills: 1, Clients: 1, Employees: 1, InventoryOps: 2, Invoices: 1, QuickSale: 1,
+      Quotes: 1, Receipts: 1, Reimbursements: 1, Settings: 4, Vendors: 1,
     };
     for (const [page, n] of Object.entries(iconRows)) {
       const src = read(`src/pages/${page}.tsx`);
@@ -48,6 +48,11 @@ describe('in-element action pills (Produits row style on every page)', () => {
     }
     expect(read('src/pages/Bills.tsx')).toMatch(/<TimedUndoDelete\s+deleteLabel=\{`Supprimer \(\$\{selected\.size\}\)`\}/);
     expect(read('src/pages/InvoiceDetail.tsx')).toMatch(/ac-danger-zone-actions[\s\S]*<TimedUndoDelete\s+deleteLabel="Supprimer"/);
+  });
+
+  it('TimedUndoDelete has no countdown timer or multi-step armed state', () => {
+    const src = read('src/components/ui/TimedUndoDelete.tsx');
+    expect(src).not.toMatch(/setInterval|setTimeout|is-armed|autoStart|countdown/i);
   });
 
   it('TimedUndoDelete marks the icon variant so the pill CSS can size it', async () => {
@@ -60,7 +65,7 @@ describe('in-element action pills (Produits row style on every page)', () => {
     )));
     const [icon, labelled] = [...host.querySelectorAll('.ac-timed-delete')];
     expect(icon.classList.contains('ac-timed-delete--icon')).toBe(true);
-    expect(icon.querySelector('[role="button"]')?.getAttribute('aria-label')).toBe('Supprimer DV-1');
+    expect(icon.querySelector('button')?.getAttribute('aria-label')).toBe('Supprimer DV-1');
     expect(labelled.classList.contains('ac-timed-delete--icon')).toBe(false);
     act(() => root.unmount());
     host.remove();
@@ -72,9 +77,10 @@ describe('in-element action pills (Produits row style on every page)', () => {
     expect(src.split('<td className="row-actions-cell"').length - 1).toBeGreaterThanOrEqual(4);
   });
 
-  it('the Devis number stays a blue text link (not a black button)', () => {
-    const q = read('src/pages/quote-actions.css');
-    expect(q).toMatch(/button\.quote-number-link:not\(#qnum-a\):not\(#qnum-b\) \{[^}]*background: transparent !important;[^}]*color: #2563eb !important;/);
+  it('the Devis number is not an item click that opens details', () => {
+    const quotes = read('src/pages/Quotes.tsx');
+    expect(quotes).not.toContain('quote-number-link');
+    expect(quotes).toContain('<strong>{q.number}</strong>');
   });
 });
 

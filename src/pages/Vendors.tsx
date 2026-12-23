@@ -1,5 +1,6 @@
 import TopPageActions from '../components/TopPageActions';
-import { Plus } from 'lucide-react';
+import { Eye, Plus } from 'lucide-react';
+import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { useEffect, useState } from 'react';
@@ -26,7 +27,6 @@ export default function Vendors() {
   const [pwTitle, setPwTitle] = useState('');
   const [pwDesc, setPwDesc] = useState('');
   const [pendingAction, setPendingAction] = useState<null | ((password: string) => Promise<void>)>(null);
-  const [deleteArmId, setDeleteArmId] = useState<number | null>(null);
   const [list, setList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -189,14 +189,7 @@ export default function Vendors() {
                 return (
                   <tr key={v.id}>
                     <td>
-                      <span
-                        className="party-name party-name-link"
-                        role="button"
-                        tabIndex={0}
-                        title="Modifier"
-                        onClick={() => openEdit(v)}
-                        onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openEdit(v); } }}
-                      >
+                      <span className="party-name">
                         {v.name}
                       </span>
                       {v.ice && <div className="party-sub">{v.ice}</div>}
@@ -212,12 +205,10 @@ export default function Vendors() {
                     <td>{v.phone || '—'}</td>
                     <td>{v.email || '—'}</td>
                     <td className="row-actions-cell"><div className="row-actions">
-                      {deleteArmId === v.id ? (
-                        <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
-                          onConfirm={() => { setDeleteArmId(null); void remove(v.id); }} />
-                      ) : (
-                        <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); remove(v.id); }} />
-                      )}
+                      <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => remove(v.id)} />
+                      <RowActionsMenu label={`Plus d’actions pour ${v.name || 'ce fournisseur'}`} actions={[
+                        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => openEdit(v) },
+                      ]} />
                     </div></td>
                   </tr>
                 );

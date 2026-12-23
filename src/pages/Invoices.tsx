@@ -3,7 +3,7 @@ import { X as SweepX } from 'lucide-react';
 import DeliveryNotesPanel from '../components/DeliveryNotesPanel';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
-import { ArrowRight, Ban, CheckCircle2, CreditCard, FileCheck2, FilePlus2, Pencil, RotateCcw, Truck } from 'lucide-react';
+import { ArrowRight, Ban, CheckCircle2, CreditCard, Eye, FileCheck2, FilePlus2, Pencil, RotateCcw, Truck } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import ListPager from '../components/ui/ListPager';
@@ -595,8 +595,7 @@ export default function Invoices() {
                 renderRow={(inv) => (
                   <tr>
                     <td>
-                      <Link to={`/invoices/${inv.id}`} className="ac-number-link" title="Ouvrir la facture"><strong>{inv.number}</strong></Link>
-                      <DocumentActors document={inv} />
+                                            <strong>{inv.number}</strong><DocumentActors document={inv} />
                       {(inv.status === 'remboursement' || inv.doc_kind === 'remboursement') && inv.refund_of_invoice_id ? (
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>
                           sur{' '}
@@ -628,26 +627,33 @@ export default function Invoices() {
                       <button
                         type="button"
                         className="secondary"
+                        title={inv.status === 'cancelled' ? 'Consulter' : 'Modifier'}
+                        aria-label={`${inv.status === 'cancelled' ? 'Consulter' : 'Modifier'} ${inv.number}`}
+                        data-tooltip={inv.status === 'cancelled' ? 'Consulter' : 'Modifier'}
                         onClick={() => navigate(`/invoices/${inv.id}`)}
                       >
                         <Pencil size={14} aria-hidden="true" />
-                        <span>{inv.status === 'cancelled' ? 'Consulter' : 'Modifier'}</span>
                       </button>
                       {(inv.status === 'quote' || inv.status === 'devis') && (
-                        <button type="button" className="secondary" onClick={() => convertQuote(inv.id)}>
+                        <button type="button" className="secondary" title="Facturer" aria-label={`Facturer ${inv.number}`} data-tooltip="Facturer" onClick={() => convertQuote(inv.id)}>
                           <ArrowRight size={14} aria-hidden="true" />
-                          <span>Facturer</span>
                         </button>
                       )}
                       {inv.status !== 'paid' && inv.status !== 'cancelled' && inv.status !== 'quote' && inv.status !== 'devis' && inv.status !== 'remboursement' && (
-                        <button type="button" className="secondary" onClick={() => openPay(inv)}>
+                        <button type="button" className="secondary" title="Paiement" aria-label={`Paiement ${inv.number}`} data-tooltip="Paiement" onClick={() => openPay(inv)}>
                           <CreditCard size={14} aria-hidden="true" />
-                          <span>Paiement</span>
                         </button>
                       )}
+                      <TimedUndoDelete iconOnly width="34px"
+                        deleteLabel="Supprimer"
+                        undoLabel="Annuler"
+                        initialSeconds={10}
+                        onConfirm={() => requestDelete(inv.id)}
+                      />
                       <RowActionsMenu
                         label={`Plus d’actions pour ${inv.number}`}
                         actions={[
+                          { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => navigate(`/invoices/${inv.id}`) },
                           ...(inv.status !== 'quote' && inv.status !== 'devis' && inv.status !== 'remboursement' && inv.status !== 'cancelled' ? [{
                             key: 'bl', label: 'Bon de livraison (PDF)', icon: <FileCheck2 size={15} />,
                             onSelect: async () => {
@@ -676,12 +682,6 @@ export default function Invoices() {
                             onSelect: () => cancelInvoice(inv.id),
                           }] : []),
                         ]}
-                      />
-                      <TimedUndoDelete iconOnly width="34px"
-                        deleteLabel="Supprimer"
-                        undoLabel="Annuler"
-                        initialSeconds={10}
-                        onConfirm={() => requestDelete(inv.id)}
                       />
                     </div></td>
                   </tr>

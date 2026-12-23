@@ -3,7 +3,7 @@ import { X as SweepX } from 'lucide-react';
 import { prepareDocumentVisionInput } from '../lib/documentVisionInput';
 import DocumentActors from '../components/DocumentActors';
 import TopPageActions from '../components/TopPageActions';
-import { Ban, CheckCircle2, CreditCard, FileDown, PackageCheck, Plus, Printer } from 'lucide-react';
+import { Ban, CheckCircle2, CreditCard, Eye, FileDown, PackageCheck, Plus, Printer } from 'lucide-react';
 import { TimedUndoDelete } from '../components/ui';
 import ListPager from '../components/ui/ListPager';
 import { RowActionsMenu } from '../components/ui/RowActionsMenu';
@@ -67,7 +67,6 @@ export default function Bills() {
   const [saveMsg, setSaveMsg] = useState('');
   const [saveMsgType, setSaveMsgType] = useState<'success' | 'error'>('success');
   const [items, setItems] = useState<{ product_id?: number; product_name: string; sku?: string; quantity: number; unit_cost: number }[]>([{ product_name: '', quantity: 1, unit_cost: 0 }]);
-  const [deleteArmId, setDeleteArmId] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [pwOpen, setPwOpen] = useState(false);
   const [pwTitle, setPwTitle] = useState('');
@@ -597,19 +596,19 @@ export default function Bills() {
                       </span>
                     )}
                     {b.status !== 'paid' && b.status !== 'cancelled' ? (
-                      <button type="button" className="secondary" onClick={() => openPay(b)}>
+                      <button type="button" className="secondary" title="Paiement" aria-label={`Paiement ${b.number}`} data-tooltip="Paiement" onClick={() => openPay(b)}>
                         <CreditCard size={14} aria-hidden="true" />
-                        <span>Paiement</span>
                       </button>
                     ) : (
-                      <button type="button" className="secondary" onClick={() => printBill(b.id)}>
+                      <button type="button" className="secondary" title="Imprimer" aria-label={`Imprimer ${b.number}`} data-tooltip="Imprimer" onClick={() => printBill(b.id)}>
                         <Printer size={14} aria-hidden="true" />
-                        <span>Imprimer</span>
                       </button>
                     )}
+                    <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => openDelete([b.id])} />
                     <RowActionsMenu
                       label={`Plus d’actions pour ${b.number}`}
                       actions={[
+                        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => openPay(b) },
                         ...(b.status !== 'paid' && b.status !== 'cancelled' ? [
                           { key: 'print', label: 'Imprimer', icon: <Printer size={15} />, onSelect: () => printBill(b.id) },
                           {
@@ -632,12 +631,6 @@ export default function Bills() {
                         ] : []),
                       ]}
                     />
-                    {deleteArmId === b.id ? (
-                      <TimedUndoDelete iconOnly width="34px" autoStart deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10}
-                        onConfirm={() => { setDeleteArmId(null); openDelete([b.id]); }} />
-                    ) : (
-                      <TimedUndoDelete iconOnly width="34px" deleteLabel="Supprimer" undoLabel="Annuler" initialSeconds={10} onConfirm={() => { setDeleteArmId(null); openDelete([b.id]); }} />
-                    )}
                   </div></td>
                 </tr>
               ))}
