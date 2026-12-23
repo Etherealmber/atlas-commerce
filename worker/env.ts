@@ -86,6 +86,8 @@ export interface Env {
   GITHUB_WEB_ISSUE_REPO?: string;
   /** Rivet endpoint used by the owner-only Actor bridge and the isolated business-demo actor. */
   RIVET_ENDPOINT?: string;
+  /** 'rivet' enables the Rivet readCache Actor ahead of Upstash reads (Upstash keeps invalidation and fallback). */
+  RIVET_READ_CACHE_BACKEND?: string;
   /** Rivet cluster token; configure only as a Worker Secret, never as a var. */
   RIVET_TOKEN?: string;
   /** Atlas Agent LLM key (Secret). Also used for issue triage unless GROQ_ISSUES_API_KEY is set. */

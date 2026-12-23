@@ -1,10 +1,14 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import { setup } from 'rivetkit';
 import { setupTest } from 'rivetkit/test';
 import { demoHub } from '../../services/rivet-actors/demo-hub.js';
 import type { DemoHubActor, DemoRivetClient } from '../lib/demo/rivet';
 
 const registry = setup({ use: { demoHub: demoHub as any } });
+
+// Stop the managed local engine while this worker is still alive so the next
+// test file does not find a lingering engine process or storage lock.
+afterAll(async () => { await registry.shutdown(); });
 afterEach(() => {
   vi.restoreAllMocks();
   vi.doUnmock('../lib/demo/rivet');

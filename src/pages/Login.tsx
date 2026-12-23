@@ -4,11 +4,31 @@ import { RefreshCw as SweepRefreshCw } from 'lucide-react';
 import { LANGS, setLang, useLang } from '../i18n/core';
 import { useState, useEffect, useRef } from 'react';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
+import { AtlasLoader } from '../components/brand/AtlasLoader';
 import '../styles/login-auth.css';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { setToken, clearToken, getToken, setProfileCache, isLoggedIn, isStockRole, sanitizeAvatarUrl, listSavedAccounts } from '../auth';
 
 import { desktopLoginReturn } from '../lib/desktopApproval';
+
+const DEMO_RETRY_DELAYS_MS = [350, 700, 1200, 2000, 3000] as const;
+const DEMO_MAX_ATTEMPTS = DEMO_RETRY_DELAYS_MS.length + 1;
+
+type DemoLoginContext = { fp: string; native: boolean; tsToken: string; retryToken: string; username: string; password: string };
+type LoginResponseData = {
+  code?: string;
+  error?: string;
+  retryable?: boolean;
+  needs_otp?: boolean;
+  message?: string;
+  token?: string;
+  ip?: string;
+  username?: string;
+  role?: string;
+  display_name?: string;
+  avatar_url?: string;
+  retry_token?: string;
+};
 
 /** v0.7.3 — après connexion : /dashboard (l'accueil `/` est public, sans redirect). */
 function postLoginPath(fallback = '/dashboard'): string {
@@ -437,6 +457,8 @@ export default function Login() {
     params.get('reason') ? REASON_MESSAGES[params.get('reason')!] || 'Veuillez vous connecter pour continuer.' : ''
   );
   const [info, setInfo] = useState('');
+  const [demoWelcome, setDemoWelcome] = useState<{ phase: 'loading' | 'error'; error?: string } | null>(null);
+  const demoLoginRef = useRef<DemoLoginContext | null>(null);
   const [deviceTrusted, setDeviceTrusted] = useState(false);
   const [bioAvailable, setBioAvailable] = useState(false);
   const [hasCredentials, setHasCredentials] = useState(false);
@@ -672,7 +694,7 @@ export default function Login() {
     };
   }, [turnstileSiteKey, turnstileNonce, turnstileTheme, step, offerBioSetup, usernameConfirmed, chooseAfterDemo]);
 
-  const afterToken = (data: any, justTrusted?: boolean) => {
+  const afterToken = (data: any, justTrusted?: boolean, immediate = false) => {
     setToken(data.token, data.ip, (data.username || username).trim().toLowerCase(), data.role || 'user');
     if (data.demo?.active && Number.isFinite(Number(data.demo.expires_at))) {
       setDemoSession({
@@ -726,6 +748,7 @@ export default function Login() {
     }
     setLoginSuccess(true);
       setPageExit(true);
+      if (immediate) { navigate(postLoginPath(), { replace: true }); return; }
       window.setTimeout(() => navigate(postLoginPath(), { replace: true }), 1100);
   };
 
@@ -757,6 +780,75 @@ export default function Login() {
     setTurnstileNonce((n) => n + 1);
   };
 
+  /** Bounded background wake/retry loop for the demo welcome screen. */
+  const runDemoLogin = async (context: DemoLoginContext) => {
+    setLoading(true);
+    setError('');
+    setDemoWelcome({ phase: 'loading' });
+    let res: Response | null = null;
+    let data: LoginResponseData = {};
+    try {
+      for (let attempt = 0; attempt < DEMO_MAX_ATTEMPTS; attempt++) {
+        res = await fetch(`${getApiBase()}/api/auth/login`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept-Language': uiLang,
+            'X-Device-Fingerprint': context.fp,
+            'X-Atlas-Client': context.native ? 'native' : 'web',
+          },
+          body: JSON.stringify({
+            username: context.username,
+            password: context.password,
+            fingerprint: context.fp,
+            turnstile_token: context.native ? '' : context.tsToken,
+            client: context.native ? 'native' : 'web',
+            ...(context.retryToken ? { demo_retry_token: context.retryToken } : {}),
+          }),
+        });
+        data = (await res.json().catch(() => ({}))) as LoginResponseData;
+        if (typeof data.retry_token === 'string' && data.retry_token) {
+          context.retryToken = data.retry_token;
+        }
+        const warming = res.status === 503 && data.code === 'DEMO_UNAVAILABLE' && (data.retryable === true || !!data.retry_token);
+        if (!warming || attempt >= DEMO_MAX_ATTEMPTS - 1) break;
+        await new Promise((resolve) => window.setTimeout(resolve, DEMO_RETRY_DELAYS_MS[attempt] ?? 3000));
+      }
+      if (!res) throw new Error('empty-response');
+      if (!res.ok) {
+        const exhausted = res.status === 503 && data.code === 'DEMO_UNAVAILABLE';
+        const message = exhausted
+          ? 'Le mode démo met plus de temps que prévu. Réessayez dans quelques instants.'
+          : resolveLoginErrorMessage(data.code, data.error, REASON_MESSAGES, 'Échec de la connexion.');
+        setDemoWelcome({ phase: 'error', error: message });
+        if (data.code === 'TURNSTILE_FAILED') resetTurnstile();
+        return;
+      }
+      if (data.needs_otp) {
+        setDemoWelcome(null);
+        setStep('otp');
+        setInfo(data.message || 'Un code de vérification a été envoyé.');
+        return;
+      }
+      if (data.token) {
+        setDeviceTrusted(true);
+        afterToken(data, false, true);
+        return;
+      }
+      setDemoWelcome({ phase: 'error', error: 'Réponse invalide du serveur.' });
+    } catch {
+      setDemoWelcome({ phase: 'error', error: 'Erreur réseau. Vérifiez votre connexion et réessayez.' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const retryDemoLogin = () => {
+    const context = demoLoginRef.current;
+    if (!context) return;
+    void runDemoLogin(context);
+  };
+
   const submitPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     const fe = validateLoginForm({ username, password });
@@ -772,11 +864,12 @@ export default function Login() {
       return;
     }
     const isDemoLogin = username.trim().toLowerCase() === 'test' && password === 'test';
+    // Capture before the welcome screen unmounts the Turnstile widget.
+    const capturedTsToken = turnstileTokenRef.current;
     setLoading(true);
     setError('');
-    // Show the demo warm-up message immediately, before the fingerprint or any
-    // network wait, while the Rivet actor wakes and seeds in the background.
-    setInfo(isDemoLogin ? 'Chargement du mode démo…' : '');
+    if (isDemoLogin) setDemoWelcome({ phase: 'loading' });
+    else setInfo('');
     try {
       const fp = await Promise.race([
         getCachedFingerprint().catch(() => 'none'),
@@ -784,11 +877,12 @@ export default function Login() {
       ]);
       const native = isNativeClient();
       // Web + Turnstile configured: require a token before hitting the API
-      const tsToken = turnstileTokenRef.current;
+      const tsToken = isDemoLogin ? capturedTsToken : turnstileTokenRef.current;
       if (!native && turnstileSiteKey && !tsToken) {
         // Phones (iOS Chrome/Safari) often need a tap on the widget, or a few
         // more seconds. Bring the widget into view and resume the login on
         // our own as soon as Cloudflare hands us a token.
+        if (isDemoLogin) setDemoWelcome(null);
         pendingSubmitAt.current = Date.now();
         setError('La vérification Cloudflare n’a pas encore fourni de jeton. Touchez la case de vérification ci-dessous si elle s’affiche : la connexion reprendra toute seule.');
         setLoading(false);
@@ -799,48 +893,36 @@ export default function Login() {
         return;
       }
       pendingSubmitAt.current = 0;
-      const maxAttempts = isDemoLogin ? 4 : 1;
-      const retryDelays = [350, 700, 1200];
-      let res!: Response;
-      let data: {
-        code?: string;
-        error?: string;
-        needs_otp?: boolean;
-        message?: string;
-        token?: string;
-        ip?: string;
-        username?: string;
-        role?: string;
-        display_name?: string;
-        avatar_url?: string;
-        retry_token?: string;
-      } = {};
-      let demoRetryToken = '';
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        res = await fetch(`${getApiBase()}/api/auth/login`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept-Language': uiLang,
-            'X-Device-Fingerprint': fp,
-            'X-Atlas-Client': native ? 'native' : 'web',
-          },
-          body: JSON.stringify({
-            username: username.trim().toLowerCase(),
-            password,
-            fingerprint: fp,
-            turnstile_token: native ? '' : tsToken,
-            client: native ? 'native' : 'web',
-            ...(demoRetryToken ? { demo_retry_token: demoRetryToken } : {}),
-          }),
-        });
-        data = (await res.json().catch(() => ({}))) as typeof data;
-        const warming = res.status === 503 && data.code === 'DEMO_UNAVAILABLE';
-        if (!warming || attempt >= maxAttempts - 1) break;
-        demoRetryToken = String(data.retry_token || '');
-        setInfo('Chargement du mode démo…');
-        await new Promise((resolve) => window.setTimeout(resolve, retryDelays[attempt] ?? 1200));
+      if (isDemoLogin) {
+        const context: DemoLoginContext = {
+          fp,
+          native,
+          tsToken,
+          retryToken: '',
+          username: username.trim().toLowerCase(),
+          password,
+        };
+        demoLoginRef.current = context;
+        await runDemoLogin(context);
+        return;
       }
+      const res = await fetch(`${getApiBase()}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept-Language': uiLang,
+          'X-Device-Fingerprint': fp,
+          'X-Atlas-Client': native ? 'native' : 'web',
+        },
+        body: JSON.stringify({
+          username: username.trim().toLowerCase(),
+          password,
+          fingerprint: fp,
+          turnstile_token: native ? '' : tsToken,
+          client: native ? 'native' : 'web',
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as LoginResponseData;
       if (!res.ok) {
         setError(resolveLoginErrorMessage(data.code, data.error, REASON_MESSAGES, 'Échec de la connexion.'));
         if (data.code === 'TURNSTILE_FAILED') {
@@ -867,10 +949,14 @@ export default function Login() {
       setLoginFailed(true);
       window.setTimeout(() => setLoginFailed(false), 3000);
     } catch {
-      setError('Erreur réseau. Vérifiez votre connexion et réessayez.');
-      setLoginFailed(true);
-      window.setTimeout(() => setLoginFailed(false), 3000);
-      resetTurnstile();
+      if (isDemoLogin) {
+        setDemoWelcome({ phase: 'error', error: 'Erreur réseau. Vérifiez votre connexion et réessayez.' });
+      } else {
+        setError('Erreur réseau. Vérifiez votre connexion et réessayez.');
+        setLoginFailed(true);
+        window.setTimeout(() => setLoginFailed(false), 3000);
+        resetTurnstile();
+      }
     } finally {
       setLoading(false);
     }
@@ -1048,6 +1134,32 @@ export default function Login() {
     setOfferBioSetup(false);
     navigate(postLoginPath(), { replace: true });
   };
+
+  if (demoWelcome) {
+    return (
+      <div className="atlas-demo-welcome" role="status" aria-live="polite" data-demo-phase={demoWelcome.phase}>
+        <div className="atlas-demo-welcome__inner">
+          <AtlasLockup idle label={APP_NAME} className="atlas-demo-welcome__lockup" />
+          {demoWelcome.phase === 'loading' ? (
+            <>
+              <AtlasLoader mode="inline" label="" size={34} className="atlas-demo-welcome__spinner" />
+              <h1>Chargement du mode démo…</h1>
+              <p>Préparation de votre espace de démonstration.</p>
+              <div className="atlas-demo-welcome__progress" aria-hidden="true"><span /></div>
+            </>
+          ) : (
+            <>
+              <h1>Le mode démo est momentanément indisponible</h1>
+              <p className="atlas-demo-welcome__error" role="alert">{demoWelcome.error}</p>
+              <button type="button" className="atlas-demo-welcome__retry" onClick={retryDemoLogin} disabled={loading}>
+                <FollowRefreshCw size={16} aria-hidden="true" /> Réessayer
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`atlas-login atlas-login--auth7${(isNativeClient() || isMobileLogin() || isPwaLogin()) ? ' atlas-login--phone' : ''}`}>

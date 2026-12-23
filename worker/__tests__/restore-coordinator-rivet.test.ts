@@ -1,9 +1,13 @@
-import { expect, it } from 'vitest';
+import { afterAll, expect, it } from 'vitest';
 import { setup } from 'rivetkit';
 import { setupTest } from 'rivetkit/test';
 import { restoreCoordinator } from '../../services/rivet-actors/restore-coordinator.js';
 
 const registry = setup({ use: { restoreCoordinator } });
+
+// Stop the managed local engine while this worker is still alive so the next
+// test file does not find a lingering engine process or storage lock.
+afterAll(async () => { await registry.shutdown(); });
 const KEY = ['restore-coordinator-test'];
 
 it('stores restore reservations in Rivet and fences cancellation against commit start', async (ctx) => {

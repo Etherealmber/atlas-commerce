@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { afterAll, expect, it } from 'vitest';
 import { Hono } from 'hono';
 import { setup } from 'rivetkit';
 import { setupTest } from 'rivetkit/test';
@@ -13,6 +13,10 @@ import { handleDemoRequest } from '../lib/demo/gateway';
 import type { DemoRivetClient } from '../lib/demo/rivet';
 
 const registry = setup({ use: { demoHub: demoHub as any } });
+
+// Stop the managed local engine while this worker is still alive so the next
+// test file does not find a lingering engine process or storage lock.
+afterAll(async () => { await registry.shutdown(); });
 
 async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));

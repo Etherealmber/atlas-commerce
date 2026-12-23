@@ -56,6 +56,7 @@ type Health = {
   cache?: CacheActivity;
   rivet: {
     selected: boolean;
+    read_cache_selected?: boolean;
     configured: boolean;
     connected: boolean;
     status: string;
@@ -65,6 +66,7 @@ type Health = {
       demoHub: ActorHealth;
       restoreCoordinator: ActorHealth;
       authQr: ActorHealth;
+      readCache?: ActorHealth;
     };
   };
   upstash: {
@@ -398,6 +400,7 @@ export default function ProviderHealthPanel() {
     actors?.demoHub,
     actors?.restoreCoordinator,
     actors?.authQr,
+    actors?.readCache,
   ].filter(actor => actor?.status === 'healthy').length;
 
   return (
@@ -426,7 +429,7 @@ export default function ProviderHealthPanel() {
           </div>
           <div className="database-health__cluster-status">
             <StatusBadge status={rivet?.status || (!rivet && error ? 'unavailable' : undefined)} label={!rivet && error ? 'Statut indisponible' : undefined} />
-            {rivet && <span>{healthyActorCount}/5 sondes OK</span>}
+            {rivet && <span>{healthyActorCount}/6 sondes OK</span>}
           </div>
         </div>
         <div className="database-health__cluster-meta">
@@ -470,6 +473,14 @@ export default function ProviderHealthPanel() {
             description="Sessions de connexion QR et échanges sécurisés entre appareils."
             actor={actors?.authQr}
             unavailable={healthUnavailable}
+          />
+          <ActorCard
+            icon={Database}
+            title="Actor readCache"
+            description="Cache partagé des lectures chaudes, versionné par Upstash."
+            actor={actors?.readCache}
+            unavailable={healthUnavailable}
+            detail={rivet ? (rivet.read_cache_selected ? 'Cache Rivet sélectionné pour les lectures partagées.' : 'Cache Rivet non sélectionné ; lectures via Upstash.') : undefined}
           />
         </div>
       </section>
@@ -529,7 +540,7 @@ export default function ProviderHealthPanel() {
 
       <div className="database-health__controls">
         <label><input type="checkbox" checked={autoRefresh} onChange={event => setAutoRefresh(event.target.checked)} /> Actualiser toutes les minutes pendant l’ouverture</label>
-        <span>{health?.checked_at ? `Dernier contrôle : ${new Date(health.checked_at).toLocaleTimeString('fr-FR')}. ` : ''}Sondes de lecture : counter, journalBuffer, demoHub, restoreCoordinator et authQr.</span>
+        <span>{health?.checked_at ? `Dernier contrôle : ${new Date(health.checked_at).toLocaleTimeString('fr-FR')}. ` : ''}Sondes de lecture : counter, journalBuffer, demoHub, restoreCoordinator, authQr et readCache.</span>
       </div>
       {error && <p className="database-health__note" role="alert">{error}{health ? ' Les états et compteurs affichés proviennent du dernier contrôle réussi et ne confirment pas la situation actuelle.' : ''}</p>}
     </section>

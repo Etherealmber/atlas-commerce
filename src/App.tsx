@@ -130,6 +130,46 @@ const GuidedOnboarding = lazyRetry(() => import('./components/GuidedOnboarding')
 const Actions = lazyRetry(() => import('./pages/Actions'));
 const PhoneApp = lazyRetry(() => import('./mobile/PhoneApp'));
 
+/** Prefetch page chunks and a few hot reads before the click lands. */
+const PAGE_PREFETCHERS: Record<string, () => Promise<unknown>> = {
+  '/dashboard': () => import('./pages/Dashboard'),
+  '/products': () => import('./pages/Products'),
+  '/actions': () => import('./pages/Actions'),
+  '/clients': () => import('./pages/Clients'),
+  '/employees': () => import('./pages/Employees'),
+  '/payroll': () => import('./pages/Payroll'),
+  '/attendance': () => import('./pages/Attendance'),
+  '/vendors': () => import('./pages/Vendors'),
+  '/quotes': () => import('./pages/Quotes'),
+  '/quick-sale': () => import('./pages/QuickSale'),
+  '/invoices': () => import('./pages/Invoices'),
+  '/reimbursements': () => import('./pages/Reimbursements'),
+  '/receipts': () => import('./pages/Receipts'),
+  '/bills': () => import('./pages/Bills'),
+  '/balance': () => import('./pages/Balance'),
+  '/cash-shifts': () => import('./pages/CashShifts'),
+  '/reports': () => import('./pages/Reports'),
+  '/inventory-ops': () => import('./pages/InventoryOps'),
+  '/settings': () => import('./pages/Settings'),
+  '/about': () => import('./pages/About'),
+  '/whats-new': () => import('./pages/WhatsNew'),
+};
+
+function prefetchPage(pathname: string): void {
+  const path = pathname.replace(/\/+$/, '') || '/';
+  const load = PAGE_PREFETCHERS[path === '/' ? '/dashboard' : path];
+  if (load) void load().catch(() => {});
+  try {
+    if (path === '/' || path === '/dashboard') void api.getDashboard().catch(() => {});
+    else if (path === '/products') void api.getProducts({ limit: 200, fields: 'desktop' }).catch(() => {});
+    else if (path === '/actions') {
+      void api.listMobileActions({ status: 'pending', limit: 100 }).catch(() => {});
+      void api.getAlerts().catch(() => {});
+    } else if (path === '/clients') void api.getClients().catch(() => {});
+    else if (path === '/vendors') void api.getVendors().catch(() => {});
+  } catch { /* prefetch is best-effort */ }
+}
+
 
 
 
@@ -937,13 +977,7 @@ function DesktopShell() {
 
   useEffect(() => {
     const run = () => {
-      void import('./pages/Dashboard');
-      void import('./pages/Products');
-      void import('./pages/Invoices');
-      void import('./pages/Actions');
-      void import('./pages/Settings');
-      void import('./pages/About');
-      void import('./pages/WhatsNew');
+      for (const load of Object.values(PAGE_PREFETCHERS)) void load().catch(() => {});
     };
     let cancelled = false;
     const prefetch = () => { if (!cancelled) run(); };
@@ -953,6 +987,28 @@ function DesktopShell() {
     }
     const id = setTimeout(prefetch, 1200);
     return () => { cancelled = true; clearTimeout(id); };
+  }, []);
+
+  // Warm the next page chunk and its main read on hover, focus or touch.
+  useEffect(() => {
+    const onIntent = (event: Event) => {
+      const target = event.target as Element | null;
+      const link = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!link) return;
+      try {
+        const url = new URL(link.getAttribute('href') || '', window.location.origin);
+        if (url.origin !== window.location.origin) return;
+        prefetchPage(url.pathname);
+      } catch { /* ignore malformed href */ }
+    };
+    document.addEventListener('pointerover', onIntent, { passive: true });
+    document.addEventListener('focusin', onIntent);
+    document.addEventListener('touchstart', onIntent, { passive: true });
+    return () => {
+      document.removeEventListener('pointerover', onIntent);
+      document.removeEventListener('focusin', onIntent);
+      document.removeEventListener('touchstart', onIntent);
+    };
   }, []);
 
   // Nav notification counts (unpaid, low stock, pending actions…)

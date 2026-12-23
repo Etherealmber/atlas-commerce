@@ -33,8 +33,12 @@ import { rivetConfig } from '../rivetConfig';
 export const DEMO_TOKEN_PREFIX = 'atlasdemo.';
 const MAX_NEW_SANDBOXES_PER_IP_PER_DAY = 8;
 const MAX_DEMO_LOGINS_PER_IP_PER_DAY = 120;
-const DEMO_ACTOR_RETRY_DELAYS_MS = [80, 200] as const;
-const ACTOR_TRANSIENT_FAILURE_RE = /actor stopped before accepting|scaling down|scaling|ran out of capacity|no available|not ready|starting|waking|cold[- ]?start|timed? ?out|temporarily unavailable|service unavailable|503|socket|network|fetch failed|econnrefused|econnreset/i;
+// Four attempts per Worker request (three bounded backoff waits). The client
+// keeps its own longer loop across requests while the welcome screen is shown.
+const DEMO_ACTOR_RETRY_DELAYS_MS = [200, 500, 1000] as const;
+// Must outlive the whole client retry loop during a slow Rivet cold start.
+const DEMO_RETRY_TOKEN_TTL_MS = 120_000;
+const ACTOR_TRANSIENT_FAILURE_RE = /actor stopped before accepting|scaling down|scaled to zero|ran out of capacity|no available|not ready|starting|stopping|destroying|destroyed|overloaded|restarting|migrating|handoff|waking|cold[- ]?start|timed? ?out|temporarily unavailable|service unavailable|unavailable|503|socket|network|fetch failed|econnrefused|econnreset/i;
 
 type AppFetch = (req: Request, env: Env, ctx: ExecutionContext) => Response | Promise<Response>;
 type TurnstileCheck = (env: Env, token: string, ip: string, native: boolean) => Promise<{ ok: boolean; error?: string }>;
@@ -53,6 +57,45 @@ function json(data: unknown, status = 200, extraHeaders: Record<string, string> 
   });
 }
 
+function failureReason(value: unknown): string {
+  if (typeof value === 'string') return value.slice(0, 240);
+  if (value instanceof Error) return String(value.message || value.name || 'Error').slice(0, 240);
+  if (value && typeof value === 'object') {
+    const record = value as { message?: unknown; error?: unknown; code?: unknown; name?: unknown; cause?: unknown; status?: unknown; statusCode?: unknown };
+    for (const key of ['error', 'message', 'code', 'name'] as const) {
+      if (typeof record[key] === 'string' && record[key]) return String(record[key]).slice(0, 240);
+    }
+    if (record.status != null || record.statusCode != null) return `HTTP ${record.status ?? record.statusCode}`;
+    if (record.cause) return failureReason(record.cause);
+    try { return JSON.stringify(value).slice(0, 240); } catch { return 'unprintable error'; }
+  }
+  return String(value).slice(0, 240);
+}
+
+/** Log only a bounded reason; redact configured secrets and bearer values. */
+function safeFailureReason(env: Env | null | undefined, value: unknown): string {
+  let reason = failureReason(value);
+  for (const secret of [env?.RIVET_TOKEN, env?.JWT_SECRET, env?.ADMIN_PASSWORD]) {
+    const text = typeof secret === 'string' ? secret.trim() : '';
+    if (text.length >= 4) reason = reason.split(text).join('[redacted]');
+  }
+  return reason.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]').slice(0, 240);
+}
+
+function logDemoActorFailure(
+  env: Env | null | undefined,
+  details: { stage: string; attempt: number; maxAttempts: number; transient: boolean; reason: string; delayMs?: number },
+): void {
+  console.error('demo_actor_retry', {
+    stage: details.stage,
+    attempt: details.attempt,
+    max_attempts: details.maxAttempts,
+    transient: details.transient,
+    delay_ms: details.delayMs ?? null,
+    reason: safeFailureReason(env, details.reason),
+  });
+}
+
 function isTransientActorFailure(value: unknown): boolean {
   let current: unknown = value;
   for (let depth = 0; depth < 6 && current != null; depth++) {
@@ -61,43 +104,73 @@ function isTransientActorFailure(value: unknown): boolean {
       break;
     }
     if (typeof current !== 'object') break;
-    const record = current as { message?: unknown; error?: unknown; cause?: unknown; status?: unknown; statusCode?: unknown };
-    if ([record.message, record.error].some(message => typeof message === 'string' && ACTOR_TRANSIENT_FAILURE_RE.test(message))) return true;
+    const record = current as { message?: unknown; error?: unknown; code?: unknown; name?: unknown; cause?: unknown; status?: unknown; statusCode?: unknown };
+    if ([record.message, record.error, record.code, record.name].some(message => typeof message === 'string' && ACTOR_TRANSIENT_FAILURE_RE.test(message))) return true;
     if (Number(record.status) === 503 || Number(record.statusCode) === 503) return true;
     current = record.cause;
   }
   return false;
 }
 
-/** Rivet can stop or scale down an actor between routing and dispatch. Retry only
- * transient cold-start failures with bounded backoff, and send a lightweight
- * health ping before the next attempt to wake the actor. The backoff wait is
- * outside the timed RPC so rivetMs never includes sleep time. */
-async function retryDemoActorCall<T>(operation: () => Promise<T>, wake?: () => Promise<unknown>): Promise<T> {
+/** Rivet can stop, scale down, or cold-start an actor between routing and
+ * dispatch. Retry only transient failures with bounded backoff, and send a
+ * lightweight health ping before the next attempt to wake the actor. The
+ * backoff wait stays outside the timed RPC so rivetMs never includes sleep. */
+async function retryDemoActorCall<T>(
+  operation: () => Promise<T>,
+  wake?: () => Promise<unknown>,
+  context: { stage?: string; env?: Env } = {},
+): Promise<T> {
+  const stage = context.stage || 'demo-actor';
+  const maxAttempts = DEMO_ACTOR_RETRY_DELAYS_MS.length + 1;
   for (let retry = 0; ; retry++) {
+    let outcome: T | undefined;
+    let caught: unknown;
+    let threw = false;
     try {
-      const result = await operation();
-      if (!isTransientActorFailure(result) || retry >= DEMO_ACTOR_RETRY_DELAYS_MS.length) return result;
+      outcome = await operation();
+      if (!isTransientActorFailure(outcome)) return outcome;
+      if (retry >= maxAttempts - 1) {
+        logDemoActorFailure(context.env, { stage, attempt: retry + 1, maxAttempts, transient: true, reason: failureReason(outcome) });
+        return outcome;
+      }
     } catch (error) {
-      if (!isTransientActorFailure(error) || retry >= DEMO_ACTOR_RETRY_DELAYS_MS.length) throw error;
+      caught = error;
+      threw = true;
+      if (!isTransientActorFailure(error) || retry >= maxAttempts - 1) {
+        logDemoActorFailure(context.env, { stage, attempt: retry + 1, maxAttempts, transient: isTransientActorFailure(error), reason: failureReason(error) });
+        throw error;
+      }
     }
+    const delayMs = DEMO_ACTOR_RETRY_DELAYS_MS[retry];
+    logDemoActorFailure(context.env, {
+      stage,
+      attempt: retry + 1,
+      maxAttempts,
+      transient: true,
+      delayMs,
+      reason: failureReason(threw ? caught : outcome),
+    });
     if (wake) {
-      try { await wake(); } catch { /* the retried RPC below remains authoritative */ }
+      try { await wake(); } catch (wakeError) {
+        logDemoActorFailure(context.env, { stage: `${stage}:wake`, attempt: retry + 1, maxAttempts, transient: true, reason: failureReason(wakeError) });
+      }
     }
-    await new Promise(resolve => setTimeout(resolve, DEMO_ACTOR_RETRY_DELAYS_MS[retry]));
+    await new Promise(resolve => setTimeout(resolve, delayMs));
   }
 }
 
 /** Measure each concrete Actor RPC separately from the retry backoff between calls. */
-function actorCallWithRetry<T>(actor: DemoHubActor, call: () => Promise<T>): Promise<T> {
+function actorCallWithRetry<T>(actor: DemoHubActor, call: () => Promise<T>, stage = 'demo-actor'): Promise<T> {
   return retryDemoActorCall(
     () => measureRivetCall(call),
     () => measureRivetCall(() => actor.health()),
+    { stage },
   );
 }
 
 async function warmingJson(env: Env, ip: string, fp: string): Promise<Response> {
-  const exp = Date.now() + 30_000;
+  const exp = Date.now() + DEMO_RETRY_TOKEN_TTL_MS;
   const body = `${exp}|${ip}|${fp}`;
   const sig = (await hmacHex(gatewaySecret(env), `demo-retry|${body}`)).slice(0, 32);
   return json({
@@ -116,15 +189,6 @@ async function verifyDemoRetryToken(env: Env, token: string, ip: string, fp: str
   if (!Number.isFinite(exp) || Date.now() > exp) return false;
   const expected = (await hmacHex(gatewaySecret(env), `demo-retry|${exp}|${ip}|${fp}`)).slice(0, 32);
   return constantTimeEqual(m[2], expected);
-}
-
-function demoUnavailableResponse(): Response {
-  return json({
-    success: false,
-    code: 'DEMO_UNAVAILABLE',
-    retryable: true,
-    error: 'Le mode démo est temporairement indisponible. Réessayez dans quelques instants.',
-  }, 503, { 'Retry-After': '1' });
 }
 
 function nextUtcDay(now = new Date()): number {
@@ -212,7 +276,7 @@ const transport: DemoTransport = async (op, payload) => {
     ? scope.actor.query({ generation: scope.gen, statement: payload })
     : op === 'batch'
       ? scope.actor.batch({ generation: scope.gen, ...(payload as { statements: unknown[] }) })
-      : scope.actor.exec({ generation: scope.gen, ...(payload as { sql: string }) }));
+      : scope.actor.exec({ generation: scope.gen, ...(payload as { sql: string }) }), `demo-${op}`);
 
   const expiresAt = Number(response?.expires_at);
   if (Number.isFinite(expiresAt) && expiresAt > 0) scope.expiresAt = Math.max(scope.expiresAt || 0, expiresAt);
@@ -281,7 +345,7 @@ async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, clai
   // Do not spend the shared demo-AI budget or invoke an external model for an
   // idle-expired sandbox. Ordinary API traffic is checked by its D1 operation.
   if (req.method === 'POST' && (path === '/api/assist/chat' || path === '/api/assist/chat/stream')) {
-    const status = await actorCallWithRetry(actor, () => actor.status());
+    const status = await actorCallWithRetry(actor, () => actor.status(), 'assist-status');
     if (status?.ok !== true || !status.meta) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est temporairement indisponible.' }, 503);
     if (Number(status.meta.gen) !== claims.gen || status.meta.wiped || Date.now() >= Number(status.meta.expires_at)) return expiredResponse();
   }
@@ -426,17 +490,29 @@ async function handleDemoLogin(
   if (!isDevMachineHost(new URL(request.url))) {
     const loginQuota = demoHubActor(rivetClient, `demo-login-ip:${(await sha256Hex(`atlas-demo-ip|${ip}`)).slice(0, 32)}`);
     let result: any;
-    try { result = await actorCallWithRetry(loginQuota, () => loginQuota.ipQuota({ max: MAX_DEMO_LOGINS_PER_IP_PER_DAY })); }
-    catch { result = null; }
-    if (!result || typeof result.ok !== 'boolean') return warmingJson(env, ip, fp);
+    try { result = await actorCallWithRetry(loginQuota, () => loginQuota.ipQuota({ max: MAX_DEMO_LOGINS_PER_IP_PER_DAY }), 'login-quota'); }
+    catch (error) {
+      console.error('demo_login_warming', { stage: 'login-quota', reason: safeFailureReason(env, error) });
+      return warmingJson(env, ip, fp);
+    }
+    if (!result || typeof result.ok !== 'boolean') {
+      console.error('demo_login_warming', { stage: 'login-quota', reason: safeFailureReason(env, result) });
+      return warmingJson(env, ip, fp);
+    }
     if (!result.ok) return json({ success: false, code: 'DEMO_QUOTA', quota_scope: 'network_login', retry_at: nextUtcDay(), error: 'Trop de connexions de démo depuis ce réseau aujourd’hui. Réessayez après minuit UTC.' }, 429);
   }
   const sandboxActor = demoHubActor(rivetClient, `demo:${fp}`);
 
   let status: any;
-  try { status = await actorCallWithRetry(sandboxActor, () => sandboxActor.status()); }
-  catch { status = null; }
-  if (status?.ok !== true) return warmingJson(env, ip, fp);
+  try { status = await actorCallWithRetry(sandboxActor, () => sandboxActor.status(), 'login-status'); }
+  catch (error) {
+    console.error('demo_login_warming', { stage: 'login-status', reason: safeFailureReason(env, error) });
+    return warmingJson(env, ip, fp);
+  }
+  if (status?.ok !== true) {
+    console.error('demo_login_warming', { stage: 'login-status', reason: safeFailureReason(env, status) });
+    return warmingJson(env, ip, fp);
+  }
   const decision = decideDemoSession(status.meta, Date.now());
   const hasLive = decision.action === 'active';
   // Every fresh generation—including the same fingerprint after idle expiry—
@@ -445,18 +521,30 @@ async function handleDemoLogin(
   if (!hasLive && !isDevMachineHost(new URL(request.url))) {
     const ipActor = demoHubActor(rivetClient, `demo-ip:${(await sha256Hex(`atlas-demo-ip|${ip}`)).slice(0, 32)}`);
     let quota: any;
-    try { quota = await actorCallWithRetry(ipActor, () => ipActor.ipQuota({ max: MAX_NEW_SANDBOXES_PER_IP_PER_DAY })); }
-    catch { quota = null; }
-    if (typeof quota?.ok !== 'boolean') return warmingJson(env, ip, fp);
+    try { quota = await actorCallWithRetry(ipActor, () => ipActor.ipQuota({ max: MAX_NEW_SANDBOXES_PER_IP_PER_DAY }), 'login-ip-quota'); }
+    catch (error) {
+      console.error('demo_login_warming', { stage: 'login-ip-quota', reason: safeFailureReason(env, error) });
+      return warmingJson(env, ip, fp);
+    }
+    if (typeof quota?.ok !== 'boolean') {
+      console.error('demo_login_warming', { stage: 'login-ip-quota', reason: safeFailureReason(env, quota) });
+      return warmingJson(env, ip, fp);
+    }
     if (!quota.ok) {
       return json({ success: false, code: 'DEMO_QUOTA', quota_scope: 'network_new_session', retry_at: nextUtcDay(), error: 'Trop de sessions de démo depuis ce réseau aujourd’hui. Réessayez après minuit UTC.' }, 429);
     }
   }
 
   let session: any;
-  try { session = await actorCallWithRetry(sandboxActor, () => sandboxActor.session()); }
-  catch { session = null; }
-  if (!session?.ok) return warmingJson(env, ip, fp);
+  try { session = await actorCallWithRetry(sandboxActor, () => sandboxActor.session(), 'login-session'); }
+  catch (error) {
+    console.error('demo_login_warming', { stage: 'login-session', reason: safeFailureReason(env, error) });
+    return warmingJson(env, ip, fp);
+  }
+  if (!session?.ok) {
+    console.error('demo_login_warming', { stage: 'login-session', reason: safeFailureReason(env, session) });
+    return warmingJson(env, ip, fp);
+  }
 
   const claims: DemoClaims = { fp, gen: Number(session.gen), exp: Number(session.expires_at) };
   const db = demoDbFor(rivetClient, claims);
@@ -474,7 +562,7 @@ async function handleDemoLogin(
     if (!session.seeded) {
       if (!demoSeedEnabled(env)) return json({ success: false, code: 'DEMO_DISABLED', error: 'La démo est désactivée.' }, 503);
       await seedDemoData(db as unknown as D1Database, Date.now());
-      await actorCallWithRetry(sandboxActor, () => sandboxActor.seeded({ generation: claims.gen }));
+      await actorCallWithRetry(sandboxActor, () => sandboxActor.seeded({ generation: claims.gen }), 'login-seeded');
     }
     return app(innerReq, demoEnv, ctx);
   }));
@@ -495,10 +583,14 @@ async function handleDemoLogin(
 async function handleDemoLoginSafely(...args: Parameters<typeof handleDemoLogin>): Promise<Response> {
   try {
     return await handleDemoLogin(...args);
-  } catch {
+  } catch (error) {
     // Actor/SQLite startup errors must not leak raw platform internals to login.
-    console.error('demo_login_unavailable');
-    return demoUnavailableResponse();
+    const [, request, env, , body] = args;
+    const ip = clientIp(request);
+    const fp = await fingerprintHash(request, body || {}).catch(() => 'unknown');
+    console.error('demo_login_unavailable', { stage: 'login', reason: safeFailureReason(env, error) });
+    // Keep the retry proof alive so the client can retry without repeating Turnstile.
+    return warmingJson(env, ip, fp);
   }
 }
 
@@ -579,7 +671,7 @@ export async function handleDemoRequest(
       if (!client) return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
       // This visible-client sync clamps stale deadlines without allocating a new generation.
       const touchActor = demoHubActor(client, `demo:${parsed.claims.fp}`);
-      const touch = await actorCallWithRetry(touchActor, () => touchActor.touch({ generation: parsed.claims.gen }));
+      const touch = await actorCallWithRetry(touchActor, () => touchActor.touch({ generation: parsed.claims.gen }), 'session-touch');
       if (touch?.ok !== true) return touch?.expired ? expiredResponse() : json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
       return json({ success: true, data: { expires_at: touch.expires_at, server_now: touch.server_now, idle_minutes: DEMO_IDLE_MINUTES } });
     } catch { return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503); }
