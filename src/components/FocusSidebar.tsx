@@ -335,6 +335,13 @@ export default function FocusSidebar({
         onClick: () => goSettingsTab('agent'),
       },
     ];
+    sysItems.push({
+      id: 'app',
+      label: 'Paramètres de l’application',
+      icon: RefreshCw,
+      active: settingsTab === 'app',
+      onClick: () => goSettingsTab('app'),
+    });
     if (canAdmin) {
       sysItems.push(
         {
@@ -374,13 +381,6 @@ export default function FocusSidebar({
         },
       );
     }
-    sysItems.push({
-      id: 'app',
-      label: 'Paramètres de l’application',
-      icon: RefreshCw,
-      active: settingsTab === 'app',
-      onClick: () => goSettingsTab('app'),
-    });
 
     groups = [
       { id: 'account', title: 'Compte & Société', items: accountItems },
