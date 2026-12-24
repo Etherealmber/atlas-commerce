@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -21,7 +22,7 @@ function walk(dir: string, out: string[] = []): string[] {
 
 describe('contains() never receives a non-Node event target', () => {
   it('no `(relatedTarget|target) as Node` cast feeds contains()', () => {
-    const root = new URL('../', import.meta.url).pathname;
+    const root = fileURLToPath(new URL('../', import.meta.url));
     const offenders: string[] = [];
     for (const file of walk(root)) {
       const src = readFileSync(file, 'utf8');
