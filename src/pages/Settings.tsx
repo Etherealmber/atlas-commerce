@@ -73,6 +73,7 @@ import BackupDiagnosticsPanel from '../components/settings/BackupDiagnosticsPane
 import { AlertsPanel } from '../components/atlas-v209-panels';
 import AgentPermissionsPanel from '../components/AgentPermissionsPanel';
 import AppUpdatePanel from '../components/settings/AppUpdatePanel';
+import DesktopAppSettings from '../components/settings/DesktopAppSettings';
 import AgentSecurityPanel from '../components/AgentSecurityPanel';
 import AccountSecurityPanel from '../components/AccountSecurityPanel';
 import { resetWelcome } from '../lib/welcome';
@@ -808,7 +809,7 @@ export default function Settings() {
     categories: 'Catégories',
     integrations: 'API & Clés',
     'provider-health': 'Intégrations / santé système',
-    app: 'Mise à jour app',
+    app: 'Paramètres de l’application',
     admin: 'Administration',
     audit: 'Journal d’audit',
     agent: 'Atlas Agent',
@@ -2990,9 +2991,10 @@ export default function Settings() {
 
       
       
-      {activeTab === 'app' && (canAccessAdminSettings() || isOwner) && (
-        <div>
-          <AppUpdatePanel />
+      {activeTab === 'app' && (
+        <div data-atlas-settings-panel="app">
+          <DesktopAppSettings />
+          {(canAccessAdminSettings() || isOwner) && <AppUpdatePanel />}
         </div>
       )}
 

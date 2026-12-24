@@ -359,13 +359,6 @@ export default function FocusSidebar({
           onClick: () => goSettingsTab('provider-health'),
         }] : []),
         {
-          id: 'app',
-          label: 'Mise à jour app',
-          icon: RefreshCw,
-          active: settingsTab === 'app',
-          onClick: () => goSettingsTab('app'),
-        },
-        {
           id: 'admin',
           label: 'Administration',
           icon: SettingsIcon,
@@ -381,6 +374,13 @@ export default function FocusSidebar({
         },
       );
     }
+    sysItems.push({
+      id: 'app',
+      label: 'Paramètres de l’application',
+      icon: RefreshCw,
+      active: settingsTab === 'app',
+      onClick: () => goSettingsTab('app'),
+    });
 
     groups = [
       { id: 'account', title: 'Compte & Société', items: accountItems },

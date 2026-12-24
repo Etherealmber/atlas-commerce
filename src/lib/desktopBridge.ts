@@ -66,6 +66,32 @@ export type DesktopApiResponse = {
   body?: unknown;
 };
 
+export type DesktopSettingsView = {
+  currentVersion: string;
+  channel: string;
+  autostart: boolean;
+  autostartState: string;
+  autoDownload: boolean;
+  autoSilent: boolean;
+  phase: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'up_to_date' | 'error' | string;
+  availableVersion: string | null;
+  downloadedVersion: string | null;
+  progressReceived: number | null;
+  progressTotal: number | null;
+  message: string | null;
+  canCheck: boolean;
+  canInstall: boolean;
+};
+
+export type DesktopSettingsBridge = {
+  getDesktopSettings: () => Promise<DesktopSettingsView>;
+  checkForUpdate: () => Promise<DesktopSettingsView>;
+  installUpdate: () => Promise<DesktopSettingsView>;
+  setAutoDownload: (enabled: boolean) => Promise<DesktopSettingsView>;
+  setAutoSilent: (enabled: boolean) => Promise<DesktopSettingsView>;
+  setAutostart: (enabled: boolean) => Promise<DesktopSettingsView>;
+};
+
 export type AtlasDesktopBridge = {
   getCapabilities?: () => Promise<DesktopResponse>;
   login?: (username: string, password: string) => Promise<DesktopResponse>;
@@ -74,6 +100,13 @@ export type AtlasDesktopBridge = {
   logout?: () => Promise<DesktopResponse>;
   /** Optional authenticated API proxy; exposed by the Wry host. */
   apiRequest?: (request: DesktopApiRequest) => Promise<DesktopApiResponse>;
+  /** Optional host-side desktop update/autostart settings. */
+  getDesktopSettings?: DesktopSettingsBridge['getDesktopSettings'];
+  checkForUpdate?: DesktopSettingsBridge['checkForUpdate'];
+  installUpdate?: DesktopSettingsBridge['installUpdate'];
+  setAutoDownload?: DesktopSettingsBridge['setAutoDownload'];
+  setAutoSilent?: DesktopSettingsBridge['setAutoSilent'];
+  setAutostart?: DesktopSettingsBridge['setAutostart'];
 };
 
 export class DesktopBridgeError extends Error {
@@ -108,6 +141,24 @@ export function isDesktopBridgeAvailable(): boolean {
 export function getDesktopApiProxy(): AtlasDesktopBridge['apiRequest'] | null {
   const bridge = getDesktopBridge();
   return bridge && typeof bridge.apiRequest === 'function' ? bridge.apiRequest.bind(bridge) : null;
+}
+
+/** Typed accessor for the Wry desktop-only settings bridge. */
+export function getDesktopSettingsBridge(): DesktopSettingsBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { atlasDesktop?: AtlasDesktopBridge }).atlasDesktop;
+  if (!bridge || typeof bridge !== 'object') return null;
+  if (
+    typeof bridge.getDesktopSettings !== 'function' ||
+    typeof bridge.checkForUpdate !== 'function' ||
+    typeof bridge.installUpdate !== 'function' ||
+    typeof bridge.setAutoDownload !== 'function' ||
+    typeof bridge.setAutoSilent !== 'function' ||
+    typeof bridge.setAutostart !== 'function'
+  ) {
+    return null;
+  }
+  return bridge as DesktopSettingsBridge;
 }
 
 /** Session projection injected synchronously by the Wry host before any module runs. */
