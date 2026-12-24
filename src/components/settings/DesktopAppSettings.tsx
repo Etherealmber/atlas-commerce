@@ -27,6 +27,34 @@ const fmtBytes = (value: number | null | undefined) => {
 const errorText = (error: unknown) =>
   error instanceof Error && error.message ? error.message : 'Action indisponible';
 
+const SHELL_PREFS_KEY = 'atlas-shell-preferences-v1';
+type ShellNewTab = 'dashboard' | 'products' | 'settings';
+type ShellPreferences = {
+  compactTabs: boolean;
+  wheelCyclesTabs: boolean;
+  newTab: ShellNewTab;
+};
+const DEFAULT_SHELL_PREFS: ShellPreferences = {
+  compactTabs: false,
+  wheelCyclesTabs: true,
+  newTab: 'dashboard',
+};
+
+const readShellPreferences = (): ShellPreferences => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHELL_PREFS_KEY) || '{}');
+    return {
+      compactTabs: raw?.compactTabs === true,
+      wheelCyclesTabs: raw?.wheelCyclesTabs !== false,
+      newTab: ['dashboard', 'products', 'settings'].includes(raw?.newTab)
+        ? raw.newTab
+        : DEFAULT_SHELL_PREFS.newTab,
+    };
+  } catch {
+    return DEFAULT_SHELL_PREFS;
+  }
+};
+
 /**
  * The single UI for the Wry host's desktop update policy and login-item state.
  * Every action goes through the typed window.atlasDesktop settings bridge;
@@ -38,6 +66,17 @@ export default function DesktopAppSettings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [shellPreferences, setShellPreferences] = useState(readShellPreferences);
+
+  const saveShellPreferences = (next: ShellPreferences) => {
+    setShellPreferences(next);
+    try {
+      localStorage.setItem(SHELL_PREFS_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event('atlas-shell-prefs-changed'));
+    } catch {
+      setError('Les préférences de la barre n’ont pas pu être enregistrées.');
+    }
+  };
 
   useEffect(() => {
     if (!bridge) return;
@@ -322,6 +361,96 @@ export default function DesktopAppSettings() {
                 </span>
               </span>
             </label>
+          </div>
+
+          <div
+            style={{
+              borderTop: '1px solid var(--ac-line)',
+              marginTop: 16,
+              paddingTop: 14,
+            }}
+          >
+            <h3 style={{ fontSize: 14, margin: 0 }}>Barre d’onglets et navigation</h3>
+            <p style={{ fontSize: 12, color: 'var(--muted)', margin: '4px 0 0', lineHeight: 1.5 }}>
+              Personnalisez la barre native du bureau. Ces préférences restent locales à ce
+              profil et ne contiennent aucune donnée de session.
+            </p>
+            <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={shellPreferences.compactTabs}
+                  onChange={() =>
+                    saveShellPreferences({
+                      ...shellPreferences,
+                      compactTabs: !shellPreferences.compactTabs,
+                    })
+                  }
+                />
+                <span>
+                  <strong>Onglets compacts</strong>
+                  <span style={{ display: 'block', color: 'var(--muted)', fontSize: 12 }}>
+                    Réduit la largeur maximale des onglets pour en garder plus à l’écran.
+                  </span>
+                </span>
+              </label>
+
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={shellPreferences.wheelCyclesTabs}
+                  onChange={() =>
+                    saveShellPreferences({
+                      ...shellPreferences,
+                      wheelCyclesTabs: !shellPreferences.wheelCyclesTabs,
+                    })
+                  }
+                />
+                <span>
+                  <strong>Changer d’onglet avec la molette ou le geste horizontal</strong>
+                  <span style={{ display: 'block', color: 'var(--muted)', fontSize: 12 }}>
+                    Un défilement sur la barre native passe à l’onglet précédent ou suivant.
+                  </span>
+                </span>
+              </label>
+
+              <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>
+                <span>
+                  <strong>Nouvel onglet s’ouvre sur</strong>
+                </span>
+                <select
+                  value={shellPreferences.newTab}
+                  onChange={(event) =>
+                    saveShellPreferences({
+                      ...shellPreferences,
+                      newTab: event.target.value as ShellNewTab,
+                    })
+                  }
+                  aria-label="Page d’ouverture d’un nouvel onglet"
+                  style={{ maxWidth: 280 }}
+                >
+                  <option value="dashboard">Tableau de bord</option>
+                  <option value="products">Produits</option>
+                  <option value="settings">Paramètres de l’application</option>
+                </select>
+              </label>
+            </div>
           </div>
         </>
       )}
