@@ -71,7 +71,7 @@ describe('window.atlasDesktop adapter', () => {
   });
 
   it('sends JSON API calls through window.atlasDesktop.apiRequest without fetch', async () => {
-    const proxy = vi.fn(async () => ({
+    const proxy = vi.fn(async (_request: { path: string; method: string; headers?: Record<string, string>; body?: string }) => ({
       status: 200,
       headers: { 'content-type': 'application/json' },
       body: { success: true, data: { username: 'owner' } },

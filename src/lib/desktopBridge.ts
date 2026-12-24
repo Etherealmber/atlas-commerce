@@ -5,11 +5,11 @@
  *   getCapabilities(), login(username, password), verifyOtp(code),
  *   getSessionStatus(), logout() → JSON envelope { version, id, status, session?, capabilities?, error? }.
  *
- * The current IPC v2 bridge exposes NO `apiRequest` proxy and never gives a
- * session token to JavaScript. Rust keeps the token in the OS vault and
- * exposes only a token-free SessionState. The optional `apiRequest` type and
- * `getDesktopApiProxy()` wiring stay ready for a future host addition; when
- * that method is absent, callers use the normal fetch path.
+ * The IPC v2 auth bridge never gives a session token to JavaScript. Rust keeps
+ * the token in the OS vault and exposes only a token-free SessionState. The
+ * desktop host also provides `apiRequest`: JSON API calls are forwarded by the
+ * host, which injects the vault-held token only inside Rust. When that optional
+ * method is absent (older host), callers use the normal fetch path.
  *
  * On a normal web browser `window.atlasDesktop` is absent, so every helper is
  * a no-op / false.
@@ -72,7 +72,7 @@ export type AtlasDesktopBridge = {
   verifyOtp?: (code: string) => Promise<DesktopResponse>;
   getSessionStatus?: () => Promise<DesktopResponse>;
   logout?: () => Promise<DesktopResponse>;
-  /** Optional; NOT exposed by the current IPC v2 host. */
+  /** Optional authenticated API proxy; exposed by the Wry host. */
   apiRequest?: (request: DesktopApiRequest) => Promise<DesktopApiResponse>;
 };
 
@@ -104,7 +104,7 @@ export function isDesktopBridgeAvailable(): boolean {
   return getDesktopBridge() !== null;
 }
 
-/** True only when a future host also exposes the optional authenticated API proxy. */
+/** Bound proxy accessor when the host exposes `window.atlasDesktop.apiRequest`. */
 export function getDesktopApiProxy(): AtlasDesktopBridge['apiRequest'] | null {
   const bridge = getDesktopBridge();
   return bridge && typeof bridge.apiRequest === 'function' ? bridge.apiRequest.bind(bridge) : null;
