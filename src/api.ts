@@ -17,6 +17,7 @@ import { getCachedFingerprint } from './fingerprint';
 import { getApiBase, isNativeApp } from './config';
 import { uiToast } from './components/AppDialogs';
 import { dedupedGet, invalidateGetCache, peekFreshGet } from './lib/perf';
+import { desktopFetch } from './lib/desktopBridge';
 
 /** Only fixed, bounded diagnostic values from the server are reported. */
 export function schemaInitializingStack(details: any): string {
@@ -139,7 +140,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       assertRequestIdentity();
-      res = await fetch(`${requestBase}${path}`, { ...options, headers });
+      res = await desktopFetch(`${requestBase}${path}`, { ...options, headers });
       assertRequestIdentity();
       if (res.status === 409 && token && ((await res.clone().json().catch(() => ({}))) as { code?: string })?.code === 'ROLE_CHANGED') {
         assertRequestIdentity();
@@ -155,7 +156,7 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
           headers.Authorization = `Bearer ${nextToken}`;
           requestToken = nextToken;
           assertRequestIdentity();
-          res = await fetch(`${requestBase}${path}`, { ...options, headers });
+          res = await desktopFetch(`${requestBase}${path}`, { ...options, headers });
           assertRequestIdentity();
         } else if (refreshed === 'invalid' && getToken() === token) {
           clearToken();
@@ -1676,4 +1677,3 @@ export const api = {
   dgiArchiveUrl: (invoiceId: number, kind: 'xml' | 'pdf' = 'xml') =>
     `/api/invoices/${invoiceId}/dgi/archive?kind=${kind}`,
 };
-

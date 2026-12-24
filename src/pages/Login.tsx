@@ -7,9 +7,10 @@ import { AtlasLockup } from '../components/brand/AtlasLockup';
 import { AtlasLoader } from '../components/brand/AtlasLoader';
 import '../styles/login-auth.css';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { setToken, clearToken, getToken, setProfileCache, isLoggedIn, isStockRole, sanitizeAvatarUrl, listSavedAccounts } from '../auth';
+import { setToken, clearToken, getToken, getUsername, setProfileCache, isLoggedIn, isStockRole, sanitizeAvatarUrl, listSavedAccounts, setDesktopSession } from '../auth';
 
 import { desktopLoginReturn } from '../lib/desktopApproval';
+import { DesktopBridgeError, desktopLogin, desktopVerifyOtp, getDesktopBridge, type DesktopSessionState } from '../lib/desktopBridge';
 
 const DEMO_RETRY_DELAYS_MS = [350, 700, 1200, 2000, 3000] as const;
 const DEMO_MAX_ATTEMPTS = DEMO_RETRY_DELAYS_MS.length + 1;
@@ -82,7 +83,18 @@ function isPwaLogin() {
 }
 /** Load Turnstile on web desktop, mobile browser, and PWA — not pure Capacitor shell */
 function shouldLoadTurnstile() {
-  return !isNativeClient();
+  return !isNativeClient() && !getDesktopBridge();
+}
+
+function desktopErrorCode(error: unknown): string {
+  if (!(error instanceof DesktopBridgeError)) return 'DESKTOP_UNAVAILABLE';
+  switch (error.code) {
+    case 'invalid_credentials': return 'BAD_PASSWORD';
+    case 'invalid_otp': return 'BAD_OTP';
+    case 'rate_limited': return 'RATE_LIMITED';
+    case 'otp_required': return 'OTP_REQUIRED';
+    default: return 'DESKTOP_UNAVAILABLE';
+  }
 }
 function isNativeClient(): boolean {
   try {
@@ -752,6 +764,34 @@ export default function Login() {
       window.setTimeout(() => navigate(postLoginPath(), { replace: true }), 1100);
   };
 
+  const afterDesktopSession = (session: DesktopSessionState) => {
+    if (session.state !== 'authenticated') return;
+    setDesktopSession(session);
+    setProfileCache({
+      display_name: session.display_name || session.username,
+      username: session.username,
+      role: session.role,
+    });
+    // Warm the real profile through the Rust-managed proxy. Rust injects the
+    // vault-held bearer token; JavaScript only has a non-secret session marker.
+    void api.getMe()
+      .then((profile: unknown) => {
+        if (!isLoggedIn() || getUsername().toLowerCase() !== session.username.toLowerCase()) return;
+        const data = ((profile as { data?: Record<string, unknown> } | null)?.data) || {};
+        setProfileCache({
+          display_name: data.display_name != null ? String(data.display_name) : undefined,
+          avatar_url: data.avatar_url != null ? String(data.avatar_url) : undefined,
+          username: data.username != null ? String(data.username) : undefined,
+          role: data.role != null ? String(data.role) : undefined,
+        });
+      })
+      .catch(() => {});
+    if (desktopLoginReturn()) { navigate('/login/desktop', { replace: true }); return; }
+    setLoginSuccess(true);
+    setPageExit(true);
+    window.setTimeout(() => navigate(postLoginPath(), { replace: true }), 1100);
+  };
+
 
   const resetTurnstile = () => {
     turnstileTokenRef.current = '';
@@ -856,6 +896,29 @@ export default function Login() {
     if (Object.keys(fe).length) { setError(firstError(fe) || 'Identifiants manquants.'); return; }
     if (!password) {
       setError('Veuillez saisir votre mot de passe.');
+      return;
+    }
+    if (getDesktopBridge()) {
+      setLoading(true);
+      setError('');
+      setInfo('');
+      try {
+        const session = await desktopLogin(username.trim().toLowerCase(), password);
+        if (session.state !== 'authenticated') throw new DesktopBridgeError('unavailable');
+        setDeviceTrusted(true);
+        afterDesktopSession(session);
+      } catch (error) {
+        if (error instanceof DesktopBridgeError && error.code === 'otp_required') {
+          setStep('otp');
+          setInfo('Un code de vérification a été envoyé.');
+        } else {
+          setError(resolveLoginErrorMessage(desktopErrorCode(error), undefined, REASON_MESSAGES, 'Échec de la connexion.'));
+          setLoginFailed(true);
+          window.setTimeout(() => setLoginFailed(false), 3000);
+        }
+      } finally {
+        setLoading(false);
+      }
       return;
     }
     if (shouldLoadTurnstile() && turnstileConfigState !== 'ready') {
@@ -966,6 +1029,22 @@ export default function Login() {
     e.preventDefault();
     if (!otp.trim()) {
       setError('Veuillez saisir le code reçu par e-mail.');
+      return;
+    }
+    if (getDesktopBridge()) {
+      setLoading(true);
+      setError('');
+      try {
+        const session = await desktopVerifyOtp(otp.trim());
+        if (session.state !== 'authenticated') throw new DesktopBridgeError('unavailable');
+        setDeviceTrusted(true);
+        afterDesktopSession(session);
+      } catch (error) {
+        setError(resolveLoginErrorMessage(desktopErrorCode(error), undefined, REASON_MESSAGES, 'Code incorrect.'));
+        if (error instanceof DesktopBridgeError && error.code === 'invalid_otp') setOtp('');
+      } finally {
+        setLoading(false);
+      }
       return;
     }
     setLoading(true);

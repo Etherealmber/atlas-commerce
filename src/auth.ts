@@ -3,6 +3,12 @@ import { getApiBase } from './config';
 import { invalidateGetCache } from './lib/perf';
 import { clearDemoSession, isDemoToken } from './lib/demoSession';
 import { clearDemoAgentCache } from './lib/demoAgentCache';
+import {
+  desktopLogout,
+  getDesktopBootstrapSession,
+  getDesktopBridge,
+  type DesktopSessionState,
+} from './lib/desktopBridge';
 
 const TOKEN_KEY = 'stock_auth_token';
 const SESSION_IP_KEY = 'stock_session_ip';
@@ -10,6 +16,39 @@ const ROLE_KEY = 'stock_role';
 const USER_KEY = 'stock_auth_user';
 const DISPLAY_NAME_KEY = 'stock_display_name';
 let sessionRevision = 0;
+const DESKTOP_SESSION_MARKER = 'desktop-session-managed-by-rust';
+let desktopSessionActive = false;
+type DesktopAuthenticatedSession = Extract<DesktopSessionState, { state: 'authenticated' }>;
+
+/** Activate the tokenless desktop session and persist only non-secret profile fields. */
+export function setDesktopSession(session: DesktopAuthenticatedSession) {
+  sessionRevision++;
+  desktopSessionActive = true;
+  const username = session.username.trim().toLowerCase();
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(SESSION_IP_KEY);
+    localStorage.setItem(USER_KEY, username);
+    localStorage.setItem(ROLE_KEY, session.role);
+    localStorage.setItem(DISPLAY_NAME_KEY, (session.display_name || '').trim() || username);
+    clearDemoSession();
+    localStorage.removeItem('atlas_demo_return_session_v1');
+  } catch { /* storage unavailable */ }
+  try { window.dispatchEvent(new CustomEvent('atlas-profile-changed')); } catch { /* */ }
+}
+
+function initializeDesktopSession() {
+  if (!getDesktopBridge()) return;
+  try {
+    // Never migrate or keep a raw web bearer token when running in the desktop shell.
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(SESSION_IP_KEY);
+  } catch { /* storage unavailable */ }
+  const bootstrap = getDesktopBootstrapSession();
+  if (bootstrap?.state === 'authenticated') setDesktopSession(bootstrap);
+}
+
+initializeDesktopSession();
 
 // Avatar URL lives in memory only (never in DOM storage): it is refreshed
 // from the API via setProfileCache(), so no DOM-storage text can ever flow
@@ -58,10 +97,23 @@ export function sanitizeAvatarUrl(raw: string | null | undefined): string {
 }
 
 export function getToken(): string | null {
+  if (getDesktopBridge()) return desktopSessionActive ? DESKTOP_SESSION_MARKER : null;
   return localStorage.getItem(TOKEN_KEY);
 }
 
 export function setToken(token: string, ip?: string, username?: string, role?: string) {
+  if (getDesktopBridge()) {
+    // The desktop bridge never gives JavaScript the real token. Keep only the
+    // non-secret profile projection and the in-memory marker.
+    desktopSessionActive = true;
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(SESSION_IP_KEY);
+      if (username) localStorage.setItem(USER_KEY, username.trim().toLowerCase());
+      if (role) localStorage.setItem(ROLE_KEY, role);
+    } catch { /* storage unavailable */ }
+    return;
+  }
   sessionRevision++;
   const previous = getToken();
   const priorUser = localStorage.getItem(USER_KEY) || '';
@@ -96,12 +148,14 @@ export type SavedAccount = {
   saved_at: number;
 };
 export function listSavedAccounts(): SavedAccount[] {
+  if (getDesktopBridge()) return [];
   try {
     const raw = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
     return Array.isArray(raw) ? raw.filter((a) => a && typeof a.token === 'string' && !!a.token && typeof a.username === 'string' && !!a.username.trim()) : [];
   } catch { return []; }
 }
 function upsertSavedAccount(a: { username: string; role?: string; token: string }) {
+  if (getDesktopBridge()) return;
   try {
     const u = String(a.username).trim().toLowerCase();
     const existing = listSavedAccounts();
@@ -227,8 +281,16 @@ export function getDisplayInitials(): string {
   return parts[0].slice(0, 2).toUpperCase();
 }
 
-export function clearToken() {
+export function clearToken(skipDesktopLogout = false) {
   sessionRevision++;
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    const wasActive = desktopSessionActive;
+    desktopSessionActive = false;
+    if (wasActive && !skipDesktopLogout) {
+      try { void desktopLogout().catch(() => {}); } catch { /* unavailable */ }
+    }
+  }
   try { localStorage.removeItem('atlas_demo_return_session_v1'); } catch { /* */ }
   // Session drafts can contain private text and attachments. Clear them when
   // logging out, without touching unrelated browser session data.
@@ -246,6 +308,15 @@ export function clearToken() {
   localStorage.removeItem(DISPLAY_NAME_KEY);
   memoryAvatarUrl = '';
   clearDemoSession();
+  try { window.dispatchEvent(new CustomEvent('atlas-profile-changed')); } catch { /* */ }
+}
+
+/** Await the desktop bridge logout before clearing local state and navigating. */
+export async function clearTokenAndLogout(): Promise<void> {
+  if (getDesktopBridge() && desktopSessionActive) {
+    try { await desktopLogout(); } catch { /* local state must still be cleared */ }
+  }
+  clearToken(true);
 }
 
 export function isLoggedIn(): boolean {
@@ -264,6 +335,7 @@ export function getRefreshedTokenFor(token: string): string | null {
 
 /** Deduplicate exchanges while applying their result only for live subscribers. */
 export function refreshSessionRole(token: string, fingerprint: string, signal?: AbortSignal): Promise<RoleRefreshResult> {
+  if (getDesktopBridge()) return Promise.resolve('unavailable');
   if (signal?.aborted) return Promise.resolve('switched');
   if (getToken() !== token) return Promise.resolve(roleTransitions.get(token) === getToken() ? 'updated' : 'switched');
   const base = getApiBase();
@@ -491,4 +563,3 @@ export function canAccessCompanySettings(): boolean {
 export function canAccessSettings(): boolean {
   return !!getRole();
 }
-
