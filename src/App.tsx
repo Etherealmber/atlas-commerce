@@ -18,6 +18,7 @@ import { PublicSettingsTopbar } from './components/PublicChrome';
 import FocusSidebar from './components/FocusSidebar';
 import SettingsSurface from './components/SettingsSurface';
 import { focusOverlayState, isFocusOverlayPath } from './lib/focusOverlay';
+import { isNativeShellMode } from './lib/desktopHost';
 import GlobalSearchPanel from './components/GlobalSearchPanel';
 import { startDestination } from './lib/startPage';
 import { desktopLoginReturn } from './lib/desktopApproval';
@@ -706,6 +707,7 @@ function SettingsSurfaceOrPage({ isSettings, children }: { isSettings: boolean; 
 function DesktopShell() {
   const navigate = useNavigate();
   const location = useLocation();
+  const nativeShell = isNativeShellMode();
   useProfileWarm();
   // v0.7 — topbar/avatar re-render as soon as the profile cache warms.
   useProfileTick();
@@ -1339,6 +1341,7 @@ function DesktopShell() {
             }
           }}
         />
+        {!nativeShell && (
         <header ref={dockRef} className={`ac-topbar ac-topbar--bionis ac-desktop-dock${settingsBarCompact && !shellNotifOpen && !shellUserOpen ? ' ac-topbar--compact' : ''}`} role="banner"
           onPointerEnter={(event) => {
             if (event.pointerType === 'mouse') {
@@ -1532,6 +1535,7 @@ function DesktopShell() {
             />
           </div>
         </header>
+        )}
         </div>
 
       <main className="content">

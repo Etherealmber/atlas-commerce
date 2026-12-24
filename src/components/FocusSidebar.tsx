@@ -33,6 +33,7 @@ import {
   Settings as SettingsIcon,
   Shield,
   ShieldCheck,
+  Monitor,
   Sparkles,
   Tag,
   TrendingUp,
@@ -51,6 +52,7 @@ import { openConsentSettings } from '../lib/cookieConsent';
 import { resetWelcome } from '../lib/welcome';
 import { hasUnreadWhatsNew } from '../lib/whatsNew';
 import { focusOverlayState, isFocusOverlayPath } from '../lib/focusOverlay';
+import { getDesktopSettingsBridge } from '../lib/desktopHost';
 
 type IconCmp = ComponentType<{ size?: number; strokeWidth?: number; className?: string; 'aria-hidden'?: boolean }>;
 
@@ -335,13 +337,15 @@ export default function FocusSidebar({
         onClick: () => goSettingsTab('agent'),
       },
     ];
-    sysItems.push({
-      id: 'app',
-      label: 'Paramètres de l’application',
-      icon: RefreshCw,
-      active: settingsTab === 'app',
-      onClick: () => goSettingsTab('app'),
-    });
+    if (getDesktopSettingsBridge()) {
+      sysItems.push({
+        id: 'desktop',
+        label: 'Application de bureau',
+        icon: Monitor,
+        active: settingsTab === 'desktop',
+        onClick: () => goSettingsTab('desktop'),
+      });
+    }
     if (canAdmin) {
       sysItems.push(
         {
@@ -365,6 +369,13 @@ export default function FocusSidebar({
           active: settingsTab === 'provider-health',
           onClick: () => goSettingsTab('provider-health'),
         }] : []),
+        {
+          id: 'app',
+          label: 'Mise à jour app',
+          icon: RefreshCw,
+          active: settingsTab === 'app',
+          onClick: () => goSettingsTab('app'),
+        },
         {
           id: 'admin',
           label: 'Administration',

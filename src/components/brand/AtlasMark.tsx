@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { ATLAS_BEAM, MARK_STROKE, MARK_VIEWBOX, atlasTicks } from './atlasMark';
+import { ATLAS_BEAM, MARK_STROKE, MARK_VIEWBOX, atlasTicks } from './atlasMarkGeometry';
 import { ATLAS_LETTERS, LOCKUP_WIDTH, WORDMARK_X } from './atlasWordmark';
 
 const TICKS = atlasTicks();

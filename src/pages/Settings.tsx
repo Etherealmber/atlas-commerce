@@ -74,6 +74,7 @@ import { AlertsPanel } from '../components/atlas-v209-panels';
 import AgentPermissionsPanel from '../components/AgentPermissionsPanel';
 import AppUpdatePanel from '../components/settings/AppUpdatePanel';
 import DesktopAppSettings from '../components/settings/DesktopAppSettings';
+import { getDesktopSettingsBridge } from '../lib/desktopHost';
 import AgentSecurityPanel from '../components/AgentSecurityPanel';
 import AccountSecurityPanel from '../components/AccountSecurityPanel';
 import { resetWelcome } from '../lib/welcome';
@@ -209,9 +210,10 @@ export default function Settings() {
 
   // v0.7.7 — 'agent' était absent : ?tab=agent retombait sur profile (« tap = page profil »)
   // v0.9.3 — payroll / fec / dunning avaient un panneau mais retombaient sur profile.
-  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'provider-health', 'app', 'admin', 'audit', 'database']);
+  const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'provider-health', 'app', 'desktop', 'admin', 'audit', 'database']);
+  const desktopBridgeAvailable = getDesktopSettingsBridge() !== null;
   const tabFromUrl = searchParams.get('tab') || 'profile';
-  const activeTab = VALID_TABS.has(tabFromUrl) ? tabFromUrl : 'profile';
+  const activeTab = VALID_TABS.has(tabFromUrl) && (tabFromUrl !== 'desktop' || desktopBridgeAvailable) ? tabFromUrl : 'profile';
   // Provider diagnostics remain owner-only even though legacy admins can access
   // the broader Database and API & Keys settings.
   const canViewProviderHealth = getRole() === 'owner';
@@ -809,7 +811,8 @@ export default function Settings() {
     categories: 'Catégories',
     integrations: 'API & Clés',
     'provider-health': 'Intégrations / santé système',
-    app: 'Paramètres de l’application',
+    app: 'Mise à jour app',
+    desktop: 'Application de bureau',
     admin: 'Administration',
     audit: 'Journal d’audit',
     agent: 'Atlas Agent',
@@ -822,6 +825,7 @@ export default function Settings() {
     activeTab !== 'admin' &&
     activeTab !== 'audit' &&
     activeTab !== 'integrations' &&
+    activeTab !== 'desktop' &&
     activeTab !== 'categories' &&
     // payroll / fec / dunning ont leur propre bouton d'enregistrement
     activeTab !== 'payroll' &&
@@ -964,7 +968,8 @@ export default function Settings() {
   const tabs: { id: string; label: string; group: string; icon: string }[] = [
     { id: 'profile', label: 'Mon profil', group: 'Vous', icon: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z' },
     // v0.7.7 — onglet dédié Atlas Agent : visible par tous (mémoire perso), sections org gated
-    { id: 'agent', label: 'Atlas Agent', group: 'Vous', icon: 'M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2' },
+          { id: 'agent', label: 'Atlas Agent', group: 'Vous', icon: 'M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2' },
+    ...(desktopBridgeAvailable ? [{ id: 'desktop', label: 'Application de bureau', group: 'Vous', icon: 'M4 4h16v12H4zM8 20h8M12 16v4' }] : []),
     // stock / user: profile only — no company, legal, bank, warehouse, etc.
     ...(officeSettings ? [
       { id: 'company', label: 'Société', group: 'Entreprise', icon: 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6' },
@@ -2991,10 +2996,15 @@ export default function Settings() {
 
       
       
-      {activeTab === 'app' && (
-        <div data-atlas-settings-panel="app">
+      {activeTab === 'app' && (canAccessAdminSettings() || isOwner) && (
+        <div>
+          <AppUpdatePanel />
+        </div>
+      )}
+
+      {activeTab === 'desktop' && desktopBridgeAvailable && (
+        <div data-atlas-settings-panel="desktop">
           <DesktopAppSettings />
-          {(canAccessAdminSettings() || isOwner) && <AppUpdatePanel />}
         </div>
       )}
 

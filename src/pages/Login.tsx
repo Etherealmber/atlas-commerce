@@ -11,6 +11,7 @@ import { setToken, clearToken, getToken, getUsername, setProfileCache, isLoggedI
 
 import { desktopLoginReturn } from '../lib/desktopApproval';
 import { DesktopBridgeError, desktopLogin, desktopVerifyOtp, getDesktopBridge, type DesktopSessionState } from '../lib/desktopBridge';
+import { hasDesktopHostBridge } from '../lib/desktopHost';
 
 const DEMO_RETRY_DELAYS_MS = [350, 700, 1200, 2000, 3000] as const;
 const DEMO_MAX_ATTEMPTS = DEMO_RETRY_DELAYS_MS.length + 1;
@@ -334,9 +335,11 @@ function LoginPcQrPanel({ onSuccessFlash }: { onSuccessFlash?: () => void }) {
                 Ou se connecter avec une passkey
               </button>
             ) : null}
-            <Link to="/android" className="atlas-login-passkey-link atlas-login-android-btn">
-              Télécharger l&apos;app Android
-            </Link>
+            {!hasDesktopHostBridge() && (
+              <Link to="/android" className="atlas-login-passkey-link atlas-login-android-btn">
+                Télécharger l&apos;app Android
+              </Link>
+            )}
           </motion.div>
         ) : phase === 'claimed' ? (
           <motion.div

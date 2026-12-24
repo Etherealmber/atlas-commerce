@@ -4,7 +4,7 @@ import {
   getDesktopSettingsBridge,
   type DesktopSettingsBridge,
   type DesktopSettingsView,
-} from '../../lib/desktopBridge';
+} from '../../lib/desktopHost';
 
 const PHASE_LABEL: Record<string, string> = {
   idle: 'Aucune vérification en cours',
@@ -119,17 +119,7 @@ export default function DesktopAppSettings() {
     }
   };
 
-  if (!bridge) {
-    return (
-      <section className="card" style={{ padding: 16, marginBottom: 16 }}>
-        <h2 style={{ fontSize: 16, margin: 0 }}>Paramètres de l’application</h2>
-        <p style={{ fontSize: 13, color: 'var(--muted)', margin: '4px 0 0', lineHeight: 1.5 }}>
-          Les mises à jour et le démarrage automatique sont gérés dans l’application de bureau
-          Atlas Commerce.
-        </p>
-      </section>
-    );
-  }
+  if (!bridge) return null;
 
   const phase = view?.phase || 'idle';
   const percent =
@@ -156,11 +146,11 @@ export default function DesktopAppSettings() {
       >
         <div>
           <h2 id="atlas-desktop-app-settings-title" style={{ fontSize: 16, margin: 0 }}>
-            Paramètres de l’application
+            Application de bureau
           </h2>
           <p style={{ fontSize: 13, color: 'var(--muted)', margin: '4px 0 0', lineHeight: 1.5 }}>
-            Mises à jour d’Atlas Desktop et démarrage automatique, stockés par l’application
-            de bureau.
+            Mises à jour d’Atlas Desktop, démarrage automatique et préférences de la barre
+            native.
           </p>
         </div>
         {view && (
