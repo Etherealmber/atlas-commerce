@@ -1952,7 +1952,7 @@ html body .layout.layout--focus > .ac-main-column {
   flex: 1 1 auto !important;
   width: 100% !important;
   max-width: 100% !important;
-  padding: 20px 24px 48px !important;
+  padding: 14px 24px 48px !important;
   background: var(--ac-bg) !important;
   min-height: 0 !important;
   box-sizing: border-box !important;
@@ -2987,14 +2987,21 @@ html body button.ac-timed-delete-btn:hover {
   }
 }
 
-/* Floating desktop toolbar: compact on deliberate downward scrolling, restore on upward scroll. */
+/* Top row starts at the top of the page; pages start cleanly below it. */
 .ac-desktop-top-row {
-  position: sticky; top: 0; z-index: 35; width: 100%;
+  position: static; top: auto; z-index: 35; width: 100%;
+  margin: 0; min-height: 0;
+}
+html body .layout .content,
+html body .layout main.content,
+html body main.content,
+html body .content {
+  padding-top: 14px !important;
 }
 @media (min-width: 901px) {
   .ac-desktop-top-row {
-    position: sticky; top: 10px; z-index: 35; width: 100%;
-    margin: 10px 0 6px; pointer-events: none;
+    position: static; top: auto; z-index: 35; width: 100%;
+    margin: 0; min-height: 0; pointer-events: none;
   }
   html body .ac-main-column > .ac-topbar--bionis,
   html body .ac-desktop-top-row > .ac-topbar--bionis {

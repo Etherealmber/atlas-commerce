@@ -46,7 +46,6 @@ import './styles/search-profile-polish.css'; /* scoped dialog contrast and layou
 import './styles/dark-force.css'; /* last theme stylesheet — dark surfaces */
 import './styles/rtl.css'; /* Arabic: right-to-left shell */
 import './styles/controls.css'; /* shared checkbox / select look — after every theme file */
-import './styles/native-shell.css'; /* Wry native topbar replaces the in-page dock */
 
 // v260 — global crash reporting (fire-and-forget, throttled, sanitized server-side)
 installI18n();
@@ -54,7 +53,7 @@ installCrashReporting();
 
 document.title = 'Atlas Commerce';
 
-// Native-shell root marker before React paints (avoids a dock flash).
+// Native-shell root marker before React paints.
 try {
   applyDesktopHostMarkers();
 } catch { /* ignore */ }

@@ -273,24 +273,31 @@ describe('DesktopAppSettings controls', () => {
   });
 });
 
-describe('native-shell top bar', () => {
-  it('hides only the floating dock in native-shell mode and keeps the browser/macOS fallback', async () => {
+describe('floating desktop dock removal', () => {
+  it('never renders the floating dock in browser, macOS fallback or native-shell mode', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, data: [] }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })));
     window.history.replaceState({}, '', '/dashboard?mode=pc');
 
+    // Normal browser
     await act(async () => { root.render(createElement(App)); });
-    await vi.waitFor(() => expect(host.querySelector('.ac-desktop-dock')).not.toBeNull());
-    expect(host.querySelector('main.content')).not.toBeNull();
+    await vi.waitFor(() => expect(host.querySelector('main.content')).not.toBeNull());
+    expect(host.querySelector('.ac-desktop-dock')).toBeNull();
+    expect(host.querySelector('.ac-desktop-top-row')).not.toBeNull();
 
+    // macOS / non-native fallback
     await act(async () => { root.unmount(); });
     root = createRoot(host);
     (window as any).atlasDesktop = {};
+    (window as any).__atlasDesktopHost = { nativeShell: false };
+    applyDesktopHostMarkers();
     await act(async () => { root.render(createElement(App)); });
-    await vi.waitFor(() => expect(host.querySelector('.ac-desktop-dock')).not.toBeNull());
+    await vi.waitFor(() => expect(host.querySelector('main.content')).not.toBeNull());
+    expect(host.querySelector('.ac-desktop-dock')).toBeNull();
 
+    // Native-shell mode
     await act(async () => { root.unmount(); });
     root = createRoot(host);
     (window as any).__atlasDesktopHost = { nativeShell: true };
@@ -299,8 +306,8 @@ describe('native-shell top bar', () => {
     await vi.waitFor(() => expect(host.querySelector('main.content')).not.toBeNull());
     expect(host.querySelector('.ac-desktop-dock')).toBeNull();
     expect(host.querySelector('.ac-desktop-top-row')).not.toBeNull();
-    expect(host.querySelector('main.content')).not.toBeNull();
 
+    // Desktop settings tab still works through the full desktop bridge only.
     await act(async () => { root.unmount(); });
     root = createRoot(host);
     installSettingsBridge();
