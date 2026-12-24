@@ -23,6 +23,8 @@ describe('login lazy-loading experience', () => {
     expect(login).toContain('DEMO_MAX_ATTEMPTS');
     expect(login).toContain('demo_retry_token');
     expect(login).toContain("data.code === 'DEMO_UNAVAILABLE' && (data.retryable === true || !!data.retry_token)");
+    expect(login).not.toContain('atlas-demo-welcome__spinner');
+    expect(login).not.toContain('<AtlasLoader');
     expect(login).toContain('className="atlas-demo-welcome"');
     expect(authCss).toContain('.atlas-demo-welcome');
   });

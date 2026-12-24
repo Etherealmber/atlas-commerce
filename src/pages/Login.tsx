@@ -4,13 +4,11 @@ import { RefreshCw as SweepRefreshCw } from 'lucide-react';
 import { LANGS, setLang, useLang } from '../i18n/core';
 import { useState, useEffect, useRef } from 'react';
 import { AtlasLockup } from '../components/brand/AtlasLockup';
-import { AtlasLoader } from '../components/brand/AtlasLoader';
 import '../styles/login-auth.css';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { setToken, clearToken, getToken, setProfileCache, isLoggedIn, isStockRole, sanitizeAvatarUrl, listSavedAccounts, applyDesktopSession } from '../auth';
-import { DesktopBridgeError, desktopGetSessionStatus, desktopLogin, desktopLogout, desktopVerifyOtp, getDesktopBridge } from '../lib/desktopBridge';
-
 import { desktopLoginReturn } from '../lib/desktopApproval';
+import { DesktopBridgeError, desktopGetSessionStatus, desktopLogin, desktopLogout, desktopVerifyOtp, getDesktopBridge } from '../lib/desktopBridge';
 
 const DEMO_RETRY_DELAYS_MS = [350, 700, 1200, 2000, 3000] as const;
 const DEMO_MAX_ATTEMPTS = DEMO_RETRY_DELAYS_MS.length + 1;
@@ -765,7 +763,6 @@ export default function Login() {
       window.setTimeout(() => navigate(postLoginPath(), { replace: true }), 1100);
   };
 
-
   const completeDesktopSession = (session: Parameters<typeof applyDesktopSession>[0]) => {
     if (!session || session.state !== 'authenticated') {
       setError('Réponse invalide du serveur.');
@@ -1222,7 +1219,6 @@ export default function Login() {
           <AtlasLockup idle label={APP_NAME} className="atlas-demo-welcome__lockup" />
           {demoWelcome.phase === 'loading' ? (
             <>
-              <AtlasLoader mode="inline" label="" size={34} className="atlas-demo-welcome__spinner" />
               <h1>Chargement du mode démo…</h1>
               <p>Préparation de votre espace de démonstration.</p>
               <div className="atlas-demo-welcome__progress" aria-hidden="true"><span /></div>

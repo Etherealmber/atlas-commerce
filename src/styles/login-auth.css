@@ -1020,10 +1020,6 @@ html.atlas-login-page .atlas-demo-welcome__lockup.atlas-lockup {
   --lk-h: 64px;
   color: inherit !important;
 }
-html.atlas-login-page .atlas-demo-welcome__spinner {
-  color: inherit !important;
-  opacity: 0.75;
-}
 html.atlas-login-page .atlas-demo-welcome h1 {
   margin: 0 !important;
   color: inherit !important;

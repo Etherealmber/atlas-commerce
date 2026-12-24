@@ -3,7 +3,12 @@ import { getApiBase } from './config';
 import { invalidateGetCache } from './lib/perf';
 import { clearDemoSession, isDemoToken } from './lib/demoSession';
 import { clearDemoAgentCache } from './lib/demoAgentCache';
-import { desktopLogout, getDesktopBridge, type DesktopSessionState } from './lib/desktopBridge';
+import {
+  desktopLogout,
+  getDesktopBootstrapSession,
+  getDesktopBridge,
+  type DesktopSessionState,
+} from './lib/desktopBridge';
 
 const TOKEN_KEY = 'stock_auth_token';
 const SESSION_IP_KEY = 'stock_session_ip';
@@ -49,6 +54,19 @@ export function applyDesktopSession(session: DesktopSessionState | null) {
     invalidateGetCache();
   }
 }
+
+function initializeDesktopSession() {
+  if (!getDesktopBridge()) return;
+  try {
+    // Never migrate or keep a raw web bearer token when running in the desktop shell.
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(SESSION_IP_KEY);
+  } catch { /* storage unavailable */ }
+  const bootstrap = getDesktopBootstrapSession();
+  if (bootstrap?.state === 'authenticated') applyDesktopSession(bootstrap);
+}
+
+initializeDesktopSession();
 
 /** Sign out: ask the desktop host to clear its vault session, then clear UI state. */
 export async function logoutSession(): Promise<void> {
@@ -111,6 +129,17 @@ export function getToken(): string | null {
 }
 
 export function setToken(token: string, ip?: string, username?: string, role?: string) {
+  if (getDesktopBridge()) {
+    // The desktop bridge never gives JavaScript the real token. Keep only the
+    // non-secret profile projection.
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(SESSION_IP_KEY);
+      if (username) localStorage.setItem(USER_KEY, username.trim().toLowerCase());
+      if (role) localStorage.setItem(ROLE_KEY, role);
+    } catch { /* storage unavailable */ }
+    return;
+  }
   sessionRevision++;
   desktopSession = null;
   const previous = getToken();
@@ -146,12 +175,14 @@ export type SavedAccount = {
   saved_at: number;
 };
 export function listSavedAccounts(): SavedAccount[] {
+  if (getDesktopBridge()) return [];
   try {
     const raw = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]');
     return Array.isArray(raw) ? raw.filter((a) => a && typeof a.token === 'string' && !!a.token && typeof a.username === 'string' && !!a.username.trim()) : [];
   } catch { return []; }
 }
 function upsertSavedAccount(a: { username: string; role?: string; token: string }) {
+  if (getDesktopBridge()) return;
   try {
     const u = String(a.username).trim().toLowerCase();
     const existing = listSavedAccounts();
@@ -298,6 +329,12 @@ export function clearToken() {
   localStorage.removeItem(DISPLAY_NAME_KEY);
   memoryAvatarUrl = '';
   clearDemoSession();
+  try { window.dispatchEvent(new CustomEvent('atlas-profile-changed')); } catch { /* */ }
+}
+
+/** Await the desktop bridge logout before clearing local state and navigating. */
+export async function clearTokenAndLogout(): Promise<void> {
+  await logoutSession();
 }
 
 export function isLoggedIn(): boolean {
@@ -316,6 +353,7 @@ export function getRefreshedTokenFor(token: string): string | null {
 
 /** Deduplicate exchanges while applying their result only for live subscribers. */
 export function refreshSessionRole(token: string, fingerprint: string, signal?: AbortSignal): Promise<RoleRefreshResult> {
+  if (getDesktopBridge()) return Promise.resolve('unavailable');
   if (signal?.aborted) return Promise.resolve('switched');
   if (getToken() !== token) return Promise.resolve(roleTransitions.get(token) === getToken() ? 'updated' : 'switched');
   const base = getApiBase();
@@ -543,4 +581,3 @@ export function canAccessCompanySettings(): boolean {
 export function canAccessSettings(): boolean {
   return !!getRole();
 }
-
