@@ -114,7 +114,7 @@ try {
     await page.setUserAgent(shot.mobile ? 'Mozilla/5.0 (Linux; Android 13; Pixel) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36' : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36');
     await page.goto(base + shot.path, { waitUntil: 'networkidle2', timeout: 60000 });
     try {
-      await page.waitForSelector(shot.mobile ? '.phone-root' : shot.path === '/products' ? '.atlas-catalog' : '.ac-desktop-dock', { timeout: 30000 });
+      await page.waitForSelector(shot.mobile ? '.phone-root' : shot.path === '/products' ? '.atlas-catalog' : '.ac-desktop-top-row', { timeout: 30000 });
     } catch (err) {
       const text = await page.evaluate(() => document.body.innerText.slice(0, 400)).catch(() => '');
       console.error(`${shot.name}: page did not render (${err.message})\n${text}`);

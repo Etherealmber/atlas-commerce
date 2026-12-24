@@ -15,6 +15,22 @@
  * a no-op / false.
  */
 
+import type { DesktopSettingsBridge } from './desktopHost';
+
+export type {
+  DesktopHostMarker,
+  DesktopSettingsBridge,
+  DesktopSettingsView,
+} from './desktopHost';
+export {
+  applyDesktopHostMarkers,
+  getDesktopHostMarker,
+  getDesktopSettingsBridge,
+  hasDesktopHostBridge,
+  isDesktopHostAvailable,
+  isNativeShellMode,
+} from './desktopHost';
+
 export type DesktopErrorCode =
   | 'invalid_credentials'
   | 'otp_required'
@@ -74,6 +90,13 @@ export type AtlasDesktopBridge = {
   logout?: () => Promise<DesktopResponse>;
   /** Optional authenticated API proxy; exposed by the Wry host. */
   apiRequest?: (request: DesktopApiRequest) => Promise<DesktopApiResponse>;
+  /** Optional host-side desktop update/autostart settings. */
+  getDesktopSettings?: DesktopSettingsBridge['getDesktopSettings'];
+  checkForUpdate?: DesktopSettingsBridge['checkForUpdate'];
+  installUpdate?: DesktopSettingsBridge['installUpdate'];
+  setAutoDownload?: DesktopSettingsBridge['setAutoDownload'];
+  setAutoSilent?: DesktopSettingsBridge['setAutoSilent'];
+  setAutostart?: DesktopSettingsBridge['setAutostart'];
 };
 
 export class DesktopBridgeError extends Error {

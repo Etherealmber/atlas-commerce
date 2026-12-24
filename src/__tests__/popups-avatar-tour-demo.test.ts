@@ -59,11 +59,10 @@ describe('guided tour is a demonstration only', () => {
 });
 
 describe('popups never open or close on their own', () => {
-  it('the dock keeps the user menu mounted when it compacts (hidden, not unmounted)', () => {
+  it('does not render the floating desktop dock', () => {
     const app = readFileSync('src/App.tsx', 'utf8');
-    expect(app).not.toContain('{!settingsBarCompact && <div className="ac-topbar-right">');
-    expect(app).toContain('<div className="ac-topbar-right" hidden={settingsBarCompact && !shellNotifOpen && !shellUserOpen}>');
-    expect(readFileSync('src/styles/dark-force.css', 'utf8')).toContain('html body .ac-topbar-right[hidden]:not(#ac-dock-hidden) { display: none !important; }');
+    expect(app).not.toContain('ac-desktop-dock');
+    expect(app).not.toContain('settingsBarCompact');
   });
 
   it('public mobile menu ignores taps inside dialogs and menus it opened', () => {

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AtlasLoader } from '../components/brand/AtlasLoader';
 import { SidebarBrandLogo } from '../components/brand/SidebarBrandLogo';
-import { ATLAS_BEAM, ATLAS_EASE, MARK_CENTER, TICK_INNER, TICK_OUTER, atlasTicks } from '../components/brand/atlasMark';
+import { ATLAS_BEAM, ATLAS_EASE, MARK_CENTER, TICK_INNER, TICK_OUTER, atlasTicks } from '../components/brand/atlasMarkGeometry';
 import { ATLAS_LETTERS, LOCKUP_WIDTH, WORDMARK_X } from '../components/brand/atlasWordmark';
 import { PHONE_ONBOARDING_STEPS, spotlightRect } from '../mobile/PhoneOnboarding';
 

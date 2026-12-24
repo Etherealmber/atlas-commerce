@@ -167,7 +167,7 @@ describe('FocusSidebar, clean focus topbar, and dark-mode button contrast', () =
     expect(appSrc).not.toContain('SETTINGS_TOP_TABS');
     expect(appSrc).not.toContain('settings-topbar');
     expect(appSrc).toContain('<FocusSidebar');
-    expect(appSrc).toContain('ac-desktop-dock');
+    expect(appSrc).not.toContain('ac-desktop-dock');
 
     const publicChromeSrc = readFileSync(path.resolve(process.cwd(), 'src/components/PublicChrome.tsx'), 'utf8');
     expect(publicChromeSrc).not.toContain('Recherche globale');

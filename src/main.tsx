@@ -41,6 +41,7 @@ import { installCrashReporting } from './lib/crashReporter';
 import { installUnsavedGuards } from './lib/unsavedGuard';
 import { installScrollGutter } from './lib/scrollGutter';
 import { installI18n } from './i18n';
+import { applyDesktopHostMarkers } from './lib/desktopHost';
 import './styles/search-profile-polish.css'; /* scoped dialog contrast and layout */
 import './styles/dark-force.css'; /* last theme stylesheet — dark surfaces */
 import './styles/rtl.css'; /* Arabic: right-to-left shell */
@@ -51,6 +52,11 @@ installI18n();
 installCrashReporting();
 
 document.title = 'Atlas Commerce';
+
+// Native-shell root marker before React paints.
+try {
+  applyDesktopHostMarkers();
+} catch { /* ignore */ }
 
 // Critical shell colors before React paint (beats stale CSS chunks)
 try {
