@@ -73,6 +73,8 @@ import BackupDiagnosticsPanel from '../components/settings/BackupDiagnosticsPane
 import { AlertsPanel } from '../components/atlas-v209-panels';
 import AgentPermissionsPanel from '../components/AgentPermissionsPanel';
 import AppUpdatePanel from '../components/settings/AppUpdatePanel';
+import DesktopWebCoreUpdateSection from '../components/settings/DesktopWebCoreUpdateSection';
+import { isDesktopUpdatesAvailable } from '../lib/webCoreUpdates';
 import AgentSecurityPanel from '../components/AgentSecurityPanel';
 import AccountSecurityPanel from '../components/AccountSecurityPanel';
 import { resetWelcome } from '../lib/welcome';
@@ -2990,6 +2992,9 @@ export default function Settings() {
 
       
       
+      {isDesktopUpdatesAvailable() && (activeTab === 'profile' || activeTab === 'app') && (
+        <DesktopWebCoreUpdateSection />
+      )}
       {activeTab === 'app' && (canAccessAdminSettings() || isOwner) && (
         <div>
           <AppUpdatePanel />

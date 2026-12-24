@@ -3,6 +3,7 @@ import { getApiBase } from './config';
 import { invalidateGetCache } from './lib/perf';
 import { clearDemoSession, isDemoToken } from './lib/demoSession';
 import { clearDemoAgentCache } from './lib/demoAgentCache';
+import { desktopLogout, getDesktopBridge, type DesktopSessionState } from './lib/desktopBridge';
 
 const TOKEN_KEY = 'stock_auth_token';
 const SESSION_IP_KEY = 'stock_session_ip';
@@ -15,6 +16,54 @@ let sessionRevision = 0;
 // from the API via setProfileCache(), so no DOM-storage text can ever flow
 // into an <img> src (CodeQL js/dom-text-reinterpreted-as-html).
 let memoryAvatarUrl = '';
+
+// Desktop (WebView) sessions live only in memory. The native host keeps the
+// real token in the OS vault and exposes a token-free SessionState.
+type AuthenticatedDesktopSession = Extract<DesktopSessionState, { state: 'authenticated' }>;
+let desktopSession: AuthenticatedDesktopSession | null = null;
+const DESKTOP_LOGOUT_TIMEOUT_MS = 3000;
+
+/** Apply the token-free session from the desktop host; null clears it. */
+export function applyDesktopSession(session: DesktopSessionState | null) {
+  sessionRevision++;
+  const next = session && session.state === 'authenticated' ? session : null;
+  const previousUser = desktopSession?.username || '';
+  desktopSession = next ? { ...next } : null;
+  if (next) {
+    // A desktop login replaces any web session; never keep a raw token.
+    clearDemoAgentCache(getToken());
+    try { localStorage.removeItem('atlas_demo_return_session_v1'); } catch { /* */ }
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(SESSION_IP_KEY);
+    localStorage.removeItem(ROLE_KEY);
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(DISPLAY_NAME_KEY);
+    memoryAvatarUrl = '';
+    clearDemoSession();
+    invalidateGetCache();
+    if (previousUser.toLowerCase() !== next.username.toLowerCase()) {
+      try { window.dispatchEvent(new CustomEvent('atlas-avatar-changed')); } catch { /* */ }
+    }
+    try { window.dispatchEvent(new CustomEvent('atlas-profile-changed')); } catch { /* */ }
+  } else {
+    invalidateGetCache();
+  }
+}
+
+/** Sign out: ask the desktop host to clear its vault session, then clear UI state. */
+export async function logoutSession(): Promise<void> {
+  if (typeof window !== 'undefined' && getDesktopBridge()) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        desktopLogout().catch(() => undefined),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, DESKTOP_LOGOUT_TIMEOUT_MS); }),
+      ]);
+    } catch { /* desktop sign-out is best effort */ }
+    finally { if (timer !== undefined) clearTimeout(timer); }
+  }
+  clearToken();
+}
 
 export function sanitizeAvatarUrl(raw: string | null | undefined): string {
   const value = String(raw || '').trim();
@@ -63,6 +112,7 @@ export function getToken(): string | null {
 
 export function setToken(token: string, ip?: string, username?: string, role?: string) {
   sessionRevision++;
+  desktopSession = null;
   const previous = getToken();
   const priorUser = localStorage.getItem(USER_KEY) || '';
   if (username && priorUser.toLowerCase() !== username.trim().toLowerCase()) {
@@ -132,11 +182,12 @@ export function switchSavedAccount(username: string): boolean {
 }
 
 export function getUsername(): string {
-  return localStorage.getItem(USER_KEY) || 'admin';
+  return desktopSession?.username || localStorage.getItem(USER_KEY) || 'admin';
 }
 
 export function getDisplayName(): string {
-  return localStorage.getItem(DISPLAY_NAME_KEY) || getUsername();
+  const desktopName = desktopSession ? (desktopSession.display_name || desktopSession.username) : '';
+  return desktopName || localStorage.getItem(DISPLAY_NAME_KEY) || getUsername();
 }
 
 export function getAvatarUrl(): string {
@@ -229,6 +280,7 @@ export function getDisplayInitials(): string {
 
 export function clearToken() {
   sessionRevision++;
+  desktopSession = null;
   try { localStorage.removeItem('atlas_demo_return_session_v1'); } catch { /* */ }
   // Session drafts can contain private text and attachments. Clear them when
   // logging out, without touching unrelated browser session data.
@@ -249,7 +301,7 @@ export function clearToken() {
 }
 
 export function isLoggedIn(): boolean {
-  return !!getToken();
+  return !!getToken() || !!desktopSession;
 }
 
 type RoleRefreshResult = 'updated' | 'invalid' | 'unavailable' | 'switched';
@@ -324,7 +376,7 @@ export function startSessionGuard(onInitialCheck?: (result: SessionCheckResult) 
   const check = async (): Promise<SessionCheckResult> => {
     if (stopped || controller.signal.aborted) return 'switched';
     const token = getToken();
-    if (!token) return 'invalid';
+    if (!token) return desktopSession ? 'ready' : 'invalid';
     let revision = sessionRevision;
     const base = getApiBase();
     const currentSession = (expected: string) => !stopped && !controller.signal.aborted && getToken() === expected && sessionRevision === revision && getApiBase() === base;
@@ -434,7 +486,7 @@ export function startSessionGuard(onInitialCheck?: (result: SessionCheckResult) 
 }
 
 export function getRole(): string {
-  return localStorage.getItem(ROLE_KEY) || 'user';
+  return desktopSession?.role || localStorage.getItem(ROLE_KEY) || 'user';
 }
 
 

@@ -66,6 +66,34 @@ export type DesktopApiResponse = {
   body?: unknown;
 };
 
+export type DesktopReleaseChannel = 'release' | 'prerelease';
+
+export type DesktopUpdateState = {
+  web_version?: string;
+  webVersion?: string;
+  rust_version?: string;
+  rustVersion?: string;
+  channel?: DesktopReleaseChannel | 'stable';
+  active_mirror?: string;
+  activeMirror?: string;
+  mirror_source?: string;
+  update_auto_silent?: boolean;
+  update_auto_download?: boolean;
+  autostart?: boolean;
+  web_core_update_available?: boolean;
+  full_update_available?: boolean;
+  available_version?: string | null;
+  availableVersion?: string | null;
+};
+
+export type DesktopUpdateSettings = {
+  update_auto_silent?: boolean;
+  update_auto_download?: boolean;
+  autostart?: boolean;
+};
+
+export type DesktopUpdateResponse = DesktopResponse & { update?: DesktopUpdateState };
+
 export type AtlasDesktopBridge = {
   getCapabilities?: () => Promise<DesktopResponse>;
   login?: (username: string, password: string) => Promise<DesktopResponse>;
@@ -74,6 +102,11 @@ export type AtlasDesktopBridge = {
   logout?: () => Promise<DesktopResponse>;
   /** Optional; NOT exposed by the current IPC v2 host. */
   apiRequest?: (request: DesktopApiRequest) => Promise<DesktopApiResponse>;
+  /** Optional update bridge methods; absent methods are clean no-ops. */
+  getUpdateStatus?: () => Promise<DesktopUpdateResponse>;
+  checkUpdate?: (options?: { channel?: DesktopReleaseChannel; scope?: 'web-core' | 'full' }) => Promise<DesktopUpdateResponse>;
+  applyUpdate?: (options?: { channel?: DesktopReleaseChannel; scope?: 'web-core' | 'full' }) => Promise<DesktopUpdateResponse>;
+  setUpdateSettings?: (settings: DesktopUpdateSettings) => Promise<DesktopResponse>;
 };
 
 export class DesktopBridgeError extends Error {
@@ -98,10 +131,6 @@ export function getDesktopBridge(): AtlasDesktopBridge | null {
     return null;
   }
   return bridge;
-}
-
-export function isDesktopBridgeAvailable(): boolean {
-  return getDesktopBridge() !== null;
 }
 
 /** True only when a future host also exposes the optional authenticated API proxy. */

@@ -18,7 +18,8 @@ describe('tracked Worker observability', () => {
     const result = ts.parseConfigFileTextToJson('wrangler.jsonc', readFileSync('wrangler.jsonc', 'utf8'));
     expect(result.error).toBeUndefined();
     const config = result.config;
-    expect(config.durable_objects?.bindings).toBeUndefined();
+    // Only the legacy DemoHub binding is exposed for the demo fallback path.
+    expect(config.durable_objects?.bindings).toEqual([{ name: 'DEMO_HUB', class_name: 'DemoHub' }]);
     expect(config.migrations?.map((migration: { tag: string }) => migration.tag)).toEqual([
       'v1-mobile-hub', 'v2-restore-hub', 'v3-number-hub', 'v4-agent-quota-hub',
       'v5-demo-hub', 'v6-journal-buffer', 'v7-french-speech', 'v8-remove-french-speech',

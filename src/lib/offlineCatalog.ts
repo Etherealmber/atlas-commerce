@@ -199,9 +199,7 @@ export async function flushOutbox(
   return { sent, failed };
 }
 
-export function isOnline(): boolean {
-  return typeof navigator !== 'undefined' ? navigator.onLine : true;
-}
+export { isOnline } from './networkStatus';
 
 
 

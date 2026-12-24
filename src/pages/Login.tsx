@@ -7,7 +7,8 @@ import { AtlasLockup } from '../components/brand/AtlasLockup';
 import { AtlasLoader } from '../components/brand/AtlasLoader';
 import '../styles/login-auth.css';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { setToken, clearToken, getToken, setProfileCache, isLoggedIn, isStockRole, sanitizeAvatarUrl, listSavedAccounts } from '../auth';
+import { setToken, clearToken, getToken, setProfileCache, isLoggedIn, isStockRole, sanitizeAvatarUrl, listSavedAccounts, applyDesktopSession } from '../auth';
+import { DesktopBridgeError, desktopGetSessionStatus, desktopLogin, desktopLogout, desktopVerifyOtp, getDesktopBridge } from '../lib/desktopBridge';
 
 import { desktopLoginReturn } from '../lib/desktopApproval';
 
@@ -82,6 +83,8 @@ function isPwaLogin() {
 }
 /** Load Turnstile on web desktop, mobile browser, and PWA — not pure Capacitor shell */
 function shouldLoadTurnstile() {
+  // Desktop WebView real login uses the host bridge, but the public demo login
+  // still goes through the browser endpoint and needs its Turnstile token.
   return !isNativeClient();
 }
 function isNativeClient(): boolean {
@@ -517,6 +520,7 @@ export default function Login() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
     // Already signed in → leave login (do not clear session)
     const reason = params.get('reason');
     if (!reason && isLoggedIn()) {
@@ -525,8 +529,16 @@ export default function Login() {
     }
     // Forced re-login (session expired, etc.)
     if (reason) {
+      if (getDesktopBridge()) void desktopLogout().catch(() => undefined);
       clearToken();
       try { window.history.replaceState({}, '', '/login'); } catch { /* */ }
+    } else if (getDesktopBridge()) {
+      // Desktop WebView reload: restore the token-free session from the vault.
+      void desktopGetSessionStatus().then((session) => {
+        if (!alive || !session || isLoggedIn()) return;
+        applyDesktopSession(session);
+        navigate(postLoginPath(isStockRole() ? '/products' : '/dashboard'), { replace: true });
+      }).catch(() => undefined);
     }
     (async () => {
       try {
@@ -555,6 +567,7 @@ export default function Login() {
         }
       } catch { /* ignore */ }
     })();
+    return () => { alive = false; };
   }, []);
 
   // Do not silently treat an unavailable config endpoint as a disabled widget:
@@ -753,6 +766,27 @@ export default function Login() {
   };
 
 
+  const completeDesktopSession = (session: Parameters<typeof applyDesktopSession>[0]) => {
+    if (!session || session.state !== 'authenticated') {
+      setError('Réponse invalide du serveur.');
+      return;
+    }
+    applyDesktopSession(session);
+    setDeviceTrusted(true);
+    setLoginSuccess(true);
+    setPageExit(true);
+    window.setTimeout(() => navigate(postLoginPath(), { replace: true }), 1100);
+  };
+
+  const desktopErrorMessage = (code: string): string => {
+    if (code === 'invalid_credentials') return REASON_MESSAGES.BAD_PASSWORD;
+    if (code === 'rate_limited') return REASON_MESSAGES.RATE_LIMITED;
+    if (code === 'invalid_otp') return REASON_MESSAGES.BAD_OTP;
+    if (code === 'otp_required') return REASON_MESSAGES.OTP_REQUIRED;
+    if (code === 'timeout') return 'Délai dépassé. Réessayez.';
+    return 'Connexion indisponible. Réessayez.';
+  };
+
   const resetTurnstile = () => {
     turnstileTokenRef.current = '';
     setTurnstileToken('');
@@ -789,24 +823,35 @@ export default function Login() {
     let data: LoginResponseData = {};
     try {
       for (let attempt = 0; attempt < DEMO_MAX_ATTEMPTS; attempt++) {
-        res = await fetch(`${getApiBase()}/api/auth/login`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept-Language': uiLang,
-            'X-Device-Fingerprint': context.fp,
-            'X-Atlas-Client': context.native ? 'native' : 'web',
-          },
-          body: JSON.stringify({
-            username: context.username,
-            password: context.password,
-            fingerprint: context.fp,
-            turnstile_token: context.native ? '' : context.tsToken,
-            client: context.native ? 'native' : 'web',
-            ...(context.retryToken ? { demo_retry_token: context.retryToken } : {}),
-          }),
-        });
-        data = (await res.json().catch(() => ({}))) as LoginResponseData;
+        const controller = new AbortController();
+        const attemptTimeout = window.setTimeout(() => controller.abort(), 20_000);
+        try {
+          res = await fetch(`${getApiBase()}/api/auth/login`, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept-Language': uiLang,
+              'X-Device-Fingerprint': context.fp,
+              'X-Atlas-Client': context.native ? 'native' : 'web',
+            },
+            body: JSON.stringify({
+              username: context.username,
+              password: context.password,
+              fingerprint: context.fp,
+              turnstile_token: context.native ? '' : context.tsToken,
+              client: context.native ? 'native' : 'web',
+              ...(context.retryToken ? { demo_retry_token: context.retryToken } : {}),
+            }),
+          });
+          data = (await res.json().catch(() => ({}))) as LoginResponseData;
+        } catch (cause) {
+          if (attempt >= DEMO_MAX_ATTEMPTS - 1) throw cause;
+          await new Promise((resolve) => window.setTimeout(resolve, DEMO_RETRY_DELAYS_MS[attempt] ?? 3000));
+          continue;
+        } finally {
+          window.clearTimeout(attemptTimeout);
+        }
         if (typeof data.retry_token === 'string' && data.retry_token) {
           context.retryToken = data.retry_token;
         }
@@ -858,12 +903,14 @@ export default function Login() {
       setError('Veuillez saisir votre mot de passe.');
       return;
     }
-    if (shouldLoadTurnstile() && turnstileConfigState !== 'ready') {
+    const isDemoLogin = username.trim().toLowerCase() === 'test' && password === 'test';
+    // A desktop real login goes straight to the host bridge and never needs a
+    // browser Turnstile token; the public demo still does.
+    if (!(getDesktopBridge() && !isDemoLogin) && shouldLoadTurnstile() && turnstileConfigState !== 'ready') {
       setError(turnstileConfigState === 'loading' ? 'Chargement de la vérification de sécurité…' : 'La vérification de sécurité est indisponible. Réessayez avant de vous connecter.');
       setTurnstileHint(turnstileConfigState === 'error');
       return;
     }
-    const isDemoLogin = username.trim().toLowerCase() === 'test' && password === 'test';
     // Capture before the welcome screen unmounts the Turnstile widget.
     const capturedTsToken = turnstileTokenRef.current;
     setLoading(true);
@@ -876,6 +923,25 @@ export default function Login() {
         new Promise<string>((r) => setTimeout(() => r('none'), 3500)),
       ]);
       const native = isNativeClient();
+      // Desktop WebView: the native host owns the credentials and the vault
+      // token. JavaScript only receives a token-free SessionState.
+      if (!isDemoLogin && getDesktopBridge()) {
+        try {
+          const session = await desktopLogin(username.trim().toLowerCase(), password);
+          completeDesktopSession(session);
+        } catch (err) {
+          const code = err instanceof DesktopBridgeError ? err.code : 'internal';
+          if (code === 'otp_required') {
+            setStep('otp');
+            setInfo('Un code de vérification a été envoyé.');
+          } else {
+            setError(desktopErrorMessage(code));
+            setLoginFailed(true);
+            window.setTimeout(() => setLoginFailed(false), 3000);
+          }
+        }
+        return;
+      }
       // Web + Turnstile configured: require a token before hitting the API
       const tsToken = isDemoLogin ? capturedTsToken : turnstileTokenRef.current;
       if (!native && turnstileSiteKey && !tsToken) {
@@ -971,6 +1037,20 @@ export default function Login() {
     setLoading(true);
     setError('');
     try {
+      if (getDesktopBridge()) {
+        try {
+          const session = await desktopVerifyOtp(otp.trim());
+          completeDesktopSession(session);
+        } catch (err) {
+          const code = err instanceof DesktopBridgeError ? err.code : 'internal';
+          setError(desktopErrorMessage(code));
+          if (code === 'otp_required') {
+            setStep('password');
+            setOtp('');
+          }
+        }
+        return;
+      }
       const fp = await Promise.race([
         getCachedFingerprint().catch(() => 'none'),
         new Promise<string>((r) => setTimeout(() => r('none'), 3500)),

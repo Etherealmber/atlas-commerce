@@ -1,7 +1,7 @@
 /** Local demo cache keys never contain credentials and are scoped to the signed
  * sandbox identity and generation, not the shared demo username. */
 export function demoAgentPrefix(token: string | null): string | null {
-  const match = /^atlasdemo\.([a-f0-9]{16,64})\.(\d+)\.(\d{10,15})\.[a-f0-9]{40}~/.exec(token || '');
+  const match = /^atlasdemo\.([a-f0-9]{16,64})\.(\d+)\.(\d{10,15})\.[a-f0-9]{40}(?:\.do)?~/.exec(token || '');
   return match ? `atlas_demo_agent:${match[3]}:${match[1]}:${match[2]}:` : null;
 }
 

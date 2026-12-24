@@ -6,7 +6,7 @@ import { LanguageSoonDialog } from '../LanguageSoonDialog';
 import { langMeta, useLang } from '../../i18n/core';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { AvatarImage } from '../ui/AvatarImage';
-import { listSavedAccounts, getUsername, clearToken, type SavedAccount } from '../../auth';
+import { listSavedAccounts, getUsername, logoutSession, type SavedAccount } from '../../auth';
 import { SavedAccountItem } from './SavedAccountItem';
 import { focusOverlayState, isFocusOverlayPath } from '../../lib/focusOverlay';
 import { openConsentSettings } from '../../lib/cookieConsent';
@@ -177,7 +177,7 @@ export const TopbarUserMenu: FC<Props> = ({
                   type="button"
                   role="menuitem"
                   className="ac-user-dropdown-item"
-                  onClick={() => { setOpen(false); clearToken(); window.location.assign('/login'); }}
+                  onClick={() => { setOpen(false); void logoutSession().finally(() => window.location.assign('/login')); }}
                 >
                   <span className="ac-user-dropdown-ico" aria-hidden>
                     <Plus size={16} strokeWidth={2} />

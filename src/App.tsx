@@ -13,7 +13,8 @@ import Terms from './pages/Terms';
 import Licenses from './pages/Licenses';
 import AccessPage, { RoleGate } from './pages/AccessPage'
 import { HttpErrorPage } from './pages/AccessPage';
-import { isLoggedIn, getToken, clearToken, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
+import { isLoggedIn, getToken, logoutSession, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
+import { getDesktopBridge } from './lib/desktopBridge';
 import { PublicSettingsTopbar } from './components/PublicChrome';
 import FocusSidebar from './components/FocusSidebar';
 import SettingsSurface from './components/SettingsSurface';
@@ -1052,9 +1053,11 @@ function DesktopShell() {
     // v0.7.5 — prévient le serveur (appareil « reprenable » 30 j) avant de vider
     void (async () => {
       try {
-        await Promise.race([api.selfLogout(), new Promise((r) => setTimeout(r, 1500))]);
+        if (!getDesktopBridge()) {
+          await Promise.race([api.selfLogout(), new Promise((r) => setTimeout(r, 1500))]);
+        }
       } catch { /* */ }
-      clearToken();
+      await logoutSession();
       invalidateAvatarCache();
       // Full navigation so protected Shell cannot flash dashboard without session
       window.location.replace('/login');

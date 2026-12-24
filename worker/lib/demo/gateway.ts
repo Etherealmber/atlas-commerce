@@ -28,6 +28,7 @@ import {
 } from './policy';
 import { seedDemoData } from './seed';
 import { createDemoRivetClient, demoHubActor, type DemoHubActor, type DemoRivetClient, type DemoRivetClientFactory } from './rivet';
+import { createDurableDemoClient } from './durableFallback';
 import { rivetConfig } from '../rivetConfig';
 
 export const DEMO_TOKEN_PREFIX = 'atlasdemo.';
@@ -38,6 +39,8 @@ const MAX_DEMO_LOGINS_PER_IP_PER_DAY = 120;
 const DEMO_ACTOR_RETRY_DELAYS_MS = [200, 500, 1000] as const;
 // Must outlive the whole client retry loop during a slow Rivet cold start.
 const DEMO_RETRY_TOKEN_TTL_MS = 120_000;
+// Bound one Rivet login attempt before falling back to the Durable Object.
+const DEMO_RIVET_ATTEMPT_TIMEOUT_MS = 6_000;
 const ACTOR_TRANSIENT_FAILURE_RE = /actor stopped before accepting|scaling down|scaled to zero|ran out of capacity|no available|not ready|starting|stopping|destroying|destroyed|overloaded|restarting|migrating|handoff|waking|cold[- ]?start|timed? ?out|temporarily unavailable|service unavailable|unavailable|503|socket|network|fetch failed|econnrefused|econnreset/i;
 
 type AppFetch = (req: Request, env: Env, ctx: ExecutionContext) => Response | Promise<Response>;
@@ -46,8 +49,10 @@ type TurnstileCheck = (env: Env, token: string, ip: string, native: boolean) => 
 interface DemoClaims {
   fp: string;
   gen: number;
-  /** Signed login-time deadline snapshot; Rivet's generation-fenced idle deadline is authoritative. */
+  /** Signed login-time deadline snapshot; the actor's generation-fenced idle deadline is authoritative. */
   exp: number;
+  /** Set when login fell back to the Durable Object; keeps later requests on that sandbox. */
+  backend?: 'do';
 }
 
 function json(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
@@ -218,9 +223,10 @@ function constantTimeEqual(a: string, b: string): boolean {
 }
 
 export async function wrapDemoToken(env: Env, claims: DemoClaims, inner: string): Promise<string> {
-  const body = `${claims.fp}.${claims.gen}.${claims.exp}`;
+  const backendTag = claims.backend === 'do' ? '.do' : '';
+  const body = `${claims.fp}.${claims.gen}.${claims.exp}${backendTag}`;
   const sig = (await hmacHex(gatewaySecret(env), body)).slice(0, 40);
-  return `${DEMO_TOKEN_PREFIX}${body}.${sig}~${inner}`;
+  return `${DEMO_TOKEN_PREFIX}${claims.fp}.${claims.gen}.${claims.exp}.${sig}${backendTag}~${inner}`;
 }
 
 export async function unwrapDemoToken(env: Env, token: string): Promise<{ claims: DemoClaims; inner: string } | null> {
@@ -229,12 +235,13 @@ export async function unwrapDemoToken(env: Env, token: string): Promise<{ claims
   if (tilde < 0) return null;
   const head = token.slice(DEMO_TOKEN_PREFIX.length, tilde);
   const inner = token.slice(tilde + 1);
-  const m = /^([a-f0-9]{16,64})\.(\d{1,9})\.(\d{10,15})\.([a-f0-9]{40})$/.exec(head);
+  const m = /^([a-f0-9]{16,64})\.(\d{1,9})\.(\d{10,15})\.([a-f0-9]{40})(?:\.(do))?$/.exec(head);
   if (!m || !inner) return null;
-  const [, fp, gen, exp, sig] = m;
-  const expected = (await hmacHex(gatewaySecret(env), `${fp}.${gen}.${exp}`)).slice(0, 40);
+  const [, fp, gen, exp, sig, backendTag] = m;
+  const backend = backendTag === 'do' ? 'do' : undefined;
+  const expected = (await hmacHex(gatewaySecret(env), `${fp}.${gen}.${exp}${backend ? `.${backend}` : ''}`)).slice(0, 40);
   if (!constantTimeEqual(sig, expected)) return null;
-  return { claims: { fp, gen: Number(gen), exp: Number(exp) }, inner };
+  return { claims: { fp, gen: Number(gen), exp: Number(exp), ...(backend ? { backend } : {}) }, inner };
 }
 
 /** Localhost, LAN, sandbox previews and non-production environments. */
@@ -458,33 +465,27 @@ function expiredResponse(): Response {
   }, 401);
 }
 
-async function handleDemoLogin(
+async function isRetryableWarming(response: Response): Promise<boolean> {
+  if (response.status !== 503) return false;
+  try {
+    const body = await response.clone().json() as { code?: string; retryable?: boolean };
+    return body?.code === 'DEMO_UNAVAILABLE' && body.retryable === true;
+  } catch {
+    return false;
+  }
+}
+
+async function loginWithDemoClient(
   app: AppFetch,
   request: Request,
   env: Env,
   ctx: ExecutionContext,
   body: Record<string, unknown>,
-  verifyTurnstile: TurnstileCheck,
-  createClientFactory?: DemoRivetClientFactory,
+  rivetClient: DemoRivetClient,
+  ip: string,
+  fp: string,
+  backend?: 'do',
 ): Promise<Response> {
-  // Match the existing Android app's LoginRequest (client: android). This
-  // only selects the already-supported native Turnstile policy for demo login;
-  // demo isolation and its per-device/network quotas still apply.
-  const client = String(body.client || request.headers.get('X-Atlas-Client') || '').trim().toLowerCase();
-  const native = client === 'native' || client === 'android';
-  const ip = clientIp(request);
-  const fp = await fingerprintHash(request, body);
-  // A bounded client retry reuses the proof from the first verified Turnstile
-  // challenge. It is HMAC-bound to this IP/fingerprint and expires quickly.
-  const retryProven = await verifyDemoRetryToken(env, String(body.demo_retry_token || ''), ip, fp);
-  if (!retryProven) {
-    const ts = await verifyTurnstile(env, String(body.turnstile_token || body['cf-turnstile-response'] || ''), ip, native);
-    if (!ts.ok) return json({ success: false, code: 'TURNSTILE_FAILED', error: ts.error || 'Vérification anti-robot requise.' }, 403);
-  }
-
-  const rivetClient = createDemoRivetClient(env, createClientFactory);
-  if (!rivetClient) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible sur ce déploiement.' }, 503);
-
   // Separate public-demo abuse budget; never consume a real-account budget.
   // Limit even resumed sessions so the gateway cannot be used without bound.
   if (!isDevMachineHost(new URL(request.url))) {
@@ -546,7 +547,7 @@ async function handleDemoLogin(
     return warmingJson(env, ip, fp);
   }
 
-  const claims: DemoClaims = { fp, gen: Number(session.gen), exp: Number(session.expires_at) };
+  const claims: DemoClaims = { fp, gen: Number(session.gen), exp: Number(session.expires_at), ...(backend ? { backend } : {}) };
   const db = demoDbFor(rivetClient, claims);
   if (!db) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible.' }, 503);
 
@@ -578,6 +579,78 @@ async function handleDemoLogin(
   }
   data.demo = demoInfo({ started_at: session.started_at, expires_at: pending.scope.expiresAt || session.expires_at }, String(session.state));
   return withDemoExpiryHeader(json(data, res.status), pending.scope.expiresAt);
+}
+
+function createDemoClientForClaims(
+  env: Env,
+  claims: DemoClaims,
+  createClientFactory?: DemoRivetClientFactory,
+): DemoRivetClient | null {
+  // Tokens minted by the Durable Object fallback must keep using that sandbox.
+  if (claims.backend === 'do') return createDurableDemoClient(env.DEMO_HUB);
+  return createDemoRivetClient(env, createClientFactory);
+}
+
+async function handleDemoLogin(
+  app: AppFetch,
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  body: Record<string, unknown>,
+  verifyTurnstile: TurnstileCheck,
+  createClientFactory?: DemoRivetClientFactory,
+): Promise<Response> {
+  // Match the existing Android app's LoginRequest (client: android). This
+  // only selects the already-supported native Turnstile policy for demo login;
+  // demo isolation and its per-device/network quotas still apply.
+  const client = String(body.client || request.headers.get('X-Atlas-Client') || '').trim().toLowerCase();
+  const native = client === 'native' || client === 'android';
+  const ip = clientIp(request);
+  const fp = await fingerprintHash(request, body);
+  // A bounded client retry reuses the proof from the first verified Turnstile
+  // challenge. It is HMAC-bound to this IP/fingerprint and expires quickly.
+  const retryProven = await verifyDemoRetryToken(env, String(body.demo_retry_token || ''), ip, fp);
+  if (!retryProven) {
+    const ts = await verifyTurnstile(env, String(body.turnstile_token || body['cf-turnstile-response'] || ''), ip, native);
+    if (!ts.ok) return json({ success: false, code: 'TURNSTILE_FAILED', error: ts.error || 'Vérification anti-robot requise.' }, 403);
+  }
+
+  const rivetClient = createDemoRivetClient(env, createClientFactory);
+  const durableClient = createDurableDemoClient(env.DEMO_HUB);
+  const candidates: Array<{ client: DemoRivetClient; backend?: 'do' }> = [];
+  if (rivetClient) candidates.push({ client: rivetClient });
+  if (durableClient) candidates.push({ client: durableClient, backend: 'do' });
+  if (!candidates.length) return json({ success: false, code: 'DEMO_UNAVAILABLE', error: 'Le mode démo est indisponible sur ce déploiement.' }, 503);
+
+  let lastWarming: Response | null = null;
+  for (let index = 0; index < candidates.length; index++) {
+    const demoClient = candidates[index];
+    const hasFallback = index < candidates.length - 1;
+    let res: Response;
+    try {
+      const work = loginWithDemoClient(app, request, env, ctx, body, demoClient.client, ip, fp, demoClient.backend);
+      if (!hasFallback) {
+        res = await work;
+      } else {
+        void work.catch(() => undefined);
+        const raced = await Promise.race([
+          work.then((response) => ({ response })),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), DEMO_RIVET_ATTEMPT_TIMEOUT_MS)),
+        ]);
+        if (raced) res = raced.response;
+        else {
+          console.error('demo_login_warming', { stage: 'rivet-timeout', reason: 'fallback-durable-object' });
+          res = await warmingJson(env, ip, fp);
+        }
+      }
+    } catch (error) {
+      console.error('demo_login_unavailable', { stage: 'login', reason: safeFailureReason(env, error) });
+      res = await warmingJson(env, ip, fp);
+    }
+    if (!(await isRetryableWarming(res))) return res;
+    lastWarming = res;
+  }
+  return lastWarming || warmingJson(env, ip, fp);
 }
 
 async function handleDemoLoginSafely(...args: Parameters<typeof handleDemoLogin>): Promise<Response> {
@@ -614,7 +687,7 @@ export async function handleDemoRequest(
     return json({
       success: true,
       data: {
-        enabled: !!rivetConfig(env),
+        enabled: (!!rivetConfig(env) || !!env.DEMO_HUB) && demoSeedEnabled(env),
         highlight: isLocalOrPreview(url, env),
         username: DEMO_USERNAME,
         password: DEMO_PASSWORD,
@@ -667,7 +740,7 @@ export async function handleDemoRequest(
   // Rivet's generation-checked idle deadline is authoritative and slides on activity.
   if (url.pathname === '/api/demo/session' && request.method === 'GET') {
     try {
-      const client = createDemoRivetClient(env, createClientFactory);
+      const client = createDemoClientForClaims(env, parsed.claims, createClientFactory);
       if (!client) return json({ success: false, code: 'DEMO_UNAVAILABLE' }, 503);
       // This visible-client sync clamps stale deadlines without allocating a new generation.
       const touchActor = demoHubActor(client, `demo:${parsed.claims.fp}`);
@@ -691,7 +764,7 @@ export async function handleDemoRequest(
     init.duplex = 'half';
   }
   const innerReq = new Request(nextUrl.toString(), init);
-  const client = createDemoRivetClient(env, createClientFactory);
+  const client = createDemoClientForClaims(env, parsed.claims, createClientFactory);
   const res = await runInSandbox(app, env, ctx, parsed.claims, innerReq, client);
   return viaTicket ? relinkTicket(res, parsed.inner, wrapped) : res;
 }

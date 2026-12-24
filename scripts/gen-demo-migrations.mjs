@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Bundles migrations/*.sql for the Worker demo proxy and the Rivet demo actor.
  * Plain generated strings keep the bundle compatible with Vite, Wrangler and
@@ -14,7 +13,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 function migrationRows() {
   const dir = join(root, 'migrations');
   const names = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
-  return names.map((name) => `  { name: ${JSON.stringify(name)}, sql: ${JSON.stringify(readFileSync(join(dir, name), 'utf8'))} },`);
+  return names.map((name) => `  { name: ${JSON.stringify(name)}, sql: ${JSON.stringify(readFileSync(join(dir, name), 'utf8').replace(/\r\n/g, '\n'))} },`);
 }
 
 export function renderDemoMigrations() {

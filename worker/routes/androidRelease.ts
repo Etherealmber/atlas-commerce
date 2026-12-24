@@ -267,7 +267,32 @@ androidReleaseRouter.get('/api/app/android-update', (c) => buildAndroidUpdateRes
 androidReleaseRouter.on('HEAD', '/api/app/android-update', (c) => buildAndroidUpdateResponse(c, true));
 
 /* ── CDN1 mirror paths through the worker: GET streams, HEAD uses bucket.head() ── */
-function assetHeaders(o: any, key?: string): Headers {
+const CDN_DEFAULT_ORIGINS = [
+  'https://stock.afmarbre.com',
+  'https://tauri.localhost',
+  'http://tauri.localhost',
+];
+
+function cdnCorsHeaders(request: Request, env: Partial<Env>): Headers {
+  const h = new Headers();
+  const origin = request.headers.get('origin');
+  if (!origin) return h;
+  const configured = String(env.CDN_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const allowed = new Set([...CDN_DEFAULT_ORIGINS, ...configured]);
+  if (!allowed.has(origin)) return h;
+  h.set('Access-Control-Allow-Origin', origin);
+  h.set('Vary', 'Origin');
+  h.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  h.set('Access-Control-Allow-Headers', 'Range, If-None-Match, If-Modified-Since, Content-Type');
+  h.set('Access-Control-Expose-Headers', 'Content-Length, Content-Type, ETag, Cache-Control');
+  h.set('Access-Control-Max-Age', '600');
+  return h;
+}
+
+function assetHeaders(o: any, key: string | undefined, request: Request, env: Env): Headers {
   const h = new Headers();
   const meta = o?.httpMetadata || {};
   h.set('Content-Type', meta.contentType || 'application/octet-stream');
@@ -281,27 +306,59 @@ function assetHeaders(o: any, key?: string): Headers {
       key.endsWith('/latest.apk') ||
       key.endsWith('/checksums.txt') ||
       key.includes('/latest-'));
-  h.set('Cache-Control', live ? 'no-cache, max-age=0, must-revalidate' : (meta.cacheControl || 'public, max-age=60'));
+  const isSharedManifest = !!key && (
+    key.startsWith('app-updates/manifests/') ||
+    (key.startsWith('app-updates/web-core/') && /(?:^|\/)(?:latest|release|prerelease|manifest)\.json$/.test(key))
+  );
+  const isWebCoreArchive = !!key &&
+    key.startsWith('app-updates/web-core/') &&
+    /\.(?:zip|tar\.gz|tgz)$/i.test(key) &&
+    !/latest/i.test(key.split('/').pop() || '');
+  const cacheControl = isSharedManifest
+    ? 'public, max-age=60, must-revalidate'
+    : isWebCoreArchive
+      ? 'public, max-age=31536000, immutable'
+      : live
+        ? 'no-cache, max-age=0, must-revalidate'
+        : (meta.cacheControl || 'public, max-age=60');
+  h.set('Cache-Control', cacheControl);
   const size = o?.size ?? meta.contentLength;
   if (size != null) h.set('Content-Length', String(size));
   if (o?.etag) h.set('ETag', `"${o.etag}"`);
+  for (const [name, value] of cdnCorsHeaders(request, env)) h.set(name, value);
   return h;
 }
 
 export async function serveAppUpdatesAsset(request: Request, env: Env): Promise<Response> {
   const bucket = env.IMAGES;
-  if (!bucket) return new Response('R2 unavailable', { status: 503 });
-  const key = decodeURIComponent(new URL(request.url).pathname.replace(/^\/+/, ''));
-  if (key.includes('..') || (!key.startsWith(`${ANDROID_UPDATE_PREFIX}/`) && !key.startsWith('app-updates/desktop/'))) {
-    return new Response('Not found', { status: 404 });
+  const cors = cdnCorsHeaders(request, env);
+  if (!bucket) return new Response('R2 unavailable', { status: 503, headers: cors });
+  let key: string;
+  try {
+    key = decodeURIComponent(new URL(request.url).pathname.replace(/^\/+/, ''));
+  } catch {
+    return new Response('Not found', { status: 404, headers: cors });
+  }
+  const allowedPrefix = [
+    `${ANDROID_UPDATE_PREFIX}/`,
+    'app-updates/desktop/',
+    'app-updates/web-core/',
+    'app-updates/manifests/',
+  ].some((prefix) => key.startsWith(prefix));
+  if (key.includes('..') || !allowedPrefix) {
+    return new Response('Not found', { status: 404, headers: cors });
+  }
+  if (request.method === 'OPTIONS') {
+    if (!cors.get('Access-Control-Allow-Origin')) return new Response(null, { status: 403 });
+    return new Response(null, { status: 204, headers: cors });
   }
   if (request.method === 'HEAD') {
     const head = await bucket.head(key).catch(() => null);
-    if (!head) return new Response(null, { status: 404 });
-    return new Response(null, { status: 200, headers: assetHeaders(head, key) });
+    if (!head) return new Response(null, { status: 404, headers: cors });
+    return new Response(null, { status: 200, headers: assetHeaders(head, key, request, env) });
   }
-  if (request.method !== 'GET') return new Response('Method not allowed', { status: 405 });
+  if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: cors });
   const obj = await bucket.get(key).catch(() => null);
-  if (!obj) return new Response('Not found', { status: 404 });
-  return new Response(obj.body as unknown as BodyInit, { status: 200, headers: assetHeaders(obj, key) });
+  if (!obj) return new Response('Not found', { status: 404, headers: cors });
+  return new Response(obj.body as unknown as BodyInit, { status: 200, headers: assetHeaders(obj, key, request, env) });
 }

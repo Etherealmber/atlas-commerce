@@ -93,6 +93,10 @@ type DesktopManifest = {
   notes: string;
   publishedAt: string;
   filename?: string;
+  /** Shared web-core/rust manifest fields (optional for older manifests). */
+  web_version?: string | null;
+  rust_version?: string | null;
+  signature?: string | null;
   platforms?: DesktopPlatformsMap;
   assets?: DesktopAssetEntry[];
 };
@@ -598,6 +602,15 @@ desktopReleaseRouter.post('/api/admin/desktop-release', async (c) => {
   const githubHeaderUrl = (c.req.header('X-Release-Github-Url') || '').trim();
   const mandatory = (c.req.header('X-Release-Mandatory') || '').trim() === 'true';
   const notes = b64ToText((c.req.header('X-Release-Notes-B64') || '').trim()).slice(0, 8000);
+  const rawWebVersion = (c.req.header('X-Release-Web-Version') || '').trim();
+  const webVersion = rawWebVersion ? normalizeSemver(rawWebVersion) : null;
+  if (rawWebVersion && !webVersion) return json({ ok: false, success: false, error: 'INVALID_WEB_VERSION' }, 400);
+  const rawRustVersion = (c.req.header('X-Release-Rust-Version') || '').trim();
+  const rustVersion = rawRustVersion ? normalizeSemver(rawRustVersion) : null;
+  if (rawRustVersion && !rustVersion) return json({ ok: false, success: false, error: 'INVALID_RUST_VERSION' }, 400);
+  const rawSignature = (c.req.header('X-Release-Signature') || '').trim();
+  if (rawSignature && rawSignature.length > 1024) return json({ ok: false, success: false, error: 'INVALID_SIGNATURE' }, 400);
+  const signature = rawSignature || null;
   const minBytes = kind === 'zsync' ? 512 : 10_000;
 
   const request = c.req.raw;
@@ -691,6 +704,9 @@ desktopReleaseRouter.post('/api/admin/desktop-release', async (c) => {
     notes: notes || (sameVersion ? prevState.manifest?.notes || '' : ''),
     publishedAt: new Date().toISOString(),
     filename: primaryEntry.filename,
+    web_version: webVersion || prevState.manifest?.web_version || null,
+    rust_version: rustVersion || prevState.manifest?.rust_version || null,
+    signature: signature || prevState.manifest?.signature || null,
     platforms,
     assets: mergedAssets,
   };
