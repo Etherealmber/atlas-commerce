@@ -13,7 +13,7 @@ import Terms from './pages/Terms';
 import Licenses from './pages/Licenses';
 import AccessPage, { RoleGate } from './pages/AccessPage'
 import { HttpErrorPage } from './pages/AccessPage';
-import { isLoggedIn, getToken, clearToken, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
+import { isLoggedIn, getToken, clearTokenAndLogout, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
 import { PublicSettingsTopbar } from './components/PublicChrome';
 import FocusSidebar from './components/FocusSidebar';
 import SettingsSurface from './components/SettingsSurface';
@@ -1054,7 +1054,7 @@ function DesktopShell() {
       try {
         await Promise.race([api.selfLogout(), new Promise((r) => setTimeout(r, 1500))]);
       } catch { /* */ }
-      clearToken();
+      await clearTokenAndLogout();
       invalidateAvatarCache();
       // Full navigation so protected Shell cannot flash dashboard without session
       window.location.replace('/login');

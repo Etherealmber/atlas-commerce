@@ -110,6 +110,64 @@ export function getDesktopApiProxy(): AtlasDesktopBridge['apiRequest'] | null {
   return bridge && typeof bridge.apiRequest === 'function' ? bridge.apiRequest.bind(bridge) : null;
 }
 
+/** Session projection injected synchronously by the Wry host before any module runs. */
+export function getDesktopBootstrapSession(): DesktopSessionState | null {
+  if (typeof window === 'undefined') return null;
+  const raw = (window as unknown as { __atlasDesktopSession?: unknown }).__atlasDesktopSession;
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Record<string, unknown>;
+  if (
+    value.state !== 'authenticated' ||
+    typeof value.username !== 'string' ||
+    !value.username.trim() ||
+    typeof value.role !== 'string' ||
+    !value.role.trim()
+  ) {
+    return null;
+  }
+  return {
+    state: 'authenticated',
+    username: value.username.trim().toLowerCase(),
+    role: value.role,
+    ...(typeof value.display_name === 'string' ? { display_name: value.display_name } : {}),
+    ...(typeof value.server_url === 'string' ? { server_url: value.server_url } : {}),
+  };
+}
+
+function desktopResponseHeaders(headers?: Record<string, string>): Headers {
+  return new Headers(headers || {});
+}
+
+/**
+ * Route a JSON API fetch through the host's token-managed proxy when available.
+ * The non-secret session marker in the Authorization header is ignored by Rust.
+ * Non-string bodies and streaming callers fall back to normal fetch (which the
+ * Wry host proxies at the custom-scheme layer as well).
+ */
+export async function desktopFetch(path: string, init?: RequestInit): Promise<Response> {
+  const proxy = getDesktopApiProxy();
+  const method = String(init?.method || 'GET').toUpperCase();
+  if (!proxy || init?.body != null && typeof init.body !== 'string') return fetch(path, init);
+  const headerObject: Record<string, string> = {};
+  new Headers(init?.headers).forEach((value, key) => {
+    headerObject[key] = value;
+  });
+  const result = await proxy({
+    path,
+    method,
+    headers: headerObject,
+    body: typeof init?.body === 'string' ? init.body : undefined,
+    signal: init?.signal ?? undefined,
+  });
+  const headers = desktopResponseHeaders(result.headers);
+  const noBody = result.status === 204 || result.status === 205 || result.status === 304;
+  let body: BodyInit | null = null;
+  if (!noBody) {
+    body = typeof result.body === 'string' ? result.body : JSON.stringify(result.body ?? null);
+  }
+  return new Response(body, { status: result.status, headers });
+}
+
 function normalizeEnvelope(value: unknown): DesktopResponse {
   if (!value || typeof value !== 'object') throw new DesktopBridgeError('unavailable');
   return value as DesktopResponse;
