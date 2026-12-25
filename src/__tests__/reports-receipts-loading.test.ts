@@ -28,9 +28,11 @@ it('renders completed and empty report sections without waiting for a slow repor
   vi.spyOn(api, 'getPeriodLock').mockResolvedValue({ data: {} } as any);
   await act(async () => { render(Reports); });
   const actions = host.querySelector('.top-page-actions')!;
-  expect(actions.querySelectorAll(':scope > button')).toHaveLength(4); // three direct actions and overflow
-  await act(async () => actions.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions de rapport"]')!.click());
-  expect(document.body.querySelector('[role="menu"]')?.textContent).toContain('Employés et paie PDF');
+  expect(actions.querySelectorAll(':scope > button')).toHaveLength(4); // refresh plus three direct report actions
+  expect(actions.querySelector('[title="Balance âgée PDF"]')).toBeTruthy();
+  expect(actions.querySelector('[title="Pack rapports"]')).toBeTruthy();
+  expect(actions.querySelector('[title="Employés et paie PDF"]')).toBeTruthy();
+  expect(actions.querySelector('[aria-label="Plus d’actions de rapport"]')).toBeNull();
   expect(host.textContent).toContain('Aucune créance ouverte.');
   expect(host.textContent).toContain('Aucun produit sous le seuil.');
   expect(host.querySelector('[aria-label="Chargement du rapport"]')).toBeTruthy();

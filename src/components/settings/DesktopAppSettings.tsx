@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
+import Select from '../ui/Select';
 import {
   getDesktopSettingsBridge,
   type DesktopSettingsBridge,
@@ -483,7 +484,7 @@ export default function DesktopAppSettings() {
                 <span>
                   <strong>Nouvel onglet s’ouvre sur</strong>
                 </span>
-                <select
+                <Select
                   value={shellPreferences.newTab}
                   onChange={(event) =>
                     saveShellPreferences({
@@ -497,7 +498,7 @@ export default function DesktopAppSettings() {
                   <option value="dashboard">Tableau de bord</option>
                   <option value="products">Produits</option>
                   <option value="settings">Paramètres de l’application</option>
-                </select>
+                </Select>
               </label>
             </div>
           </div>

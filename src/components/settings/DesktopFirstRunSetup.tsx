@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import Select from '../ui/Select';
 import { getDesktopSettingsBridge } from '../../lib/desktopHost';
 import { getTheme, setTheme, type ThemeChoice } from '../../theme';
 
@@ -152,7 +153,7 @@ export default function DesktopFirstRunSetup() {
 
         <label style={{ display: 'grid', gap: 6, fontSize: 13, marginBottom: 18 }}>
           <strong>Thème</strong>
-          <select
+          <Select
             aria-label="Thème d’Atlas Desktop"
             value={theme}
             disabled={busy}
@@ -162,7 +163,7 @@ export default function DesktopFirstRunSetup() {
             <option value="system">Système</option>
             <option value="light">Clair</option>
             <option value="dark">Sombre</option>
-          </select>
+          </Select>
         </label>
 
         {error && (
