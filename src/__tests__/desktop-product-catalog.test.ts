@@ -50,6 +50,9 @@ it('offers list and grid, preserves actions, and opens product history from a ca
   expect(host.querySelector('.ac-products-table-panel')?.classList.contains('ac-products-table-panel--grid')).toBe(false);
   await act(async () => rowDelete.click());
   expect(host.querySelector('.product-table-row')).not.toBeNull();
+  expect(host.querySelector('.product-table-row .ac-row-more')).toBeNull();
+  expect(host.querySelector('.product-table-row [aria-label="Voir détails de Marbre"]')).not.toBeNull();
+  expect(host.querySelector('.product-table-row [aria-label="Étiquette de Marbre"]')).not.toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Affichage en grille"]')!.click());
   expect(host.querySelector('.ac-products-table-panel')?.classList.contains('ac-products-table-panel--grid')).toBe(true);
   expect(host.querySelector('.ac-products-table-panel--grid .pc-select-all')).not.toBeNull();
@@ -63,11 +66,6 @@ it('offers list and grid, preserves actions, and opens product history from a ca
   expect(host.querySelector('.ac-products-filters [aria-label="Affichage en grille"]')).toBeNull();
   expect(host.querySelector('[aria-label="Ajuster le stock de Marbre"] svg')).not.toBeNull();
   expect(host.querySelector('[aria-label="Modifier Marbre"] svg')).not.toBeNull();
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour Marbre"]')!.click());
-  const menuItems = Array.from(document.body.querySelectorAll('[role="menuitem"]'));
-  expect(menuItems.map(item => item.textContent)).toContain('Voir détails');
-  expect(menuItems.map(item => item.textContent)).toContain('Étiquette');
-  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   const gridDelete = host.querySelector<HTMLElement>('[aria-label="Supprimer Marbre"]')!;
   expect(gridDelete.querySelector('svg')).not.toBeNull();
   expect(gridDelete.textContent).toBe('');
@@ -75,9 +73,9 @@ it('offers list and grid, preserves actions, and opens product history from a ca
   await act(async () => gridDelete.click());
   const selection = host.querySelector<HTMLInputElement>('[aria-label="Sélectionner Marbre"]')!;
   await act(async () => selection.click()); expect(selection.checked).toBe(true);
-  // Details live in the overflow menu, not on a card click.
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Plus d’actions pour Marbre"]')!.click());
-  await act(async () => [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Voir détails')!.click());
+  // Details are a direct action on the card, not a three-dot menu.
+  expect(host.querySelector('.pc-card .ac-row-more')).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('.pc-card [aria-label="Voir détails de Marbre"]')!.click());
   expect(host.textContent).toContain('Product destination');
 });
 

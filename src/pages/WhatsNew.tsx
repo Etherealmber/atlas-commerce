@@ -2,7 +2,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { Sparkles, Wrench, AlertCircle, ArrowUpCircle, Heart, Users } from 'lucide-react';
-import { RELEASE_VISIBLE_CAP, RELEASE_096_PUBLISHED_AT, RELEASE_097_PUBLISHED_AT, RELEASE_097_NOTES_DATE, semverAtMost } from '../version';
+import { RELEASE_VISIBLE_CAP, RELEASE_096_PUBLISHED_AT, RELEASE_097_PUBLISHED_AT, RELEASE_097_NOTES_DATE, RELEASE_098_PUBLISHED_AT, RELEASE_098_NOTES_DATE, semverAtMost } from '../version';
 import { markWhatsNewSeen } from '../lib/whatsNew';
 import { fetchGithubReleaseTimes } from '../lib/releaseClock';
 import { useReleaseNow } from '../lib/useReleaseNow';
@@ -41,6 +41,19 @@ type Release = {
 
 
 // The owner-specified publication instant is authoritative even if GitHub reports another time.
+export const UPCOMING_RELEASE_098: Release = {
+  version: '0.9.8', date: RELEASE_098_NOTES_DATE, ownerPublishedAt: RELEASE_098_PUBLISHED_AT, sections: [
+    { kind: 'improvements', items: [
+      { id: '098i1', platforms: ['web'], text: 'Barre flottante du haut : toujours complète et visible, sans réduction ni flou au défilement ; un espace est réservé pour la barre et le bouton de recherche est retiré.' },
+      { id: '098i2', platforms: ['web'], text: 'Produits : toutes les actions sont affichées directement, sans menu à trois points ni infobulles en double.' },
+      { id: '098i3', platforms: ['web'], text: 'Rapports de la balance : les libellés complets des rapports et exports sont affichés, sans troncature ni points de suspension.' },
+    ] },
+    { kind: 'fixes', items: [
+      { id: '098f1', platforms: ['web'], text: 'Correction de l’espace et du défilement de la barre du haut, et des infobulles qui masquaient les actions.' },
+    ] },
+  ],
+};
+
 export const UPCOMING_RELEASE_097: Release = {
   version: '0.9.7', date: RELEASE_097_NOTES_DATE, ownerPublishedAt: RELEASE_097_PUBLISHED_AT, sections: [
     { kind: 'features', items: [
@@ -122,6 +135,7 @@ export const UPCOMING_RELEASE_094: Release = {
 };
 
 export const RELEASES: Release[] = [
+  UPCOMING_RELEASE_098,
   UPCOMING_RELEASE_097,
   UPCOMING_RELEASE_096,
   UPCOMING_RELEASE_095,

@@ -3013,12 +3013,6 @@ html body .content {
     box-shadow: 0 8px 24px #00000012 !important;
     transition: width .32s cubic-bezier(.22, 1, .36, 1), border-radius .32s ease, box-shadow .32s ease !important;
   }
-  html body .ac-main-column > .ac-topbar--bionis.ac-topbar--compact:not(:focus-within),
-  html body .ac-desktop-top-row > .ac-topbar--bionis.ac-topbar--compact:not(:focus-within) {
-    width: calc(100% - 88px) !important;
-    border-radius: 28px !important;
-    box-shadow: 0 10px 32px #0000001c !important;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   html body .ac-main-column > .ac-topbar--bionis,
@@ -3039,10 +3033,6 @@ html body .content {
   html body .ac-desktop-top-row > .ac-desktop-dock .ac-topbar-left { flex: 0 1 auto; }
   html body .ac-main-column > .ac-desktop-dock .ac-topbar-title,
   html body .ac-desktop-top-row > .ac-desktop-dock .ac-topbar-title { max-width: min(36vw, 320px); overflow: visible; text-overflow: clip; white-space: nowrap; }
-  html body .ac-main-column > .ac-desktop-dock.ac-topbar--compact:not(:focus-within) .ac-topbar-title,
-  html body .ac-desktop-top-row > .ac-desktop-dock.ac-topbar--compact:not(:focus-within) .ac-topbar-title { max-width: min(72vw, 480px); }
-  html body .ac-main-column > .ac-desktop-dock.ac-topbar--compact:not(:focus-within),
-  html body .ac-desktop-top-row > .ac-desktop-dock.ac-topbar--compact:not(:focus-within) { width: fit-content !important; transform: scale(.94); transform-origin: top center; }
 }
 @media (prefers-reduced-motion: reduce) {
   html body .ac-main-column > .ac-desktop-dock,
@@ -3961,25 +3951,6 @@ html body .ac-dash-row .product-artwork.ac-dash-art:not(#lowstk-a) svg { width: 
 .ac-dash-row .ari-right { margin-left: auto; text-align: right; font-weight: 750; font-size: 0.95rem; flex: none; }
 .ac-dash-row .ari-right.bad { color: #b91c1c; }
 html[data-theme="dark"] .ac-dash-row .ari-right.bad { color: #f87171; }
-
-/* Scrolled pages: soft page-coloured fade behind the floating top row, so cards
-   (audit KPIs, tables…) dissolve under the pills instead of colliding with them. */
-@media (min-width: 901px) {
-  html body .ac-desktop-top-row::before {
-    content: "";
-    position: absolute;
-    inset: -10px 0 -18px 0;
-    z-index: -1;
-    pointer-events: none;
-    background: linear-gradient(to bottom, var(--ac-bg, #f3f4f6) 0%, var(--ac-bg, #f3f4f6) 58%, color-mix(in srgb, var(--ac-bg, #f3f4f6) 0%, transparent) 100%);
-    opacity: 0;
-    transition: opacity .22s ease;
-  }
-  html body .ac-desktop-top-row:has(.ac-topbar--compact, .desktop-catalog-actions-slot--compact)::before { opacity: 1; }
-}
-@media (prefers-reduced-motion: reduce) {
-  html body .ac-desktop-top-row::before { transition: none; }
-}
 
 /* ── Audit: IP · lieu · réseau (Grabify-style) + « Expliquer » (v0.9.3) ── */
 .ac-ip-cell { display: inline-flex; flex-direction: column; gap: 2px; min-width: 0; line-height: 1.25; }

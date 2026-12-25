@@ -25,7 +25,10 @@ export function installTooltipPortal(): void {
   const targetFor = (node: EventTarget | null): Element | null => {
     if (!(node instanceof Element)) return null;
     if (node.closest('.sidebar nav a[data-tooltip], .desktop-rail-tooltip')) return null;
-    return node.closest('[data-tooltip]');
+    const el = node.closest('[data-tooltip]');
+    // A tooltip must not cover the menu that its own button just opened.
+    if (el && el.getAttribute('aria-expanded') === 'true') return null;
+    return el;
   };
 
   const place = (el: Element) => {

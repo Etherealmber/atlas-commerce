@@ -151,14 +151,8 @@ it('keeps the dock theme, search, notifications and profile controls working', a
     expect(document.documentElement.classList.contains('theme-dark')).toBe(false);
     expect(themeEvents.length).toBeGreaterThanOrEqual(2);
 
-    const searchBtn = dock!.querySelector<HTMLButtonElement>('.ac-dock-search');
-    expect(searchBtn).not.toBeNull();
-    await act(async () => { searchBtn!.click(); });
-    await vi.waitFor(() => expect(document.body.querySelector('.gsp[role="dialog"]')).not.toBeNull());
-    await act(async () => {
-      document.body.querySelector('.gsp')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    await vi.waitFor(() => expect(document.body.querySelector('.gsp')).toBeNull());
+    expect(dock!.querySelector('.ac-dock-search')).toBeNull();
+    expect(dock!.querySelector('[aria-label="Recherche globale"]')).toBeNull();
 
     const bell = dock!.querySelector<HTMLButtonElement>('.ac-topbar-bell');
     expect(bell).not.toBeNull();

@@ -28,10 +28,12 @@ afterEach(async () => {
 });
 
 describe('tooltip and product list visual fixes', () => {
-  it('tooltips override inherited text-fill color and apply to every button', () => {
+  it('renders one viewport tooltip per button, never a duplicate CSS pseudo tooltip', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/styles/tables.css'), 'utf8');
-    expect(css).toContain('button[data-tooltip]::after');
-    expect(css).toContain('-webkit-text-fill-color: #ffffff !important');
+    expect(css).not.toContain('button[data-tooltip]::after');
+    const portal = readFileSync(resolve(process.cwd(), 'src/lib/tooltipPortal.ts'), 'utf8');
+    expect(portal).toContain("aria-expanded") ;
+    expect(portal).toContain('ac-floating-tooltip');
   });
 
   it('product list rows keep artwork and name side by side for the div link wrapper', () => {

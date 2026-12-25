@@ -9,7 +9,6 @@ import { validateProductForm, firstError } from '../lib/formValidate';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import TopPageActions from '../components/TopPageActions';
-import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import { useDebouncedValue } from '../lib/perf';
 import { api } from '../api';
 import SaveFeedback from '../components/SaveFeedback';
@@ -790,11 +789,9 @@ export default function Products() {
                       <button type="button" className="secondary pc-act pc-act--label" title={`Modifier ${p.name}`} aria-label={`Modifier ${p.name}`} data-tooltip={`Modifier ${p.name}`} onClick={() => openEdit(p)}><Pencil size={15} aria-hidden="true" /></button>
                       {!!p.track_inventory && <button type="button" className="secondary pc-act" title="Ajuster le stock" aria-label={`Ajuster le stock de ${p.name}`} data-tooltip="Ajuster le stock" onClick={() => { setModalError(''); setAdjustProduct(p); }}><SlidersHorizontal size={15} aria-hidden="true" /></button>}
                       <span className="pc-actions-spacer" />
+                      <button type="button" className="secondary pc-act" title={`Voir détails de ${p.name}`} aria-label={`Voir détails de ${p.name}`} data-tooltip="Voir détails" onClick={() => navigate(`/products/${p.id}/historique`)}><Eye size={15} aria-hidden="true" /></button>
+                      <button type="button" className="secondary pc-act" title={`Étiquette de ${p.name}`} aria-label={`Étiquette de ${p.name}`} data-tooltip="Étiquette" onClick={() => setLabelProduct(p)}><Tags size={15} aria-hidden="true" /></button>
                       <TimedUndoDelete iconOnly width="32px" deleteLabel={`Supprimer ${p.name}`} undoLabel="Annuler la suppression" initialSeconds={10} onConfirm={() => deleteOne(p.id)} />
-                      <RowActionsMenu label={`Plus d’actions pour ${p.name}`} actions={[
-                        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => navigate(`/products/${p.id}/historique`) },
-                        { key: 'label', label: 'Étiquette', icon: <Tags size={15} />, onSelect: () => setLabelProduct(p) },
-                      ]} />
                     </div>
                   </article>
                 );
@@ -905,10 +902,12 @@ export default function Products() {
                         initialSeconds={10}
                         onConfirm={() => deleteOne(p.id)}
                       />
-                      <RowActionsMenu label={`Plus d’actions pour ${p.name}`} actions={[
-                        { key: 'details', label: 'Voir détails', icon: <Eye size={15} />, onSelect: () => navigate(`/products/${p.id}/historique`) },
-                        { key: 'label', label: 'Étiquette', icon: <Tags size={15} />, onSelect: () => setLabelProduct(p) },
-                      ]} />
+                      <button type="button" className="secondary pc-row-act" title={`Voir détails de ${p.name}`} aria-label={`Voir détails de ${p.name}`} data-tooltip="Voir détails" onClick={() => navigate(`/products/${p.id}/historique`)}>
+                        <Eye size={14} aria-hidden="true" />
+                      </button>
+                      <button type="button" className="secondary pc-row-act" title={`Étiquette de ${p.name}`} aria-label={`Étiquette de ${p.name}`} data-tooltip="Étiquette" onClick={() => setLabelProduct(p)}>
+                        <Tags size={14} aria-hidden="true" />
+                      </button>
                       </div>
                     </td>
                   </tr>

@@ -398,43 +398,4 @@ html body .settings-main table.ac-team-users-table .row-actions-cell:not(#tb-g):
 /* Show all rows; keep horizontal scrolling for narrow screens. */
 .ac-valuation-wrap { max-height: none; overflow-x: auto; overflow-y: visible; }
 
-/* Global icon-action tooltips: hover, keyboard focus and tap show the label. */
-button[data-tooltip],
-.ac-timed-delete-btn[data-tooltip] {
-  position: relative;
-  overflow: visible;
-}
-button[data-tooltip]::after,
-.ac-timed-delete-btn[data-tooltip]::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 6px);
-  transform: translate(-50%, 2px);
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: #0f172a;
-  color: #ffffff;
-  /* Buttons set -webkit-text-fill-color; it inherits into the pseudo-element. */
-  -webkit-text-fill-color: #ffffff !important;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
-  z-index: 120;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
-}
-button[data-tooltip]:is(:hover, :focus, :focus-visible, :active)::after,
-.ac-timed-delete-btn[data-tooltip]:is(:hover, :focus, :focus-visible, :active)::after {
-  opacity: 1;
-  visibility: visible;
-  transform: translate(-50%, 0);
-}
+/* Action labels are rendered once by the viewport tooltip portal (tooltipPortal.ts). */

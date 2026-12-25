@@ -157,7 +157,7 @@ html[data-theme="dark"] .ac-floating-tooltip {
 
 .bal-reports-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
 }
 
 .top-page-actions > button,
@@ -168,4 +168,38 @@ html[data-theme="dark"] .ac-floating-tooltip {
 
 .bal-reports-grid > button {
   justify-content: flex-start;
+  white-space: normal !important;
+}
+
+.bal-reports-grid > button > span {
+  min-width: 0;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  white-space: normal !important;
+}
+
+/* Floating top bar: reserved space, solid page surface, no blur/fade while scrolling. */
+@media (min-width: 901px) {
+  html body .ac-main-column > .ac-desktop-top-row {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 35 !important;
+    padding: 12px 20px 10px !important;
+    min-height: 76px !important;
+    box-sizing: border-box !important;
+    background: var(--ac-bg, #f4f5f7) !important;
+    background-color: var(--ac-bg, #f4f5f7) !important;
+  }
+  html[data-theme="dark"] body .ac-main-column > .ac-desktop-top-row {
+    background: #111113 !important;
+    background-color: #111113 !important;
+  }
+  html body .ac-main-column > .ac-desktop-top-row::before {
+    content: none !important;
+    display: none !important;
+  }
+  html body .ac-main-column > .content,
+  html body .ac-desktop-top-row + main.content {
+    padding-top: 20px !important;
+  }
 }
