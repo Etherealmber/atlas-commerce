@@ -6,10 +6,10 @@ import assert from 'node:assert/strict';
 import { buildWebCoreRelease } from './build-web-core-release.mjs';
 import { validateWebCoreRelease } from './validate-web-core-release.mjs';
 import {
-  WEB_CORE_RELEASE_TAG,
   WEB_CORE_WHATS_NEW_URL,
   isWebCoreReleaseEligible,
   releaseCommitShaFromEvent,
+  webCoreReleaseTag,
 } from './web-core-release-gate.mjs';
 
 const COMMIT = 'a'.repeat(40);
@@ -31,7 +31,7 @@ function makeFixture() {
     distDir,
     outDir,
     commitSha: COMMIT,
-    version: '0.9.7-beta',
+    version: '0.9.8-beta',
     builtAt: '2026-12-25T12:00:00Z',
     whatsNewUrl: WEB_CORE_WHATS_NEW_URL,
   });
@@ -48,9 +48,11 @@ describe('web-core release package validation', () => {
     const result = validateWebCoreRelease({ dir: outDir, expectedCommitSha: COMMIT });
     assert.equal(result.manifest.channel, 'release');
     assert.equal(result.manifest.commitSha, COMMIT);
-    assert.equal(result.manifest.version, '0.9.7-beta');
+    assert.equal(result.manifest.version, '0.9.8-beta');
     assert.equal(result.manifest.whatsNewUrl, WEB_CORE_WHATS_NEW_URL);
-    assert.match(result.manifest.downloadUrl, new RegExp(`/releases/download/${WEB_CORE_RELEASE_TAG}/web-core-dist\\.zip$`));
+    assert.equal(webCoreReleaseTag('0.9.8-beta'), 'v0.9.8-beta');
+    assert.match(result.manifest.downloadUrl, /\/releases\/download\/v0\.9\.8-beta\/web-core-dist\.zip$/);
+    assert.doesNotMatch(result.manifest.downloadUrl, /web-core-latest/);
     assert.ok(result.files.includes('index.html'));
     assert.ok(result.files.some((name) => name.startsWith('assets/index-') && name.endsWith('.js')));
     assert.ok(result.files.includes('SHA256SUMS.txt'));
@@ -105,7 +107,7 @@ describe('web-core release package validation', () => {
         distDir,
         outDir,
         commitSha: COMMIT,
-        version: '0.9.7-beta',
+        version: '0.9.8-beta',
         builtAt: '2026-12-25T12:00:00Z',
       }),
       /hashed assets\/index-\*\.js/,
@@ -147,7 +149,9 @@ describe('web-core release trigger eligibility', () => {
     assert.match(workflow, /github\.event\.workflow_run\.event == 'push'/);
     assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'main'/);
     assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
-    assert.match(workflow, /web-core-latest/);
+    assert.doesNotMatch(workflow, /web-core-latest/);
+    assert.match(workflow, /RELEASE_TAG="v\$\{RELEASE_VERSION\}"/);
+    assert.match(workflow, /gh release create "\$TAG"/);
     assert.match(workflow, /manifest\.json/);
     assert.match(workflow, /web-core-dist\.zip/);
     assert.doesNotMatch(workflow, /download-artifact/);

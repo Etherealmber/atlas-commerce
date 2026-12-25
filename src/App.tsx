@@ -778,8 +778,7 @@ function DesktopShell() {
   };
 
   useEffect(() => {
-    // The floating top bar stays complete and visible: never compact on scroll.
-    // Top page actions also stay in their full-label state.
+    // Start each page expanded; retain hysteresis once the user scrolls.
     setSettingsBarCompact(false);
     compactRef.current = false;
     dockHovered.current = false;
@@ -794,14 +793,89 @@ function DesktopShell() {
     actionsMouseFocusRef.current = false;
     actionsExpansionUntil.current = 0;
 
+    let last = window.scrollY;
+    let dockAcc = 0;
+    let actionsAcc = 0;
+    const onScroll = () => {
+      const y = window.scrollY;
+      const d = y - last;
+      last = y;
+      if (y <= 60) {
+        dockAcc = 0;
+        actionsAcc = 0;
+        actionsPinnedRef.current = false;
+        if (compactRef.current) { compactRef.current = false; dockHoverExpanded.current = false; setSettingsBarCompact(false); }
+        if (actionsCompactRef.current) { actionsCompactRef.current = false; actionsHoverExpanded.current = false; setActionsCompact(false); }
+        return;
+      }
+      const dockLocked = dockHovered.current || Date.now() < dockExpansionUntil.current || !!document.querySelector('.ac-desktop-dock .ac-topbar-user-btn[aria-expanded="true"], .ac-desktop-dock .ac-topbar-bell[aria-expanded="true"]');
+      const actionsLocked = actionsHovered.current || Date.now() < actionsExpansionUntil.current || hasActionsKeyboardFocus() || hasActionsOpenPopover();
+
+      if (d > 0) {
+        if (dockLocked) dockAcc = 0;
+        else {
+          dockAcc = dockAcc > 0 ? dockAcc + d : d;
+          if (!compactRef.current && y > 140 && dockAcc > 48) {
+            if (document.activeElement?.closest('.ac-desktop-dock .ac-topbar-right')) desktopDockTitleRef.current?.focus();
+            dockHoverExpanded.current = false;
+            compactRef.current = true; setSettingsBarCompact(true);
+          }
+        }
+        if (actionsLocked) actionsAcc = 0;
+        else {
+          actionsAcc = actionsAcc > 0 ? actionsAcc + d : d;
+          if (!actionsCompactRef.current && y > 140 && actionsAcc > 48) {
+            actionsPinnedRef.current = false;
+            actionsHoverExpanded.current = false;
+            actionsCompactRef.current = true; setActionsCompact(true);
+          }
+        }
+      } else if (d < 0) {
+        dockAcc = dockAcc < 0 ? dockAcc + d : d;
+        actionsAcc = actionsAcc < 0 ? actionsAcc + d : d;
+        if (compactRef.current && dockAcc < -48) { compactRef.current = false; dockHoverExpanded.current = false; setSettingsBarCompact(false); }
+        if (actionsCompactRef.current && actionsAcc < -48) { actionsCompactRef.current = false; actionsHoverExpanded.current = false; actionsPinnedRef.current = false; setActionsCompact(false); }
+      }
+    };
+
+    const onDocPointerMove = (event: PointerEvent) => {
+      if (event.pointerType !== 'mouse') return;
+      const target = event.target instanceof Node ? event.target : null;
+      if (actionsHovered.current && actionsSlotRef.current && target && !actionsSlotRef.current.contains(target)) {
+        actionsHovered.current = false;
+        collapseActionsIfEligible();
+      }
+      if (dockHovered.current && dockRef.current && target && !dockRef.current.contains(target)) {
+        dockHovered.current = false;
+        if ((dockHoverExpanded.current || window.scrollY > 140) && Date.now() >= dockExpansionUntil.current && !document.querySelector('.ac-desktop-dock .ac-topbar-user-btn[aria-expanded="true"], .ac-desktop-dock .ac-topbar-bell[aria-expanded="true"]')) {
+          dockHoverExpanded.current = false;
+          compactRef.current = true;
+          setSettingsBarCompact(true);
+        }
+      }
+    };
+
     const onDocKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Tab') actionsMouseFocusRef.current = false;
     };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('pointermove', onDocPointerMove, { passive: true });
     document.addEventListener('keydown', onDocKeyDown, { passive: true });
     return () => {
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('pointermove', onDocPointerMove);
       document.removeEventListener('keydown', onDocKeyDown);
     };
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!shellNotifOpen && !shellUserOpen && !dockHovered.current && (dockHoverExpanded.current || (window.scrollY > 140 && Date.now() >= dockExpansionUntil.current && compactRef.current))) {
+      dockHoverExpanded.current = false;
+      compactRef.current = true;
+      setSettingsBarCompact(true);
+    }
+  }, [shellNotifOpen, shellUserOpen]);
 
   const expandDesktopDock = () => {
     dockHoverExpanded.current = false;

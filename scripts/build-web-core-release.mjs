@@ -3,7 +3,7 @@
  *
  * Outputs:
  *   web-core-dist.zip  - dist/client contents plus a fresh SHA256SUMS.txt
- *   manifest.json      - stable updater manifest (sha256 and size match the zip)
+ *   manifest.json      - versioned updater manifest (sha256 and size match the zip)
  *   SHA256SUMS.txt     - release-level checksum for web-core-dist.zip
  */
 import { createHash } from 'node:crypto';
@@ -12,8 +12,8 @@ import { join, relative, resolve, sep } from 'node:path';
 import { strToU8, zipSync } from 'fflate';
 import {
   WEB_CORE_RELEASE_REPO,
-  WEB_CORE_RELEASE_TAG,
   WEB_CORE_WHATS_NEW_URL,
+  webCoreReleaseTag,
 } from './web-core-release-gate.mjs';
 
 const SHA_RE = /^[a-f0-9]{40}$/i;
@@ -57,7 +57,6 @@ export function buildWebCoreRelease(options) {
   const version = String(options.version || '').trim().replace(/^v/i, '');
   const builtAt = String(options.builtAt || new Date().toISOString());
   const repo = String(options.repo || WEB_CORE_RELEASE_REPO);
-  const tag = String(options.tag || WEB_CORE_RELEASE_TAG);
   const whatsNewUrl = String(options.whatsNewUrl || WEB_CORE_WHATS_NEW_URL);
 
   if (!existsSync(distDir) || !statSync(distDir).isDirectory()) {
@@ -65,6 +64,8 @@ export function buildWebCoreRelease(options) {
   }
   if (!SHA_RE.test(commitSha)) throw new Error('commitSha must be 40 hex characters');
   if (!SEMVER_RE.test(version)) throw new Error(`Invalid version: ${version || '(empty)'}`);
+  const tag = String(options.tag || webCoreReleaseTag(version));
+  if (tag !== webCoreReleaseTag(version)) throw new Error(`Release tag ${tag} does not match version ${version}`);
   if (Number.isNaN(Date.parse(builtAt))) throw new Error(`Invalid builtAt timestamp: ${builtAt}`);
   if (!/^https:\/\//.test(whatsNewUrl)) throw new Error('whatsNewUrl must use https');
 
@@ -130,6 +131,7 @@ function main() {
     commitSha: args.commit || process.env.RELEASE_COMMIT_SHA || '',
     version: args.version || process.env.RELEASE_VERSION || '',
     builtAt: args['built-at'] || process.env.RELEASE_BUILT_AT || undefined,
+    tag: args.tag || undefined,
     whatsNewUrl: args['whats-new-url'] || WEB_CORE_WHATS_NEW_URL,
     minimumDesktopVersion: args['minimum-desktop-version'] || null,
     notesSummary: args.notes || undefined,

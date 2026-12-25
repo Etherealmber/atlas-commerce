@@ -3,8 +3,9 @@ name: Publish web-core release
 # Durable, unauthenticated web-core update channel.
 # Runs only after a successful Frontend guard push run on main, or from a
 # manual dispatch on main for recovery. Pull requests, failed runs and
-# cancelled runs never publish. The rolling GitHub Release `web-core-latest`
-# is the updater source; Actions artifacts are only a build handoff.
+# cancelled runs never publish. Each version is published as its own GitHub
+# Release (tag `v<version>`, for example v0.9.8-beta); Actions artifacts are
+# only a build handoff and never the updater source.
 
 on:
   workflow_run:
@@ -94,31 +95,36 @@ jobs:
         run: |
           set -euo pipefail
           RELEASE_VERSION="$(node -p "require('./package.json').version")"
+          RELEASE_TAG="v${RELEASE_VERSION}"
+          echo "RELEASE_VERSION=$RELEASE_VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
           node scripts/build-web-core-release.mjs \
             --dist release/web-core-dist \
             --out release/out \
             --commit "$RELEASE_COMMIT_SHA" \
             --version "$RELEASE_VERSION" \
+            --tag "$RELEASE_TAG" \
             --whats-new-url "https://stock.afmarbre.com/whats-new"
           node scripts/validate-web-core-release.mjs \
             --dir release/out \
             --commit "$RELEASE_COMMIT_SHA" \
             --whats-new-url "https://stock.afmarbre.com/whats-new"
 
-      - name: Publish rolling web-core release
+      - name: Publish versioned web-core release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          TAG="web-core-latest"
-          NOTES="Rolling web-core release for the desktop interface updater. The manifest is public and requires no authentication. Web-core notes: https://stock.afmarbre.com/whats-new"
+          TAG="$RELEASE_TAG"
+          TITLE="Atlas Commerce ${RELEASE_VERSION}"
+          NOTES="Web-core interface release ${RELEASE_VERSION}. The manifest is public and requires no authentication. Web-core notes: https://stock.afmarbre.com/whats-new"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Web-core latest" --notes "$NOTES"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes "$NOTES"
           else
             gh release create "$TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$RELEASE_COMMIT_SHA" \
-              --title "Web-core latest" \
+              --title "$TITLE" \
               --notes "$NOTES"
           fi
           gh release upload "$TAG" \
@@ -130,7 +136,7 @@ jobs:
       - name: Verify published manifest and zip without authentication
         run: |
           set -euo pipefail
-          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/web-core-latest"
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}"
           mkdir -p release/published
           curl -fsSL "$BASE_URL/manifest.json" -o release/published/manifest.json
           curl -fsSL "$BASE_URL/SHA256SUMS.txt" -o release/published/SHA256SUMS.txt
@@ -140,4 +146,4 @@ jobs:
             --dir release/published \
             --commit "$RELEASE_COMMIT_SHA" \
             --whats-new-url "https://stock.afmarbre.com/whats-new"
-          node -e "const m=JSON.parse(require('fs').readFileSync('release/published/manifest.json','utf8')); if(String(m.commitSha).toLowerCase()!==process.env.RELEASE_COMMIT_SHA.toLowerCase()) throw new Error('commitSha mismatch'); if(!/\/releases\/download\/web-core-latest\/web-core-dist\.zip$/.test(m.downloadUrl)) throw new Error('downloadUrl is not the stable release asset'); console.log('Published web-core manifest verified:', m.commitSha, m.sha256);"
+          node -e "const m=JSON.parse(require('fs').readFileSync('release/published/manifest.json','utf8')); if(String(m.commitSha).toLowerCase()!==process.env.RELEASE_COMMIT_SHA.toLowerCase()) throw new Error('commitSha mismatch'); const expected='/releases/download/'+process.env.RELEASE_TAG.toLowerCase()+'/web-core-dist.zip'; if(!String(m.downloadUrl).toLowerCase().endsWith(expected)) throw new Error('downloadUrl is not the versioned release asset'); if(String(m.version)!==process.env.RELEASE_VERSION) throw new Error('version mismatch'); console.log('Published web-core manifest verified:', m.version, m.commitSha, m.sha256);"

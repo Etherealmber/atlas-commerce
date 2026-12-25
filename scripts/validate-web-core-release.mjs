@@ -83,6 +83,10 @@ function validateManifest(manifest, expectedCommitSha, expectedWhatsNewUrl) {
   if (!download.pathname.endsWith('/web-core-dist.zip')) {
     throw new Error('downloadUrl must point to web-core-dist.zip');
   }
+  const expectedAssetPath = `/releases/download/v${manifest.version}/web-core-dist.zip`.toLowerCase();
+  if (!decodeURIComponent(download.pathname).toLowerCase().endsWith(expectedAssetPath)) {
+    throw new Error('downloadUrl must point to the versioned GitHub Release asset for v' + manifest.version);
+  }
   const whatsNew = assertHttpsUrl(manifest.whatsNewUrl, 'whatsNewUrl');
   if (!whatsNew.pathname.replace(/\/+$/, '').endsWith('/whats-new')) {
     throw new Error('whatsNewUrl must point to the web-core What’s New page');

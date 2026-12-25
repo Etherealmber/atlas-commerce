@@ -13,12 +13,11 @@ import {
 } from './desktopBridge';
 import type { ReleaseChannel } from './releaseManifest';
 import {
-  WEB_CORE_RELEASE_MANIFEST_URL,
+  WEB_CORE_RELEASES_API_URL,
+  WEB_CORE_TAG_RE,
   parseWebCoreReleaseManifest,
   type WebCoreReleaseManifest,
 } from './webCoreReleaseManifest';
-
-export { WEB_CORE_RELEASE_MANIFEST_URL };
 
 export type DesktopUpdateScope = 'web-core' | 'full';
 
@@ -65,19 +64,54 @@ export function isDesktopUpdatesAvailable(): boolean {
   return getDesktopBridge() !== null;
 }
 
-/** Fetch the stable public web-core release manifest. No token or cookie is sent. */
+type ReleaseAsset = { name?: unknown; browser_download_url?: unknown };
+type ReleaseEntry = { tag_name?: unknown; draft?: unknown; assets?: unknown };
+
+function safeFetch(url: string, accept: string, signal?: AbortSignal): Promise<Response> {
+  return fetch(url, {
+    method: 'GET',
+    headers: { Accept: accept },
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'follow',
+    signal,
+  });
+}
+
+/**
+ * Fetch the newest versioned public web-core release manifest.
+ * Lists public GitHub Releases without authentication, finds the newest
+ * `v<version>` release with a manifest.json asset, then reads that manifest.
+ * No token, cookie or localStorage value is sent.
+ */
 export async function fetchLatestWebCoreRelease(signal?: AbortSignal): Promise<WebCoreReleaseManifest | null> {
   try {
-    const response = await fetch(WEB_CORE_RELEASE_MANIFEST_URL, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-      credentials: 'omit',
-      redirect: 'follow',
-      signal,
-    });
-    if (!response.ok) return null;
-    return parseWebCoreReleaseManifest(await response.json());
+    const listResponse = await safeFetch(WEB_CORE_RELEASES_API_URL, 'application/vnd.github+json', signal);
+    if (!listResponse.ok) return null;
+    const releases: unknown = await listResponse.json();
+    if (!Array.isArray(releases)) return null;
+    let manifestUrl = '';
+    let tagVersion = '';
+    for (const raw of releases as ReleaseEntry[]) {
+      if (!raw || typeof raw !== 'object' || raw.draft === true) continue;
+      const tag = String(raw.tag_name || '');
+      if (!WEB_CORE_TAG_RE.test(tag)) continue;
+      const assets = Array.isArray(raw.assets) ? raw.assets as ReleaseAsset[] : [];
+      const manifestAsset = assets.find((asset) => asset && typeof asset === 'object'
+        && asset.name === 'manifest.json'
+        && typeof asset.browser_download_url === 'string');
+      if (!manifestAsset) continue;
+      const url = String(manifestAsset.browser_download_url);
+      if (!url.startsWith('https://github.com/') || !url.endsWith(`/${tag}/manifest.json`)) continue;
+      manifestUrl = url;
+      tagVersion = tag.replace(/^v/i, '');
+      break;
+    }
+    if (!manifestUrl) return null;
+    const manifestResponse = await safeFetch(manifestUrl, 'application/json', signal);
+    if (!manifestResponse.ok) return null;
+    const manifest = parseWebCoreReleaseManifest(await manifestResponse.json());
+    return manifest.version === tagVersion ? manifest : null;
   } catch {
     return null;
   }
