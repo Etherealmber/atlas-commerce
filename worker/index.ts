@@ -2785,6 +2785,7 @@ export { MobileHub } from './durable/MobileHub';
 export { NumberHub } from './durable/NumberHub';
 export { AgentQuotaHub } from './durable/AgentQuotaHub';
 export { DemoHub } from './durable/DemoHub';
+export { DemoHub as DemoHubV2 } from './durable/DemoHub';
 export { JournalBuffer } from './durable/JournalBuffer';
 
 export default {

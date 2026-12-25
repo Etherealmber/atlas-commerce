@@ -18,22 +18,23 @@ describe('tracked Worker observability', () => {
     const result = ts.parseConfigFileTextToJson('wrangler.jsonc', readFileSync('wrangler.jsonc', 'utf8'));
     expect(result.error).toBeUndefined();
     const config = result.config;
-    // Only the legacy DemoHub binding is exposed for the demo fallback path.
-    expect(config.durable_objects?.bindings).toEqual([{ name: 'DEMO_HUB', class_name: 'DemoHub' }]);
+    // Only the DemoHubV2 binding is exposed for the demo fallback path.
+    expect(config.durable_objects?.bindings).toEqual([{ name: 'DEMO_HUB', class_name: 'DemoHubV2' }]);
     expect(config.migrations?.map((migration: { tag: string }) => migration.tag)).toEqual([
       'v1-mobile-hub', 'v2-restore-hub', 'v3-number-hub', 'v4-agent-quota-hub',
       'v5-demo-hub', 'v6-journal-buffer', 'v7-french-speech', 'v8-remove-french-speech',
-      'v9-remove-restore-hub', 'v10-demo-hub',
+      'v9-remove-restore-hub', 'v10-demo-hub-v2',
     ]);
     expect(config.migrations?.find((migration: { tag: string }) => migration.tag === 'v9-remove-restore-hub'))
       .toMatchObject({ deleted_classes: ['RestoreHub'] });
-    expect(config.migrations?.at(-1)).toMatchObject({ tag: 'v10-demo-hub', new_sqlite_classes: ['DemoHub'] });
+    expect(config.migrations?.at(-1)).toMatchObject({ tag: 'v10-demo-hub-v2', new_sqlite_classes: ['DemoHubV2'] });
     expect(config.triggers.crons).toContain('* * * * *');
     const workerSource = readFileSync('worker/index.ts', 'utf8');
     expect(workerSource).not.toContain("export { RestoreHub }");
     for (const className of ['MobileHub', 'NumberHub', 'AgentQuotaHub', 'DemoHub', 'JournalBuffer']) {
       expect(workerSource).toContain(`export { ${className} } from './durable/${className}'`);
     }
+    expect(workerSource).toContain("export { DemoHub as DemoHubV2 } from './durable/DemoHub'");
     expect(readFileSync('services/rivet-actors/actors.js', 'utf8')).toContain('restoreCoordinator');
   });
 
