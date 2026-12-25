@@ -156,7 +156,8 @@
     // Optional SHA-1 fingerprint of the SAME signing certificate — enables the
     // legacy `android:apk-key-hash:` origin format (base64 of SHA-1) documented
     // by Android's FIDO2 stack. Both formats are accepted byte-for-byte.
-    "WEBAUTHN_ANDROID_CERT_SHA1": "",
+    // Omitted while empty: an absent var behaves like an empty string and keeps
+    // the Worker under the Cloudflare Free limit of 64 vars (code 10055).
     // Desktop native login v3 (docs/desktop-native-login-api.md) — ON in prod on
     // the owner's order. Fails CLOSED (capabilities.enabled=false, 503) until the
     // two secrets below exist, so these flags alone cannot expose anything:
@@ -171,11 +172,13 @@
     "DESKTOP_NATIVE_V3_NATIVE_LOGIN": "true",
     "DESKTOP_NATIVE_MAIL_TRANSPORT": "resend-v1",
     // Same sender the website OTP mail already uses (domain verified in Resend).
-    "DESKTOP_NATIVE_MAIL_FROM": "security@afmarbre.com",
+    "DESKTOP_NATIVE_MAIL_FROM": "security@afmarbre.com"
     // macOS passkeys need a paid Apple Team ID — intentionally not used (free
     // setup). Empty = /.well-known/apple-app-site-association stays 404; desktop
     // password+OTP and QR login work without it. Windows/Linux unaffected.
-    "APPLE_WEBCREDENTIALS_APP_IDS": ""
+    // APPLE_WEBCREDENTIALS_APP_IDS is intentionally omitted while empty: an
+    // absent var behaves like an empty string and keeps the Worker under the
+    // Cloudflare Free limit of 64 vars (code 10055).
   },
 
   // Preview isolation: `wrangler preview` ONLY reads `previews` (it does NOT
