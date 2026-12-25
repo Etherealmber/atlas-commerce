@@ -19,6 +19,12 @@ export function webCoreReleaseTag(version) {
   return `v${normalized}`;
 }
 
+/** Alpha and RC versions publish as GitHub prereleases; beta versions stay normal releases. */
+export function webCoreReleaseChannel(version) {
+  const normalized = String(version || '').trim().replace(/^v/i, '');
+  return /-(?:alpha|rc)(?:[.-]|$)/i.test(normalized) ? 'prerelease' : 'release';
+}
+
 const SHA_RE = /^[a-f0-9]{40}$/i;
 
 export function isWebCoreReleaseEligible(eventName, event = {}) {

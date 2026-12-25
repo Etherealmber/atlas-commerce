@@ -31,7 +31,8 @@ export default function DesktopWebCoreUpdateSection() {
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
+  const [webMessage, setWebMessage] = useState('');
+  const [shellMessage, setShellMessage] = useState('');
   const [channel, setChannel] = useState<DesktopReleaseChannel>('release');
 
   const load = useCallback(async () => {
@@ -39,13 +40,13 @@ export default function DesktopWebCoreUpdateSection() {
     setLoading(true);
     const [nextStatus, latestRelease] = await Promise.all([
       getWebCoreUpdateStatus(),
-      fetchLatestWebCoreRelease(),
+      fetchLatestWebCoreRelease({ channel }),
     ]);
     setStatus(nextStatus);
     setRelease(latestRelease);
-    if (nextStatus?.channel) setChannel(nextStatus.channel);
+    if (nextStatus?.channel && nextStatus.channel !== channel) setChannel(nextStatus.channel);
     setLoading(false);
-  }, []);
+  }, [channel]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -61,48 +62,65 @@ export default function DesktopWebCoreUpdateSection() {
 
   const check = async (scope: 'web-core' | 'full') => {
     setChecking(true);
-    setMessage('');
-    if (scope === 'web-core') {
-      const latest = await fetchLatestWebCoreRelease();
-      if (latest) setRelease(latest);
-    }
+    if (scope === 'web-core') setWebMessage('');
+    else setShellMessage('');
     const next = await checkDesktopUpdate(scope, channel);
-    if (next) {
-      setStatus(next);
-      if (scope === 'web-core' && (next.webCoreUpdateAvailable || webCoreAvailable)) {
-        const version = next.availableVersion || release?.version || '';
-        setMessage(version ? `Mise à jour web-core disponible : ${version}` : 'Mise à jour web-core disponible.');
-      } else if (scope === 'full' && next.fullUpdateAvailable) {
-        setMessage(next.availableVersion ? `Mise à jour de l’application de bureau disponible : ${next.availableVersion}` : 'Mise à jour de l’application de bureau disponible.');
+    if (scope === 'web-core') {
+      const latest = await fetchLatestWebCoreRelease({ channel });
+      if (latest) setRelease(latest);
+      if (next) {
+        setStatus(next);
+        const available = latest ?? release;
+        const hasUpdate = next.webCoreUpdateAvailable || webCoreAvailable || (
+          !!latest && !!status?.webVersion && (
+            latest.version !== status.webVersion || (!!status.webCommit && latest.commitSha !== status.webCommit)
+          )
+        );
+        const version = next.availableVersion || available?.version || '';
+        setWebMessage(hasUpdate
+          ? (version ? `Mise à jour web-core disponible : ${version}` : 'Mise à jour web-core disponible.')
+          : 'Aucune mise à jour web-core disponible pour ce canal.');
       } else {
-        setMessage(scope === 'web-core'
-          ? 'Aucune mise à jour web-core disponible pour ce canal.'
-          : 'Aucune mise à jour de l’application de bureau disponible pour ce canal.');
+        setWebMessage('Vérification web-core indisponible sur cet hôte.');
+      }
+    } else if (next) {
+      setStatus(next);
+      if (next.fullUpdateAvailable) {
+        setShellMessage(next.availableVersion ? `Mise à jour de l’application de bureau disponible : ${next.availableVersion}` : 'Mise à jour de l’application de bureau disponible.');
+      } else {
+        setShellMessage('Aucune mise à jour de l’application de bureau disponible pour ce canal.');
       }
     } else {
-      setMessage('Vérification indisponible sur cet hôte.');
+      setShellMessage('Vérification de l’application de bureau indisponible sur cet hôte.');
     }
     setChecking(false);
   };
 
   const apply = async (scope: 'web-core' | 'full') => {
     setApplying(true);
-    setMessage('');
+    if (scope === 'web-core') setWebMessage('');
+    else setShellMessage('');
     const next = await applyDesktopUpdate(scope, channel);
-    if (next) {
+    if (scope === 'web-core') {
+      if (next) {
+        setStatus(next);
+        setWebMessage('Mise à jour web-core appliquée. L’application de bureau n’est pas modifiée.');
+      } else {
+        setWebMessage('Mise à jour web-core indisponible sur cet hôte.');
+      }
+    } else if (next) {
       setStatus(next);
-      setMessage(scope === 'web-core'
-        ? 'Mise à jour web-core appliquée. L’application de bureau n’est pas modifiée.'
-        : 'Mise à jour de l’application de bureau demandée.');
+      setShellMessage('Mise à jour de l’application de bureau demandée.');
     } else {
-      setMessage('Mise à jour indisponible sur cet hôte.');
+      setShellMessage('Mise à jour de l’application de bureau indisponible sur cet hôte.');
     }
     setApplying(false);
   };
 
   const saveSettings = async (patch: { update_auto_silent?: boolean; update_auto_download?: boolean; autostart?: boolean }) => {
     setSaving(true);
-    setMessage('');
+    setWebMessage('');
+    setShellMessage('');
     const ok = await saveDesktopUpdateSettings(patch);
     setStatus((prev) => (prev ? {
       ...prev,
@@ -110,7 +128,7 @@ export default function DesktopWebCoreUpdateSection() {
       ...(patch.update_auto_download !== undefined ? { updateAutoDownload: patch.update_auto_download } : {}),
       ...(patch.autostart !== undefined ? { autostart: patch.autostart } : {}),
     } : prev));
-    setMessage(ok ? 'Préférences de mise à jour enregistrées.' : 'Préférences non enregistrées sur cet hôte.');
+    setShellMessage(ok ? 'Préférences de mise à jour enregistrées.' : 'Préférences non enregistrées sur cet hôte.');
     setSaving(false);
   };
 
@@ -144,13 +162,14 @@ export default function DesktopWebCoreUpdateSection() {
           </p>
         )}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-          <button type="button" className="secondary" disabled={checking} onClick={() => void check('web-core')}>
+          <button type="button" className="secondary" data-web-core-check disabled={checking} onClick={() => void check('web-core')}>
             Vérifier web-core
           </button>
-          <button type="button" disabled={applying || !webCoreAvailable} onClick={() => void apply('web-core')}>
+          <button type="button" data-web-core-apply disabled={applying || !webCoreAvailable} onClick={() => void apply('web-core')}>
             Appliquer web-core
           </button>
         </div>
+        {webMessage && <p role="status" data-web-core-status style={{ marginTop: 10, fontSize: 13 }}>{webMessage}</p>}
       </section>
 
       <section data-desktop-app-update style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
@@ -161,13 +180,14 @@ export default function DesktopWebCoreUpdateSection() {
           <div><span style={{ color: 'var(--muted)' }}>Mise à jour de l’application de bureau : </span><strong>{status?.fullUpdateAvailable ? (status.availableVersion || 'disponible') : 'à jour'}</strong></div>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-          <button type="button" className="secondary" disabled={checking} onClick={() => void check('full')}>
+          <button type="button" className="secondary" data-desktop-shell-check disabled={checking} onClick={() => void check('full')}>
             Vérifier le bureau complet
           </button>
-          <button type="button" className="secondary" disabled={applying || !status?.fullUpdateAvailable} onClick={() => void apply('full')}>
+          <button type="button" className="secondary" data-desktop-shell-apply disabled={applying || !status?.fullUpdateAvailable} onClick={() => void apply('full')}>
             Mettre à jour le bureau
           </button>
         </div>
+        {shellMessage && <p role="status" data-desktop-shell-status style={{ marginTop: 10, fontSize: 13 }}>{shellMessage}</p>}
       </section>
 
       <div className="form-row" style={{ maxWidth: 220, marginTop: 14 }}>
@@ -176,6 +196,9 @@ export default function DesktopWebCoreUpdateSection() {
           <option value="release">release</option>
           <option value="prerelease">prerelease</option>
         </Select>
+        <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--muted)' }}>
+          release lit les versions publiques normales ; prerelease inclut aussi les préversions publiques.
+        </p>
       </div>
       <div style={{ display: 'grid', gap: 6, marginTop: 12, fontSize: 13 }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -191,7 +214,6 @@ export default function DesktopWebCoreUpdateSection() {
           Lancer Atlas au démarrage
         </label>
       </div>
-      {message && <p role="status" style={{ marginTop: 10, fontSize: 13 }}>{message}</p>}
     </div>
   );
 }

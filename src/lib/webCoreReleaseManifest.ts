@@ -9,7 +9,7 @@
  * This channel only carries the web-core interface bundle. Desktop app
  * releases stay in their own repository and release notes.
  */
-import { isSha256Hex, normalizeReleaseChannel, type ReleaseChannel } from './releaseManifest';
+import { channelAccepts, isSha256Hex, normalizeReleaseChannel, type ReleaseChannel } from './releaseManifest';
 
 export const WEB_CORE_RELEASE_REPO = 'Etherealmber/atlas-commerce';
 export const WEB_CORE_RELEASES_API_URL =
@@ -23,6 +23,13 @@ export function webCoreReleaseTag(version: string): string {
   if (!SEMVER_RE.test(normalized)) throw new Error(`Invalid web-core version: ${version || '(empty)'}`);
   return `v${normalized}`;
 }
+
+/** Alpha and RC versions are GitHub prereleases; beta versions stay normal releases. */
+export function isWebCorePrereleaseVersion(version: string): boolean {
+  return /-(?:alpha|rc)(?:[.-]|$)/i.test(String(version || '').trim());
+}
+
+export { channelAccepts };
 
 export function webCoreReleaseManifestUrl(version: string, repo = WEB_CORE_RELEASE_REPO): string {
   return `https://github.com/${repo}/releases/download/${webCoreReleaseTag(version)}/manifest.json`;

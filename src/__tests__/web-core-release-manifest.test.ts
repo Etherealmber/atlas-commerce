@@ -115,6 +115,37 @@ describe('web-core release manifest contract', () => {
     expect(localStorage.length).toBe(1);
   });
 
+  it('lists public release and prerelease channels and respects the requested channel', async () => {
+    const alphaManifest = {
+      ...validManifest(),
+      channel: 'prerelease',
+      version: '0.9.9-alpha.1',
+      downloadUrl: 'https://github.com/Etherealmber/atlas-commerce/releases/download/v0.9.9-alpha.1/web-core-dist.zip',
+      checksumsUrl: 'https://github.com/Etherealmber/atlas-commerce/releases/download/v0.9.9-alpha.1/SHA256SUMS.txt',
+    };
+    const releases = [
+      { tag_name: 'v0.9.9-alpha.1', draft: false, prerelease: true, assets: [{ name: 'manifest.json', browser_download_url: webCoreReleaseManifestUrl('0.9.9-alpha.1') }] },
+      { tag_name: 'v0.9.7-beta', draft: false, prerelease: false, assets: [{ name: 'manifest.json', browser_download_url: webCoreReleaseManifestUrl('0.9.7-beta') }] },
+    ];
+    const fetchMock = vi.fn(async (input: any) => {
+      const url = String(input);
+      if (url === WEB_CORE_RELEASES_API_URL) return new Response(JSON.stringify(releases), { status: 200 });
+      if (url === webCoreReleaseManifestUrl('0.9.9-alpha.1')) return new Response(JSON.stringify(alphaManifest), { status: 200 });
+      if (url === webCoreReleaseManifestUrl('0.9.7-beta')) return new Response(JSON.stringify(validManifest()), { status: 200 });
+      return new Response('missing', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const stable = await fetchLatestWebCoreRelease({ channel: 'release' });
+    expect(stable?.version).toBe('0.9.7-beta');
+    expect(stable?.channel).toBe('release');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('0.9.9-alpha.1'))).toBe(false);
+
+    const pre = await fetchLatestWebCoreRelease({ channel: 'prerelease' });
+    expect(pre?.version).toBe('0.9.9-alpha.1');
+    expect(pre?.channel).toBe('prerelease');
+  });
+
   it('returns null instead of throwing when the public releases are unavailable or invalid', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('missing', { status: 404 })));
     expect(await fetchLatestWebCoreRelease()).toBeNull();

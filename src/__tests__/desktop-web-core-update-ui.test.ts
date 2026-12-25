@@ -125,6 +125,11 @@ describe('DesktopWebCoreUpdateSection web-core channel', () => {
     await vi.waitFor(() => expect(host.querySelector('[role="status"]')?.textContent).toContain('Mise à jour web-core appliquée'));
     expect(host.querySelector('[role="status"]')?.textContent).toContain('L’application de bureau n’est pas modifiée');
     expect(bridge.applyUpdate).toHaveBeenCalledWith({ channel: 'release', scope: 'web-core' });
+
+    await act(async () => button('Vérifier le bureau complet').click());
+    await vi.waitFor(() => expect(host.querySelector('[data-desktop-shell-status]')?.textContent).toContain('Aucune mise à jour de l’application de bureau'));
+    expect(bridge.checkUpdate).toHaveBeenCalledWith({ channel: 'release', scope: 'full' });
+    expect(host.querySelector('[data-web-core-status]')?.textContent).toContain('Mise à jour web-core');
   });
 
   it('keeps the web-core card usable when the public manifest cannot be fetched', async () => {

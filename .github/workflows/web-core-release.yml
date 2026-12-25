@@ -96,14 +96,17 @@ jobs:
           set -euo pipefail
           RELEASE_VERSION="$(node -p "require('./package.json').version")"
           RELEASE_TAG="v${RELEASE_VERSION}"
+          RELEASE_CHANNEL="$(node --input-type=module -e "import { webCoreReleaseChannel } from './scripts/web-core-release-gate.mjs'; console.log(webCoreReleaseChannel(process.argv[1]));" "$RELEASE_VERSION")"
           echo "RELEASE_VERSION=$RELEASE_VERSION" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
+          echo "RELEASE_CHANNEL=$RELEASE_CHANNEL" >> "$GITHUB_ENV"
           node scripts/build-web-core-release.mjs \
             --dist release/web-core-dist \
             --out release/out \
             --commit "$RELEASE_COMMIT_SHA" \
             --version "$RELEASE_VERSION" \
             --tag "$RELEASE_TAG" \
+            --channel "$RELEASE_CHANNEL" \
             --whats-new-url "https://stock.afmarbre.com/whats-new"
           node scripts/validate-web-core-release.mjs \
             --dir release/out \
@@ -118,14 +121,17 @@ jobs:
           TAG="$RELEASE_TAG"
           TITLE="Atlas Commerce ${RELEASE_VERSION}"
           NOTES="Web-core interface release ${RELEASE_VERSION}. The manifest is public and requires no authentication. Web-core notes: https://stock.afmarbre.com/whats-new"
+          PRERELEASE_FLAG=""
+          if [ "$RELEASE_CHANNEL" = "prerelease" ]; then PRERELEASE_FLAG="--prerelease"; fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes "$NOTES"
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --notes "$NOTES" $PRERELEASE_FLAG
           else
             gh release create "$TAG" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$RELEASE_COMMIT_SHA" \
               --title "$TITLE" \
-              --notes "$NOTES"
+              --notes "$NOTES" \
+              $PRERELEASE_FLAG
           fi
           gh release upload "$TAG" \
             release/out/web-core-dist.zip \
@@ -146,4 +152,4 @@ jobs:
             --dir release/published \
             --commit "$RELEASE_COMMIT_SHA" \
             --whats-new-url "https://stock.afmarbre.com/whats-new"
-          node -e "const m=JSON.parse(require('fs').readFileSync('release/published/manifest.json','utf8')); if(String(m.commitSha).toLowerCase()!==process.env.RELEASE_COMMIT_SHA.toLowerCase()) throw new Error('commitSha mismatch'); const expected='/releases/download/'+process.env.RELEASE_TAG.toLowerCase()+'/web-core-dist.zip'; if(!String(m.downloadUrl).toLowerCase().endsWith(expected)) throw new Error('downloadUrl is not the versioned release asset'); if(String(m.version)!==process.env.RELEASE_VERSION) throw new Error('version mismatch'); console.log('Published web-core manifest verified:', m.version, m.commitSha, m.sha256);"
+          node -e "const m=JSON.parse(require('fs').readFileSync('release/published/manifest.json','utf8')); if(String(m.commitSha).toLowerCase()!==process.env.RELEASE_COMMIT_SHA.toLowerCase()) throw new Error('commitSha mismatch'); const expected='/releases/download/'+process.env.RELEASE_TAG.toLowerCase()+'/web-core-dist.zip'; if(!String(m.downloadUrl).toLowerCase().endsWith(expected)) throw new Error('downloadUrl is not the versioned release asset'); if(String(m.version)!==process.env.RELEASE_VERSION) throw new Error('version mismatch'); if(String(m.channel)!==process.env.RELEASE_CHANNEL) throw new Error('channel mismatch'); console.log('Published web-core manifest verified:', m.version, m.channel, m.commitSha, m.sha256);"

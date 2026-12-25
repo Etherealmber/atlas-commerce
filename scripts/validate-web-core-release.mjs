@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
-import { WEB_CORE_WHATS_NEW_URL } from './web-core-release-gate.mjs';
+import { WEB_CORE_WHATS_NEW_URL, webCoreReleaseChannel } from './web-core-release-gate.mjs';
 
 const REQUIRED_FIELDS = [
   'channel',
@@ -64,6 +64,9 @@ function validateManifest(manifest, expectedCommitSha, expectedWhatsNewUrl) {
   }
   if (!SEMVER_RE.test(String(manifest.version))) {
     throw new Error('manifest.json version must be semver');
+  }
+  if (manifest.channel !== webCoreReleaseChannel(manifest.version)) {
+    throw new Error(`manifest.json channel ${manifest.channel} does not match version ${manifest.version}`);
   }
   if (Number.isNaN(Date.parse(String(manifest.builtAt)))) {
     throw new Error('manifest.json builtAt must be an ISO timestamp');

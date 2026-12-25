@@ -533,27 +533,6 @@ function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
   return mode;
 }
 
-// v0.7 — remember where a theme control was clicked so the circular reveal
-// grows from that exact spot. Controls are tagged [data-theme-toggle].
-let themeRevealOrigin: { x: number; y: number } | null = null;
-if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-  document.addEventListener(
-    'click',
-    (e) => {
-      const t = e.target as HTMLElement | null;
-      if (t && typeof t.closest === 'function' && t.closest('[data-theme-toggle]')) {
-        themeRevealOrigin = { x: e.clientX, y: e.clientY };
-      }
-    },
-    true,
-  );
-}
-function takeThemeRevealOrigin() {
-  const o = themeRevealOrigin;
-  themeRevealOrigin = null;
-  return o;
-}
-
 function useTheme() {
   const [mode, setMode] = useState<ThemeMode>(() => {
     const v = localStorage.getItem('atlas-theme') || 'system';
@@ -625,65 +604,24 @@ function useTheme() {
     const apply = () => {
       const resolved = resolveTheme(mode);
       const root = document.documentElement;
-      const doApply = (colorFade = true) => {
-        root.setAttribute('data-theme', resolved);
-        // Legacy rules + skeletons key off .theme-dark — keep both in sync.
-        root.classList.toggle('theme-dark', resolved === 'dark');
-        // Native controls (select, date pickers, scrollbars) follow the theme.
-        root.style.colorScheme = resolved;
-        // Brief global color transition so the swap never flashes (skipped
-        // when the circular reveal already animates the whole swap).
-        if (colorFade) {
-          root.classList.add('theme-anim');
-          window.setTimeout(() => root.classList.remove('theme-anim'), 260);
-        }
-        // Browser / WebView chrome (status bar on phone) follows the theme.
-        const meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', resolved === 'dark' ? '#111113' : '#f4f5f7');
-      };
-      // v0.7 — theme swap: a circular reveal that grows from the exact spot
-      // of the switch the user clicked (light→dark AND dark→light), via the
-      // View Transitions API; graceful cross-fade fallback where it is missing.
       const prev = root.getAttribute('data-theme');
       const reduce = typeof window.matchMedia === 'function'
         && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      // Old theme swap: temporary CSS color cross-fade. Force one style pass
+      // before the class goes on so the transition is always visible.
       if (prev && prev !== resolved && !reduce) {
-        const doc = document as Document & { startViewTransition?: (cb: () => void) => any };
-        if (typeof doc.startViewTransition === 'function') {
-          const o = takeThemeRevealOrigin();
-          const x = o ? o.x : window.innerWidth - 44;
-          const y = o ? o.y : 44;
-          const vt = doc.startViewTransition(() => doApply(false));
-          const ready = vt ? vt.ready : null;
-          if (ready && typeof ready.then === 'function') {
-            ready.then(() => {
-              const radius = Math.hypot(
-                Math.max(x, window.innerWidth - x),
-                Math.max(y, window.innerHeight - y),
-              );
-              doc.documentElement.animate(
-                {
-                  clipPath: [
-                    `circle(0px at ${x}px ${y}px)`,
-                    `circle(${radius}px at ${x}px ${y}px)`,
-                  ],
-                },
-                {
-                  duration: 480,
-                  easing: 'cubic-bezier(0.35, 0, 0.25, 1)',
-                  pseudoElement: '::view-transition-new(root)',
-                },
-              );
-            }).catch(() => { /* transition skipped (interrupted) — fine */ });
-          }
-          return;
-        }
         root.classList.add('theme-anim');
-        doApply();
-        window.setTimeout(() => root.classList.remove('theme-anim'), 420);
-        return;
+        void root.offsetWidth;
+        window.setTimeout(() => root.classList.remove('theme-anim'), 320);
       }
-      doApply(!reduce && !!prev && prev !== resolved);
+      root.setAttribute('data-theme', resolved);
+      // Legacy rules + skeletons key off .theme-dark — keep both in sync.
+      root.classList.toggle('theme-dark', resolved === 'dark');
+      // Native controls (select, date pickers, scrollbars) follow the theme.
+      root.style.colorScheme = resolved;
+      // Browser / WebView chrome (status bar on phone) follows the theme.
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', resolved === 'dark' ? '#111113' : '#f4f5f7');
     };
     apply();
     localStorage.setItem('atlas-theme', mode);
