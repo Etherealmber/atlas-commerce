@@ -3013,6 +3013,12 @@ html body .content {
     box-shadow: 0 8px 24px #00000012 !important;
     transition: width .32s cubic-bezier(.22, 1, .36, 1), border-radius .32s ease, box-shadow .32s ease !important;
   }
+  html body .ac-main-column > .ac-topbar--bionis.ac-topbar--compact:not(:focus-within),
+  html body .ac-desktop-top-row > .ac-topbar--bionis.ac-topbar--compact:not(:focus-within) {
+    width: calc(100% - 88px) !important;
+    border-radius: 28px !important;
+    box-shadow: 0 10px 32px #0000001c !important;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   html body .ac-main-column > .ac-topbar--bionis,
@@ -3033,6 +3039,10 @@ html body .content {
   html body .ac-desktop-top-row > .ac-desktop-dock .ac-topbar-left { flex: 0 1 auto; }
   html body .ac-main-column > .ac-desktop-dock .ac-topbar-title,
   html body .ac-desktop-top-row > .ac-desktop-dock .ac-topbar-title { max-width: min(36vw, 320px); overflow: visible; text-overflow: clip; white-space: nowrap; }
+  html body .ac-main-column > .ac-desktop-dock.ac-topbar--compact:not(:focus-within) .ac-topbar-title,
+  html body .ac-desktop-top-row > .ac-desktop-dock.ac-topbar--compact:not(:focus-within) .ac-topbar-title { max-width: min(72vw, 480px); }
+  html body .ac-main-column > .ac-desktop-dock.ac-topbar--compact:not(:focus-within),
+  html body .ac-desktop-top-row > .ac-desktop-dock.ac-topbar--compact:not(:focus-within) { width: fit-content !important; transform: scale(.94); transform-origin: top center; }
 }
 @media (prefers-reduced-motion: reduce) {
   html body .ac-main-column > .ac-desktop-dock,

@@ -1,8 +1,10 @@
 /**
- * Stable manifest contract for the rolling web-core GitHub Release channel.
+ * Manifest contract for versioned web-core GitHub Releases.
  *
- * The desktop updater polls this public URL without authentication:
- *   https://github.com/Etherealmber/atlas-commerce/releases/download/web-core-latest/manifest.json
+ * Each version is its own public Release (tag `v<version>`, for example
+ * `v0.9.8-beta`) with manifest.json and web-core-dist.zip assets. The desktop
+ * updater lists releases without authentication and reads the manifest of the
+ * newest versioned release that carries one.
  *
  * This channel only carries the web-core interface bundle. Desktop app
  * releases stay in their own repository and release notes.
@@ -10,10 +12,21 @@
 import { isSha256Hex, normalizeReleaseChannel, type ReleaseChannel } from './releaseManifest';
 
 export const WEB_CORE_RELEASE_REPO = 'Etherealmber/atlas-commerce';
-export const WEB_CORE_RELEASE_TAG = 'web-core-latest';
-export const WEB_CORE_RELEASE_MANIFEST_URL =
-  `https://github.com/${WEB_CORE_RELEASE_REPO}/releases/download/${WEB_CORE_RELEASE_TAG}/manifest.json`;
+export const WEB_CORE_RELEASES_API_URL =
+  `https://api.github.com/repos/${WEB_CORE_RELEASE_REPO}/releases?per_page=30`;
 export const WEB_CORE_WHATS_NEW_URL = 'https://stock.afmarbre.com/whats-new';
+export const WEB_CORE_TAG_RE = /^v\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?$/;
+
+/** Each version has its own release tag, for example v0.9.8-beta. */
+export function webCoreReleaseTag(version: string): string {
+  const normalized = String(version || '').trim().replace(/^v/i, '');
+  if (!SEMVER_RE.test(normalized)) throw new Error(`Invalid web-core version: ${version || '(empty)'}`);
+  return `v${normalized}`;
+}
+
+export function webCoreReleaseManifestUrl(version: string, repo = WEB_CORE_RELEASE_REPO): string {
+  return `https://github.com/${repo}/releases/download/${webCoreReleaseTag(version)}/manifest.json`;
+}
 
 export type WebCoreReleaseManifest = {
   schemaVersion: 1;
@@ -77,6 +90,10 @@ export function parseWebCoreReleaseManifest(raw: unknown): WebCoreReleaseManifes
   const download = httpsUrl(downloadUrl, 'downloadUrl');
   if (download.hostname.toLowerCase() === 'api.github.com' || download.pathname.toLowerCase().includes('/actions/artifacts/')) {
     throw new Error('Invalid web-core manifest: downloadUrl must not use an Actions artifact');
+  }
+  const expectedAssetPath = `/releases/download/${webCoreReleaseTag(version)}/web-core-dist.zip`.toLowerCase();
+  if (!decodeURIComponent(download.pathname).toLowerCase().endsWith(expectedAssetPath)) {
+    throw new Error('Invalid web-core manifest: downloadUrl must match the versioned GitHub Release asset');
   }
   const whatsNewUrl = requiredString(input, 'whatsNewUrl');
   const whatsNew = httpsUrl(whatsNewUrl, 'whatsNewUrl');

@@ -178,28 +178,23 @@ html[data-theme="dark"] .ac-floating-tooltip {
   white-space: normal !important;
 }
 
-/* Floating top bar: reserved space, solid page surface, no blur/fade while scrolling. */
+/* Floating pill bar: transparent, over the page, no banner and no fade/blur. */
 @media (min-width: 901px) {
   html body .ac-main-column > .ac-desktop-top-row {
     position: sticky !important;
     top: 0 !important;
     z-index: 35 !important;
-    padding: 12px 20px 10px !important;
-    min-height: 76px !important;
+    padding: 10px 16px 6px !important;
+    min-height: 0 !important;
     box-sizing: border-box !important;
-    background: var(--ac-bg, #f4f5f7) !important;
-    background-color: var(--ac-bg, #f4f5f7) !important;
-  }
-  html[data-theme="dark"] body .ac-main-column > .ac-desktop-top-row {
-    background: #111113 !important;
-    background-color: #111113 !important;
+    background: transparent !important;
+    background-color: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    pointer-events: none !important;
   }
   html body .ac-main-column > .ac-desktop-top-row::before {
     content: none !important;
     display: none !important;
-  }
-  html body .ac-main-column > .content,
-  html body .ac-desktop-top-row + main.content {
-    padding-top: 20px !important;
   }
 }

@@ -81,7 +81,7 @@ describe('List UX, danger/dock/slot CSS fixes, pagination (20/page), and release
     expect(productsSrc).toMatch(/aria-label=\{`Étiquette de \$\{p\.name\}`\}[^>]*data-tooltip="Étiquette"/);
     expect(productsSrc).not.toContain('RowActionsMenu');
     expect(shellCss).toMatch(/button\.ac-dock-expand\s*\{[^}]*padding:\s*0\s+20px\s*!important;[^}]*overflow:\s*visible\s*!important;/s);
-    expect(shellCss).not.toContain('.ac-desktop-dock.ac-topbar--compact');
+    expect(shellCss).toMatch(/\.ac-desktop-dock\.ac-topbar--compact:not\(:focus-within\)\s+\.ac-topbar-title\s*\{\s*max-width:\s*min\(72vw,\s*480px\)/);
     expect(shellCss).not.toContain('.ac-desktop-top-row::before');
     expect(shellCss).not.toMatch(/\.desktop-catalog-actions-slot\s+\.top-page-actions\s*>\s*button:hover:not\(:disabled\)[^}]*translateY\(-1px\)/);
     expect(shellCss).toMatch(/\.ac-desktop-top-row\s*>\s*\.desktop-catalog-actions-slot:not\(:empty\)\s*\{[^}]*width:\s*max-content;/s);

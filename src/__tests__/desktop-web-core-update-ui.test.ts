@@ -4,9 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DesktopWebCoreUpdateSection from '../components/settings/DesktopWebCoreUpdateSection';
 import {
-  WEB_CORE_RELEASE_MANIFEST_URL,
+  WEB_CORE_RELEASES_API_URL,
   WEB_CORE_WHATS_NEW_URL,
   shortCommitSha,
+  webCoreReleaseManifestUrl,
 } from '../lib/webCoreReleaseManifest';
 
 const COMMIT = 'd'.repeat(40);
@@ -18,7 +19,7 @@ function releaseManifest() {
     commitSha: COMMIT,
     version: '0.9.8-beta',
     builtAt: '2026-12-25T12:00:00Z',
-    downloadUrl: 'https://github.com/Etherealmber/atlas-commerce/releases/download/web-core-latest/web-core-dist.zip',
+    downloadUrl: 'https://github.com/Etherealmber/atlas-commerce/releases/download/v0.9.8-beta/web-core-dist.zip',
     sha256: 'e'.repeat(64),
     sizeBytes: 54321,
     whatsNewUrl: WEB_CORE_WHATS_NEW_URL,
@@ -80,14 +81,21 @@ afterEach(async () => {
 });
 
 describe('DesktopWebCoreUpdateSection web-core channel', () => {
-  it('fetches the stable public manifest without auth and shows web-core version, commit and notes link', async () => {
+  it('fetches the versioned public manifest without auth and shows web-core version, commit and notes link', async () => {
     const bridge = desktopBridge();
     (window as any).atlasDesktop = bridge;
+    const manifestUrl = webCoreReleaseManifestUrl('0.9.8-beta');
     const fetchMock = vi.fn(async (input: any, init?: RequestInit) => {
-      expect(String(input)).toBe(WEB_CORE_RELEASE_MANIFEST_URL);
+      const url = String(input);
+      expect([WEB_CORE_RELEASES_API_URL, manifestUrl]).toContain(url);
       expect(init?.credentials).toBe('omit');
       expect((init?.headers as Record<string, string>)?.Authorization).toBeUndefined();
       expect(JSON.stringify(init ?? {})).not.toContain('sentinel-token');
+      if (url === WEB_CORE_RELEASES_API_URL) {
+        return new Response(JSON.stringify([
+          { tag_name: 'v0.9.8-beta', draft: false, assets: [{ name: 'manifest.json', browser_download_url: manifestUrl }] },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
       return new Response(JSON.stringify(releaseManifest()), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -102,7 +110,7 @@ describe('DesktopWebCoreUpdateSection web-core channel', () => {
     const notesLink = host.querySelector<HTMLAnchorElement>('[data-web-core-whats-new]');
     expect(notesLink?.getAttribute('href')).toBe(WEB_CORE_WHATS_NEW_URL);
     expect(host.querySelector('[data-desktop-app-update]')?.textContent).toContain('Application de bureau');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(localStorage.length).toBe(1);
     expect(localStorage.getItem('stock_auth_token')).toBe('sentinel-token');
 

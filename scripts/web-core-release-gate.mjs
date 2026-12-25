@@ -1,5 +1,5 @@
 /**
- * Release eligibility gate for the rolling web-core release channel.
+ * Release eligibility gate for versioned web-core GitHub Releases.
  *
  * A release may only be published from a successful main verification run or
  * an explicit manual dispatch on main. Pull requests and failed/cancelled runs
@@ -8,8 +8,16 @@
 import { readFileSync } from 'node:fs';
 
 export const WEB_CORE_RELEASE_REPO = 'Etherealmber/atlas-commerce';
-export const WEB_CORE_RELEASE_TAG = 'web-core-latest';
 export const WEB_CORE_WHATS_NEW_URL = 'https://stock.afmarbre.com/whats-new';
+
+/** Each version gets its own GitHub Release tag (for example v0.9.8-beta). */
+export function webCoreReleaseTag(version) {
+  const normalized = String(version || '').trim().replace(/^v/i, '');
+  if (!/^\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?$/.test(normalized)) {
+    throw new Error(`Invalid web-core release version: ${version || '(empty)'}`);
+  }
+  return `v${normalized}`;
+}
 
 const SHA_RE = /^[a-f0-9]{40}$/i;
 
