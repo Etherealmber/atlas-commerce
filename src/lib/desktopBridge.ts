@@ -87,6 +87,9 @@ export type DesktopReleaseChannel = 'release' | 'prerelease';
 export type DesktopUpdateState = {
   web_version?: string;
   webVersion?: string;
+  web_commit?: string;
+  web_commit_sha?: string;
+  webCommit?: string;
   rust_version?: string;
   rustVersion?: string;
   channel?: DesktopReleaseChannel | 'stable';

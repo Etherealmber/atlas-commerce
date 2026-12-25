@@ -1,0 +1,158 @@
+name: Publish web-core release
+
+# Durable, unauthenticated web-core update channel.
+# Runs only after a successful Frontend guard push run on main, or from a
+# manual dispatch on main for recovery. Pull requests, failed runs and
+# cancelled runs never publish. The rolling GitHub Release `web-core-latest`
+# is the updater source; Actions artifacts are only a build handoff.
+
+on:
+  workflow_run:
+    workflows: ["Frontend guard (client)"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: web-core-release-main
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build, validate and publish web-core release
+    if: >-
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.event == 'push'
+        && github.event.workflow_run.head_branch == 'main')
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the verified source commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Resolve release commit
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            sha="${{ github.event.workflow_run.head_sha }}"
+          else
+            sha="${{ github.sha }}"
+          fi
+          echo "RELEASE_COMMIT_SHA=$sha" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$sha"
+
+      - name: Check release eligibility
+        run: node scripts/web-core-release-gate.mjs
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate release manifest contract
+        run: node --test scripts/validate-web-core-release.test.mjs
+
+      - name: Download verified web-core-dist artifact
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-core-dist
+          path: release/web-core-dist
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Rust toolchain for manual recovery build
+        if: github.event_name == 'workflow_dispatch'
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.82.0
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and Rust target directory
+        if: github.event_name == 'workflow_dispatch'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust/atlas-finance-core
+
+      - name: Build verified web-core bundle for manual recovery
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          npm run build
+          mkdir -p release
+          rm -rf release/web-core-dist
+          cp -R dist/client release/web-core-dist
+
+      - name: Verify downloaded web-core artifact
+        run: |
+          set -euo pipefail
+          test -f release/web-core-dist/index.html
+          grep -qE '/assets/index-[^"]+\.js' release/web-core-dist/index.html
+          if [ -f release/web-core-dist/SHA256SUMS.txt ]; then
+            (cd release/web-core-dist && sha256sum -c SHA256SUMS.txt)
+          fi
+
+      - name: Package manifest and zip
+        run: |
+          set -euo pipefail
+          RELEASE_VERSION="$(node -p "require('./package.json').version")"
+          node scripts/build-web-core-release.mjs \
+            --dist release/web-core-dist \
+            --out release/out \
+            --commit "$RELEASE_COMMIT_SHA" \
+            --version "$RELEASE_VERSION" \
+            --whats-new-url "https://stock.afmarbre.com/whats-new"
+          node scripts/validate-web-core-release.mjs \
+            --dir release/out \
+            --commit "$RELEASE_COMMIT_SHA" \
+            --whats-new-url "https://stock.afmarbre.com/whats-new"
+
+      - name: Publish rolling web-core release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="web-core-latest"
+          NOTES="Rolling web-core release for the desktop interface updater. The manifest is public and requires no authentication. Web-core notes: https://stock.afmarbre.com/whats-new"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Web-core latest" --notes "$NOTES"
+          else
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$RELEASE_COMMIT_SHA" \
+              --title "Web-core latest" \
+              --notes "$NOTES"
+          fi
+          gh release upload "$TAG" \
+            release/out/web-core-dist.zip \
+            release/out/SHA256SUMS.txt \
+            release/out/manifest.json \
+            --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Verify published manifest and zip without authentication
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/web-core-latest"
+          mkdir -p release/published
+          curl -fsSL "$BASE_URL/manifest.json" -o release/published/manifest.json
+          curl -fsSL "$BASE_URL/SHA256SUMS.txt" -o release/published/SHA256SUMS.txt
+          curl -fsSL "$BASE_URL/web-core-dist.zip" -o release/published/web-core-dist.zip
+          (cd release/published && sha256sum -c SHA256SUMS.txt)
+          node scripts/validate-web-core-release.mjs \
+            --dir release/published \
+            --commit "$RELEASE_COMMIT_SHA" \
+            --whats-new-url "https://stock.afmarbre.com/whats-new"
+          node -e "const m=JSON.parse(require('fs').readFileSync('release/published/manifest.json','utf8')); if(String(m.commitSha).toLowerCase()!==process.env.RELEASE_COMMIT_SHA.toLowerCase()) throw new Error('commitSha mismatch'); if(!/\/releases\/download\/web-core-latest\/web-core-dist\.zip$/.test(m.downloadUrl)) throw new Error('downloadUrl is not the stable release asset'); console.log('Published web-core manifest verified:', m.commitSha, m.sha256);"

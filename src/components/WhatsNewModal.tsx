@@ -30,6 +30,21 @@ export default function WhatsNewModal() {
   useEffect(() => { if (!open) return; let alive = true; void fetchGithubReleaseTimes().then(value => { if (alive) setTimes(value); }); return () => { alive = false; }; }, [open]);
 
   useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      markWhatsNewModalSeen();
+      setOpen(false);
+      try {
+        window.dispatchEvent(new CustomEvent('atlas-whats-new-seen'));
+      } catch { /* */ }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  useEffect(() => {
     if (
       location.pathname.startsWith('/whats-new') ||
       location.pathname.startsWith('/login') ||
