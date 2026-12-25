@@ -12,12 +12,20 @@ import {
   type DesktopUpdateState,
 } from './desktopBridge';
 import type { ReleaseChannel } from './releaseManifest';
+import {
+  WEB_CORE_RELEASE_MANIFEST_URL,
+  parseWebCoreReleaseManifest,
+  type WebCoreReleaseManifest,
+} from './webCoreReleaseManifest';
+
+export { WEB_CORE_RELEASE_MANIFEST_URL };
 
 export type DesktopUpdateScope = 'web-core' | 'full';
 
 export type WebCoreUpdateStatus = {
   supported: boolean;
   webVersion: string;
+  webCommit: string;
   rustVersion: string;
   channel: ReleaseChannel;
   activeMirror: string;
@@ -39,6 +47,7 @@ function statusFrom(raw: DesktopUpdateState | null | undefined): WebCoreUpdateSt
   return {
     supported: true,
     webVersion: String(state.web_version ?? state.webVersion ?? ''),
+    webCommit: String(state.web_commit ?? state.web_commit_sha ?? state.webCommit ?? ''),
     rustVersion: String(state.rust_version ?? state.rustVersion ?? ''),
     channel: normalizeChannel(state.channel),
     activeMirror: String(state.active_mirror ?? state.activeMirror ?? state.mirror_source ?? ''),
@@ -54,6 +63,24 @@ function statusFrom(raw: DesktopUpdateState | null | undefined): WebCoreUpdateSt
 /** True only inside the desktop host bridge. */
 export function isDesktopUpdatesAvailable(): boolean {
   return getDesktopBridge() !== null;
+}
+
+/** Fetch the stable public web-core release manifest. No token or cookie is sent. */
+export async function fetchLatestWebCoreRelease(signal?: AbortSignal): Promise<WebCoreReleaseManifest | null> {
+  try {
+    const response = await fetch(WEB_CORE_RELEASE_MANIFEST_URL, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'follow',
+      signal,
+    });
+    if (!response.ok) return null;
+    return parseWebCoreReleaseManifest(await response.json());
+  } catch {
+    return null;
+  }
 }
 
 /** Read active web-core version, channel, mirror source and update settings. */

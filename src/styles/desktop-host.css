@@ -11,6 +11,18 @@ html[data-atlas-native-shell="true"] .ac-desktop-dock {
   opacity: 1 !important;
 }
 
+/*
+ * First-visit What's New popup: the visual dim layer must not steal the first
+ * click on the floating desktop dock. The card stays interactive, and the
+ * visible buttons (or Escape) dismiss it clearly.
+ */
+html body .whats-new-modal-backdrop {
+  pointer-events: none !important;
+}
+html body .whats-new-modal-backdrop > .whats-new-modal {
+  pointer-events: auto !important;
+}
+
 html.atlas-native-shell .layout > aside.sidebar.ac-sidebar,
 html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar {
   position: sticky !important;

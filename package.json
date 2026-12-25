@@ -38,6 +38,7 @@
     "lint": "oxlint -c .oxlintrc.json src worker",
     "lint:fix": "oxlint -c .oxlintrc.json src worker --fix",
     "check:version": "node scripts/check-version-sync.mjs",
+    "test:web-core-release": "node --test scripts/validate-web-core-release.test.mjs",
     "i18n:scan": "node scripts/i18n-ast-scan.mjs",
     "i18n:validate": "node scripts/i18n-validate.mjs",
     "test:actors-journal": "node scripts/actors-journal-experiment.mjs"

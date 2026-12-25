@@ -1,0 +1,116 @@
+/**
+ * Stable manifest contract for the rolling web-core GitHub Release channel.
+ *
+ * The desktop updater polls this public URL without authentication:
+ *   https://github.com/Etherealmber/atlas-commerce/releases/download/web-core-latest/manifest.json
+ *
+ * This channel only carries the web-core interface bundle. Desktop app
+ * releases stay in their own repository and release notes.
+ */
+import { isSha256Hex, normalizeReleaseChannel, type ReleaseChannel } from './releaseManifest';
+
+export const WEB_CORE_RELEASE_REPO = 'Etherealmber/atlas-commerce';
+export const WEB_CORE_RELEASE_TAG = 'web-core-latest';
+export const WEB_CORE_RELEASE_MANIFEST_URL =
+  `https://github.com/${WEB_CORE_RELEASE_REPO}/releases/download/${WEB_CORE_RELEASE_TAG}/manifest.json`;
+export const WEB_CORE_WHATS_NEW_URL = 'https://stock.afmarbre.com/whats-new';
+
+export type WebCoreReleaseManifest = {
+  schemaVersion: 1;
+  channel: ReleaseChannel;
+  commitSha: string;
+  version: string;
+  builtAt: string;
+  downloadUrl: string;
+  sha256: string;
+  sizeBytes: number;
+  whatsNewUrl: string;
+  minimumDesktopVersion: string | null;
+  notesSummary: string;
+  checksumsUrl?: string;
+};
+
+const COMMIT_RE = /^[a-f0-9]{40}$/i;
+const SEMVER_RE = /^\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?$/;
+
+function requiredString(input: Record<string, unknown>, field: string): string {
+  const value = input[field];
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`Invalid web-core manifest: missing ${field}`);
+  }
+  return value.trim();
+}
+
+function httpsUrl(value: string, field: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Invalid web-core manifest: ${field} must be a URL`);
+  }
+  if (url.protocol !== 'https:') throw new Error(`Invalid web-core manifest: ${field} must use https`);
+  if (url.username || url.password) throw new Error(`Invalid web-core manifest: ${field} must not embed credentials`);
+  return url;
+}
+
+export function parseWebCoreReleaseManifest(raw: unknown): WebCoreReleaseManifest {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('Invalid web-core manifest: object required');
+  }
+  const input = raw as Record<string, unknown>;
+  if (input.schemaVersion !== undefined && input.schemaVersion !== 1) {
+    throw new Error('Invalid web-core manifest: unsupported schemaVersion');
+  }
+  const channel = normalizeReleaseChannel(input.channel);
+  const commitSha = requiredString(input, 'commitSha').toLowerCase();
+  if (!COMMIT_RE.test(commitSha)) throw new Error('Invalid web-core manifest: commitSha must be 40 hex characters');
+  const version = requiredString(input, 'version').replace(/^v/i, '');
+  if (!SEMVER_RE.test(version)) throw new Error('Invalid web-core manifest: version must be semver');
+  const builtAt = requiredString(input, 'builtAt');
+  if (Number.isNaN(Date.parse(builtAt))) throw new Error('Invalid web-core manifest: builtAt must be a timestamp');
+  if (!isSha256Hex(input.sha256)) throw new Error('Invalid web-core manifest: sha256 must be 64 hex characters');
+  const sizeBytes = Number(input.sizeBytes);
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) {
+    throw new Error('Invalid web-core manifest: sizeBytes must be a positive integer');
+  }
+  const downloadUrl = requiredString(input, 'downloadUrl');
+  const download = httpsUrl(downloadUrl, 'downloadUrl');
+  if (download.hostname.toLowerCase() === 'api.github.com' || download.pathname.toLowerCase().includes('/actions/artifacts/')) {
+    throw new Error('Invalid web-core manifest: downloadUrl must not use an Actions artifact');
+  }
+  const whatsNewUrl = requiredString(input, 'whatsNewUrl');
+  const whatsNew = httpsUrl(whatsNewUrl, 'whatsNewUrl');
+  if (!whatsNew.pathname.replace(/\/+$/, '').endsWith('/whats-new')) {
+    throw new Error('Invalid web-core manifest: whatsNewUrl must be the web-core What’s New page');
+  }
+  if (whatsNew.href.toLowerCase().includes('atlas-commerce-desktop')) {
+    throw new Error('Invalid web-core manifest: whatsNewUrl must not point to desktop notes');
+  }
+  const minimumDesktopVersion = input.minimumDesktopVersion == null || input.minimumDesktopVersion === ''
+    ? null
+    : String(input.minimumDesktopVersion).trim().replace(/^v/i, '');
+  if (minimumDesktopVersion && !SEMVER_RE.test(minimumDesktopVersion)) {
+    throw new Error('Invalid web-core manifest: minimumDesktopVersion must be semver or null');
+  }
+  const checksumsUrl = input.checksumsUrl == null || input.checksumsUrl === ''
+    ? undefined
+    : httpsUrl(String(input.checksumsUrl).trim(), 'checksumsUrl').href;
+  return {
+    schemaVersion: 1,
+    channel,
+    commitSha,
+    version,
+    builtAt,
+    downloadUrl,
+    sha256: String(input.sha256).toLowerCase(),
+    sizeBytes,
+    whatsNewUrl,
+    minimumDesktopVersion,
+    notesSummary: String(input.notesSummary ?? input.notes ?? '').trim(),
+    ...(checksumsUrl ? { checksumsUrl } : {}),
+  };
+}
+
+export function shortCommitSha(sha: string): string {
+  return String(sha || '').slice(0, 7);
+}
