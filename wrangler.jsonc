@@ -196,7 +196,9 @@
   // Keep the published migration sequence and explicitly retire the former
   // RestoreHub namespace after restore/backup job state moves to Rivet.
   // Fallback namespace for the isolated demo sandbox when Rivet is unreachable.
-  // DemoHub was created by migration v5-demo-hub; this only binds its namespace.
+  // DemoHub was first declared in v5-demo-hub. Production never registered the
+  // class while the binding was absent, so v10-demo-hub explicitly registers it
+  // before the DEMO_HUB binding is deployed again.
   "durable_objects": {
     "bindings": [
       { "name": "DEMO_HUB", "class_name": "DemoHub" }
@@ -211,7 +213,8 @@
     { "tag": "v6-journal-buffer", "new_sqlite_classes": ["JournalBuffer"] },
     { "tag": "v7-french-speech", "new_sqlite_classes": ["FrenchSpeechContainer"] },
     { "tag": "v8-remove-french-speech", "deleted_classes": ["FrenchSpeechContainer"] },
-    { "tag": "v9-remove-restore-hub", "deleted_classes": ["RestoreHub"] }
+    { "tag": "v9-remove-restore-hub", "deleted_classes": ["RestoreHub"] },
+    { "tag": "v10-demo-hub", "new_sqlite_classes": ["DemoHub"] }
   ],
 
   // Workers Logs + Traces (dashboard Observability toggles also work after deploy)
