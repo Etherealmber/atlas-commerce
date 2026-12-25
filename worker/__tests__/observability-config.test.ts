@@ -38,6 +38,15 @@ describe('tracked Worker observability', () => {
     expect(readFileSync('services/rivet-actors/actors.js', 'utf8')).toContain('restoreCoordinator');
   });
 
+  it('omits intentionally-empty optional vars to stay under the Workers Free var limit', () => {
+    const result = ts.parseConfigFileTextToJson('wrangler.jsonc', readFileSync('wrangler.jsonc', 'utf8'));
+    expect(result.error).toBeUndefined();
+    const vars = result.config.vars;
+    expect(vars).not.toHaveProperty('APPLE_WEBCREDENTIALS_APP_IDS');
+    expect(vars).not.toHaveProperty('WEBAUTHN_ANDROID_CERT_SHA1');
+    expect(Object.keys(vars)).toHaveLength(34);
+  });
+
   it('prevents previews from using production D1, KV, R2, or Email bindings', () => {
     const result = ts.parseConfigFileTextToJson('wrangler.jsonc', readFileSync('wrangler.jsonc', 'utf8'));
     expect(result.error).toBeUndefined();
