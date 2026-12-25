@@ -264,6 +264,65 @@ export default function DesktopAppSettings() {
           </div>
 
           <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
+            <fieldset
+              data-atlas-close-to-tray="true"
+              style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 8 }}
+            >
+              <legend style={{ padding: 0, marginBottom: 4 }}>
+                <strong style={{ fontSize: 13 }}>À la fermeture</strong>
+              </legend>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="radio"
+                  name="atlas-close-to-tray"
+                  value="tray"
+                  checked={view.closeToTray}
+                  disabled={!!busy}
+                  onChange={() =>
+                    void perform(
+                      'closeToTray',
+                      (host) => host.setCloseToTray(true),
+                      'Comportement de fermeture mis à jour.',
+                    )
+                  }
+                />
+                <span>Réduire dans la zone de notification</span>
+              </label>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="radio"
+                  name="atlas-close-to-tray"
+                  value="close"
+                  checked={!view.closeToTray}
+                  disabled={!!busy}
+                  onChange={() =>
+                    void perform(
+                      'closeToTray',
+                      (host) => host.setCloseToTray(false),
+                      'Comportement de fermeture mis à jour.',
+                    )
+                  }
+                />
+                <span>Fermer complètement</span>
+              </label>
+            </fieldset>
+
             <label
               style={{
                 display: 'flex',

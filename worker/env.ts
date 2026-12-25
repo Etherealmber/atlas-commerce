@@ -90,6 +90,10 @@ export interface Env {
   RIVET_READ_CACHE_BACKEND?: string;
   /** Rivet cluster token; configure only as a Worker Secret, never as a var. */
   RIVET_TOKEN?: string;
+  /** Legacy Durable Object namespace used as a fallback when Rivet is unreachable. */
+  DEMO_HUB?: DurableObjectNamespace;
+  /** Comma-separated browser/desktop origins allowed to read CDN1 update assets. */
+  CDN_ALLOWED_ORIGINS?: string;
   /** Atlas Agent LLM key (Secret). Also used for issue triage unless GROQ_ISSUES_API_KEY is set. */
   GROQ_API_KEY?: string;
   /** Server-side Speechify key for French Agent speech. */

@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
+import { isOnline } from '../lib/networkStatus';
 
 /** In-app offline screen — not the browser's default offline page */
 export default function OfflineBanner() {
-  const [online, setOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  const [online, setOnline] = useState(() => isOnline());
 
   useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
+    const on = () => { setOnline(true); };
+    const off = () => { setOnline(false); };
     window.addEventListener('online', on);
     window.addEventListener('offline', off);
     return () => {

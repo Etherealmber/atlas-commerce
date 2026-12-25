@@ -42,7 +42,7 @@ it.each([
   ['normal browser', () => { delete (window as any).atlasDesktop; delete (window as any).__atlasDesktopHost; }],
   ['macOS fallback', () => { (window as any).atlasDesktop = {}; (window as any).__atlasDesktopHost = { nativeShell: false }; }],
   ['native-shell', () => { (window as any).__atlasDesktopHost = { nativeShell: true }; }],
-])('does not render the floating desktop dock in %s mode', async (_name, setup) => {
+])('keeps the floating desktop dock visible in %s mode', async (_name, setup) => {
   localStorage.setItem('stock_auth_token', 'test-token');
   localStorage.setItem('stock_role', 'owner');
   localStorage.setItem('stock_auth_user', 'test');
@@ -59,6 +59,6 @@ it.each([
   root = createRoot(host);
   await act(async () => { root.render(createElement(App)); });
   await vi.waitFor(() => expect(host.querySelector('main.content')).not.toBeNull());
-  expect(host.querySelector('.ac-desktop-dock')).toBeNull();
+  expect(host.querySelector('.ac-desktop-dock')).not.toBeNull();
   expect(host.querySelector('.ac-desktop-top-row')).not.toBeNull();
 });

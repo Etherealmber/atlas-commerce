@@ -98,6 +98,9 @@
     "ENVIRONMENT": "production",
     "CACHE_BACKEND": "upstash",
     "RIVET_ENDPOINT": "https://haytamhgghts02-api.onrivet.dev",
+    // Public demo fixture seeding. The sandbox is isolated in Rivet/DO and never
+    // touches production D1; without this flag every demo login returns 503.
+    "SEED_DEMO": "true",
     // Hot shared reads go to the Rivet readCache Actor; Upstash stays the
     // invalidation source and fallback. Falls back automatically if the Actor is absent.
     "RIVET_READ_CACHE_BACKEND": "rivet",
@@ -192,6 +195,13 @@
 
   // Keep the published migration sequence and explicitly retire the former
   // RestoreHub namespace after restore/backup job state moves to Rivet.
+  // Fallback namespace for the isolated demo sandbox when Rivet is unreachable.
+  // DemoHub was created by migration v5-demo-hub; this only binds its namespace.
+  "durable_objects": {
+    "bindings": [
+      { "name": "DEMO_HUB", "class_name": "DemoHub" }
+    ]
+  },
   "migrations": [
     { "tag": "v1-mobile-hub", "new_sqlite_classes": ["MobileHub"] },
     { "tag": "v2-restore-hub", "new_sqlite_classes": ["RestoreHub"] },

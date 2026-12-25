@@ -69,6 +69,16 @@ it('keeps missing Rivet configuration responses generic and avoids creating an a
     error: 'Le mode démo est indisponible sur ce déploiement.',
   });
   expect(createClient).not.toHaveBeenCalled();
+
+  const doNamespace = { idFromName: (name: string) => name, get: () => ({ fetch: vi.fn() }) };
+  const doConfig = await handleDemoRequest(
+    new Request('https://stock.afmarbre.com/api/demo/config'),
+    { ...unconfiguredEnv, DEMO_HUB: doNamespace, SEED_DEMO: 'true' },
+    {} as ExecutionContext,
+    fakeApp(),
+    async () => ({ ok: true }),
+  );
+  expect(await doConfig!.json()).toMatchObject({ success: true, data: { enabled: true } });
 });
 
 it('retries a Rivet actor stop before acceptance and completes demo login', async () => {
@@ -189,6 +199,64 @@ it('keeps a retry token when an unexpected gateway failure is caught and logs th
   } finally {
     log.mockRestore();
   }
+});
+
+it('falls back to the Durable Object when the Rivet actor stays unavailable', async () => {
+  const stubFetch = vi.fn(async (input: string | Request) => {
+    const url = String(typeof input === 'string' ? input : input.url);
+    const path = new URL(url).pathname;
+    if (path === '/status') return Response.json({ ok: true, meta: null });
+    if (path === '/ip-quota') return Response.json({ ok: true, count: 1 });
+    if (path === '/session') {
+      return Response.json({
+        ok: true, state: 'new', gen: 1, started_at: Date.now(), expires_at: Date.now() + 15 * 60_000, seeded: true,
+      });
+    }
+    if (path === '/seeded') return Response.json({ ok: true });
+    if (path === '/touch') return Response.json({ ok: true, expires_at: Date.now() + 15 * 60_000, server_now: Date.now() });
+    return Response.json({ ok: true, result: { columns: [], rows: [], meta: {} } });
+  });
+  const namespace = {
+    idFromName: (name: string) => name,
+    get: () => ({ fetch: stubFetch }),
+  };
+  const failingRivet = fakeClient(async () => { throw new Error(ACTOR_STOPPED); });
+  const response = await handleDemoRequest(
+    loginRequest(),
+    { ...env, DEMO_HUB: namespace } as any,
+    {} as ExecutionContext,
+    async () => Response.json({ success: true, token: 'inner-session-token' }),
+    async () => ({ ok: true }),
+    undefined,
+    () => failingRivet,
+  );
+  const body = await response!.json() as Record<string, unknown>;
+  expect(response?.status).toBe(200);
+  expect(stubFetch).toHaveBeenCalled();
+  expect(body).toMatchObject({ success: true, token: expect.stringMatching(/^atlasdemo\..*\.do~/) });
+
+  // Later API requests carrying this token must stay on the Durable Object,
+  // even when Rivet is still unavailable.
+  const rivetFactory = vi.fn(() => failingRivet);
+  const sandboxApp = async (req: Request, demoEnv: any) => {
+    if (new URL(req.url).pathname === '/api/auth/login') return Response.json({ success: true, token: 'inner-session-token' });
+    await demoEnv.DB.prepare('SELECT 1').run();
+    return Response.json({ success: true, data: { ok: true } });
+  };
+  const followUp = await handleDemoRequest(
+    new Request('https://stock.afmarbre.com/api/auth/me', {
+      headers: { Authorization: `Bearer ${String(body.token)}`, 'X-Atlas-Client': 'web' },
+    }),
+    { ...env, DEMO_HUB: namespace } as any,
+    {} as ExecutionContext,
+    sandboxApp,
+    async () => ({ ok: true }),
+    undefined,
+    rivetFactory,
+  );
+  expect(followUp?.status).toBe(200);
+  expect(await followUp!.json()).toMatchObject({ success: true, data: { ok: true } });
+  expect(rivetFactory).not.toHaveBeenCalled();
 });
 
 it('keeps browser Turnstile mandatory before any demo actor is contacted', async () => {

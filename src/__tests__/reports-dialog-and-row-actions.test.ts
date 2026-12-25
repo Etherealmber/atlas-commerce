@@ -69,8 +69,9 @@ describe('Balance reports dialog & QuickSale modern row actions', () => {
     expect(dialog).toBeTruthy();
     expect(dialog?.getAttribute('role')).toBe('dialog');
     const download = vi.spyOn(exportsApi, 'downloadExport').mockResolvedValue(true);
-    await act(async () => dialog!.querySelector<HTMLButtonElement>('[aria-label="Plus de rapports et exports"]')!.click());
-    expect(dialog!.querySelector('[role="menu"]')).not.toBeNull();
+    expect(dialog!.querySelector('.ac-row-more')).toBeNull();
+    const actionButton = (label: string) => [...dialog!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === label)!;
     const txt = dialog?.textContent || '';
     for (const label of [
       'Solde & mouvements',
@@ -84,9 +85,10 @@ describe('Balance reports dialog & QuickSale modern row actions', () => {
       'Paiements CSV',
     ]) {
       expect(txt).toContain(label);
+      expect(actionButton(label)).toBeTruthy();
     }
 
-    await act(async () => [...dialog!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Paiements CSV')!.click());
+    await act(async () => actionButton('Paiements CSV').click());
     expect(download).toHaveBeenCalledWith('/api/export/payments', 'paiements.csv');
     const closeBtn = dialog!.querySelector<HTMLButtonElement>('button[aria-label="Fermer"]');
     expect(closeBtn).toBeTruthy();

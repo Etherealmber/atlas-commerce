@@ -108,6 +108,7 @@ describe('demo mode welcome screen', () => {
   it('immediately leaves the login form for the full-screen welcome while the actor wakes', async () => {
     await mountAndSubmit();
     expect(container.querySelector('.atlas-demo-welcome')).not.toBeNull();
+    expect(container.querySelector('.atlas-demo-welcome__spinner')).toBeNull();
     expect(container.textContent).toContain('Chargement du mode démo…');
     expect(container.querySelector('#username')).toBeNull();
     expect(container.querySelector('.atlas-login-card')).toBeNull();

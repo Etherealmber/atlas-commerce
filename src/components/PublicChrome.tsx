@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode 
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { AtlasLockup } from './brand/AtlasLockup';
 import { getTheme, setTheme as applyTheme, subscribeTheme, type ThemeChoice } from '../theme';
-import { isLoggedIn, getDisplayName, getUsername, getRole, getDisplayInitials, clearToken } from '../auth';
+import { isLoggedIn, getDisplayName, getUsername, getRole, getDisplayInitials, logoutSession } from '../auth';
 import { invalidateAvatarCache } from '../lib/avatarCache';
 import { isInFloatingLayer } from '../lib/floatingLayer';
 import { resetWelcome } from '../lib/welcome';
@@ -206,9 +206,10 @@ function PublicProfileChip() {
       initials={initials}
       showDashboardLink
       onLogout={() => {
-        clearToken();
-        invalidateAvatarCache();
-        window.location.replace('/login');
+        void logoutSession().finally(() => {
+          invalidateAvatarCache();
+          window.location.replace('/login');
+        });
       }}
     />
   );

@@ -71,9 +71,9 @@ describe('Déconnexion asks « are you sure » (v0.9.3)', () => {
     expect(onLogout).toHaveBeenCalledTimes(1);
   });
 
-  it('public logged-in menus go through TopbarUserMenu and the app shell has no floating dock menu', () => {
-    expect(readFileSync('src/App.tsx', 'utf8')).not.toContain('<TopbarUserMenu');
-    expect(readFileSync('src/App.tsx', 'utf8')).not.toContain('ac-desktop-dock');
+  it('public logged-in menus go through TopbarUserMenu and the app shell keeps the floating dock', () => {
+    expect(readFileSync('src/App.tsx', 'utf8')).toContain('<TopbarUserMenu');
+    expect(readFileSync('src/App.tsx', 'utf8')).toContain('ac-desktop-dock');
     expect(readFileSync('src/components/PublicChrome.tsx', 'utf8')).toContain('<TopbarUserMenu');
     expect(readFileSync('src/mobile/PhoneProfile.tsx', 'utf8')).toMatch(/Se déconnecter/);
   });

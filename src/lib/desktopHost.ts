@@ -4,7 +4,8 @@
  * The desktop host can inject:
  *   - `window.atlasDesktop` (IPC bridge; optional desktop settings methods)
  *   - `window.__atlasDesktopHost = { nativeShell: true }` when the native Rust
- *     shell owns the single top bar.
+ *     shell owns the native top bar. The web floating dock stays visible below
+ *     it, so native-shell mode must not hide `.ac-desktop-dock`.
  *
  * This module is browser-safe: every helper returns false/null when the host is
  * absent. It never stores credentials, tokens or vault keys.
@@ -17,6 +18,7 @@ export type DesktopSettingsView = {
   autostartState: string;
   autoDownload: boolean;
   autoSilent: boolean;
+  closeToTray: boolean;
   phase:
     | 'idle'
     | 'checking'
@@ -43,6 +45,7 @@ export type DesktopSettingsBridge = {
   setAutoDownload: (enabled: boolean) => Promise<DesktopSettingsView>;
   setAutoSilent: (enabled: boolean) => Promise<DesktopSettingsView>;
   setAutostart: (enabled: boolean) => Promise<DesktopSettingsView>;
+  setCloseToTray: (enabled: boolean) => Promise<DesktopSettingsView>;
 };
 
 export type DesktopHostMarker = {
@@ -58,6 +61,7 @@ const SETTINGS_METHODS: DesktopSettingsMethod[] = [
   'setAutoDownload',
   'setAutoSilent',
   'setAutostart',
+  'setCloseToTray',
 ];
 
 function readAtlasDesktop(): Record<string, unknown> | null {
@@ -71,7 +75,7 @@ export function hasDesktopHostBridge(): boolean {
   return readAtlasDesktop() !== null;
 }
 
-/** Return the desktop settings bridge only when all six host methods exist. */
+/** Return the desktop settings bridge only when all host settings methods exist. */
 export function getDesktopSettingsBridge(): DesktopSettingsBridge | null {
   const bridge = readAtlasDesktop();
   if (!bridge) return null;

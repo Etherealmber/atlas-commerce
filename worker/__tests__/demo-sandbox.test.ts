@@ -597,16 +597,17 @@ describe('demo AI isolation', () => {
   it('uses only a dedicated key on assistant routes and enforces fail-closed Rivet budgets', async () => {
     const rivet = makeRivetHarness();
     const env = { GROQ_API_KEY: 'production-secret', DEMO_GROQ_API_KEY: 'demo-secret', RIVET_TOKEN: 'test-token' } as any;
+    const client = rivet.createClientFactory({} as any);
     const sandbox = {} as any;
-    expect(await configureDemoAi(env, sandbox, 'fingerprint:1', new Request('https://example.com/api/assist/chat', { method: 'POST' }), rivet.createClientFactory)).toBeNull();
+    expect(await configureDemoAi(env, sandbox, 'fingerprint:1', new Request('https://example.com/api/assist/chat', { method: 'POST' }), client)).toBeNull();
     expect(sandbox.GROQ_API_KEY).toBe('demo-secret');
     expect((await rivet.actorFor('demo-ai-session:fingerprint:1').actor.ipQuota({ max: 5 })).count).toBe(2);
     expect((await rivet.actorFor('demo-ai-global').actor.ipQuota({ max: 20 })).count).toBe(2);
     const other = {} as any;
-    await configureDemoAi(env, other, 'x', new Request('https://example.com/api/issues', { method: 'POST' }), rivet.createClientFactory);
+    await configureDemoAi(env, other, 'x', new Request('https://example.com/api/issues', { method: 'POST' }), client);
     expect(other.GROQ_API_KEY).toBeUndefined();
     const noDemo = {} as any;
-    await configureDemoAi({ GROQ_API_KEY: 'production-secret', RIVET_TOKEN: 'test-token' } as any, noDemo, 'x', new Request('https://example.com/api/assist/chat', { method: 'POST' }), rivet.createClientFactory);
+    await configureDemoAi({ GROQ_API_KEY: 'production-secret', RIVET_TOKEN: 'test-token' } as any, noDemo, 'x', new Request('https://example.com/api/assist/chat', { method: 'POST' }), client);
     expect(noDemo.GROQ_API_KEY).toBe('production-secret');
     const unavailable = {} as any;
     const denied = await configureDemoAi({ DEMO_GROQ_API_KEY: 'demo-secret' } as any, unavailable, 'x', new Request('https://example.com/api/assist/chat', { method: 'POST' }));

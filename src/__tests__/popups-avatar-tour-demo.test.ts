@@ -59,10 +59,10 @@ describe('guided tour is a demonstration only', () => {
 });
 
 describe('popups never open or close on their own', () => {
-  it('does not render the floating desktop dock', () => {
+  it('keeps the floating desktop dock in the app shell', () => {
     const app = readFileSync('src/App.tsx', 'utf8');
-    expect(app).not.toContain('ac-desktop-dock');
-    expect(app).not.toContain('settingsBarCompact');
+    expect(app).toContain('ac-desktop-dock');
+    expect(app).toContain('settingsBarCompact');
   });
 
   it('public mobile menu ignores taps inside dialogs and menus it opened', () => {

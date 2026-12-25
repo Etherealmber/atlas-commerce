@@ -15,6 +15,8 @@ import { getToken, clearToken, refreshSessionRole, getRefreshedTokenFor } from '
 import { getLang } from './i18n/core';
 import { getCachedFingerprint } from './fingerprint';
 import { getApiBase, isNativeApp } from './config';
+import { getDesktopApiProxy } from './lib/desktopBridge';
+import { noteProxyOffline, noteProxyOnline } from './lib/networkStatus';
 import { uiToast } from './components/AppDialogs';
 import { dedupedGet, invalidateGetCache, peekFreshGet } from './lib/perf';
 import { desktopFetch } from './lib/desktopBridge';
@@ -137,10 +139,46 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
   let schemaBusyRetries = 0;
   let transientGetRetries = 0;
   let res: Response | null = null;
+  const desktopProxy = getDesktopApiProxy();
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       assertRequestIdentity();
-      res = await desktopFetch(`${requestBase}${path}`, { ...options, headers });
+      if (desktopProxy) {
+        // Desktop shell: the host adds its vault token and forwards the call.
+        let proxied;
+        try {
+          proxied = await desktopProxy({
+            path,
+            method,
+            headers,
+            body: typeof options?.body === 'string' ? options.body : options?.body == null ? undefined : String(options.body),
+            signal: options?.signal ?? undefined,
+          });
+          noteProxyOnline();
+        } catch (proxyError) {
+          noteProxyOffline();
+          throw proxyError;
+        }
+        assertRequestIdentity();
+        const noBodyStatus = proxied.status === 204 || proxied.status === 205 || proxied.status === 304;
+        const rawBody = proxied.body;
+        let bodyInit: BodyInit | null = null;
+        if (!noBodyStatus && rawBody != null && rawBody !== '') {
+          if (typeof rawBody === 'string') bodyInit = rawBody;
+          else if (rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody)) bodyInit = rawBody as unknown as BodyInit;
+          else bodyInit = JSON.stringify(rawBody);
+        }
+        const responseHeaders: Record<string, string> = {};
+        const proxiedHeaders = proxied.headers || {};
+        const hasContentType = Object.keys(proxiedHeaders).some((key) => key.toLowerCase() === 'content-type');
+        if (bodyInit !== null && typeof rawBody !== 'string' && !(rawBody instanceof ArrayBuffer) && !ArrayBuffer.isView(rawBody) && !hasContentType) {
+          responseHeaders['Content-Type'] = 'application/json';
+        }
+        for (const [key, value] of Object.entries(proxiedHeaders)) responseHeaders[key] = String(value);
+        res = new Response(bodyInit, { status: proxied.status, headers: responseHeaders });
+      } else {
+        res = await desktopFetch(`${requestBase}${path}`, { ...options, headers });
+      }
       assertRequestIdentity();
       if (res.status === 409 && token && ((await res.clone().json().catch(() => ({}))) as { code?: string })?.code === 'ROLE_CHANGED') {
         assertRequestIdentity();

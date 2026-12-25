@@ -1,19 +1,20 @@
 import MobileBottomNav from './components/erp/MobileBottomNav';
 import SessionHydrationGate from './components/SessionHydrationGate';
-import { useEffect, useState, useRef, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef, Suspense } from 'react';
 import { detailBackTarget } from './lib/detailBack';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, ChevronRight, ClipboardCheck, FileText, Package, Users } from 'lucide-react';
 import { canOpenPhoneBalance, canOpenPhoneEmployees } from './mobile/PhoneDock';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import SidebarQuickActions from './components/shell/SidebarQuickActions';
-import { applyPageTitle } from './lib/pageTitle';
+import { applyPageTitle, titleForPath } from './lib/pageTitle';
 import { getLang, LANG_EVENT } from './i18n/core';
 import Privacy from './pages/Privacy';
 import Terms from './pages/Terms';
 import Licenses from './pages/Licenses';
 import AccessPage, { RoleGate } from './pages/AccessPage'
 import { HttpErrorPage } from './pages/AccessPage';
-import { isLoggedIn, getToken, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
+import { isLoggedIn, getToken, logoutSession, getDisplayInitials, getDisplayName, getRole, canManageStock, canOfficeWork, canManagePayroll, canAccessInventoryOps, isStockRole, canSell } from './auth';
+import { getDesktopBridge } from './lib/desktopBridge';
 import { PublicSettingsTopbar } from './components/PublicChrome';
 import FocusSidebar from './components/FocusSidebar';
 import SettingsSurface from './components/SettingsSurface';
@@ -22,6 +23,7 @@ import GlobalSearchPanel from './components/GlobalSearchPanel';
 import { startDestination } from './lib/startPage';
 import { desktopLoginReturn } from './lib/desktopApproval';
 import { AppDialogsProvider } from './components/AppDialogs';
+import DesktopFirstRunSetup from './components/settings/DesktopFirstRunSetup';
 import { lazyRetry } from './lib/lazyRetry';
 const Login = lazyRetry(() => import('./pages/Login'));
 const AtlasAgent = lazyRetry(() => import('./components/AtlasAgent'));
@@ -40,8 +42,11 @@ import PageTransition from './components/PageTransition';
 import PageSkeleton, { AtlasAgentShimmerBody, type PageSkeletonVariant } from './components/PageSkeleton';
 import OfflineBanner from './components/OfflineBanner';
 import CookieConsent from './components/CookieConsent';
+import { TopbarUserMenu } from './components/shell/TopbarUserMenu';
 import { RailTooltip } from './components/shell/RailTooltip';
+import { invalidateAvatarCache } from './lib/avatarCache';
 import { useProfileWarm, useProfileTick } from './lib/useProfileWarm';
+import { setTheme } from './theme';
 import { DemoProvider, GatedDemoChrome } from './context/DemoContext';
 const Welcome = lazyRetry(() => import('./pages/Welcome'));
 const PhoneWelcome = lazyRetry(() => import('./mobile/PhoneWelcome'));
@@ -174,6 +179,17 @@ function prefetchPage(pathname: string): void {
 function PhonePageFallback() {
   return <PageSkeleton variant="phone" />;
 }
+
+function roleLabelFr(role: string | null | undefined) {
+  if (role === 'owner') return 'Propriétaire';
+  if (role === 'admin') return 'Admin';
+  if (role === 'secretaire') return 'Secrétaire';
+  if (role === 'stock') return 'Magasinier';
+  return 'Utilisateur';
+}
+
+
+
 
 /** Login-shaped placeholder while the authentication chunk is being fetched. */
 function LoginLoadingFallback() {
@@ -708,6 +724,19 @@ function DesktopShell() {
   // of the « Tableau de bord » pill, which only lives on the focus pages.
   const detailBack = detailBackTarget(location.pathname);
   const [focusSidebarOpen, setFocusSidebarOpen] = useState(false);
+  const [shellAlerts, setShellAlerts] = useState<any[]>([]);
+  const [shellUserOpen, setShellUserOpen] = useState(false);
+
+  const [shellNotifOpen, setShellNotifOpen] = useState(false);
+
+  // v0.7.7 — la topbar Paramètres rétrécit en descendant, grandit en remontant
+  const [settingsBarCompact, setSettingsBarCompact] = useState(false);
+  const compactRef = useRef(false);
+  const dockExpansionUntil = useRef(0);
+  const desktopDockTitleRef = useRef<HTMLButtonElement>(null);
+  const dockRef = useRef<HTMLElement>(null);
+  const dockHovered = useRef(false);
+  const dockHoverExpanded = useRef(false);
 
   const [actionsCompact, setActionsCompact] = useState(false);
   const actionsCompactRef = useRef(false);
@@ -741,7 +770,7 @@ function DesktopShell() {
       active.blur?.();
     }
     if (hasActionsKeyboardFocus()) return;
-    if (actionsHoverExpanded.current || actionsCompactRef.current || window.scrollY > 140) {
+    if (actionsHoverExpanded.current || compactRef.current || window.scrollY > 140) {
       actionsHoverExpanded.current = false;
       actionsCompactRef.current = true;
       setActionsCompact(true);
@@ -750,6 +779,12 @@ function DesktopShell() {
 
   useEffect(() => {
     // Start each page expanded; retain hysteresis once the user scrolls.
+    setSettingsBarCompact(false);
+    compactRef.current = false;
+    dockHovered.current = false;
+    dockHoverExpanded.current = false;
+    dockExpansionUntil.current = 0;
+
     setActionsCompact(false);
     actionsCompactRef.current = false;
     actionsHovered.current = false;
@@ -759,20 +794,33 @@ function DesktopShell() {
     actionsExpansionUntil.current = 0;
 
     let last = window.scrollY;
+    let dockAcc = 0;
     let actionsAcc = 0;
     const onScroll = () => {
       const y = window.scrollY;
       const d = y - last;
       last = y;
       if (y <= 60) {
+        dockAcc = 0;
         actionsAcc = 0;
         actionsPinnedRef.current = false;
+        if (compactRef.current) { compactRef.current = false; dockHoverExpanded.current = false; setSettingsBarCompact(false); }
         if (actionsCompactRef.current) { actionsCompactRef.current = false; actionsHoverExpanded.current = false; setActionsCompact(false); }
         return;
       }
+      const dockLocked = dockHovered.current || Date.now() < dockExpansionUntil.current || !!document.querySelector('.ac-desktop-dock .ac-topbar-user-btn[aria-expanded="true"], .ac-desktop-dock .ac-topbar-bell[aria-expanded="true"]');
       const actionsLocked = actionsHovered.current || Date.now() < actionsExpansionUntil.current || hasActionsKeyboardFocus() || hasActionsOpenPopover();
 
       if (d > 0) {
+        if (dockLocked) dockAcc = 0;
+        else {
+          dockAcc = dockAcc > 0 ? dockAcc + d : d;
+          if (!compactRef.current && y > 140 && dockAcc > 48) {
+            if (document.activeElement?.closest('.ac-desktop-dock .ac-topbar-right')) desktopDockTitleRef.current?.focus();
+            dockHoverExpanded.current = false;
+            compactRef.current = true; setSettingsBarCompact(true);
+          }
+        }
         if (actionsLocked) actionsAcc = 0;
         else {
           actionsAcc = actionsAcc > 0 ? actionsAcc + d : d;
@@ -783,7 +831,9 @@ function DesktopShell() {
           }
         }
       } else if (d < 0) {
+        dockAcc = dockAcc < 0 ? dockAcc + d : d;
         actionsAcc = actionsAcc < 0 ? actionsAcc + d : d;
+        if (compactRef.current && dockAcc < -48) { compactRef.current = false; dockHoverExpanded.current = false; setSettingsBarCompact(false); }
         if (actionsCompactRef.current && actionsAcc < -48) { actionsCompactRef.current = false; actionsHoverExpanded.current = false; actionsPinnedRef.current = false; setActionsCompact(false); }
       }
     };
@@ -794,6 +844,14 @@ function DesktopShell() {
       if (actionsHovered.current && actionsSlotRef.current && target && !actionsSlotRef.current.contains(target)) {
         actionsHovered.current = false;
         collapseActionsIfEligible();
+      }
+      if (dockHovered.current && dockRef.current && target && !dockRef.current.contains(target)) {
+        dockHovered.current = false;
+        if ((dockHoverExpanded.current || window.scrollY > 140) && Date.now() >= dockExpansionUntil.current && !document.querySelector('.ac-desktop-dock .ac-topbar-user-btn[aria-expanded="true"], .ac-desktop-dock .ac-topbar-bell[aria-expanded="true"]')) {
+          dockHoverExpanded.current = false;
+          compactRef.current = true;
+          setSettingsBarCompact(true);
+        }
       }
     };
 
@@ -812,16 +870,92 @@ function DesktopShell() {
   }, [location.pathname]);
 
   useEffect(() => {
+    if (!shellNotifOpen && !shellUserOpen && !dockHovered.current && (dockHoverExpanded.current || (window.scrollY > 140 && Date.now() >= dockExpansionUntil.current && compactRef.current))) {
+      dockHoverExpanded.current = false;
+      compactRef.current = true;
+      setSettingsBarCompact(true);
+    }
+  }, [shellNotifOpen, shellUserOpen]);
+
+  const expandDesktopDock = () => {
+    dockHoverExpanded.current = false;
+    compactRef.current = false;
+    dockExpansionUntil.current = Date.now() + 400;
+    setSettingsBarCompact(false);
+  };
+
+  /* v0.9.3 — the dock grows smoothly when it expands (tap on the title or hover).
+     Width is `fit-content !important` (animations can't override it), so the
+     reveal is a clip-path sweep from the previous width plus a fade-in of the
+     right-hand controls (CSS). */
+  const dockIsCompact = settingsBarCompact && !shellNotifOpen && !shellUserOpen;
+  const dockWidthRef = useRef(0);
+  const dockAnimRef = useRef<Animation | null>(null);
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!el) return;
+    const prev = dockWidthRef.current;
+    dockAnimRef.current?.cancel();
+    const next = el.offsetWidth;
+    dockWidthRef.current = next;
+    if (dockIsCompact || !prev || next - prev < 4 || typeof el.animate !== 'function') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const inset = Math.max(0, (next - prev) / 2);
+    const anim = el.animate(
+      [
+        { clipPath: `inset(-24px ${inset}px -24px ${inset}px round 999px)` },
+        { clipPath: 'inset(-24px 0px -24px 0px round 999px)' },
+      ],
+      { duration: 420, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+    dockAnimRef.current = anim;
+    const done = () => {
+      if (dockAnimRef.current === anim) dockAnimRef.current = null;
+    };
+    anim.onfinish = done;
+    anim.oncancel = done;
+  }, [dockIsCompact]);
+  useEffect(() => {
+    const el = dockRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => {
+      if (!dockAnimRef.current) dockWidthRef.current = el.offsetWidth;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+
+  useEffect(() => {
     setFocusSidebarOpen(false);
+    setShellUserOpen(false);
   }, [location.pathname, location.search]);
 
-  useTheme();
+  const { mode: themeMode } = useTheme();
   const [badges, setBadges] = useState<NavBadges>(EMPTY_BADGES);
+  /** Same count the notifications popover header shows ("N alertes"): badge kinds + extra shell alerts (cheques…). */
+  const shellNotifTotal = (() => {
+    const covered = new Set<string>();
+    if (badges.actions_pending > 0) covered.add('mobile_actions');
+    if (badges.products_low > 0) covered.add('low_stock');
+    if (badges.invoices_unpaid > 0) covered.add('unpaid_invoices');
+    if (badges.employees_pay_due > 0) covered.add('pay_due');
+    const extra = shellAlerts.filter((a: any) => !covered.has(String(a?.kind || '').toLowerCase())).slice(0, 6).length;
+    return badges.actions_pending + badges.employees_pay_due + badges.invoices_unpaid + badges.products_low + extra;
+  })();
+  // Extra shell alerts (cheques due…) feed both the bell badge and the popover, so the
+  // badge number always equals the popover's "N alertes" pill. Refreshed with the nav
+  // badges (same 15s-throttled cadence) and again whenever the popover opens.
+  useEffect(() => {
+    let cancelled = false;
+    api.getAlerts().then((r: any) => { if (!cancelled) setShellAlerts(r?.data || []); }).catch(() => { /* keep last */ });
+    return () => { cancelled = true; };
+  }, [shellNotifOpen, badges]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const primaryRailRef = useRef<HTMLElement>(null);
   // The desktop rail stays compact; the existing phone drawer keeps its labels.
   const sidebarCollapsed = !mobileNavOpen;
-  const shellOverlayOpen = mobileNavOpen;
+  const shellOverlayOpen = shellNotifOpen || mobileNavOpen;
   useEffect(() => {
     document.documentElement.classList.toggle('atlas-overlay-open', shellOverlayOpen);
     return () => document.documentElement.classList.remove('atlas-overlay-open');
@@ -917,10 +1051,26 @@ function DesktopShell() {
     };
   }, []);
 
+  const logout = () => {
+    // v0.7.5 — prévient le serveur (appareil « reprenable » 30 j) avant de vider
+    void (async () => {
+      try {
+        if (!getDesktopBridge()) {
+          await Promise.race([api.selfLogout(), new Promise((r) => setTimeout(r, 1500))]);
+        }
+      } catch { /* */ }
+      await logoutSession();
+      invalidateAvatarCache();
+      // Full navigation so protected Shell cannot flash dashboard without session
+      window.location.replace('/login');
+    })();
+  };
+
   return (
     <>
       <ScrollToTop />
       <AtlasLoadingBar />
+      <DesktopFirstRunSetup />
       <div className={`layout${sidebarCollapsed ? ' sidebar-collapsed' : ''}${mobileNavOpen ? ' mobile-nav-open' : ''}${isFocusRoute ? ' layout--focus' : ''}`}>
       <OfflineBanner />
 
@@ -1179,7 +1329,7 @@ function DesktopShell() {
             const next = event.relatedTarget;
             if (next instanceof Node && event.currentTarget.contains(next)) return;
             actionsMouseFocusRef.current = false;
-            if ((actionsHoverExpanded.current || actionsCompactRef.current || window.scrollY > 140) && !actionsPinnedRef.current && !actionsHovered.current && Date.now() >= actionsExpansionUntil.current && !hasActionsOpenPopover()) {
+            if ((actionsHoverExpanded.current || compactRef.current || window.scrollY > 140) && !actionsPinnedRef.current && !actionsHovered.current && Date.now() >= actionsExpansionUntil.current && !hasActionsOpenPopover()) {
               actionsHoverExpanded.current = false;
               actionsCompactRef.current = true;
               setActionsCompact(true);
@@ -1195,6 +1345,199 @@ function DesktopShell() {
             }
           }}
         />
+        <header ref={dockRef} className={`ac-topbar ac-topbar--bionis ac-desktop-dock${settingsBarCompact && !shellNotifOpen && !shellUserOpen ? ' ac-topbar--compact' : ''}`} role="banner"
+          onPointerEnter={(event) => {
+            if (event.pointerType === 'mouse') {
+              dockHovered.current = true;
+              if (compactRef.current) {
+                dockHoverExpanded.current = true;
+                compactRef.current = false;
+                setSettingsBarCompact(false);
+              }
+            }
+          }}
+          onPointerLeave={(event) => {
+            if (event.pointerType === 'mouse') {
+              // React reports `window` as relatedTarget when the pointer leaves the
+              // browser window — `contains(window)` would throw (not a Node).
+              const related = event.relatedTarget;
+              if (related instanceof Node && event.currentTarget.contains(related)) return;
+              dockHovered.current = false;
+              if ((dockHoverExpanded.current || window.scrollY > 140) && !shellNotifOpen && !shellUserOpen && Date.now() >= dockExpansionUntil.current) {
+                dockHoverExpanded.current = false;
+                compactRef.current = true;
+                setSettingsBarCompact(true);
+              }
+            }
+          }}>
+          <div className="ac-topbar-left">
+            {!settingsBarCompact && !isFocusRoute && <button
+              type="button"
+              className="ac-topbar-icon ac-topbar-menu-btn secondary ac-topbar-menu-mobile"
+              aria-label={mobileNavOpen ? 'Fermer le menu' : 'Ouvrir le menu'}
+              onClick={() => {
+                setMobileNavOpen((v) => {
+                  const next = !v;
+                  return next;
+                });
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
+              </svg>
+            </button>}
+            <button ref={desktopDockTitleRef} type="button" className="ac-topbar-title ac-dock-expand" aria-label="Barre de commandes" aria-expanded={!settingsBarCompact} onClick={expandDesktopDock}>
+              {titleForPath(location.pathname).replace(/ · Atlas$/, '')}
+            </button>
+          </div>
+          {/* Always mounted: the user menu owns the Langue / logout dialogs, so unmounting
+              this block when the dock compacts on scroll closed them on their own. */}
+          <div className="ac-topbar-right" hidden={settingsBarCompact && !shellNotifOpen && !shellUserOpen}>
+            <button
+              type="button"
+              data-theme-toggle
+              className="ac-topbar-icon secondary ac-topbar-theme"
+              aria-label={resolveTheme(themeMode) === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
+              title={resolveTheme(themeMode) === 'dark' ? 'Thème clair' : 'Thème sombre'}
+              onClick={() => setTheme(resolveTheme(themeMode) === 'dark' ? 'light' : 'dark')}
+            >
+              {resolveTheme(themeMode) === 'dark' ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden>
+                  <circle cx="12" cy="12" r="4.2" />
+                  <path d="M12 2.5v2.2M12 19.3v2.2M4.2 4.2l1.6 1.6M18.2 18.2l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.2 19.8l1.6-1.6M18.2 5.8l1.6-1.6" strokeLinecap="round" />
+                </svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden>
+                  <path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              )}
+            </button>
+            <div className="ac-topbar-notif-wrap">
+              <button
+                type="button"
+                className="ac-topbar-icon secondary ac-topbar-bell"
+                aria-label="Notifications"
+                aria-expanded={shellNotifOpen}
+                onClick={() => { setShellNotifOpen((v) => !v); setShellUserOpen(false); }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden>
+                  <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+                </svg>
+                {shellNotifTotal > 0 ? (
+                  <span className="ac-topbar-badge">
+                    {Math.min(99, shellNotifTotal)}
+                  </span>
+                ) : null}
+              </button>
+              {shellNotifOpen && (() => {
+                const totalBadgeAlerts = badges.actions_pending + badges.employees_pay_due + badges.invoices_unpaid + badges.products_low;
+                const coveredKinds = new Set<string>();
+                if (badges.actions_pending > 0) coveredKinds.add('mobile_actions');
+                if (badges.products_low > 0) coveredKinds.add('low_stock');
+                if (badges.invoices_unpaid > 0) coveredKinds.add('unpaid_invoices');
+                if (badges.employees_pay_due > 0) coveredKinds.add('pay_due');
+                const extraAlerts = shellAlerts.filter((a: any) => !coveredKinds.has(String(a?.kind || '').toLowerCase())).slice(0, 6);
+                const visibleCount = totalBadgeAlerts + extraAlerts.length;
+                return (
+                <>
+                  <div className="ac-topbar-menu-backdrop" role="presentation" aria-hidden onClick={() => setShellNotifOpen(false)} />
+                  <div className="ac-notif-panel" role="dialog" aria-label="Notifications">
+                    <div className="ac-notif-head">
+                      <div className="ac-notif-head-title">
+                        <strong>Notifications</strong>
+                        <span className={`ac-notif-count-pill${visibleCount > 0 ? ' is-active' : ''}`}>
+                          {visibleCount > 0 ? `${visibleCount} alerte${visibleCount > 1 ? 's' : ''}` : 'À jour'}
+                        </span>
+                      </div>
+                    </div>
+                    <ul className="ac-notif-list">
+                      {badges.actions_pending > 0 && (
+                        <li>
+                          <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate('/actions'); }}>
+                            <span className="ac-notif-ico is-warn"><ClipboardCheck size={15} aria-hidden /></span>
+                            <span className="ac-notif-copy">
+                              <strong>Actions mobile</strong>
+                              <em>{badges.actions_pending} demande{badges.actions_pending > 1 ? 's' : ''} en attente</em>
+                            </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
+                          </button>
+                        </li>
+                      )}
+                      {badges.products_low > 0 && (
+                        <li>
+                          <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate('/products'); }}>
+                            <span className="ac-notif-ico is-danger"><Package size={15} aria-hidden /></span>
+                            <span className="ac-notif-copy">
+                              <strong>Stock bas</strong>
+                              <em>{badges.products_low} article{badges.products_low > 1 ? 's' : ''} sous le seuil</em>
+                            </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
+                          </button>
+                        </li>
+                      )}
+                      {badges.invoices_unpaid > 0 && (
+                        <li>
+                          <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate('/invoices'); }}>
+                            <span className="ac-notif-ico is-danger"><FileText size={15} aria-hidden /></span>
+                            <span className="ac-notif-copy">
+                              <strong>Factures impayées</strong>
+                              <em>{badges.invoices_unpaid} facture{badges.invoices_unpaid > 1 ? 's' : ''} à encaisser</em>
+                            </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
+                          </button>
+                        </li>
+                      )}
+                      {badges.employees_pay_due > 0 && (
+                        <li>
+                          <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate('/employees'); }}>
+                            <span className="ac-notif-ico is-warn"><Users size={15} aria-hidden /></span>
+                            <span className="ac-notif-copy">
+                              <strong>Paies dues</strong>
+                              <em>{badges.employees_pay_due} employé(s)</em>
+                            </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
+                          </button>
+                        </li>
+                      )}
+                      {extraAlerts.map((a: any, idx: number) => (
+                        <li key={`al-${a.kind}-${idx}`}>
+                          <button type="button" className="ac-notif-item" onClick={() => { setShellNotifOpen(false); navigate(a.href || '/actions'); }}>
+                            <span className={`ac-notif-ico ${a.severity === 'high' ? 'is-danger' : a.severity === 'medium' ? 'is-warn' : 'is-neutral'}`}>
+                              <Bell size={15} aria-hidden />
+                            </span>
+                            <span className="ac-notif-copy">
+                              <strong>{a.label}</strong>
+                              <em>{String(a.kind || 'alerte').replace(/_/g, ' ')}</em>
+                            </span>
+                            <ChevronRight size={14} className="ac-notif-chev" aria-hidden />
+                          </button>
+                        </li>
+                      ))}
+                      {visibleCount === 0 && (
+                        <li className="ac-notif-empty">
+                          <span className="ac-notif-empty-ico"><Bell size={18} aria-hidden /></span>
+                          <strong>Tout est à jour</strong>
+                          <span>Aucune alerte ou demande en attente.</span>
+                        </li>
+                      )}
+                    </ul>
+                    <button type="button" className="ac-notif-all" onClick={() => { setShellNotifOpen(false); navigate('/actions'); }}>
+                      <span>Voir la boîte d’actions</span>
+                      <ArrowRight size={14} aria-hidden />
+                    </button>
+                  </div>
+                </>
+                );
+              })()}
+            </div>
+            <TopbarUserMenu
+              displayName={typeof getDisplayName === 'function' ? getDisplayName() : 'Utilisateur'}
+              roleLabel={roleLabelFr(typeof getRole === 'function' ? getRole() : '')}
+              initials={typeof getDisplayInitials === 'function' ? getDisplayInitials() : '?'}
+              onLogout={logout}
+            />
+          </div>
+        </header>
         </div>
 
       <main className="content">

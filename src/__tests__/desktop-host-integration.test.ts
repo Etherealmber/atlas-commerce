@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import FocusSidebar from '../components/FocusSidebar';
 import DesktopAppSettings from '../components/settings/DesktopAppSettings';
+import DesktopFirstRunSetup, { DESKTOP_SETUP_MARKER, shouldShowDesktopFirstRunSetup } from '../components/settings/DesktopFirstRunSetup';
 import Settings from '../pages/Settings';
 import {
   applyDesktopHostMarkers,
@@ -53,6 +54,7 @@ const baseView: DesktopSettingsView = {
   autostartState: 'enabled',
   autoDownload: true,
   autoSilent: true,
+  closeToTray: true,
   phase: 'up_to_date',
   availableVersion: null,
   downloadedVersion: null,
@@ -70,7 +72,8 @@ function installSettingsBridge(view: DesktopSettingsView = baseView) {
     installUpdate: vi.fn(async () => view),
     setAutoDownload: vi.fn(async () => view),
     setAutoSilent: vi.fn(async () => view),
-    setAutostart: vi.fn(async () => view),
+    setAutostart: vi.fn(async (autostart: boolean) => ({ ...view, autostart })),
+    setCloseToTray: vi.fn(async (closeToTray: boolean) => ({ ...view, closeToTray })),
   };
   (window as any).atlasDesktop = bridge;
   return bridge;
@@ -93,6 +96,7 @@ beforeEach(() => {
   localStorage.setItem('atlas_welcome_completed', 'true');
   localStorage.setItem('atlas-whats-new-modal-seen', '0.9.4');
   localStorage.setItem('atlas-whats-new-seen', '0.9.4');
+  localStorage.setItem(DESKTOP_SETUP_MARKER, '1');
   delete (window as any).atlasDesktop;
   delete (window as any).__atlasDesktopHost;
   document.documentElement.classList.remove('atlas-native-shell');
@@ -245,6 +249,14 @@ describe('DesktopAppSettings controls', () => {
     await act(async () => { checkbox('Démarrer Atlas Commerce').click(); });
     expect(bridge.setAutostart).toHaveBeenCalledWith(false);
 
+    const closeToTray = (label: string) => Array.from(host.querySelectorAll<HTMLLabelElement>('label'))
+      .find((item) => item.textContent?.includes(label))!.querySelector<HTMLInputElement>('input')!;
+    await act(async () => { closeToTray('Fermer complètement').click(); });
+    expect(bridge.setCloseToTray).toHaveBeenCalledWith(false);
+    expect(closeToTray('Fermer complètement').checked).toBe(true);
+    await act(async () => { closeToTray('Réduire dans la zone de notification').click(); });
+    expect(bridge.setCloseToTray).toHaveBeenLastCalledWith(true);
+
     await act(async () => { checkbox('Onglets compacts').click(); });
     expect(JSON.parse(localStorage.getItem('atlas-shell-preferences-v1') || '{}')).toEqual({
       compactTabs: true,
@@ -273,8 +285,8 @@ describe('DesktopAppSettings controls', () => {
   });
 });
 
-describe('floating desktop dock removal', () => {
-  it('never renders the floating dock in browser, macOS fallback or native-shell mode', async () => {
+describe('floating desktop dock visibility', () => {
+  it('keeps the floating dock visible in browser, macOS fallback and native-shell mode', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, data: [] }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -284,7 +296,7 @@ describe('floating desktop dock removal', () => {
     // Normal browser
     await act(async () => { root.render(createElement(App)); });
     await vi.waitFor(() => expect(host.querySelector('main.content')).not.toBeNull());
-    expect(host.querySelector('.ac-desktop-dock')).toBeNull();
+    expect(host.querySelector('.ac-desktop-dock')).not.toBeNull();
     expect(host.querySelector('.ac-desktop-top-row')).not.toBeNull();
 
     // macOS / non-native fallback
@@ -295,7 +307,7 @@ describe('floating desktop dock removal', () => {
     applyDesktopHostMarkers();
     await act(async () => { root.render(createElement(App)); });
     await vi.waitFor(() => expect(host.querySelector('main.content')).not.toBeNull());
-    expect(host.querySelector('.ac-desktop-dock')).toBeNull();
+    expect(host.querySelector('.ac-desktop-dock')).not.toBeNull();
 
     // Native-shell mode
     await act(async () => { root.unmount(); });
@@ -304,7 +316,7 @@ describe('floating desktop dock removal', () => {
     applyDesktopHostMarkers();
     await act(async () => { root.render(createElement(App)); });
     await vi.waitFor(() => expect(host.querySelector('main.content')).not.toBeNull());
-    expect(host.querySelector('.ac-desktop-dock')).toBeNull();
+    expect(host.querySelector('.ac-desktop-dock')).not.toBeNull();
     expect(host.querySelector('.ac-desktop-top-row')).not.toBeNull();
 
     // Desktop settings tab still works through the full desktop bridge only.
@@ -320,7 +332,48 @@ describe('floating desktop dock removal', () => {
     await vi.waitFor(() => expect(host.querySelector('.settings-surface')).not.toBeNull());
     await vi.waitFor(() => expect(host.querySelector('[data-atlas-desktop-settings]')).not.toBeNull());
     expect(host.querySelector('[data-atlas-settings-panel="desktop"]')).not.toBeNull();
-    expect(host.querySelector('.ac-desktop-dock')).toBeNull();
+    expect(host.querySelector('.ac-desktop-dock')).not.toBeNull();
     expect(host.textContent).toContain('Application de bureau');
+  });
+
+  it('shows the first-run setup only with the desktop bridge and no setup marker', async () => {
+    localStorage.removeItem(DESKTOP_SETUP_MARKER);
+    expect(shouldShowDesktopFirstRunSetup()).toBe(false);
+    await act(async () => { root.render(createElement(DesktopFirstRunSetup)); });
+    expect(host.querySelector('[data-atlas-first-run-setup]')).toBeNull();
+
+    const bridge = installSettingsBridge();
+    expect(shouldShowDesktopFirstRunSetup()).toBe(true);
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    await act(async () => { root.render(createElement(DesktopFirstRunSetup)); });
+    await vi.waitFor(() => expect(host.querySelector('[data-atlas-first-run-setup]')).not.toBeNull());
+    expect(host.textContent).toContain('À la fermeture');
+    expect(host.textContent).toContain('Réduire dans la zone de notification');
+    expect(host.textContent).toContain('Fermer complètement');
+
+    const radio = (label: string) => Array.from(host.querySelectorAll<HTMLLabelElement>('label'))
+      .find((item) => item.textContent?.includes(label))!.querySelector<HTMLInputElement>('input')!;
+    await act(async () => { radio('Fermer complètement').click(); });
+    const autostart = Array.from(host.querySelectorAll<HTMLLabelElement>('label'))
+      .find((item) => item.textContent?.includes('Démarrer Atlas Commerce'))!.querySelector<HTMLInputElement>('input')!;
+    await act(async () => { autostart.click(); });
+    const theme = host.querySelector('select[aria-label="Thème d’Atlas Desktop"]') as unknown as {
+      value: string;
+      dispatchEvent: (event: Event) => boolean;
+    };
+    await act(async () => {
+      theme.value = 'dark';
+      theme.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const finish = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+      .find((item) => item.textContent?.includes('Terminer la configuration'))!;
+    await act(async () => { finish.click(); });
+    await vi.waitFor(() => expect(host.querySelector('[data-atlas-first-run-setup]')).toBeNull());
+    expect(bridge.setCloseToTray).toHaveBeenCalledWith(false);
+    expect(bridge.setAutostart).toHaveBeenCalledWith(false);
+    expect(localStorage.getItem(DESKTOP_SETUP_MARKER)).not.toBeNull();
+    expect(localStorage.getItem('atlas-theme')).toBe('dark');
+    expect(shouldShowDesktopFirstRunSetup()).toBe(false);
   });
 });
