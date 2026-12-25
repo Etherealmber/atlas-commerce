@@ -23,9 +23,11 @@ describe('tracked Worker observability', () => {
     expect(config.migrations?.map((migration: { tag: string }) => migration.tag)).toEqual([
       'v1-mobile-hub', 'v2-restore-hub', 'v3-number-hub', 'v4-agent-quota-hub',
       'v5-demo-hub', 'v6-journal-buffer', 'v7-french-speech', 'v8-remove-french-speech',
-      'v9-remove-restore-hub',
+      'v9-remove-restore-hub', 'v10-demo-hub',
     ]);
-    expect(config.migrations?.at(-1)).toMatchObject({ deleted_classes: ['RestoreHub'] });
+    expect(config.migrations?.find((migration: { tag: string }) => migration.tag === 'v9-remove-restore-hub'))
+      .toMatchObject({ deleted_classes: ['RestoreHub'] });
+    expect(config.migrations?.at(-1)).toMatchObject({ tag: 'v10-demo-hub', new_sqlite_classes: ['DemoHub'] });
     expect(config.triggers.crons).toContain('* * * * *');
     const workerSource = readFileSync('worker/index.ts', 'utf8');
     expect(workerSource).not.toContain("export { RestoreHub }");
