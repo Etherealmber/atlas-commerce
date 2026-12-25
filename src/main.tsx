@@ -45,10 +45,10 @@ import { applyDesktopHostMarkers } from './lib/desktopHost';
 import { installBootScreen } from './lib/desktopBootScreen';
 import { installTooltipPortal } from './lib/tooltipPortal';
 import './styles/search-profile-polish.css'; /* scoped dialog contrast and layout */
+import './styles/desktop-host.css'; /* first-class native-shell rail and host surfaces */
 import './styles/dark-force.css'; /* last theme stylesheet — dark surfaces */
 import './styles/rtl.css'; /* Arabic: right-to-left shell */
 import './styles/controls.css'; /* shared checkbox / select look — after every theme file */
-import './styles/desktop-host.css'; /* first-class native-shell rail and host surfaces */
 
 // v260 — global crash reporting (fire-and-forget, throttled, sanitized server-side)
 installI18n();
