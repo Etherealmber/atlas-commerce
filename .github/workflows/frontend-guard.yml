@@ -31,6 +31,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/frontend-guard.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -88,6 +89,34 @@ jobs:
           grep -qE '/assets/index-[^"]+\.js' dist/client/index.html
           test -n "$(ls dist/client/assets/*.js 2>/dev/null | head -1)"
           echo "client bundle OK"
+      - name: Generate web-core checksums
+        run: |
+          rm -f dist/client/SHA256SUMS.txt
+          (cd dist/client && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          test -s dist/client/SHA256SUMS.txt
+          (cd dist/client && sha256sum -c SHA256SUMS.txt)
+      - name: Upload compiled web-dist for desktop
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: web-core-dist
+          path: dist/client
+          if-no-files-found: error
+          retention-days: 30
+      - name: Notify desktop repository
+        if: success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          DESKTOP_DISPATCH_TOKEN: ${{ secrets.DESKTOP_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$DESKTOP_DISPATCH_TOKEN" ]; then
+            echo "DESKTOP_DISPATCH_TOKEN not configured; skipping desktop dispatch"
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $DESKTOP_DISPATCH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/Etherealmber/atlas-commerce-desktop/dispatches \
+            -d "{\"event_type\":\"web-core-built\",\"client_payload\":{\"run_id\":\"${{ github.run_id }}\",\"sha\":\"${{ github.sha }}\",\"ref\":\"main\"}}"
 
   client-typecheck:
     name: src/ TypeScript — no new errors vs baseline

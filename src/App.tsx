@@ -1395,6 +1395,18 @@ function DesktopShell() {
           <div className="ac-topbar-right" hidden={settingsBarCompact && !shellNotifOpen && !shellUserOpen}>
             <button
               type="button"
+              className="ac-topbar-icon secondary ac-dock-search"
+              aria-label="Recherche globale"
+              title="Rechercher (Ctrl+K)"
+              onClick={() => window.dispatchEvent(new Event('atlas-search-open'))}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden>
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
               data-theme-toggle
               className="ac-topbar-icon secondary ac-topbar-theme"
               aria-label={resolveTheme(themeMode) === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
