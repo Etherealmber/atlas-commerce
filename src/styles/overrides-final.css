@@ -3628,15 +3628,16 @@ html[data-theme="dark"] .bal-reports-active-period {
   font-size: 13px !important;
   font-weight: 600 !important;
   text-align: left !important;
-  white-space: nowrap !important;
+  white-space: normal !important;
 }
 .bal-reports-grid button svg {
   flex-shrink: 0;
 }
 .bal-reports-grid button span {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }
 .bal-reports-grid button.bal-reports-all-btn {
   border-color: rgba(184, 115, 51, 0.45) !important;
