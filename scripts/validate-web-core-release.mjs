@@ -76,7 +76,8 @@ function validateManifest(manifest, expectedCommitSha, expectedWhatsNewUrl) {
     throw new Error('manifest.json sizeBytes must be a positive integer');
   }
   const download = assertHttpsUrl(manifest.downloadUrl, 'downloadUrl');
-  if (/\/actions\/artifacts\//i.test(download.pathname) || /api\.github\.com/i.test(download.hostname)) {
+  const downloadPath = download.pathname.toLowerCase();
+  if (download.hostname.toLowerCase() === 'api.github.com' || downloadPath.includes('/actions/artifacts/')) {
     throw new Error('downloadUrl must not point to an expiring GitHub Actions artifact');
   }
   if (!download.pathname.endsWith('/web-core-dist.zip')) {
@@ -86,7 +87,7 @@ function validateManifest(manifest, expectedCommitSha, expectedWhatsNewUrl) {
   if (!whatsNew.pathname.replace(/\/+$/, '').endsWith('/whats-new')) {
     throw new Error('whatsNewUrl must point to the web-core What’s New page');
   }
-  if (/atlas-commerce-desktop/i.test(whatsNew.href)) {
+  if (whatsNew.href.toLowerCase().includes('atlas-commerce-desktop')) {
     throw new Error('whatsNewUrl must not point to desktop release notes');
   }
   if (expectedWhatsNewUrl && String(manifest.whatsNewUrl) !== String(expectedWhatsNewUrl)) {

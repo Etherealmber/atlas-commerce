@@ -14,7 +14,6 @@ on:
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: write
 
 concurrency:
@@ -65,30 +64,18 @@ jobs:
       - name: Validate release manifest contract
         run: node --test scripts/validate-web-core-release.test.mjs
 
-      - name: Download verified web-core-dist artifact
-        if: github.event_name == 'workflow_run'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: web-core-dist
-          path: release/web-core-dist
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Rust toolchain for manual recovery build
-        if: github.event_name == 'workflow_dispatch'
+      - name: Install Rust toolchain for the verified build
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: 1.82.0
           targets: wasm32-unknown-unknown
 
       - name: Cache Cargo registry and Rust target directory
-        if: github.event_name == 'workflow_dispatch'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: rust/atlas-finance-core
 
-      - name: Build verified web-core bundle for manual recovery
-        if: github.event_name == 'workflow_dispatch'
+      - name: Build web-core bundle from the verified source commit
         run: |
           set -euo pipefail
           npm run build
@@ -96,14 +83,12 @@ jobs:
           rm -rf release/web-core-dist
           cp -R dist/client release/web-core-dist
 
-      - name: Verify downloaded web-core artifact
+      - name: Verify built web-core bundle
         run: |
           set -euo pipefail
           test -f release/web-core-dist/index.html
           grep -qE '/assets/index-[^"]+\.js' release/web-core-dist/index.html
-          if [ -f release/web-core-dist/SHA256SUMS.txt ]; then
-            (cd release/web-core-dist && sha256sum -c SHA256SUMS.txt)
-          fi
+          test -n "$(ls release/web-core-dist/assets/*.js 2>/dev/null | head -1)"
 
       - name: Package manifest and zip
         run: |

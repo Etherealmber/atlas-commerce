@@ -150,5 +150,7 @@ describe('web-core release trigger eligibility', () => {
     assert.match(workflow, /web-core-latest/);
     assert.match(workflow, /manifest\.json/);
     assert.match(workflow, /web-core-dist\.zip/);
+    assert.doesNotMatch(workflow, /download-artifact/);
+    assert.match(workflow, /npm run build/);
   });
 });

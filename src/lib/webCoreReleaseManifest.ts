@@ -75,7 +75,7 @@ export function parseWebCoreReleaseManifest(raw: unknown): WebCoreReleaseManifes
   }
   const downloadUrl = requiredString(input, 'downloadUrl');
   const download = httpsUrl(downloadUrl, 'downloadUrl');
-  if (/\/actions\/artifacts\//i.test(download.pathname) || /api\.github\.com/i.test(download.hostname)) {
+  if (download.hostname.toLowerCase() === 'api.github.com' || download.pathname.toLowerCase().includes('/actions/artifacts/')) {
     throw new Error('Invalid web-core manifest: downloadUrl must not use an Actions artifact');
   }
   const whatsNewUrl = requiredString(input, 'whatsNewUrl');
@@ -83,7 +83,7 @@ export function parseWebCoreReleaseManifest(raw: unknown): WebCoreReleaseManifes
   if (!whatsNew.pathname.replace(/\/+$/, '').endsWith('/whats-new')) {
     throw new Error('Invalid web-core manifest: whatsNewUrl must be the web-core What’s New page');
   }
-  if (/atlas-commerce-desktop/i.test(whatsNew.href)) {
+  if (whatsNew.href.toLowerCase().includes('atlas-commerce-desktop')) {
     throw new Error('Invalid web-core manifest: whatsNewUrl must not point to desktop notes');
   }
   const minimumDesktopVersion = input.minimumDesktopVersion == null || input.minimumDesktopVersion === ''
