@@ -9,6 +9,7 @@ import {
   WEB_CORE_WHATS_NEW_URL,
   isWebCoreReleaseEligible,
   releaseCommitShaFromEvent,
+  webCoreReleaseChannel,
   webCoreReleaseTag,
 } from './web-core-release-gate.mjs';
 
@@ -51,6 +52,9 @@ describe('web-core release package validation', () => {
     assert.equal(result.manifest.version, '0.9.8-beta');
     assert.equal(result.manifest.whatsNewUrl, WEB_CORE_WHATS_NEW_URL);
     assert.equal(webCoreReleaseTag('0.9.8-beta'), 'v0.9.8-beta');
+    assert.equal(webCoreReleaseChannel('0.9.8-beta'), 'release');
+    assert.equal(webCoreReleaseChannel('0.9.9-alpha.1'), 'prerelease');
+    assert.equal(webCoreReleaseTag('0.9.9-alpha.1'), 'v0.9.9-alpha.1');
     assert.match(result.manifest.downloadUrl, /\/releases\/download\/v0\.9\.8-beta\/web-core-dist\.zip$/);
     assert.doesNotMatch(result.manifest.downloadUrl, /web-core-latest/);
     assert.ok(result.files.includes('index.html'));
@@ -58,6 +62,28 @@ describe('web-core release package validation', () => {
     assert.ok(result.files.includes('SHA256SUMS.txt'));
     assert.equal(result.zipSha256, result.manifest.sha256);
     assert.equal(result.zipSize, result.manifest.sizeBytes);
+  });
+
+  it('publishes alpha versions as prereleases with a matching channel', () => {
+    const { root, distDir } = makeFixture();
+    const outDir = join(root, 'alpha-out');
+    const result = buildWebCoreRelease({
+      distDir,
+      outDir,
+      commitSha: COMMIT,
+      version: '0.9.9-alpha.1',
+      builtAt: '2026-12-25T12:00:00Z',
+      whatsNewUrl: WEB_CORE_WHATS_NEW_URL,
+    });
+    assert.equal(result.manifest.channel, 'prerelease');
+    assert.equal(result.manifest.version, '0.9.9-alpha.1');
+    assert.match(result.manifest.downloadUrl, /\/releases\/download\/v0\.9\.9-alpha\.1\/web-core-dist\.zip$/);
+    const validated = validateWebCoreRelease({ dir: outDir, expectedCommitSha: COMMIT });
+    assert.equal(validated.manifest.channel, 'prerelease');
+    assert.throws(
+      () => buildWebCoreRelease({ distDir, outDir, commitSha: COMMIT, version: '0.9.9-alpha.1', channel: 'release' }),
+      /channel release does not match version/,
+    );
   });
 
   it('rejects a manifest whose commitSha does not match the triggering commit', () => {
@@ -152,6 +178,10 @@ describe('web-core release trigger eligibility', () => {
     assert.doesNotMatch(workflow, /web-core-latest/);
     assert.match(workflow, /RELEASE_TAG="v\$\{RELEASE_VERSION\}"/);
     assert.match(workflow, /gh release create "\$TAG"/);
+    assert.match(workflow, /RELEASE_CHANNEL=/);
+    assert.match(workflow, /--channel "\$RELEASE_CHANNEL"/);
+    assert.match(workflow, /PRERELEASE_FLAG="--prerelease"/);
+    assert.match(workflow, /--prerelease/);
     assert.match(workflow, /manifest\.json/);
     assert.match(workflow, /web-core-dist\.zip/);
     assert.doesNotMatch(workflow, /download-artifact/);

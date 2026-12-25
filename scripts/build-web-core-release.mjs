@@ -13,6 +13,7 @@ import { strToU8, zipSync } from 'fflate';
 import {
   WEB_CORE_RELEASE_REPO,
   WEB_CORE_WHATS_NEW_URL,
+  webCoreReleaseChannel,
   webCoreReleaseTag,
 } from './web-core-release-gate.mjs';
 
@@ -66,6 +67,10 @@ export function buildWebCoreRelease(options) {
   if (!SEMVER_RE.test(version)) throw new Error(`Invalid version: ${version || '(empty)'}`);
   const tag = String(options.tag || webCoreReleaseTag(version));
   if (tag !== webCoreReleaseTag(version)) throw new Error(`Release tag ${tag} does not match version ${version}`);
+  const channel = options.channel === 'prerelease' || options.channel === 'release'
+    ? options.channel
+    : webCoreReleaseChannel(version);
+  if (channel !== webCoreReleaseChannel(version)) throw new Error(`Release channel ${channel} does not match version ${version}`);
   if (Number.isNaN(Date.parse(builtAt))) throw new Error(`Invalid builtAt timestamp: ${builtAt}`);
   if (!/^https:\/\//.test(whatsNewUrl)) throw new Error('whatsNewUrl must use https');
 
@@ -99,7 +104,7 @@ export function buildWebCoreRelease(options) {
   const baseUrl = `https://github.com/${repo}/releases/download/${tag}`;
   const manifest = {
     schemaVersion: 1,
-    channel: 'release',
+    channel,
     commitSha,
     version,
     builtAt,
@@ -132,6 +137,7 @@ function main() {
     version: args.version || process.env.RELEASE_VERSION || '',
     builtAt: args['built-at'] || process.env.RELEASE_BUILT_AT || undefined,
     tag: args.tag || undefined,
+    channel: args.channel || undefined,
     whatsNewUrl: args['whats-new-url'] || WEB_CORE_WHATS_NEW_URL,
     minimumDesktopVersion: args['minimum-desktop-version'] || null,
     notesSummary: args.notes || undefined,
