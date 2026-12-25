@@ -41,16 +41,27 @@ import { installCrashReporting } from './lib/crashReporter';
 import { installUnsavedGuards } from './lib/unsavedGuard';
 import { installScrollGutter } from './lib/scrollGutter';
 import { installI18n } from './i18n';
+import { applyDesktopHostMarkers } from './lib/desktopHost';
+import { installBootScreen } from './lib/desktopBootScreen';
+import { installTooltipPortal } from './lib/tooltipPortal';
 import './styles/search-profile-polish.css'; /* scoped dialog contrast and layout */
 import './styles/dark-force.css'; /* last theme stylesheet — dark surfaces */
 import './styles/rtl.css'; /* Arabic: right-to-left shell */
 import './styles/controls.css'; /* shared checkbox / select look — after every theme file */
+import './styles/desktop-host.css'; /* first-class native-shell rail and host surfaces */
 
 // v260 — global crash reporting (fire-and-forget, throttled, sanitized server-side)
 installI18n();
 installCrashReporting();
+installTooltipPortal();
+installBootScreen();
 
 document.title = 'Atlas Commerce';
+
+// Native-shell root marker before React paints.
+try {
+  applyDesktopHostMarkers();
+} catch { /* ignore */ }
 
 // Critical shell colors before React paint (beats stale CSS chunks)
 try {
@@ -139,39 +150,6 @@ createRoot(document.getElementById('root')!).render(
     </ErrorBoundary>
   </StrictMode>
 );
-
-// v0.7 — splash (logo + loader) fades out as soon as the React shell lands
-(function hideSplashWhenReady() {
-  if (typeof document === 'undefined') return;
-  const splash = document.getElementById('splash');
-  const rootEl = document.getElementById('root');
-  if (!splash || !rootEl) return;
-  let done = false;
-  const hide = () => {
-    if (done) return;
-    done = true;
-    requestAnimationFrame(() => {
-      splash.classList.add('sp-hide');
-      window.setTimeout(() => splash.remove(), 180);
-    });
-  };
-  if (rootEl.children.length) {
-    hide();
-    return;
-  }
-  const mo = new MutationObserver(() => {
-    if (rootEl.children.length) {
-      mo.disconnect();
-      hide();
-    }
-  });
-  mo.observe(rootEl, { childList: true });
-  // Safety net: never trap the user behind the splash
-  window.setTimeout(() => {
-    mo.disconnect();
-    hide();
-  }, 15000);
-})();
 
 // Offline PWA: cache shell + GET /api/* for hors-ligne scan / catalogue
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {

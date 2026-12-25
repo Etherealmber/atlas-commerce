@@ -1,0 +1,159 @@
+/*
+ * Native desktop-host presentation owned by the web core.
+ * The native top bar is additive: the floating web dock remains visible below it.
+ * Only the navigation rail is shown in native-shell mode, vertically centred.
+ */
+
+html.atlas-native-shell .ac-desktop-dock,
+html[data-atlas-native-shell="true"] .ac-desktop-dock {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar {
+  position: sticky !important;
+  top: 50% !important;
+  bottom: auto !important;
+  align-self: start !important;
+  height: auto !important;
+  max-height: calc(100vh - 96px) !important;
+  transform: translateY(-50%) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  padding: 8px 6px !important;
+}
+
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar > .logo,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar > .logo,
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar > .sidebar-settings-nav,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar > .sidebar-settings-nav {
+  display: none !important;
+}
+
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar > nav,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar > nav {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 4px 0 8px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  gap: 2px !important;
+  scrollbar-width: thin;
+}
+
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar > nav > div,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar > nav > div {
+  display: contents !important;
+}
+
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar > nav a,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar > nav a {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 48px !important;
+  min-width: 48px !important;
+  flex: 0 0 auto !important;
+  margin: 0 auto !important;
+  padding: 10px 0 !important;
+  box-sizing: border-box !important;
+}
+
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar > nav a .nav-main,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar > nav a .nav-main {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 100% !important;
+  margin: 0 !important;
+}
+
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar > nav .nav-label,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar > nav .nav-label,
+html.atlas-native-shell .layout > aside.sidebar.ac-sidebar > nav .nav-section,
+html[data-atlas-native-shell="true"] .layout > aside.sidebar.ac-sidebar > nav .nav-section {
+  display: none !important;
+}
+
+/* Row/card popover surface: full label wrapping and viewport-bounded scrolling. */
+html body .ac-row-menu:not(#dh-row-a):not(#dh-row-b) {
+  max-width: min(320px, calc(100vw - 16px)) !important;
+  max-height: min(70vh, calc(100vh - 16px)) !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+}
+html body .ac-row-menu:not(#dh-row-a):not(#dh-row-b) .ac-row-menu-item:not(#dh-row-a) {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+html body .ac-row-menu:not(#dh-row-a):not(#dh-row-b) .ac-row-menu-item > span:last-child {
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+}
+
+/* Desktop-only first-run setup dialog. */
+.atlas-desktop-setup {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+/* Tooltip portal surface: escapes clipping table/card containers. */
+.ac-floating-tooltip {
+  position: fixed;
+  z-index: 10050;
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: #111113;
+  color: #fafafa;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+html[data-theme="dark"] .ac-floating-tooltip {
+  background: #f4f4f5;
+  color: #18181b;
+}
+
+/* Report/export action rows wrap instead of hiding actions behind an ellipsis. */
+.top-page-actions,
+.dock-page-actions,
+.bal-reports-grid,
+.reports-page .ac-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bal-reports-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+}
+
+.top-page-actions > button,
+.top-page-actions > a,
+.bal-reports-grid > button {
+  max-width: 100%;
+}
+
+.bal-reports-grid > button {
+  justify-content: flex-start;
+}

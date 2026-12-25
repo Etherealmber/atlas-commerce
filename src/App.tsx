@@ -23,6 +23,7 @@ import GlobalSearchPanel from './components/GlobalSearchPanel';
 import { startDestination } from './lib/startPage';
 import { desktopLoginReturn } from './lib/desktopApproval';
 import { AppDialogsProvider } from './components/AppDialogs';
+import DesktopFirstRunSetup from './components/settings/DesktopFirstRunSetup';
 import { lazyRetry } from './lib/lazyRetry';
 const Login = lazyRetry(() => import('./pages/Login'));
 const AtlasAgent = lazyRetry(() => import('./components/AtlasAgent'));
@@ -45,6 +46,7 @@ import { TopbarUserMenu } from './components/shell/TopbarUserMenu';
 import { RailTooltip } from './components/shell/RailTooltip';
 import { invalidateAvatarCache } from './lib/avatarCache';
 import { useProfileWarm, useProfileTick } from './lib/useProfileWarm';
+import { setTheme } from './theme';
 import { DemoProvider, GatedDemoChrome } from './context/DemoContext';
 const Welcome = lazyRetry(() => import('./pages/Welcome'));
 const PhoneWelcome = lazyRetry(() => import('./mobile/PhoneWelcome'));
@@ -929,7 +931,7 @@ function DesktopShell() {
     setShellUserOpen(false);
   }, [location.pathname, location.search]);
 
-  const { mode: themeMode, setMode: setThemeMode } = useTheme();
+  const { mode: themeMode } = useTheme();
   const [badges, setBadges] = useState<NavBadges>(EMPTY_BADGES);
   /** Same count the notifications popover header shows ("N alertes"): badge kinds + extra shell alerts (cheques…). */
   const shellNotifTotal = (() => {
@@ -1068,6 +1070,7 @@ function DesktopShell() {
     <>
       <ScrollToTop />
       <AtlasLoadingBar />
+      <DesktopFirstRunSetup />
       <div className={`layout${sidebarCollapsed ? ' sidebar-collapsed' : ''}${mobileNavOpen ? ' mobile-nav-open' : ''}${isFocusRoute ? ' layout--focus' : ''}`}>
       <OfflineBanner />
 
@@ -1396,7 +1399,7 @@ function DesktopShell() {
               className="ac-topbar-icon secondary ac-topbar-theme"
               aria-label={resolveTheme(themeMode) === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
               title={resolveTheme(themeMode) === 'dark' ? 'Thème clair' : 'Thème sombre'}
-              onClick={() => setThemeMode(resolveTheme(themeMode) === 'dark' ? 'light' : 'dark')}
+              onClick={() => setTheme(resolveTheme(themeMode) === 'dark' ? 'light' : 'dark')}
             >
               {resolveTheme(themeMode) === 'dark' ? (
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden>

@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { DateRangePicker } from '../components/DatePicker';
 import TopPageActions from '../components/TopPageActions';
-import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import PageSkeleton from '../components/PageSkeleton';
 import { openReport } from '../lib/reports';
 import { api } from '../api';
@@ -189,9 +188,14 @@ export default function Reports() {
             <PackageCheck size={16} aria-hidden="true" />
             <span className="tpa-label">Pack rapports</span>
           </button>
-          <RowActionsMenu label="Plus d’actions de rapport" actions={[
-            { key: 'payroll', label: 'Employés et paie PDF', icon: <Layers size={15} />, onSelect: () => openHtmlReport('/api/reports/employees') },
-          ]} />
+          <button
+            type="button"
+            title="Employés et paie PDF"
+            onClick={() => openHtmlReport('/api/reports/employees')}
+          >
+            <Layers size={16} aria-hidden="true" />
+            <span className="tpa-label">Employés et paie PDF</span>
+          </button>
         </TopPageActions>
       </div>
 

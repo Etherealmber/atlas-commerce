@@ -357,7 +357,7 @@ async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, clai
     if (Number(status.meta.gen) !== claims.gen || status.meta.wiped || Date.now() >= Number(status.meta.expires_at)) return expiredResponse();
   }
   const demoEnv = await buildDemoEnv(env, db as unknown as D1Database, sandboxKey);
-  const aiGate = await configureDemoAi(env, demoEnv, sandboxKey, req, () => client as DemoRivetClient);
+  const aiGate = await configureDemoAi(env, demoEnv, sandboxKey, req, client);
   if (aiGate) return aiGate;
   const pending = await withSandboxActor(client, claims, () => runInDataScope(`demo:${sandboxKey}`, async () => {
     try {
@@ -373,7 +373,7 @@ async function runInSandbox(app: AppFetch, env: Env, ctx: ExecutionContext, clai
 
 /** Inject only the dedicated demo credential on assistant routes, with a
  * fail-closed request budget before invoking the provider. */
-export async function configureDemoAi(env: Env, demoEnv: Env, sandboxKey: string, req: Request, createClientFactory?: DemoRivetClientFactory): Promise<Response | null> {
+export async function configureDemoAi(env: Env, demoEnv: Env, sandboxKey: string, req: Request, client: DemoRivetClient | null = null): Promise<Response | null> {
   const path = new URL(req.url).pathname;
   const demoGroq = String(env.DEMO_GROQ_API_KEY || env.GROQ_API_KEY || '').trim();
   const chat = req.method === 'POST' && (path === '/api/assist/chat' || path === '/api/assist/chat/stream');
@@ -383,7 +383,6 @@ export async function configureDemoAi(env: Env, demoEnv: Env, sandboxKey: string
       // Count requests before any provider call, including failures. Both limits
       // are shared durable counters; do not rely on the demo owner's unlimited quota.
       try {
-        const client = createDemoRivetClient(env, createClientFactory);
         if (!client) throw new Error('RIVET_UNAVAILABLE');
         for (const [name, max] of [[`demo-ai-session:${sandboxKey}`, 5], ['demo-ai-global', 20]] as const) {
           if ((await actorCallWithRetry(demoHubActor(client, name), () => demoHubActor(client, name).ipQuota({ max })))?.ok !== true) {

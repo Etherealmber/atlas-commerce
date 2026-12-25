@@ -1,6 +1,5 @@
 import { Plus as TriagePlus } from 'lucide-react';
 import TopPageActions from '../components/TopPageActions';
-import { RowActionsMenu } from '../components/ui/RowActionsMenu';
 import DatePicker, { MonthPicker } from '../components/DatePicker';
 import { useWizard, StepBody, WizardFoot, WizardHeader, WizardIntro, type WizardStepDef } from '../components/ui/FormWizard';
 import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
@@ -426,10 +425,8 @@ export default function Balance() {
           <RefreshIconButton onClick={() => load(true)} loading={refreshing} />
           <button className="secondary" title="Recette" onClick={() => openNew('income')}><ArrowDownLeft size={16} aria-hidden="true" /><span className="tpa-label">Recette</span></button>
           <button title="Dépense" onClick={() => openNew('expense')}><ArrowUpRight size={16} aria-hidden="true" /><span className="tpa-label">Dépense</span></button>
-          <RowActionsMenu label="Plus d’actions de trésorerie" actions={[
-            { key: 'contribution', label: 'Apport', icon: <PiggyBank size={15} />, onSelect: () => openNew('owner_contrib') },
-            { key: 'draw', label: 'Prélèvement', icon: <ArrowUpFromLine size={15} />, onSelect: () => openNew('owner_draw') },
-          ]} />
+          <button className="secondary" title="Apport" onClick={() => openNew('owner_contrib')}><PiggyBank size={16} aria-hidden="true" /><span className="tpa-label">Apport</span></button>
+          <button className="secondary" title="Prélèvement" onClick={() => openNew('owner_draw')}><ArrowUpFromLine size={16} aria-hidden="true" /><span className="tpa-label">Prélèvement</span></button>
         </TopPageActions>
       </div>
 
@@ -651,17 +648,33 @@ export default function Balance() {
                   <ArrowDownLeft size={16} aria-hidden="true" />
                   <span>Créances</span>
                 </button>
-                <RowActionsMenu label="Plus de rapports et exports" actions={[
-                  { key: 'payables', label: 'Dettes', icon: <ArrowUpRight size={16} />, onSelect: () => openReport('/api/reports/payables') },
-                  { key: 'employees', label: 'Employés & paie', icon: <Users size={16} />, onSelect: () => openReport('/api/reports/employees') },
-                  { key: 'all', label: 'Tous les rapports', icon: <Files size={16} />, onSelect: () => openReport('/api/reports/combined', { period: reportPeriod, sections: 'balance,stock,receivables,payables,employees' }) },
-                  { key: 'client', label: 'Situation client', icon: <UserCheck size={16} />, onSelect: async () => {
-                    const name = await prompt({ title: 'Situation client', message: 'Nom du client (ou partie du nom) pour le rapport PDF.', placeholder: 'Ex. haytam', confirmLabel: 'Ouvrir le rapport' });
-                    if (name?.trim()) openReport('/api/reports/client-situation', { name: name.trim() });
-                  } },
-                  { key: 'expenses', label: 'Excel CSV', icon: <FileSpreadsheet size={16} />, onSelect: () => downloadExport('/api/export/expenses', 'solde-mouvements.csv') },
-                  { key: 'payments', label: 'Paiements CSV', icon: <FileText size={16} />, onSelect: () => downloadExport('/api/export/payments', 'paiements.csv') },
-                ]} />
+                <button type="button" className="secondary" onClick={() => openReport('/api/reports/payables')}>
+                  <ArrowUpRight size={16} aria-hidden="true" />
+                  <span>Dettes</span>
+                </button>
+                <button type="button" className="secondary" onClick={() => openReport('/api/reports/employees')}>
+                  <Users size={16} aria-hidden="true" />
+                  <span>Employés &amp; paie</span>
+                </button>
+                <button type="button" className="secondary" onClick={() => openReport('/api/reports/combined', { period: reportPeriod, sections: 'balance,stock,receivables,payables,employees' })}>
+                  <Files size={16} aria-hidden="true" />
+                  <span>Tous les rapports</span>
+                </button>
+                <button type="button" className="secondary" onClick={async () => {
+                  const name = await prompt({ title: 'Situation client', message: 'Nom du client (ou partie du nom) pour le rapport PDF.', placeholder: 'Ex. haytam', confirmLabel: 'Ouvrir le rapport' });
+                  if (name?.trim()) openReport('/api/reports/client-situation', { name: name.trim() });
+                }}>
+                  <UserCheck size={16} aria-hidden="true" />
+                  <span>Situation client</span>
+                </button>
+                <button type="button" className="secondary" onClick={() => downloadExport('/api/export/expenses', 'solde-mouvements.csv')}>
+                  <FileSpreadsheet size={16} aria-hidden="true" />
+                  <span>Excel CSV</span>
+                </button>
+                <button type="button" className="secondary" onClick={() => downloadExport('/api/export/payments', 'paiements.csv')}>
+                  <FileText size={16} aria-hidden="true" />
+                  <span>Paiements CSV</span>
+                </button>
               </div>
 
               <p className="bal-reports-hint">Ouvre une page → Imprimer / Enregistrer en PDF</p>

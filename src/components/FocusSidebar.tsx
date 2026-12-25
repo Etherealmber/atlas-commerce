@@ -33,6 +33,7 @@ import {
   Settings as SettingsIcon,
   Shield,
   ShieldCheck,
+  Monitor,
   Sparkles,
   Tag,
   TrendingUp,
@@ -51,6 +52,7 @@ import { openConsentSettings } from '../lib/cookieConsent';
 import { resetWelcome } from '../lib/welcome';
 import { hasUnreadWhatsNew } from '../lib/whatsNew';
 import { focusOverlayState, isFocusOverlayPath } from '../lib/focusOverlay';
+import { getDesktopSettingsBridge } from '../lib/desktopHost';
 
 type IconCmp = ComponentType<{ size?: number; strokeWidth?: number; className?: string; 'aria-hidden'?: boolean }>;
 
@@ -335,6 +337,15 @@ export default function FocusSidebar({
         onClick: () => goSettingsTab('agent'),
       },
     ];
+    if (getDesktopSettingsBridge()) {
+      sysItems.push({
+        id: 'desktop',
+        label: 'Application de bureau',
+        icon: Monitor,
+        active: settingsTab === 'desktop',
+        onClick: () => goSettingsTab('desktop'),
+      });
+    }
     if (canAdmin) {
       sysItems.push(
         {

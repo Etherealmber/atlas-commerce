@@ -15,6 +15,22 @@
  * a no-op / false.
  */
 
+import type { DesktopSettingsBridge } from './desktopHost';
+
+export type {
+  DesktopHostMarker,
+  DesktopSettingsBridge,
+  DesktopSettingsView,
+} from './desktopHost';
+export {
+  applyDesktopHostMarkers,
+  getDesktopHostMarker,
+  getDesktopSettingsBridge,
+  hasDesktopHostBridge,
+  isDesktopHostAvailable,
+  isNativeShellMode,
+} from './desktopHost';
+
 export type DesktopErrorCode =
   | 'invalid_credentials'
   | 'otp_required'
@@ -107,6 +123,14 @@ export type AtlasDesktopBridge = {
   checkUpdate?: (options?: { channel?: DesktopReleaseChannel; scope?: 'web-core' | 'full' }) => Promise<DesktopUpdateResponse>;
   applyUpdate?: (options?: { channel?: DesktopReleaseChannel; scope?: 'web-core' | 'full' }) => Promise<DesktopUpdateResponse>;
   setUpdateSettings?: (settings: DesktopUpdateSettings) => Promise<DesktopResponse>;
+  /** Optional host-side desktop update/autostart settings. */
+  getDesktopSettings?: DesktopSettingsBridge['getDesktopSettings'];
+  checkForUpdate?: DesktopSettingsBridge['checkForUpdate'];
+  installUpdate?: DesktopSettingsBridge['installUpdate'];
+  setAutoDownload?: DesktopSettingsBridge['setAutoDownload'];
+  setAutoSilent?: DesktopSettingsBridge['setAutoSilent'];
+  setAutostart?: DesktopSettingsBridge['setAutostart'];
+  setCloseToTray?: DesktopSettingsBridge['setCloseToTray'];
 };
 
 export class DesktopBridgeError extends Error {
