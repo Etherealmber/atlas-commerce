@@ -2,6 +2,7 @@ import { getToken } from '../auth';
 import { getCachedFingerprint } from '../fingerprint';
 import { BASE } from '../api';
 import { uiToast } from '../components/AppDialogs';
+import { beginBusyWork } from './desktopBusyState';
 
 const inFlight = new Set<string>();
 const EXPORT_TIMEOUT_MS = 120_000;
@@ -19,6 +20,7 @@ export async function downloadExport(path: string, filename: string): Promise<bo
     return false;
   }
   inFlight.add(key);
+  const endBusy = beginBusyWork('pending-transfer');
   const controller = new AbortController();
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -69,5 +71,6 @@ export async function downloadExport(path: string, filename: string): Promise<bo
   } finally {
     clearTimeout(timer);
     inFlight.delete(key);
+    endBusy();
   }
 }

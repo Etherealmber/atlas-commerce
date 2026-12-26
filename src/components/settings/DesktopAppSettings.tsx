@@ -2,7 +2,11 @@ import { useEffect, useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import Select from '../ui/Select';
 import {
+  clampOfflineSettings,
+  DEFAULT_OFFLINE_SETTINGS,
   getDesktopSettingsBridge,
+  MAX_OFFLINE_LIMIT_MB,
+  type DesktopOfflineSettings,
   type DesktopSettingsBridge,
   type DesktopSettingsView,
 } from '../../lib/desktopHost';
@@ -56,6 +60,24 @@ const readShellPreferences = (): ShellPreferences => {
   }
 };
 
+const OFFLINE_SETTINGS_KEY = 'atlas-desktop-offline-settings';
+type OfflineSettings = DesktopOfflineSettings;
+const readOfflineSettings = (): OfflineSettings => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(OFFLINE_SETTINGS_KEY) || '{}');
+    return clampOfflineSettings(raw);
+  } catch {
+    return DEFAULT_OFFLINE_SETTINGS;
+  }
+};
+const writeOfflineSettings = (next: OfflineSettings) => {
+  try {
+    localStorage.setItem(OFFLINE_SETTINGS_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+};
+
 /**
  * The single UI for the Wry host's desktop update policy and login-item state.
  * Every action goes through the typed window.atlasDesktop settings bridge;
@@ -68,6 +90,7 @@ export default function DesktopAppSettings() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [shellPreferences, setShellPreferences] = useState(readShellPreferences);
+  const [offlineSettings, setOfflineSettings] = useState(readOfflineSettings);
 
   const saveShellPreferences = (next: ShellPreferences) => {
     setShellPreferences(next);
@@ -78,6 +101,42 @@ export default function DesktopAppSettings() {
       setError('Les préférences de la barre n’ont pas pu être enregistrées.');
     }
   };
+
+  const saveOfflineSettings = (next: OfflineSettings) => {
+    const clamped = clampOfflineSettings(next);
+    setOfflineSettings(clamped);
+    writeOfflineSettings(clamped);
+    if (bridge?.setOfflineSettings) {
+      Promise.resolve(bridge.setOfflineSettings(clamped))
+        .then((synced) => {
+          if (synced) {
+            const merged = clampOfflineSettings({ ...clamped, ...synced });
+            setOfflineSettings(merged);
+            writeOfflineSettings(merged);
+          }
+          setNotice('Paramètres hors ligne enregistrés.');
+        })
+        .catch((cause) => setError(errorText(cause)));
+    } else {
+      setNotice('Paramètres hors ligne enregistrés.');
+    }
+  };
+
+  useEffect(() => {
+    if (!bridge?.getOfflineSettings) return;
+    let disposed = false;
+    Promise.resolve(bridge.getOfflineSettings())
+      .then((synced) => {
+        if (disposed || !synced) return;
+        const merged = clampOfflineSettings({ ...readOfflineSettings(), ...synced });
+        setOfflineSettings(merged);
+        writeOfflineSettings(merged);
+      })
+      .catch(() => {
+        /* browser/local fallback stays active */
+      });
+    return () => { disposed = true; };
+  }, [bridge]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -120,7 +179,6 @@ export default function DesktopAppSettings() {
     }
   };
 
-  if (!bridge) return null;
 
   const phase = view?.phase || 'idle';
   const percent =
@@ -133,6 +191,7 @@ export default function DesktopAppSettings() {
     <section
       className="card"
       data-atlas-desktop-settings="true"
+      data-atlas-offline-mode={offlineSettings.offlineMode ? 'true' : 'false'}
       aria-labelledby="atlas-desktop-app-settings-title"
       style={{ padding: 16, marginBottom: 16 }}
     >
@@ -175,7 +234,7 @@ export default function DesktopAppSettings() {
         </p>
       )}
 
-      {!view ? (
+      {!bridge ? null : !view ? (
         <p role="status" style={{ color: 'var(--muted)', fontSize: 13, margin: '14px 0 0' }}>
           Chargement des paramètres de l’application…
         </p>
@@ -231,7 +290,11 @@ export default function DesktopAppSettings() {
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+          {offlineSettings.offlineMode ? (
+            <p role="status" style={{ color: 'var(--muted)', fontSize: 13, margin: '12px 0 0' }}>
+              Mode hors ligne actif : la vérification et l’installation des mises à jour cloud sont masquées.
+            </p>
+          ) : (<div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
             <button
               type="button"
               className="secondary"
@@ -262,7 +325,7 @@ export default function DesktopAppSettings() {
               <Download size={14} aria-hidden="true" />
               {busy === 'install' ? 'Installation…' : 'Installer la mise à jour'}
             </button>
-          </div>
+          </div>)}
 
           <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
             <fieldset
@@ -504,6 +567,84 @@ export default function DesktopAppSettings() {
           </div>
         </>
       )}
+
+      <div
+        style={{
+          borderTop: '1px solid var(--ac-line)',
+          marginTop: 16,
+          paddingTop: 14,
+        }}
+      >
+        <h3 style={{ fontSize: 14, margin: 0 }}>Mode hors ligne et limites de stockage</h3>
+        <p style={{ fontSize: 12, color: 'var(--muted)', margin: '4px 0 0', lineHeight: 1.5 }}>
+          Ces préférences sont synchronisées avec l’application de bureau si la passerelle est
+          disponible, sinon conservées localement à ce profil. En mode hors ligne, les contrôles
+          nécessitant le cloud ou la base de données sont masqués.
+        </p>
+        <div style={{ display: 'grid', gap: 10, marginTop: 12 }}>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: 10,
+              fontSize: 13,
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={offlineSettings.offlineMode}
+              onChange={() =>
+                saveOfflineSettings({ ...offlineSettings, offlineMode: !offlineSettings.offlineMode })
+              }
+            />
+            <span>
+              <strong>Mode hors ligne</strong>
+              <span style={{ display: 'block', color: 'var(--muted)', fontSize: 12 }}>
+                Désactive les contrôles dépendant du cloud ou de la base de données.
+              </span>
+            </span>
+          </label>
+
+          <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>
+            <span>
+              <strong>Limite du cache (Mo)</strong>
+            </span>
+            <input
+              type="number"
+              min={0}
+              max={MAX_OFFLINE_LIMIT_MB}
+              value={offlineSettings.cacheLimitMb}
+              onChange={(e) =>
+                saveOfflineSettings({
+                  ...offlineSettings,
+                  cacheLimitMb: clampOfflineSettings({ cacheLimitMb: e.target.value }).cacheLimitMb,
+                })
+              }
+              style={{ maxWidth: 160 }}
+            />
+          </label>
+
+          <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>
+            <span>
+              <strong>Limite de stockage (Mo)</strong>
+            </span>
+            <input
+              type="number"
+              min={0}
+              max={MAX_OFFLINE_LIMIT_MB}
+              value={offlineSettings.storageLimitMb}
+              onChange={(e) =>
+                saveOfflineSettings({
+                  ...offlineSettings,
+                  storageLimitMb: clampOfflineSettings({ storageLimitMb: e.target.value }).storageLimitMb,
+                })
+              }
+              style={{ maxWidth: 160 }}
+            />
+          </label>
+        </div>
+      </div>
     </section>
   );
 }

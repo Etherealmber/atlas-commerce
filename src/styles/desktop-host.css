@@ -1,3 +1,23 @@
+/* Native shell: hide duplicate web-only floating chrome; native top bar owns these. */
+html.atlas-native-shell .ac-desktop-top-row .ac-topbar-pill,
+html[data-atlas-native-shell="true"] .ac-desktop-top-row .ac-topbar-pill,
+html.atlas-native-shell .ac-floating-topbar-pill,
+html[data-atlas-native-shell="true"] .ac-floating-topbar-pill {
+  display: none !important;
+}
+
+/* Native shell: compact login, no duplicate language footer (native menu owns language). */
+html.atlas-native-shell .atlas-login-page .ac-login-lang,
+html[data-atlas-native-shell="true"] .atlas-login-page .ac-login-lang {
+  display: none !important;
+}
+
+html.atlas-native-shell .atlas-login,
+html[data-atlas-native-shell="true"] .atlas-login {
+  overflow: hidden !important;
+  max-height: 100vh !important;
+}
+
 /*
  * Native desktop-host presentation owned by the web core.
  * The native top bar is additive: the floating web dock remains visible below it.
@@ -197,4 +217,16 @@ html[data-theme="dark"] .ac-floating-tooltip {
     content: none !important;
     display: none !important;
   }
+}
+
+/* Native sidebar mode: hide all web floating chrome; page owns its actions. */
+html.atlas-native-sidebar .ac-desktop-dock,
+html[data-atlas-native-sidebar="true"] .ac-desktop-dock,
+html.atlas-native-sidebar .ac-desktop-top-row,
+html[data-atlas-native-sidebar="true"] .ac-desktop-top-row,
+html.atlas-native-sidebar .desktop-catalog-actions-slot,
+html[data-atlas-native-sidebar="true"] .desktop-catalog-actions-slot,
+html.atlas-native-sidebar .mobile-dock,
+html[data-atlas-native-sidebar="true"] .mobile-dock {
+  display: none !important;
 }

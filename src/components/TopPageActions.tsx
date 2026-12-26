@@ -19,6 +19,9 @@ export default function TopPageActions({ children, enabled = true }: { children:
     const dock = column?.querySelector<HTMLElement>('.ac-desktop-dock');
     const update = () => {
       let next: HTMLElement | null = null;
+      const nativeSidebar = document.documentElement.classList.contains('atlas-native-sidebar')
+        || document.documentElement.getAttribute('data-atlas-native-sidebar') === 'true';
+      if (nativeSidebar) { setTarget(null); return; }
       if (enabled && slot && column && dock && window.innerWidth >= 1500) {
         const items = Array.from(actions.children) as HTMLElement[];
         const visible = items.filter(item => getComputedStyle(item).display !== 'none');

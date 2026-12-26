@@ -214,8 +214,11 @@ export default function Settings() {
   // v0.9.3 — payroll / fec / dunning avaient un panneau mais retombaient sur profile.
   const VALID_TABS = new Set(['profile', 'agent', 'company', 'attendance', 'payroll', 'fec', 'legal', 'invoicing', 'dunning', 'documents', 'warehouse', 'categories', 'integrations', 'provider-health', 'app', 'desktop', 'admin', 'audit', 'database']);
   const desktopBridgeAvailable = getDesktopSettingsBridge() !== null;
+  // The desktop tab hosts both the settings-bridge controls and the IPC v2
+  // web-core update section, so it is available when either bridge exists.
+  const desktopTabAvailable = desktopBridgeAvailable || isDesktopUpdatesAvailable();
   const tabFromUrl = searchParams.get('tab') || 'profile';
-  const activeTab = VALID_TABS.has(tabFromUrl) && (tabFromUrl !== 'desktop' || desktopBridgeAvailable) ? tabFromUrl : 'profile';
+  const activeTab = VALID_TABS.has(tabFromUrl) && (tabFromUrl !== 'desktop' || desktopTabAvailable) ? tabFromUrl : 'profile';
   // Provider diagnostics remain owner-only even though legacy admins can access
   // the broader Database and API & Keys settings.
   const canViewProviderHealth = getRole() === 'owner';
@@ -971,7 +974,7 @@ export default function Settings() {
     { id: 'profile', label: 'Mon profil', group: 'Vous', icon: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z' },
     // v0.7.7 — onglet dédié Atlas Agent : visible par tous (mémoire perso), sections org gated
           { id: 'agent', label: 'Atlas Agent', group: 'Vous', icon: 'M12 8V4H8M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM2 14h2M20 14h2M15 13v2M9 13v2' },
-    ...(desktopBridgeAvailable ? [{ id: 'desktop', label: 'Application de bureau', group: 'Vous', icon: 'M4 4h16v12H4zM8 20h8M12 16v4' }] : []),
+    ...(desktopTabAvailable ? [{ id: 'desktop', label: 'Application de bureau', group: 'Vous', icon: 'M4 4h16v12H4zM8 20h8M12 16v4' }] : []),
     // stock / user: profile only — no company, legal, bank, warehouse, etc.
     ...(officeSettings ? [
       { id: 'company', label: 'Société', group: 'Entreprise', icon: 'M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6' },
@@ -2998,18 +3001,16 @@ export default function Settings() {
 
       
       
-      {isDesktopUpdatesAvailable() && activeTab === 'profile' && (
-        <DesktopWebCoreUpdateSection />
-      )}
       {activeTab === 'app' && (canAccessAdminSettings() || isOwner) && (
         <div>
           <AppUpdatePanel />
         </div>
       )}
 
-      {activeTab === 'desktop' && desktopBridgeAvailable && (
+      {activeTab === 'desktop' && desktopTabAvailable && (
         <div data-atlas-settings-panel="desktop">
-          <DesktopAppSettings />
+          {desktopBridgeAvailable && <DesktopAppSettings />}
+          <DesktopWebCoreUpdateSection />
         </div>
       )}
 

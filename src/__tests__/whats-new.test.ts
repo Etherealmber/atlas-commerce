@@ -75,7 +75,7 @@ describe('WhatsNew releases', () => {
   it('publishes 0.9.3 and retains the unchanged 0.9.2, 0.9.1 and 0.9.0 notes', () => {
     expect(DISPLAY_VERSION).toBe('0.9.8');
     expect(RELEASE_VISIBLE_CAP).toBe('0.9.8');
-    expect(APP_VERSION).toBe('0.9.9-alpha.1');
+    expect(APP_VERSION).toBe('0.9.9-alpha.2');
     expect(PLANNED_RELEASE_DATE).toBe('2026-10-20');
     expect(RELEASES[0].version).toBe('0.9.8');
     expect(WHATS_NEW_VERSION).toBe(RELEASES[0].version);

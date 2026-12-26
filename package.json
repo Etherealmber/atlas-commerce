@@ -1,7 +1,7 @@
 {
   "name": "atlas-commerce",
   "private": true,
-  "version": "0.9.9-alpha.1",
+  "version": "0.9.9-alpha.2",
   "type": "module",
   "description": "Atlas Commerce — stock, devis, factures (web + Capacitor Android)",
   "author": "Etherealmber",
