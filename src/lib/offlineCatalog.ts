@@ -199,12 +199,15 @@ export async function flushOutbox(
   return { sent, failed };
 }
 
+import { isStrictOfflineMode } from './offlineMode';
+
 export { isOnline } from './networkStatus';
 
 
 
 /** Request Background Sync so offline scans flush when connectivity returns */
 async function requestBackgroundSync(tag = 'atlas-outbox-sync'): Promise<boolean> {
+  if (isStrictOfflineMode()) return false;
   try {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
     const reg = await navigator.serviceWorker.ready;

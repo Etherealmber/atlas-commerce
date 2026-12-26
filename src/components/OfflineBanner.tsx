@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { isOnline } from '../lib/networkStatus';
+import { useStrictOfflineMode } from '../lib/useOfflineMode';
 
 /** In-app offline screen — not the browser's default offline page */
 export default function OfflineBanner() {
   const [online, setOnline] = useState(() => isOnline());
+  const strictOffline = useStrictOfflineMode();
 
   useEffect(() => {
     const on = () => { setOnline(true); };
@@ -15,6 +17,29 @@ export default function OfflineBanner() {
       window.removeEventListener('offline', off);
     };
   }, []);
+
+  if (strictOffline) {
+    return (
+      <div
+        className="atlas-offline-strict"
+        role="status"
+        data-atlas-strict-offline-banner="true"
+        style={{
+          margin: '8px auto',
+          padding: '8px 12px',
+          maxWidth: 760,
+          borderRadius: 10,
+          border: '1px solid var(--ac-line, #e5e2dc)',
+          background: 'var(--ac-bg, #fff)',
+          fontSize: 13,
+          textAlign: 'center',
+        }}
+      >
+        <strong>Mode hors ligne actif</strong> — fonctions cloud, base de données distante,
+        Atlas Agent et mises à jour automatiques désactivés. Vos données locales restent disponibles.
+      </div>
+    );
+  }
 
   if (online) return null;
 

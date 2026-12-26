@@ -1,4 +1,5 @@
 import { dedupedGet } from './perf';
+import { isStrictOfflineMode } from './offlineMode';
 
 /** GitHub publication instants are UTC; Intl formats in the device timezone. */
 export function releaseAge(iso: string, lang: string, now = new Date()): { label: string; title: string } | null {
@@ -35,6 +36,7 @@ class PartialReleasesError extends Error {
 }
 
 export async function fetchGithubReleaseTimes(): Promise<Record<string, string>> {
+  if (isStrictOfflineMode()) return {};
   try {
     return await dedupedGet('public:github:release-times', async () => {
       const times: Record<string, string> = {};

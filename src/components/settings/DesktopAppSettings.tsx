@@ -3,13 +3,17 @@ import { Download, RefreshCw } from 'lucide-react';
 import Select from '../ui/Select';
 import {
   clampOfflineSettings,
-  DEFAULT_OFFLINE_SETTINGS,
   getDesktopSettingsBridge,
   MAX_OFFLINE_LIMIT_MB,
   type DesktopOfflineSettings,
   type DesktopSettingsBridge,
   type DesktopSettingsView,
 } from '../../lib/desktopHost';
+import {
+  refreshOfflineSettingsFromBridge,
+  saveOfflineSettings as persistOfflineSettings,
+} from '../../lib/offlineMode';
+import { useOfflineMode } from '../../lib/useOfflineMode';
 
 const PHASE_LABEL: Record<string, string> = {
   idle: 'Aucune vérification en cours',
@@ -60,22 +64,15 @@ const readShellPreferences = (): ShellPreferences => {
   }
 };
 
-const OFFLINE_SETTINGS_KEY = 'atlas-desktop-offline-settings';
 type OfflineSettings = DesktopOfflineSettings;
-const readOfflineSettings = (): OfflineSettings => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(OFFLINE_SETTINGS_KEY) || '{}');
-    return clampOfflineSettings(raw);
-  } catch {
-    return DEFAULT_OFFLINE_SETTINGS;
-  }
-};
-const writeOfflineSettings = (next: OfflineSettings) => {
-  try {
-    localStorage.setItem(OFFLINE_SETTINGS_KEY, JSON.stringify(next));
-  } catch {
-    // ignore
-  }
+
+const SYNC_LABEL: Record<string, string> = {
+  idle: 'En attente de la passerelle de bureau',
+  local: 'Enregistré localement (hors application de bureau)',
+  syncing: 'Enregistrement auprès de l’application de bureau…',
+  synced: 'Synchronisé avec l’application de bureau',
+  unsupported: 'Passerelle hors ligne indisponible sur cet hôte',
+  error: 'Échec de la synchronisation avec l’application de bureau',
 };
 
 /**
@@ -90,7 +87,8 @@ export default function DesktopAppSettings() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [shellPreferences, setShellPreferences] = useState(readShellPreferences);
-  const [offlineSettings, setOfflineSettings] = useState(readOfflineSettings);
+  const offlineState = useOfflineMode();
+  const offlineSettings = offlineState.settings;
 
   const saveShellPreferences = (next: ShellPreferences) => {
     setShellPreferences(next);
@@ -104,39 +102,23 @@ export default function DesktopAppSettings() {
 
   const saveOfflineSettings = (next: OfflineSettings) => {
     const clamped = clampOfflineSettings(next);
-    setOfflineSettings(clamped);
-    writeOfflineSettings(clamped);
-    if (bridge?.setOfflineSettings) {
-      Promise.resolve(bridge.setOfflineSettings(clamped))
-        .then((synced) => {
-          if (synced) {
-            const merged = clampOfflineSettings({ ...clamped, ...synced });
-            setOfflineSettings(merged);
-            writeOfflineSettings(merged);
-          }
+    setNotice('');
+    setError('');
+    void persistOfflineSettings(clamped)
+      .then(({ syncState }) => {
+        if (syncState === 'synced' || syncState === 'local') {
           setNotice('Paramètres hors ligne enregistrés.');
-        })
-        .catch((cause) => setError(errorText(cause)));
-    } else {
-      setNotice('Paramètres hors ligne enregistrés.');
-    }
+        } else if (syncState === 'unsupported' || syncState === 'error') {
+          setError('Les paramètres hors ligne ne sont pas confirmés par l’application de bureau.');
+        }
+      })
+      .catch((cause) => setError(errorText(cause)));
   };
 
   useEffect(() => {
-    if (!bridge?.getOfflineSettings) return;
-    let disposed = false;
-    Promise.resolve(bridge.getOfflineSettings())
-      .then((synced) => {
-        if (disposed || !synced) return;
-        const merged = clampOfflineSettings({ ...readOfflineSettings(), ...synced });
-        setOfflineSettings(merged);
-        writeOfflineSettings(merged);
-      })
-      .catch(() => {
-        /* browser/local fallback stays active */
-      });
-    return () => { disposed = true; };
-  }, [bridge]);
+    // Actively read offlineMode, cacheLimitMb and storageLimitMb from the host.
+    void refreshOfflineSettingsFromBridge();
+  }, []);
 
   useEffect(() => {
     if (!bridge) return;
@@ -399,7 +381,7 @@ export default function DesktopAppSettings() {
               <input
                 type="checkbox"
                 checked={view.autoDownload}
-                disabled={!!busy}
+                disabled={!!busy || offlineSettings.offlineMode}
                 onChange={() =>
                   void perform(
                     'autoDownload',
@@ -428,7 +410,7 @@ export default function DesktopAppSettings() {
               <input
                 type="checkbox"
                 checked={view.autoSilent}
-                disabled={!!busy}
+                disabled={!!busy || offlineSettings.offlineMode}
                 onChange={() =>
                   void perform(
                     'autoSilent',
@@ -605,6 +587,16 @@ export default function DesktopAppSettings() {
               </span>
             </span>
           </label>
+
+          <p
+            role="status"
+            data-atlas-offline-sync-status={offlineState.syncState}
+            style={{ fontSize: 12, color: 'var(--muted)', margin: 0 }}
+          >
+            Statut de synchronisation : <strong>{SYNC_LABEL[offlineState.syncState] || offlineState.syncState}</strong>
+            {offlineState.lastSyncedAt ? ` · ${new Date(offlineState.lastSyncedAt).toLocaleTimeString('fr-FR')}` : ''}
+            {offlineState.syncError ? ` · ${offlineState.syncError}` : ''}
+          </p>
 
           <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>
             <span>

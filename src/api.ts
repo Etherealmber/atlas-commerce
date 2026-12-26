@@ -20,6 +20,17 @@ import { noteProxyOffline, noteProxyOnline } from './lib/networkStatus';
 import { uiToast } from './components/AppDialogs';
 import { dedupedGet, invalidateGetCache, peekFreshGet } from './lib/perf';
 import { desktopFetch } from './lib/desktopBridge';
+import { isStrictOfflineMode, OFFLINE_MODE_ERROR_CODE } from './lib/offlineMode';
+
+/** Throw when strict desktop offline mode blocks any remote request. */
+function assertNetworkAllowed(): void {
+  if (isStrictOfflineMode()) {
+    throw Object.assign(new Error('Mode hors ligne actif : accès réseau désactivé.'), {
+      code: OFFLINE_MODE_ERROR_CODE,
+      status: 0,
+    });
+  }
+}
 
 /** Only fixed, bounded diagnostic values from the server are reported. */
 export function schemaInitializingStack(details: any): string {
@@ -103,6 +114,7 @@ function syncDemoIdleDeadline(response: Response, token: string | null): void {
 }
 
 async function requestRaw<T>(path: string, options?: RequestInit & { silent?: boolean; onAgentEvent?: (event: string, data: any) => void }): Promise<T> {
+  assertNetworkAllowed();
   const token = getToken();
   const requestBase = getApiBase();
   let requestToken = token;
@@ -1047,6 +1059,7 @@ export const api = {
   saveAlertSetting: (body: any) => request('/api/atlas/alerts', { method: 'POST', body: JSON.stringify(body) }),
   labelUrl: (id: number) => `/api/products/${id}/label.svg`,
   fetchLabelSvg: async (id: number): Promise<string> => {
+    assertNetworkAllowed();
     const token = getToken();
     const fp = await getCachedFingerprint().catch(() => 'none');
     const headers: Record<string, string> = { 'X-Device-Fingerprint': fp };
@@ -1089,6 +1102,7 @@ export const api = {
   exportMonthPack: (month: string, format: 'json' | 'csv' = 'json') => {
     const qs = new URLSearchParams({ month, format });
     return (async () => {
+      assertNetworkAllowed();
       const token = getToken();
       const fp = await getCachedFingerprint();
       const res = await fetch(`${getApiBase()}/api/export/month-pack?${qs}`, {
@@ -1433,6 +1447,7 @@ export const api = {
     }
     // CSV: return blob download via fetch with auth
     return (async () => {
+      assertNetworkAllowed();
       const token = getToken();
       const res = await fetch(`${getApiBase()}/api/admin/audit/export?${qs}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},

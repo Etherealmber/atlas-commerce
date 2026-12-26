@@ -10,6 +10,7 @@ import {
 } from '../../lib/webCoreUpdates';
 import { shortCommitSha, type WebCoreReleaseManifest } from '../../lib/webCoreReleaseManifest';
 import type { DesktopReleaseChannel } from '../../lib/desktopBridge';
+import { useStrictOfflineMode } from '../../lib/useOfflineMode';
 import Select from '../ui/Select';
 
 const fmtDate = (iso: string | null | undefined): string => {
@@ -25,6 +26,7 @@ const fmtDate = (iso: string | null | undefined): string => {
  * public and fetched without any token, cookie or localStorage credential.
  */
 export default function DesktopWebCoreUpdateSection() {
+  const strictOffline = useStrictOfflineMode();
   const [status, setStatus] = useState<WebCoreUpdateStatus | null>(null);
   const [release, setRelease] = useState<WebCoreReleaseManifest | null>(null);
   const [loading, setLoading] = useState(false);
@@ -36,7 +38,7 @@ export default function DesktopWebCoreUpdateSection() {
   const [channel, setChannel] = useState<DesktopReleaseChannel>('release');
 
   const load = useCallback(async () => {
-    if (!isDesktopUpdatesAvailable()) return;
+    if (!isDesktopUpdatesAvailable() || strictOffline) return;
     setLoading(true);
     const [nextStatus, latestRelease] = await Promise.all([
       getWebCoreUpdateStatus(),
@@ -46,11 +48,21 @@ export default function DesktopWebCoreUpdateSection() {
     setRelease(latestRelease);
     if (nextStatus?.channel && nextStatus.channel !== channel) setChannel(nextStatus.channel);
     setLoading(false);
-  }, [channel]);
+  }, [channel, strictOffline]);
 
   useEffect(() => { void load(); }, [load]);
 
   if (!isDesktopUpdatesAvailable()) return null;
+  if (strictOffline) {
+    return (
+      <div className="card" style={{ marginBottom: 16, padding: 16 }} data-desktop-updates data-desktop-updates-offline="true">
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Mise à jour web-core</h2>
+        <p role="status" style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.5, marginTop: 4 }}>
+          Mode hors ligne actif : la vérification et l’installation des mises à jour sont désactivées.
+        </p>
+      </div>
+    );
+  }
 
   const webCoreAvailable = !!status?.webCoreUpdateAvailable || (
     !!release && !!status?.webVersion && (

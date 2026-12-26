@@ -12,6 +12,8 @@ import {
   type DesktopUpdateState,
 } from './desktopBridge';
 import type { ReleaseChannel } from './releaseManifest';
+import { isStrictOfflineMode } from './offlineMode';
+import { getDesktopBusyState } from './desktopBusyState';
 import {
   WEB_CORE_RELEASES_API_URL,
   WEB_CORE_TAG_RE,
@@ -93,6 +95,7 @@ function safeFetch(url: string, accept: string, signal?: AbortSignal): Promise<R
 export async function fetchLatestWebCoreRelease(
   options: FetchWebCoreReleaseOptions | AbortSignal = {},
 ): Promise<WebCoreReleaseManifest | null> {
+  if (isStrictOfflineMode()) return null;
   try {
     const isSignal = !!options && typeof options === 'object' && 'aborted' in options;
     const opts: FetchWebCoreReleaseOptions = isSignal ? { signal: options as AbortSignal } : options;
@@ -145,6 +148,8 @@ async function updateAction(
   action: 'checkUpdate' | 'applyUpdate',
   channel?: DesktopReleaseChannel,
 ): Promise<WebCoreUpdateStatus | null> {
+  // Never run update checks/actions while strict offline or while work is busy.
+  if (isStrictOfflineMode() || getDesktopBusyState().busy) return null;
   const bridge = getDesktopBridge();
   if (!bridge) return null;
   const method = bridge[action];
@@ -168,6 +173,7 @@ export function applyDesktopUpdate(scope: DesktopUpdateScope, channel?: DesktopR
 
 /** Save autostart / auto-download / silent update settings on the desktop host. */
 export async function saveDesktopUpdateSettings(settings: DesktopUpdateSettings): Promise<boolean> {
+  if (isStrictOfflineMode()) return false;
   const bridge = getDesktopBridge();
   if (!bridge) return false;
   if (typeof bridge.setUpdateSettings === 'function') {
