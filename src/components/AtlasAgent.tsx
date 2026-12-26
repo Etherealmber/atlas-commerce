@@ -2,6 +2,7 @@ import { MessageSquare as FollowMessageSquare } from 'lucide-react';
 import { X as TriageX } from 'lucide-react';
 import { Check as SweepCheck, RefreshCw as SweepRefreshCw, X as SweepX } from 'lucide-react';
 import { useAgentPreferences } from '../lib/useAgentPreferences';
+import { useStrictOfflineMode } from '../lib/useOfflineMode';
 import { exportProgress, exportReasoning, type ProgressEntry, type SavedProgress } from '../lib/agentExportActivity';
 import AgentPageScrollbar from './agent/AgentPageScrollbar';
 import { useLang } from '../i18n/core';
@@ -601,8 +602,10 @@ export default function AtlasAgent() {
   const location = useLocation();
   const navigate = useNavigate();
   const page = pageMeta(location.pathname);
+  const strictOffline = useStrictOfflineMode();
+  // Strict desktop offline mode hides Atlas Agent completely (no launcher, panel or queries).
   // Hide the panel and launcher on informational/settings pages without unmounting drafts.
-  const hideAgent = ['/settings', '/about', '/whats-new', '/login', '/welcome', '/privacy', '/terms', '/licenses'].some(
+  const hideAgent = strictOffline || ['/settings', '/about', '/whats-new', '/login', '/welcome', '/privacy', '/terms', '/licenses'].some(
     (p) => location.pathname === p || location.pathname.startsWith(p + '/'),
   );
   const stockOnly = isStockRole();
@@ -665,7 +668,7 @@ export default function AtlasAgent() {
     try { return sessionStorage.getItem('atlas-agent-blocked-seen') === '1'; } catch { return true; }
   });
   useEffect(() => {
-    if (!open) return;
+    if (!open || strictOffline) return;
     let alive = true;
     (async () => {
       try {
@@ -674,9 +677,14 @@ export default function AtlasAgent() {
       } catch { /* offline: permissive */ }
     })();
     return () => { alive = false; };
-  }, [open]);
+  }, [open, strictOffline]);
   useEffect(() => {
     const onOpen = (e: Event) => {
+      if (strictOffline) {
+        setOpen(false);
+        try { document.documentElement.classList.remove('atlas-agent-docked'); } catch { /* */ }
+        return;
+      }
       const detail = (e as CustomEvent)?.detail;
       const next = detail?.open !== false;
       setOpen(next);
@@ -687,7 +695,7 @@ export default function AtlasAgent() {
     };
     window.addEventListener('atlas-agent-open', onOpen as EventListener);
     return () => window.removeEventListener('atlas-agent-open', onOpen as EventListener);
-  }, [hideAgent]);
+  }, [hideAgent, strictOffline]);
 
   // Mobile: close drawer when navigating away from /m/agent (or any route change if not agent tab)
   useEffect(() => {
@@ -861,7 +869,7 @@ export default function AtlasAgent() {
   // Load R2 before any write. A cached pending edit may only be sent when its
   // recorded base version still matches; a different device wins otherwise.
   useEffect(() => {
-    if (!open) return;
+    if (!open || strictOffline) return;
     let cancelled = false;
     const user = scopeUser();
     const state = { id: threadId, user, sameSession: captureBoundSession(), ready: false, version: null as string | null, baseline: '', inFlight: false, blocked: false, storage: '', failure: 'offline' as 'conflict' | 'offline' | 'recovery' | 'too-large' };
@@ -948,17 +956,17 @@ export default function AtlasAgent() {
       }
     })();
     return () => { cancelled = true; if (syncRef.current === state) syncRef.current = null; };
-  }, [threadId, open, reloadThread]);
+  }, [threadId, open, reloadThread, strictOffline]);
 
   useEffect(() => {
-    if (!open) { setImageCapability(null); setWebSearchAvailable(false); setConfirmWebSearch(false); return; }
+    if (!open || strictOffline) { setImageCapability(null); setWebSearchAvailable(false); setConfirmWebSearch(false); return; }
     let cancelled = false;
     const sameSession = captureBoundSession();
     void api.assistStatus().then(result => {
       if (!cancelled && sameSession()) { setImageCapability(result.data?.agent_history || null); setWebSearchAvailable(result.data?.web_search === true); }
     }).catch(() => { if (!cancelled) { setImageCapability(null); setWebSearchAvailable(false); } });
     return () => { cancelled = true; };
-  }, [open]);
+  }, [open, strictOffline]);
 
   // Decrypted preview objects are held only in component memory, never in the
   // snapshot/local cache. Refetching is fenced by account, thread and version.
@@ -977,7 +985,7 @@ export default function AtlasAgent() {
   }, [threadId, open, loadingThread, syncEpoch, previewRefsKey, imageCapability]);
 
   useEffect(() => {
-    if (!open || loadingThread || !msgs.some(m => m.role === 'user')) return;
+    if (!open || strictOffline || loadingThread || !msgs.some(m => m.role === 'user')) return;
     const state = syncRef.current;
     if (!state || state.id !== threadId || !state.sameSession() || !state.ready || !state.storage) return;
     if (state.blocked && state.failure === 'recovery') { setSyncStatus('recovery'); return; }
@@ -1015,11 +1023,11 @@ export default function AtlasAgent() {
       });
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [msgs, threadId, open, busy, loadingThread, syncEpoch]);
+  }, [msgs, threadId, open, busy, loadingThread, syncEpoch, strictOffline]);
 
   // Sync thread list from R2 index when panel opens
   useEffect(() => {
-    if (!open) return;
+    if (!open || strictOffline) return;
     let cancelled = false;
     const historyUser = scopeUser();
     const sameHistorySession = captureBoundSession();
@@ -1060,7 +1068,7 @@ export default function AtlasAgent() {
     return () => {
       cancelled = true;
     };
-  }, [open, historyRetry]);
+  }, [open, historyRetry, strictOffline]);
 
 
   useEffect(() => {
@@ -1114,12 +1122,12 @@ export default function AtlasAgent() {
 
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || strictOffline) return;
     void api.getAgentPermissions().then((r: any) => {
       const m = r?.data?.mode || r?.mode;
       if (m === 'read_only' || m === 'custom' || m === 'full') setAgentPermMode(m);
     }).catch(() => {});
-  }, [open]);
+  }, [open, strictOffline]);
 
   const applyAction = useCallback(
     async (action: LocalAction, confirmed = false) => {
@@ -1369,12 +1377,12 @@ export default function AtlasAgent() {
   }, [msgs, open, hideAgent]);
 
   useEffect(() => {
-    if (!open || !agentPolicy || agentPolicy.isAdmin || (!quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) && !quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) return;
+    if (!open || strictOffline || !agentPolicy || agentPolicy.isAdmin || (!quotaReached(quotaCommitted(agentPolicy.dailyUsed, agentPolicy.dailyReserved), agentPolicy.dailyLimit) && !quotaReached(quotaCommitted(agentPolicy.weeklyUsed, agentPolicy.weeklyReserved), agentPolicy.weeklyLimit))) return;
     let active = true;
     const sameSession = captureBoundSession();
     const timer = window.setInterval(() => { void api.getAgentPolicy().then((res: any) => { if (active && sameSession() && res?.data) setAgentPolicy(normalizeAgentPolicy(res.data)); }).catch(() => {}); }, 60_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [open, agentPolicy]);
+  }, [open, agentPolicy, strictOffline]);
 
   const send = useCallback(
     async (raw?: string, isRetry = false, retryAtIndex?: number) => {

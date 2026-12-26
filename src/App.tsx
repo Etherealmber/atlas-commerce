@@ -46,6 +46,8 @@ import { TopbarUserMenu } from './components/shell/TopbarUserMenu';
 import { RailTooltip } from './components/shell/RailTooltip';
 import { invalidateAvatarCache } from './lib/avatarCache';
 import { useProfileWarm, useProfileTick } from './lib/useProfileWarm';
+import { useStrictOfflineMode } from './lib/useOfflineMode';
+import { isStrictOfflineMode } from './lib/offlineMode';
 import { setTheme } from './theme';
 import { DemoProvider, GatedDemoChrome } from './context/DemoContext';
 const Welcome = lazyRetry(() => import('./pages/Welcome'));
@@ -159,6 +161,7 @@ const PAGE_PREFETCHERS: Record<string, () => Promise<unknown>> = {
 };
 
 function prefetchPage(pathname: string): void {
+  if (isStrictOfflineMode()) return;
   const path = pathname.replace(/\/+$/, '') || '/';
   const load = PAGE_PREFETCHERS[path === '/' ? '/dashboard' : path];
   if (load) void load().catch(() => {});
@@ -647,6 +650,7 @@ function SettingsSurfaceOrPage({ isSettings, children }: { isSettings: boolean; 
 function DesktopShell() {
   const navigate = useNavigate();
   const location = useLocation();
+  const strictOffline = useStrictOfflineMode();
   useProfileWarm();
   // v0.7 — topbar/avatar re-render as soon as the profile cache warms.
   useProfileTick();
@@ -885,10 +889,14 @@ function DesktopShell() {
   // badge number always equals the popover's "N alertes" pill. Refreshed with the nav
   // badges (same 15s-throttled cadence) and again whenever the popover opens.
   useEffect(() => {
+    if (strictOffline) {
+      setShellAlerts([]);
+      return;
+    }
     let cancelled = false;
     api.getAlerts().then((r: any) => { if (!cancelled) setShellAlerts(r?.data || []); }).catch(() => { /* keep last */ });
     return () => { cancelled = true; };
-  }, [shellNotifOpen, badges]);
+  }, [shellNotifOpen, badges, strictOffline]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const primaryRailRef = useRef<HTMLElement>(null);
   // The desktop rail stays compact; the existing phone drawer keeps its labels.
@@ -917,6 +925,7 @@ function DesktopShell() {
   }, [locPath]);
 
   useEffect(() => {
+    if (strictOffline) return;
     const run = () => {
       for (const load of Object.values(PAGE_PREFETCHERS)) void load().catch(() => {});
     };
@@ -928,10 +937,11 @@ function DesktopShell() {
     }
     const id = setTimeout(prefetch, 1200);
     return () => { cancelled = true; clearTimeout(id); };
-  }, []);
+  }, [strictOffline]);
 
   // Warm the next page chunk and its main read on hover, focus or touch.
   useEffect(() => {
+    if (strictOffline) return;
     const onIntent = (event: Event) => {
       const target = event.target as Element | null;
       const link = target?.closest?.('a[href]') as HTMLAnchorElement | null;
@@ -950,10 +960,14 @@ function DesktopShell() {
       document.removeEventListener('focusin', onIntent);
       document.removeEventListener('touchstart', onIntent);
     };
-  }, []);
+  }, [strictOffline]);
 
   // Nav notification counts (unpaid, low stock, pending actions…)
   useEffect(() => {
+    if (strictOffline) {
+      setBadges(EMPTY_BADGES);
+      return;
+    }
     let cancelled = false;
     let lastLoadAt = 0;
     let loading = false;
@@ -987,13 +1001,13 @@ function DesktopShell() {
       window.removeEventListener('atlas-nav-badges-refresh', onRefresh as EventListener);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [strictOffline]);
 
   const logout = () => {
     // v0.7.5 — prévient le serveur (appareil « reprenable » 30 j) avant de vider
     void (async () => {
       try {
-        if (!getDesktopBridge()) {
+        if (!getDesktopBridge() && !isStrictOfflineMode()) {
           await Promise.race([api.selfLogout(), new Promise((r) => setTimeout(r, 1500))]);
         }
       } catch { /* */ }
@@ -1566,9 +1580,11 @@ function DesktopShell() {
         </ErrorBoundary>
       </main>
       <MobileBottomNav />
-      <Suspense fallback={/^\/(?:settings|about|whats-new)(?:\/|$)/.test(location.pathname) ? null : <AtlasAgentDesktopFallback />}>
-        <AtlasAgent />
-      </Suspense>
+      {!strictOffline && (
+        <Suspense fallback={/^\/(?:settings|about|whats-new)(?:\/|$)/.test(location.pathname) ? null : <AtlasAgentDesktopFallback />}>
+          <AtlasAgent />
+        </Suspense>
+      )}
       {!location.pathname.startsWith('/login') && !location.pathname.startsWith('/welcome') && (
         <Suspense fallback={null}><GuidedOnboarding /></Suspense>
       )}

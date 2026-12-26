@@ -53,6 +53,7 @@ import { resetWelcome } from '../lib/welcome';
 import { hasUnreadWhatsNew } from '../lib/whatsNew';
 import { focusOverlayState, isFocusOverlayPath } from '../lib/focusOverlay';
 import { getDesktopSettingsBridge } from '../lib/desktopHost';
+import { useStrictOfflineMode } from '../lib/useOfflineMode';
 
 type IconCmp = ComponentType<{ size?: number; strokeWidth?: number; className?: string; 'aria-hidden'?: boolean }>;
 
@@ -138,6 +139,7 @@ export default function FocusSidebar({
     return () => document.removeEventListener('keydown', onKey);
   }, [mobileOpen, onCloseMobile]);
 
+  const strictOffline = useStrictOfflineMode();
   const isSettings = location.pathname === '/settings' || location.pathname.startsWith('/settings/');
   const isWhatsNew = location.pathname === '/whats-new';
   const isAbout = location.pathname === '/about';
@@ -244,7 +246,7 @@ export default function FocusSidebar({
         onClick: () => goSettingsTab('profile'),
       },
     ];
-    if (canCompany) {
+    if (canCompany && !strictOffline) {
       accountItems.push(
         {
           id: 'company',
@@ -272,7 +274,7 @@ export default function FocusSidebar({
       }
     }
 
-    const opsItems: FocusItem[] = canCompany
+    const opsItems: FocusItem[] = canCompany && !strictOffline
       ? [
           {
             id: 'invoicing',
@@ -326,7 +328,7 @@ export default function FocusSidebar({
         ]
       : [];
 
-    const sysItems: FocusItem[] = [
+    const sysItems: FocusItem[] = strictOffline ? [] : [
       {
         id: 'agent',
         label: 'Atlas Agent',
@@ -346,7 +348,7 @@ export default function FocusSidebar({
         onClick: () => goSettingsTab('desktop'),
       });
     }
-    if (canAdmin) {
+    if (canAdmin && !strictOffline) {
       sysItems.push(
         {
           id: 'database',

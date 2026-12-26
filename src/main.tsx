@@ -45,6 +45,7 @@ import { applyDesktopHostMarkers } from './lib/desktopHost';
 import { installNativeShellState } from './lib/nativeShellState';
 import { installDesktopBusyState } from './lib/desktopBusyState';
 import { installIssueReportBridge } from './lib/issueReport';
+import { installOfflineMode } from './lib/offlineMode';
 import { installBootScreen } from './lib/desktopBootScreen';
 import { installTooltipPortal } from './lib/tooltipPortal';
 import './styles/search-profile-polish.css'; /* scoped dialog contrast and layout */
@@ -73,6 +74,9 @@ try {
 } catch { /* ignore */ }
 try {
   installIssueReportBridge();
+} catch { /* ignore */ }
+try {
+  installOfflineMode();
 } catch { /* ignore */ }
 
 // Critical shell colors before React paint (beats stale CSS chunks)

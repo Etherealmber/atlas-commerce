@@ -1,4 +1,5 @@
 import { api, getBase } from '../api';
+import { isStrictOfflineMode } from './offlineMode';
 import { getUsername } from '../auth';
 import {
   enqueueOfflineInventoryOp,
@@ -158,9 +159,10 @@ export async function executeOrQueueOfflineInventoryOp(input: {
 
   // Drain older rows first while holding the same origin-wide lock used by replay.
   // If the head cannot be applied, this operation must join the tail, not overtake it.
-  if (isOnline()) await flushOfflineInventoryOpsLocked(sendQueuedOpViaApi);
+  const strictOffline = isStrictOfflineMode();
+  if (!strictOffline && isOnline()) await flushOfflineInventoryOpsLocked(sendQueuedOpViaApi);
   const hasEarlierRows = (await listOfflineInventoryOps()).length > 0;
-  if (!isOnline() || hasEarlierRows) {
+  if (strictOffline || !isOnline() || hasEarlierRows) {
     if (!hasPlacementSnapshot) throw new Error('Stock/révision non mis en cache pour ce produit. Reconnectez-vous avant le mouvement.');
     await enqueueOfflineInventoryOp({
       ...durableInput,
@@ -225,5 +227,15 @@ export async function executeOrQueueOfflineInventoryOp(input: {
 }
 
 export async function replayOfflineInventoryQueue() {
+  if (isStrictOfflineMode()) {
+    const rows = await listOfflineInventoryOps();
+    return {
+      applied: 0,
+      conflicts: rows.filter((row) => row.status === 'conflict').length,
+      failed: rows.filter((row) => row.status === 'failed').length,
+      blocked: rows.filter((row) => row.status === 'blocked').length,
+      remaining: rows.filter((row) => row.status === 'pending').length,
+    };
+  }
   return flushOfflineInventoryOps(sendQueuedOpViaApi);
 }

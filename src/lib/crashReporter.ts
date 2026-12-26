@@ -14,6 +14,7 @@ import { getApiBase, isNativeApp } from '../config';
 import { isLoggedIn } from '../auth';
 import { APP_VERSION } from '../version';
 import { emitIssueReport } from './issueReport';
+import { isStrictOfflineMode } from './offlineMode';
 
 const MAX_PER_SESSION = 5;
 let sent = 0;
@@ -40,6 +41,8 @@ export function isThirdPartyTelemetryNoise(filename: string): boolean {
 
 export function reportCrash(err: unknown, ctx: { route?: string; componentStack?: string } = {}): void {
   try {
+    // Never send crash reports over the network in strict offline mode.
+    if (isStrictOfflineMode()) return;
     // A challenge may be opened in an already logged-in system browser. Never
     // export its errors/stacks: they could contain provider or request data.
     if (typeof location !== 'undefined' && location.pathname === '/login/desktop-challenge') return;

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
+import { isStrictOfflineMode } from './offlineMode';
 
 /** Prefer the current time returned by our Cloudflare Worker, not the device clock.
  * A monotonic timer advances between syncs; offline clients use their device time. */
 export async function readServerClock(signal?: AbortSignal): Promise<() => Date> {
+  if (isStrictOfflineMode()) throw new Error('Server clock unavailable offline');
   const started = performance.now();
   const response = await fetch('/api/health', { cache: 'no-store', signal });
   if (!response.ok) throw new Error('Server clock unavailable');
@@ -22,6 +24,7 @@ export function useReleaseNow(): Date {
     let current = () => new Date();
     let controller: AbortController | undefined;
     const sync = () => {
+      if (isStrictOfflineMode()) return;
       controller?.abort();
       controller = new AbortController();
       void readServerClock(controller.signal).then(clock => {

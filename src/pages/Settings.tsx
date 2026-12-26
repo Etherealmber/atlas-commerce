@@ -77,6 +77,7 @@ import DesktopWebCoreUpdateSection from '../components/settings/DesktopWebCoreUp
 import { isDesktopUpdatesAvailable } from '../lib/webCoreUpdates';
 import DesktopAppSettings from '../components/settings/DesktopAppSettings';
 import { getDesktopSettingsBridge } from '../lib/desktopHost';
+import { useStrictOfflineMode } from '../lib/useOfflineMode';
 import AgentSecurityPanel from '../components/AgentSecurityPanel';
 import AccountSecurityPanel from '../components/AccountSecurityPanel';
 import { resetWelcome } from '../lib/welcome';
@@ -109,6 +110,7 @@ const panelLoading = <p role="status">Chargement de la section…</p>;
 export default function Settings() {
   const navigate = useNavigate();
   const location = useLocation();
+  const strictOffline = useStrictOfflineMode();
   // v0.7.6 — préférence « page d'ouverture » (localStorage, par appareil)
   const [startPagePref, setStartPagePref] = useState<string>(() => getStartPage());
   const [startPageSaved, setStartPageSaved] = useState(false);
@@ -218,7 +220,12 @@ export default function Settings() {
   // web-core update section, so it is available when either bridge exists.
   const desktopTabAvailable = desktopBridgeAvailable || isDesktopUpdatesAvailable();
   const tabFromUrl = searchParams.get('tab') || 'profile';
-  const activeTab = VALID_TABS.has(tabFromUrl) && (tabFromUrl !== 'desktop' || desktopTabAvailable) ? tabFromUrl : 'profile';
+  const offlineAllowedTabs = new Set(['profile', 'desktop']);
+  const activeTab = VALID_TABS.has(tabFromUrl)
+    && (tabFromUrl !== 'desktop' || desktopTabAvailable)
+    && (!strictOffline || offlineAllowedTabs.has(tabFromUrl))
+    ? tabFromUrl
+    : 'profile';
   // Provider diagnostics remain owner-only even though legacy admins can access
   // the broader Database and API & Keys settings.
   const canViewProviderHealth = getRole() === 'owner';
@@ -1119,6 +1126,15 @@ export default function Settings() {
   return (
     <div className="atlas-page ac-dash ac-settings-bento">
       <h1 className="sr-only">{TAB_TITLES[activeTab] || 'Paramètres'}</h1>
+      {strictOffline && (
+        <section className="card" role="status" data-atlas-settings-offline="true" style={{ padding: 14, marginBottom: 12 }}>
+          <strong>Mode hors ligne strict actif</strong>
+          <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--muted)' }}>
+            Les contrôles cloud, la base de données distante, Atlas Agent et les mises à jour sont masqués.
+            Désactivez le mode hors ligne dans « Application de bureau ».
+          </p>
+        </section>
+      )}
       {Object.values(fieldErrors).find(Boolean) ? (
         <div className="save-error-inline" role="alert" style={{ marginBottom: 10 }}>
           {Object.values(fieldErrors).find(Boolean)}
@@ -3010,7 +3026,7 @@ export default function Settings() {
       {activeTab === 'desktop' && desktopTabAvailable && (
         <div data-atlas-settings-panel="desktop">
           {desktopBridgeAvailable && <DesktopAppSettings />}
-          <DesktopWebCoreUpdateSection />
+          {!strictOffline && <DesktopWebCoreUpdateSection />}
         </div>
       )}
 

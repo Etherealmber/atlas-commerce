@@ -9,7 +9,8 @@ import ModelComingSoon from '../components/ui/ModelComingSoon';
  * Full ERP lives on PC shell only.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense, type ReactNode } from 'react';
-import { NavLink, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
+import { NavLink, Navigate, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
+import { useStrictOfflineMode } from '../lib/useOfflineMode';
 import { ArrowLeft, Settings, Sparkles, ShoppingCart, Search, ScanLine, RefreshCw, Grid2X2, List, Package, MessageSquarePlus, Plus, Send, ChevronRight, Bell, Minus, Trash2, CircleAlert, CircleCheck, CreditCard, ShieldCheck, Copy, ChevronDown, History, Hourglass, Globe, Palette, UserRound, Camera, X } from 'lucide-react';
 import PhoneDeviceScan from './PhoneDeviceScan';
 import PhoneClients from './PhoneClients';
@@ -196,6 +197,7 @@ function tabTitleFor(pathname: string): string {
 }
 
 export default function PhoneApp() {
+  const strictOffline = useStrictOfflineMode();
   useProfileWarm();
   useEffect(() => {
     // Mobile is always comfortable (tap targets). Only the DOM flag changes, so a
@@ -406,7 +408,7 @@ export default function PhoneApp() {
           {/^\/m\/products\/\d+\/historique\/?$/.test(location.pathname) && <small className="ph-top-subtitle">Détails et mouvements de stock</small>}
         </div>
         {!showBack && <div className="phone-top-actions">
-          <button type="button" className="ph-top-agent" aria-label="Ouvrir Atlas Agent" onClick={() => navigate('/m/agent')}><Sparkles size={21} aria-hidden="true" /></button>
+          {!strictOffline && <button type="button" className="ph-top-agent" aria-label="Ouvrir Atlas Agent" onClick={() => navigate('/m/agent')}><Sparkles size={21} aria-hidden="true" /></button>}
           <PhoneQuickActions open={quickOpen} setOpen={setQuickOpen} pending={pending} allowSell={allowSell} allowClients={canOpenPhoneClients(getRole())} onNavigate={navigate} />
           <button
             type="button"
@@ -482,7 +484,7 @@ export default function PhoneApp() {
           <Route path="/profile" element={<PhoneProfile onChanged={() => setProfileTick(tick => tick + 1)} preferences={{ theme, onTheme: applyTheme, animations, onAnimations: applyAnimations, compact, onCompact: applyCompact, scale: phoneScale, onScale: applyPhoneScale, startTab, onStartTab: applyStartTab }} />} />
           <Route path="/settings" element={<PhoneSettings theme={theme} onTheme={applyTheme} animations={animations} onAnimations={applyAnimations} compact={compact} onCompact={applyCompact} scale={phoneScale} onScale={applyPhoneScale} startTab={startTab} onStartTab={applyStartTab} />} />
           <Route path="/settings/whats-new" element={<Suspense fallback={<PageSkeleton variant="phone" />}><PhoneWhatsNew /></Suspense>} />
-          <Route path="/agent" element={<PhoneAgentMobile onNavigate={path => navigate(path)} onBack={() => navigate(backTarget)} onTheme={applyTheme} onProductCreated={direct => { show(direct ? 'Produit créé au catalogue' : 'Demande envoyée à l’Admin'); void refresh(direct ? 'products' : 'actions'); }} />} />
+          <Route path="/agent" element={strictOffline ? <Navigate to="/m" replace /> : <PhoneAgentMobile onNavigate={path => navigate(path)} onBack={() => navigate(backTarget)} onTheme={applyTheme} onProductCreated={direct => { show(direct ? 'Produit créé au catalogue' : 'Demande envoyée à l’Admin'); void refresh(direct ? 'products' : 'actions'); }} />} />
           <Route path="/device-scan" element={<PhoneDeviceScan />} />
 
           <Route
