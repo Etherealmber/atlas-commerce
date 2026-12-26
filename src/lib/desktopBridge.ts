@@ -21,6 +21,7 @@ export type {
   DesktopHostMarker,
   DesktopSettingsBridge,
   DesktopSettingsView,
+  DesktopOfflineSettings,
 } from './desktopHost';
 export {
   applyDesktopHostMarkers,
@@ -29,6 +30,9 @@ export {
   hasDesktopHostBridge,
   isDesktopHostAvailable,
   isNativeShellMode,
+  clampOfflineSettings,
+  DEFAULT_OFFLINE_SETTINGS,
+  MAX_OFFLINE_LIMIT_MB,
 } from './desktopHost';
 
 export type DesktopErrorCode =
@@ -270,3 +274,6 @@ export async function desktopGetSessionStatus(): Promise<DesktopSessionState | n
 export async function desktopLogout(): Promise<void> {
   await call((bridge) => bridge.logout?.());
 }
+
+// Re-export native shell-state helpers for consumers that look them up here.
+export * from './nativeShellState';

@@ -111,6 +111,9 @@ it('has no CSS rule that hides the floating desktop dock and keeps the native-sh
     while ((match = rule.exec(css))) {
       const selector = match[1].trim();
       const body = match[2];
+      // Native-sidebar mode legitimately hides the dock; those rules are scoped to
+      // html.atlas-native-sidebar and must not be flagged here.
+      if (selector.includes('atlas-native-sidebar')) continue;
       if (!selector.split(',').some((part) => targetsDock.test(part.trim()))) continue;
       if (hides.test(body)) offenders.push(`${file}: ${selector}`);
     }

@@ -42,6 +42,9 @@ import { installUnsavedGuards } from './lib/unsavedGuard';
 import { installScrollGutter } from './lib/scrollGutter';
 import { installI18n } from './i18n';
 import { applyDesktopHostMarkers } from './lib/desktopHost';
+import { installNativeShellState } from './lib/nativeShellState';
+import { installDesktopBusyState } from './lib/desktopBusyState';
+import { installIssueReportBridge } from './lib/issueReport';
 import { installBootScreen } from './lib/desktopBootScreen';
 import { installTooltipPortal } from './lib/tooltipPortal';
 import './styles/search-profile-polish.css'; /* scoped dialog contrast and layout */
@@ -61,6 +64,15 @@ document.title = 'Atlas Commerce';
 // Native-shell root marker before React paints.
 try {
   applyDesktopHostMarkers();
+} catch { /* ignore */ }
+try {
+  installNativeShellState();
+} catch { /* ignore */ }
+try {
+  installDesktopBusyState();
+} catch { /* ignore */ }
+try {
+  installIssueReportBridge();
 } catch { /* ignore */ }
 
 // Critical shell colors before React paint (beats stale CSS chunks)

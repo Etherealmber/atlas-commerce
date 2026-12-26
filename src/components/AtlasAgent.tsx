@@ -19,7 +19,8 @@ import { ChevronDown, Plus, PackageSearch, ListChecks, FileText, ArrowUpRight, S
  * Atlas Agent — dock + P0/P1/P2: citations, tools, drafts, stream UX, history, voice, role chips.
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
-import LatticeLoader from './ui/LatticeLoader';
+import { AtlasLoader } from './brand/AtlasLoader';
+import { beginBusyWork } from '../lib/desktopBusyState';
 import AtlasAgentMascot from '../mobile/AtlasAgentMascot';
 import { AgentToolResults } from './agent/AgentToolResults';
 import ConfirmDialog from './ConfirmDialog';
@@ -33,7 +34,6 @@ import { createPortal } from 'react-dom';
 import { AgentMarkdown } from './agent/AgentMarkdown';
 import { AgentClarification, clarificationText, isStreamingClarification, parseClarification } from './agent/AgentClarification';
 import ImageAnnotator from './ui/ImageAnnotator';
-import { RowActionsMenu } from './ui/RowActionsMenu';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { getApiBase } from '../config';
@@ -742,6 +742,11 @@ export default function AtlasAgent() {
   const [thinkingLabel, setThinkingLabel] = useState('Réflexion');
   useEffect(() => {
     if (!busy) return;
+    const end = beginBusyWork('agent-stream');
+    return end;
+  }, [busy]);
+  useEffect(() => {
+    if (!busy) return;
     const update = () => setThinkingLabel(pickThinkingLabel(effortMode === 'Hard' || effortMode === 'Ultra Hard', uiLang));
     update(); const timer = setInterval(update, 5000);
     return () => clearInterval(timer);
@@ -750,6 +755,10 @@ export default function AtlasAgent() {
   // Cached conversations remain visible; empty threads show a shimmer.
   const [loadingThread, setLoadingThread] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'loading' | 'saved' | 'pending' | 'saving' | 'offline' | 'conflict' | 'recovery' | 'too-large'>('loading');
+  useEffect(() => {
+    if (syncStatus !== 'saving' && syncStatus !== 'pending') return;
+    return beginBusyWork('pending-sync');
+  }, [syncStatus]);
   const [syncEpoch, setSyncEpoch] = useState(0);
   const syncRef = useRef<{ id: string; user: string; sameSession: () => boolean; ready: boolean; version: string | null; baseline: string; inFlight: boolean; blocked: boolean; storage: string; failure: 'conflict' | 'offline' | 'recovery' | 'too-large' } | null>(null);
   const [reloadThread, setReloadThread] = useState(0);
@@ -2016,10 +2025,14 @@ export default function AtlasAgent() {
                     <IconSpeech active={speaking?.at === speechKey(m)} />
                   </button>
                   <button type="button" className="atlas-agent-msg-act" aria-label="Répondre à ce message" title="Répondre" disabled={busy} onClick={() => beginReply(m)}><Reply size={14} /></button>
-                  <RowActionsMenu label="Plus d’actions sur la réponse" actions={[
-                    ...(m.prompt && !m.partial ? [{ key: 'retry', label: 'Réessayer', icon: <IconRetry />, disabled: busy, onSelect: () => void send(m.prompt!, true, i) }] : []),
-                    { key: 'remove', label: 'Retirer', icon: <Trash2 size={14} />, onSelect: () => setMsgs((list) => list.filter((_, j) => j !== i)) },
-                  ]} />
+                  {m.prompt && !m.partial && (
+                    <button type="button" className="atlas-agent-msg-act" aria-label="Réessayer" title="Réessayer" disabled={busy} onClick={() => void send(m.prompt!, true, i)}>
+                      <IconRetry />
+                    </button>
+                  )}
+                  <button type="button" className="atlas-agent-msg-act" aria-label="Retirer" title="Retirer" onClick={() => setMsgs((list) => list.filter((_, j) => j !== i))}>
+                    <Trash2 size={14} />
+                  </button>
                   {m.variants && m.variants.length > 1 ? (
                     <div className="atlas-agent-variant-nav" aria-label="Versions de la réponse">
                       <button
@@ -2129,24 +2142,7 @@ export default function AtlasAgent() {
             <div className="atlas-agent-msg assistant">
               {!hasStreamingText && <div className="atlas-agent-bubble thinking atlas-agent-thinking-row" role="status">
 
-                <LatticeLoader
-                  status="working"
-                  label={receivingReply ? 'Préparation de la réponse' : thinkingLabel}
-                  doneLabel="Terminé en"
-                  errorLabel="Échec après"
-                  pattern="orbit"
-                  grid={3}
-                  shape="round"
-                  color="currentColor"
-                  doneColor="#71717a"
-                  errorColor="#ef4444"
-                  cellSize={6}
-                  gap={2}
-                  fontSize={14}
-                  step={90}
-                  idleOpacity={0.15}
-                  showTimer
-                />
+                <AtlasLoader mode="inline" size={20} label={receivingReply ? 'Préparation de la réponse' : thinkingLabel} />
                 <button type="button" className="atlas-agent-stop secondary" onClick={stop} title="Arrêter la réception ; une action déjà lancée peut se poursuivre">
                   Arrêter
                 </button>
@@ -2166,11 +2162,9 @@ export default function AtlasAgent() {
           <button type="button" className="secondary" onClick={() => go('/', 'Tableau de bord')}><ListChecks size={14} aria-hidden="true" />Tableau de bord</button>
           <button type="button" className="secondary" onClick={() => go('/products', 'Produits')}><PackageSearch size={14} aria-hidden="true" />Produits</button>
           <button type="button" className="secondary" onClick={() => go('/actions', 'Boîte d’actions')}><ListChecks size={14} aria-hidden="true" />Actions</button>
-          <RowActionsMenu label="Plus de destinations" actions={[
-            ...(!stockOnly && canOfficeWork() ? [{ key: 'quotes', label: 'Devis', icon: <FileText size={14} />, onSelect: () => go('/quotes', 'Devis') }] : []),
-            ...(!stockOnly && canSell() ? [{ key: 'sale', label: 'Vente', icon: <ArrowUpRight size={14} />, onSelect: () => go('/quick-sale', 'Vente rapide') }] : []),
-            ...(!stockOnly && canOfficeWork() ? [{ key: 'invoices', label: 'Factures', icon: <FileText size={14} />, onSelect: () => go('/invoices', 'Factures') }] : []),
-          ]} />
+          {!stockOnly && canOfficeWork() && <button type="button" className="secondary" onClick={() => go('/quotes', 'Devis')}><FileText size={14} aria-hidden="true" />Devis</button>}
+          {!stockOnly && canSell() && <button type="button" className="secondary" onClick={() => go('/quick-sale', 'Vente rapide')}><ArrowUpRight size={14} aria-hidden="true" />Vente rapide</button>}
+          {!stockOnly && canOfficeWork() && <button type="button" className="secondary" onClick={() => go('/invoices', 'Factures')}><FileText size={14} aria-hidden="true" />Factures</button>}
         </div>
         )}
 
@@ -2179,12 +2173,12 @@ export default function AtlasAgent() {
           {!isPhoneShell && <button type="button" disabled={busy} onClick={() => void send(`Que faire sur la page ${page.title} ?`)}><ListChecks size={14} aria-hidden="true" />Que faire ici ?</button>}
           {!isPhoneShell && <button type="button" disabled={busy} onClick={() => void send('Que faire ensuite ?')}><ArrowUpRight size={14} aria-hidden="true" />Que faire ensuite ?</button>}
           <button type="button" disabled={busy} onClick={() => void send('Résumé stock bas')}><PackageSearch size={14} aria-hidden="true" />Stock bas</button>
-          {isPhoneShell ? <button type="button" disabled={busy} onClick={() => void send('Combien d’actions en attente ?')}><ListChecks size={14} aria-hidden="true" />Actions en attente</button> : <RowActionsMenu label="Plus de suggestions" actions={[
-            { key: 'pending', label: 'Actions en attente', icon: <ListChecks size={14} />, disabled: busy, onSelect: () => void send('Combien d’actions en attente ?') },
-            ...(!stockOnly ? [{ key: 'closing', label: 'Pack clôture', icon: <FileText size={14} />, disabled: busy, onSelect: () => void send('Prépare le pack de clôture du jour (impayés, stock bas, devis, actions)') }] : []),
-            ...(page.path.startsWith('/actions') ? [{ key: 'explain', label: 'Expliquer actions', icon: <ListChecks size={14} />, disabled: busy, onSelect: () => void send('Explique les actions en attente et quoi valider en premier') }] : []),
-            ...(!stockOnly && canOfficeWork() ? [{ key: 'quote-lines', label: 'Lignes devis', icon: <FileText size={14} />, disabled: busy, onSelect: () => void send('Propose des lignes de devis à partir des produits les plus vendus') }] : []),
-          ]} />}
+          {isPhoneShell ? <button type="button" disabled={busy} onClick={() => void send('Combien d’actions en attente ?')}><ListChecks size={14} aria-hidden="true" />Actions en attente</button> : <>
+            <button type="button" disabled={busy} onClick={() => void send('Combien d’actions en attente ?')}><ListChecks size={14} aria-hidden="true" />Actions en attente</button>
+            {!stockOnly && <button type="button" disabled={busy} onClick={() => void send('Prépare le pack de clôture du jour (impayés, stock bas, devis, actions)')}><FileText size={14} aria-hidden="true" />Pack clôture</button>}
+            {page.path.startsWith('/actions') && <button type="button" disabled={busy} onClick={() => void send('Explique les actions en attente et quoi valider en premier')}><ListChecks size={14} aria-hidden="true" />Expliquer actions</button>}
+            {!stockOnly && canOfficeWork() && <button type="button" disabled={busy} onClick={() => void send('Propose des lignes de devis à partir des produits les plus vendus')}><FileText size={14} aria-hidden="true" />Lignes devis</button>}
+          </>}
 
         </div>
         )}

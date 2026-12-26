@@ -2598,9 +2598,9 @@ html body .account-menu-panel--portal .account-menu-danger {
   -webkit-text-fill-color: #f0a898 !important;
   border-color: #4a3030 !important;
 }
-html[data-theme="dark"] body .account-menu-name { color: #f0f1f5 !important; }
+html[data-theme="dark"] body .account-menu-name { color: var(--ac-ink) !important; }
 html[data-theme="dark"] body .account-menu-email,
-html[data-theme="dark"] body .account-menu-section-label { color: #9aa3b5 !important; }
+html[data-theme="dark"] body .account-menu-section-label { color: var(--ac-muted) !important; }
 html[data-theme="dark"] body .account-menu-svg,
 html[data-theme="dark"] body .account-menu-item svg {
   color: #aeb6c9 !important;

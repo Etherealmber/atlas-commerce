@@ -90,6 +90,26 @@ export function RowActionsMenu({ actions, label = 'Plus d’actions' }: { action
 
   if (!visible.length) return null;
 
+  // Table row rule: keep at most three inline actions. A single leftover action
+  // is rendered directly as a button; the « ⋯ » menu only appears for 2+.
+  if (visible.length === 1) {
+    const only = visible[0];
+    return (
+      <button
+        type="button"
+        className="secondary"
+        aria-label={only.label}
+        title={only.label}
+        data-tooltip={only.label}
+        data-single-action="1"
+        disabled={only.disabled}
+        onClick={only.onSelect}
+      >
+        {only.icon ?? <span>{only.label}</span>}
+      </button>
+    );
+  }
+
   const onMenuKey = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
     e.preventDefault();

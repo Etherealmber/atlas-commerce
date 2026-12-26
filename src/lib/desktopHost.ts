@@ -38,6 +38,37 @@ export type DesktopSettingsView = {
   canInstall: boolean;
 };
 
+export type DesktopOfflineSettings = {
+  offlineMode: boolean;
+  cacheLimitMb: number;
+  storageLimitMb: number;
+};
+
+export const DEFAULT_OFFLINE_SETTINGS: DesktopOfflineSettings = {
+  offlineMode: false,
+  cacheLimitMb: 256,
+  storageLimitMb: 1024,
+};
+
+/** Upper bound for the MB limits (1 TiB) — prevents absurd values reaching the host. */
+export const MAX_OFFLINE_LIMIT_MB = 1_048_576;
+
+function clampLimitMb(value: unknown, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(MAX_OFFLINE_LIMIT_MB, Math.max(0, Math.round(n)));
+}
+
+/** Strict, browser-safe clamping for `atlas-desktop-offline-settings`. */
+export function clampOfflineSettings(value: unknown): DesktopOfflineSettings {
+  const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  return {
+    offlineMode: raw.offlineMode === true,
+    cacheLimitMb: clampLimitMb(raw.cacheLimitMb, DEFAULT_OFFLINE_SETTINGS.cacheLimitMb),
+    storageLimitMb: clampLimitMb(raw.storageLimitMb, DEFAULT_OFFLINE_SETTINGS.storageLimitMb),
+  };
+}
+
 export type DesktopSettingsBridge = {
   getDesktopSettings: () => Promise<DesktopSettingsView>;
   checkForUpdate: () => Promise<DesktopSettingsView>;
@@ -46,6 +77,9 @@ export type DesktopSettingsBridge = {
   setAutoSilent: (enabled: boolean) => Promise<DesktopSettingsView>;
   setAutostart: (enabled: boolean) => Promise<DesktopSettingsView>;
   setCloseToTray: (enabled: boolean) => Promise<DesktopSettingsView>;
+  /** Optional offline/cache/storage sync; falls back to localStorage when absent. */
+  getOfflineSettings?: () => Promise<Partial<DesktopOfflineSettings> | null>;
+  setOfflineSettings?: (settings: DesktopOfflineSettings) => Promise<Partial<DesktopOfflineSettings> | null>;
 };
 
 export type DesktopHostMarker = {

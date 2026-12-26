@@ -381,6 +381,17 @@ async function requestRaw<T>(path: string, options?: RequestInit & { silent?: bo
     err.body = data;
     throw err;
   }
+  // Agent stream/provider request failures must surface as explicit errors,
+  // never as silent refusals or masked 200s.
+  if (res.status === 400 && (data.code === 'AGENT_PROVIDER_REQUEST' || path.includes('/api/assist/chat'))) {
+    const msg = data.error || 'Requête fournisseur invalide. Réessayez.';
+    const err: any = new Error(msg);
+    err.code = data.code || 'AGENT_PROVIDER_REQUEST';
+    err.status = 400;
+    err.body = data;
+    try { uiToast(msg, 'error'); } catch { /* */ }
+    throw err;
+  }
   if (!res.ok || data.success === false) {
     // Report only the fixed storage failure code on the relevant endpoints.
     // Never include a thread ID, prompt, URL, upstream message or server body.

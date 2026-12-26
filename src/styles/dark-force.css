@@ -83,13 +83,13 @@ html[data-theme="dark"] body button.ac-notif-item:focus-visible {
   color: #fafafa !important;
 }
 html[data-theme="dark"] body .ac-notif-item strong,
-html[data-theme="dark"] body .ac-notif-item-body strong { color: #f4f4f5 !important; }
+html[data-theme="dark"] body .ac-notif-item-body strong { color: var(--ac-ink) !important; }
 html[data-theme="dark"] body .ac-notif-item em,
-html[data-theme="dark"] body .ac-notif-item-body em { color: #a1a1aa !important; }
-html[data-theme="dark"] body .ac-notif-ico { background: #27272b !important; color: #f4f4f5 !important; }
+html[data-theme="dark"] body .ac-notif-item-body em { color: var(--ac-muted) !important; }
+html[data-theme="dark"] body .ac-notif-ico { background: var(--ac-nav-hover) !important; color: var(--ac-ink) !important; }
 html[data-theme="dark"] body .ac-notif-ico.is-warn { background: rgba(251, 191, 36, 0.16) !important; color: #fde68a !important; }
 html[data-theme="dark"] body .ac-notif-ico.is-danger { background: rgba(248, 113, 113, 0.16) !important; color: #fca5a5 !important; }
-html[data-theme="dark"] body .ac-notif-count-pill { background: #27272b !important; color: #a1a1aa !important; }
+html[data-theme="dark"] body .ac-notif-count-pill { background: var(--ac-nav-hover) !important; color: var(--ac-muted) !important; }
 html[data-theme="dark"] body .ac-notif-count-pill.is-active { background: rgba(251, 191, 36, 0.16) !important; color: #fde68a !important; }
 
 /* Account menu items */
@@ -957,8 +957,8 @@ html[data-theme="dark"] .atlas-agent-history {
 html[data-theme="dark"] .atlas-agent-history-title,
 html[data-theme="dark"] .atlas-agent-history-day { color: #a1a1aa; }
 html[data-theme="dark"] select option { background: #1c1c1f; color: #f4f4f5; }
-html[data-theme="dark"] .account-menu-section-label { color: #a1a1aa; }
-html[data-theme="dark"] .account-menu-divider { border-color: #2a2a2e; }
+html[data-theme="dark"] .account-menu-section-label { color: var(--ac-muted); }
+html[data-theme="dark"] .account-menu-divider { border-color: var(--ac-line); }
 html[data-theme="dark"] .ph-modal-bg { background: rgba(0, 0, 0, 0.55); }
 html[data-theme="dark"] .ph-modal-actions button.secondary {
   background: #27272a;
@@ -1257,7 +1257,7 @@ html[data-theme="light"] .account-menu-item:hover {
   background: #f4f4f5 !important;
   color: #0a0a0a !important;
 }
-html[data-theme="light"] .account-menu-section-label { color: #71717a !important; }
+html[data-theme="light"] .account-menu-section-label { color: var(--ac-muted) !important; }
 html[data-theme="light"] .account-seg button {
   background: #f4f4f5 !important;
   color: #3f3f46 !important;
@@ -1275,8 +1275,8 @@ html[data-theme="light"] .account-menu-danger {
   border-color: #fecaca !important;
 }
 /* Dark: make sure item labels never dim out */
-html[data-theme="dark"] .account-menu-item { color: #e4e4e7 !important; }
-html[data-theme="dark"] .account-menu-item-label { color: #f4f4f5 !important; }
+html[data-theme="dark"] .account-menu-item { color: var(--ac-ink) !important; }
+html[data-theme="dark"] .account-menu-item-label { color: var(--ac-ink) !important; }
 html[data-theme="dark"] .account-seg button {
   background: #27272a !important;
   color: #e4e4e7 !important;
@@ -1623,8 +1623,8 @@ html[data-theme="dark"] .account-menu-item {
   border: 1px solid #3f3f46 !important;
   color: #e4e4e7 !important;
 }
-html[data-theme="dark"] .account-menu-item-label { color: #f4f4f5 !important; }
-html[data-theme="dark"] .account-menu-item .account-menu-svg { color: #a1a1aa !important; }
+html[data-theme="dark"] .account-menu-item-label { color: var(--ac-ink) !important; }
+html[data-theme="dark"] .account-menu-item .account-menu-svg { color: var(--ac-muted) !important; }
 html[data-theme="dark"] .account-seg button {
   background: #27272a !important;
   color: #e4e4e7 !important;
@@ -7078,9 +7078,9 @@ html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel :is(.ac-notif-copy
   background: transparent !important;
   background-color: transparent !important;
 }
-html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-copy strong { color: #f4f4f5 !important; font-weight: 600 !important; }
-html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-copy em { color: #a1a1aa !important; font-weight: 400 !important; }
-html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-chev { color: #a1a1aa !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-copy strong { color: var(--ac-ink) !important; font-weight: 600 !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-copy em { color: var(--ac-muted) !important; font-weight: 400 !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-chev { color: var(--ac-muted) !important; }
 html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel button.ac-notif-all {
   background: transparent !important;
   background-color: transparent !important;
@@ -7093,8 +7093,8 @@ html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel button.ac-notif-al
   height: auto !important;
   color: #f4f4f5 !important;
 }
-html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel button.ac-notif-all:hover { background: #27272b !important; }
-html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-head { background: #18181b !important; border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel button.ac-notif-all:hover { background: var(--ac-nav-hover) !important; }
+html[data-theme="dark"] body .ac-topbar-right .ac-notif-panel .ac-notif-head { background: var(--ac-paper) !important; border-bottom: 1px solid var(--ac-line) !important; }
 
 /* ==========================================================================
    v0.9.3 — dark sweep + polish

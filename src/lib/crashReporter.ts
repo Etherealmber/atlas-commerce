@@ -13,6 +13,7 @@
 import { getApiBase, isNativeApp } from '../config';
 import { isLoggedIn } from '../auth';
 import { APP_VERSION } from '../version';
+import { emitIssueReport } from './issueReport';
 
 const MAX_PER_SESSION = 5;
 let sent = 0;
@@ -54,6 +55,13 @@ export function reportCrash(err: unknown, ctx: { route?: string; componentStack?
     if (seen.has(key)) return;
     seen.add(key);
     sent += 1;
+    try {
+      emitIssueReport({
+        route: ctx.route || (typeof location !== 'undefined' ? location.pathname : ''),
+        errorCode: (e as { code?: unknown }).code,
+        summary: message,
+      });
+    } catch { /* never throw from the reporter */ }
     const payload = JSON.stringify({
       message,
       stack: (e.stack || '').slice(0, 4000),
